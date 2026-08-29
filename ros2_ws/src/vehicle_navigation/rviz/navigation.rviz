@@ -1,0 +1,17 @@
+Panels:
+  - Class: rviz_common/Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Fixed Frame: odom
+  Displays:
+    - Class: rviz_default_plugins/RobotModel
+      Name: Robot
+    - Class: rviz_default_plugins/LaserScan
+      Name: LiDAR
+      Topic: /scan
+    - Class: rviz_default_plugins/Map
+      Name: Map
+      Topic: /map
+    - Class: rviz_default_plugins/TF
+      Name: TF
