@@ -72,7 +72,7 @@ def generate_launch_description():
     # up early if it is not there yet. slam_toolbox cannot publish map -> odom
     # until the robot has spawned, controllers are active and a first scan has
     # arrived, so Nav2 waits for that to settle.
-    delayed_navigation = TimerAction(period=12.0, actions=[navigation])
+    delayed_navigation = TimerAction(period=25.0, actions=[navigation])
 
     visualization = Node(
         package='rviz2',

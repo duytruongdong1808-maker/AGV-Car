@@ -105,7 +105,13 @@ def generate_launch_description():
         arguments=[
             'mecanum_drive_controller',
             '--controller-manager-timeout', '60',
-            '--controller-ros-args', '--ros-args -r ~/odometry:=/odom',
+            # Without the tf_odometry remap the controller publishes
+            # odom -> base_footprint on its own private topic instead of /tf,
+            # and every Nav2 costmap refuses to activate for want of that
+            # transform. The motion test does not catch it: it reads Gazebo
+            # ground truth, not TF.
+            '--controller-ros-args',
+            '--ros-args -r ~/odometry:=/odom -r ~/tf_odometry:=/tf',
         ],
         output='screen',
     )
