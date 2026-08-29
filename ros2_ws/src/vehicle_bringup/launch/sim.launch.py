@@ -1,11 +1,35 @@
-from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
-from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch_ros.actions import Node
-from ament_index_python.packages import get_package_share_directory
 import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+
+
 def generate_launch_description():
-    sim = IncludeLaunchDescription(PythonLaunchDescriptionSource(os.path.join(get_package_share_directory('vehicle_simulation'),'launch','sim.launch.py')))
-    rviz = Node(package='rviz2', executable='rviz2', arguments=['-d', os.path.join(get_package_share_directory('vehicle_navigation'),'rviz','navigation.rviz')], parameters=[{'use_sim_time':True}])
-    adapter = Node(package='vehicle_bringup', executable='twist_to_stamped.py', parameters=[{'use_sim_time': True}])
-    return LaunchDescription([sim,rviz,adapter])
+    """Simulation and teleop only: no SLAM, no Nav2.
+
+    Kept as a separate entry point because it is what the motion acceptance
+    test drives, and because it is the fastest way to check the drivetrain
+    without waiting for the navigation stack to come up.
+    """
+    bringup_share = get_package_share_directory('vehicle_bringup')
+
+    return LaunchDescription([
+        DeclareLaunchArgument('use_sim_time', default_value='true'),
+        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('headless', default_value='false'),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(bringup_share, 'launch', 'bringup.launch.py')
+            ),
+            launch_arguments={
+                'use_sim_time': LaunchConfiguration('use_sim_time'),
+                'headless': LaunchConfiguration('headless'),
+                'rviz': LaunchConfiguration('rviz'),
+                'slam': 'false',
+                'nav2': 'false',
+            }.items(),
+        ),
+    ])
