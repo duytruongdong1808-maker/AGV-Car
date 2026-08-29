@@ -8,8 +8,13 @@ WORKSPACE="${REPO_ROOT}/ros2_ws"
 LOG_DIR="${CI_LOG_DIR:-${REPO_ROOT}/logs/ci}"
 mkdir -p "${LOG_DIR}"
 
+# ROS setup scripts may reference intentionally unset trace variables. Source
+# them before restoring nounset so the acceptance runner remains strict after
+# the environment is ready.
+set +u
 source /opt/ros/jazzy/setup.bash
 source "${WORKSPACE}/install/setup.bash"
+set -u
 
 # Gazebo still renders the GPU lidar in server-only mode. Software GL keeps the
 # acceptance job deterministic on GitHub-hosted runners without WSLg/X11.
@@ -19,20 +24,53 @@ export MESA_GL_VERSION_OVERRIDE="${MESA_GL_VERSION_OVERRIDE:-3.3}"
 export RCUTILS_LOGGING_BUFFERED_STREAM=1
 
 launch_pid=""
+launch_pgid=""
 launch_log=""
 
 stop_stack() {
   set +e
-  if [[ -n "${launch_pid}" ]] && kill -0 "${launch_pid}" 2>/dev/null; then
-    kill -INT "${launch_pid}" 2>/dev/null
+  if [[ -n "${launch_pid}" ]] && {
+    kill -0 "${launch_pid}" 2>/dev/null ||
+      [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null
+  }; then
+    if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
+      kill -INT -- "-${launch_pgid}" 2>/dev/null
+    else
+      kill -INT "${launch_pid}" 2>/dev/null
+    fi
     for _ in $(seq 1 30); do
-      kill -0 "${launch_pid}" 2>/dev/null || break
+      if [[ -n "${launch_pgid}" ]]; then
+        kill -0 -- "-${launch_pgid}" 2>/dev/null || break
+      else
+        kill -0 "${launch_pid}" 2>/dev/null || break
+      fi
       sleep 1
     done
-    kill -TERM "${launch_pid}" 2>/dev/null
+    if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
+      kill -TERM -- "-${launch_pgid}" 2>/dev/null
+    else
+      kill -TERM "${launch_pid}" 2>/dev/null
+    fi
+    for _ in $(seq 1 10); do
+      if [[ -n "${launch_pgid}" ]]; then
+        kill -0 -- "-${launch_pgid}" 2>/dev/null || break
+      else
+        kill -0 "${launch_pid}" 2>/dev/null || break
+      fi
+      sleep 1
+    done
+    if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
+      kill -KILL -- "-${launch_pgid}" 2>/dev/null
+    fi
+    # ros2 launch normally remains in that group, but kill the tracked leader
+    # explicitly as a final guard if it detached while reaping a child.
+    if kill -0 "${launch_pid}" 2>/dev/null; then
+      kill -KILL "${launch_pid}" 2>/dev/null
+    fi
     wait "${launch_pid}" 2>/dev/null
   fi
   launch_pid=""
+  launch_pgid=""
   set -e
 }
 
@@ -46,8 +84,11 @@ start_stack() {
   shift
   launch_log="${LOG_DIR}/${label}.log"
   echo "=== starting ${label} ==="
-  ros2 launch "$@" >"${launch_log}" 2>&1 &
+  # Put every launch child, including Gazebo, in one process group so a failed
+  # case cannot leave a simulator publishing a second /clock into the next one.
+  setsid ros2 launch "$@" >"${launch_log}" 2>&1 &
   launch_pid=$!
+  launch_pgid="$(ps -o pgid= -p "${launch_pid}" | tr -d ' ')"
 }
 
 wait_for_topic() {

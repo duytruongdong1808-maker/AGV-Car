@@ -2,9 +2,9 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 
 def _validate_map(context, *args, **kwargs):
@@ -14,14 +14,66 @@ def _validate_map(context, *args, **kwargs):
         raise RuntimeError(
             'localization.launch.py requires map:=<path/to/map.yaml>'
         )
-    if not os.path.isfile(os.path.abspath(os.path.expanduser(map_path))):
-        raise RuntimeError(f'Localization map YAML does not exist: {map_path}')
+    resolved_map = os.path.abspath(os.path.expanduser(map_path))
+    if not os.path.isfile(resolved_map):
+        raise RuntimeError(f'Localization map YAML does not exist: {resolved_map}')
     return []
+
+
+def _start_localization(context, *args, **kwargs):
+    del args, kwargs
+    map_path = os.path.abspath(
+        os.path.expanduser(context.perform_substitution(LaunchConfiguration('map')))
+    )
+    params_file = context.perform_substitution(LaunchConfiguration('params_file'))
+    use_sim_time = context.perform_substitution(
+        LaunchConfiguration('use_sim_time')
+    ).lower() == 'true'
+    autostart = context.perform_substitution(
+        LaunchConfiguration('autostart')
+    ).lower() == 'true'
+    remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+
+    return [
+        Node(
+            package='nav2_map_server',
+            executable='map_server',
+            name='map_server',
+            parameters=[
+                params_file,
+                {
+                    'yaml_filename': map_path,
+                    'use_sim_time': use_sim_time,
+                },
+            ],
+            remappings=remappings,
+            output='screen',
+        ),
+        Node(
+            package='nav2_amcl',
+            executable='amcl',
+            name='amcl',
+            parameters=[params_file, {'use_sim_time': use_sim_time}],
+            remappings=remappings,
+            output='screen',
+        ),
+        Node(
+            package='nav2_lifecycle_manager',
+            executable='lifecycle_manager',
+            name='lifecycle_manager_localization',
+            parameters=[
+                {
+                    'autostart': autostart,
+                    'node_names': ['map_server', 'amcl'],
+                }
+            ],
+            output='screen',
+        ),
+    ]
 
 
 def generate_launch_description():
     pkg_share = get_package_share_directory('vehicle_navigation')
-    nav2_bringup_share = get_package_share_directory('nav2_bringup')
 
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
@@ -36,16 +88,5 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('autostart', default_value='true'),
         OpaqueFunction(function=_validate_map),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(
-                os.path.join(nav2_bringup_share, 'launch', 'localization_launch.py')
-            ),
-            launch_arguments={
-                'use_sim_time': LaunchConfiguration('use_sim_time'),
-                'map': LaunchConfiguration('map'),
-                'params_file': LaunchConfiguration('params_file'),
-                'autostart': LaunchConfiguration('autostart'),
-                'use_composition': 'False',
-            }.items(),
-        ),
+        OpaqueFunction(function=_start_localization),
     ])

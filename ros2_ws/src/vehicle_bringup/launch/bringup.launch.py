@@ -7,7 +7,7 @@ from launch.actions import (
     DeclareLaunchArgument,
     EmitEvent,
     IncludeLaunchDescription,
-    LogWarning,
+    LogInfo,
     OpaqueFunction,
     RegisterEventHandler,
 )
@@ -73,8 +73,8 @@ def _validate_mode(context, *args, **kwargs):
             )
     if nav2_value == 'false' and slam_value == 'true':
         return [
-            LogWarning(
-                msg='nav2:=false selects drivetrain-only mode; slam:=true is ignored.'
+            LogInfo(
+                msg='[WARNING] nav2:=false selects drivetrain-only mode; slam:=true is ignored.'
             )
         ]
     return []

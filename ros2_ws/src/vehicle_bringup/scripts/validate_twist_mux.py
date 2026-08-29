@@ -76,7 +76,14 @@ def main() -> int:
                 f'{info.node_namespace.rstrip("/")}/{info.node_name}'
                 for info in publishers
             )
-            unexpected = [name for name in publisher_names if name != '/twist_mux']
+            # Fast DDS can expose an endpoint before its node metadata and
+            # report the two _NODE_*_UNKNOWN_ placeholders briefly. Do not
+            # mistake that discovery window for a bypass publisher.
+            unexpected = [
+                name
+                for name in publisher_names
+                if name != '/twist_mux' and '_NODE_' not in name
+            ]
             if unexpected:
                 raise RuntimeError(
                     'unexpected /cmd_vel publisher(s): '
