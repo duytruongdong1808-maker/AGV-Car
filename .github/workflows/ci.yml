@@ -48,11 +48,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          set +u
           source /opt/ros/${ROS_DISTRO}/setup.bash
+          set -u
           cd ros2_ws
           rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
           colcon build --symlink-install --event-handlers console_direct+
+          set +u
           source install/setup.bash
+          set -u
           colcon test --event-handlers console_direct+
           colcon test-result --verbose
 
@@ -72,7 +76,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          set +u
           source /opt/ros/${ROS_DISTRO}/setup.bash
+          set -u
           cd ros2_ws
           rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
           colcon build --symlink-install --event-handlers console_direct+
