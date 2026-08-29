@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Idempotent Ubuntu 24.04 / ROS 2 Jazzy / Gazebo Harmonic setup for this repo.
+# Run this script inside the Ubuntu-24.04 WSL distribution.
+set -Eeuo pipefail
+
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
+readonly ROS_DISTRO="jazzy"
+readonly UBUNTU_CODENAME="noble"
+
+if [[ "${EUID}" -eq 0 ]]; then
+  SUDO=()
+else
+  SUDO=(sudo)
+fi
+
+if [[ ! -r /etc/os-release ]]; then
+  echo 'Cannot identify the operating system.' >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+source /etc/os-release
+if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != 24.04* || "${VERSION_CODENAME:-}" != "${UBUNTU_CODENAME}" ]]; then
+  echo "This setup requires Ubuntu 24.04 (noble); found ${ID:-unknown} ${VERSION_ID:-unknown}." >&2
+  exit 1
+fi
+if [[ "$(dpkg --print-architecture)" != amd64 && "$(dpkg --print-architecture)" != arm64 ]]; then
+  echo "Unsupported Ubuntu architecture: $(dpkg --print-architecture)" >&2
+  exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+
+"${SUDO[@]}" apt-get update
+"${SUDO[@]}" apt-get install -y software-properties-common
+"${SUDO[@]}" add-apt-repository --yes universe
+"${SUDO[@]}" apt-get update
+"${SUDO[@]}" apt-get install -y \
+  ca-certificates \
+  curl \
+  git \
+  gnupg \
+  lsb-release \
+  locales \
+  python3-colcon-common-extensions \
+  python3-pip \
+  python3-rosdep \
+  python3-vcstool
+
+if ! locale -a | grep -qx 'en_US.utf8'; then
+  "${SUDO[@]}" locale-gen en_US en_US.UTF-8
+fi
+"${SUDO[@]}" update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+export LANG=en_US.UTF-8
+export LC_ALL=en_US.UTF-8
+
+# The ROS documentation distributes the apt-source package so the keyring and
+# repository definition stay current. Reinstalling the same package is safe.
+if ! dpkg-query --showformat='${Status}' --show ros2-apt-source 2>/dev/null | grep -q 'install ok installed'; then
+  ros_apt_source_version="$(curl --fail --silent --show-error --location \
+    https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest \
+    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [[ -z "${ros_apt_source_version}" ]]; then
+    echo 'Could not determine the latest ros2-apt-source release.' >&2
+    exit 1
+  fi
+  ros_apt_source_deb="/tmp/ros2-apt-source_${ros_apt_source_version}.${UBUNTU_CODENAME}_all.deb"
+  curl --fail --silent --show-error --location \
+    --output "${ros_apt_source_deb}" \
+    "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ros_apt_source_version}/ros2-apt-source_${ros_apt_source_version}.${UBUNTU_CODENAME}_all.deb"
+  "${SUDO[@]}" dpkg --install "${ros_apt_source_deb}"
+fi
+
+"${SUDO[@]}" apt-get update
+"${SUDO[@]}" apt-get install -y \
+  ros-dev-tools \
+  ros-${ROS_DISTRO}-desktop \
+  ros-${ROS_DISTRO}-gz-ros2-control \
+  ros-${ROS_DISTRO}-ros-gz \
+  ros-${ROS_DISTRO}-navigation2 \
+  ros-${ROS_DISTRO}-nav2-amcl \
+  ros-${ROS_DISTRO}-nav2-bringup \
+  ros-${ROS_DISTRO}-nav2-map-server \
+  ros-${ROS_DISTRO}-nav2-mppi-controller \
+  ros-${ROS_DISTRO}-slam-toolbox \
+  ros-${ROS_DISTRO}-teleop-twist-keyboard \
+  ros-${ROS_DISTRO}-twist-mux
+
+# rosdep init is a one-time root operation. A previous successful init is not
+# an error, while rosdep update remains safe to repeat for a fresh index.
+if [[ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]]; then
+  "${SUDO[@]}" rosdep init
+fi
+rosdep update
+
+source "/opt/ros/${ROS_DISTRO}/setup.bash"
+cd "${REPO_ROOT}/ros2_ws"
+rosdep install --from-paths src --ignore-src --rosdistro "${ROS_DISTRO}" -r -y
+
+echo
+echo 'ROS 2 Jazzy and its ROS vendor Gazebo Harmonic integration are installed.'
+echo "Build with: source /opt/ros/${ROS_DISTRO}/setup.bash && colcon build --symlink-install"

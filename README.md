@@ -1,98 +1,165 @@
 # Mecanum autonomous robot simulation
 
-Ubuntu 24.04, ROS 2 Jazzy, Gazebo Harmonic. A holonomic mecanum base with a
-360-degree lidar, mapping with slam_toolbox and navigation with Nav2.
+This repository contains a reproducible MVP for a holonomic mecanum robot:
+Gazebo Harmonic, ROS 2 Jazzy, `gz_ros2_control`, SLAM with `slam_toolbox`,
+map-based localization with AMCL, and navigation with Nav2. Hardware,
+firmware, custom interfaces and perception drivers are deliberately out of
+scope until a BOM, pinout and wire protocol exist; the roadmap records those
+future interfaces without inventing a driver.
 
-The drivetrain is holonomic: Nav2 and teleop publish `Twist` on `/cmd_vel`, and
-a small adapter republishes it as the `TwistStamped` reference that Jazzy's
-`mecanum_drive_controller` requires.
+## Platform and installation
 
-## Install and build
+The supported development platform is Ubuntu 24.04 (Noble), either directly or
+inside WSL 2. On Windows, open an elevated PowerShell in the repository and
+run:
+
+```powershell
+Set-Location -LiteralPath D:\mecanum-autonomous-robot
+.\scripts\setup\install_wsl_ubuntu.ps1
+```
+
+The script keeps existing WSL distributions, installs `Ubuntu-24.04`, and
+requests WSL 2. If Windows requests a reboot, restart Windows and run the same
+command again. The first Ubuntu launch asks for a Linux username and password;
+finish that prompt, then continue inside Ubuntu:
 
 ```bash
-sudo apt update
-sudo apt install -y ros-jazzy-gz-ros2-control ros-jazzy-ros-gz \
-  ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-nav2-mppi-controller \
-  ros-jazzy-slam-toolbox ros-jazzy-teleop-twist-keyboard
-cd ~/mecanum-autonomous-robot/ros2_ws
+cd /mnt/d/mecanum-autonomous-robot
+bash scripts/setup/setup_ubuntu_jazzy.sh
+```
+
+The Linux setup script is safe to re-run. It configures the official ROS apt
+source, installs ROS 2 Jazzy, the ROS-vendor Gazebo Harmonic pairing, Nav2,
+SLAM Toolbox, `twist_mux`, build tools and rosdep dependencies.
+
+## Build
+
+```bash
+cd /mnt/d/mecanum-autonomous-robot/ros2_ws
 source /opt/ros/jazzy/setup.bash
 colcon build --symlink-install
 source install/setup.bash
+colcon test --event-handlers console_direct+
+colcon test-result --verbose
 ```
 
-`nav2-mppi-controller` is required separately from `navigation2`: the parameter
-file selects the MPPI controller, which will not load without it.
+## Launch modes
 
-## Run
+The top-level launch file validates localization maps before starting Gazebo.
+When Nav2 is enabled, a readiness gate waits for active controllers, a scan,
+the robot and lidar TF chain, `/map`, and `map -> odom`; it fails with the
+missing conditions if the timeout expires.
 
-Full stack, one command:
+Mapping (the default):
 
 ```bash
-ros2 launch vehicle_bringup bringup.launch.py
+ros2 launch vehicle_bringup bringup.launch.py \
+  slam:=true nav2:=true headless:=false rviz:=true
 ```
 
-That starts Gazebo, the controllers, the `/cmd_vel` adapter, slam_toolbox and
-Nav2, and opens RViz. Drive to a goal with the Nav2 Goal tool in RViz. Nav2 is
-started on a 12 s delay so that `map -> odom` exists before the costmaps come
-up.
-
-Useful switches: `slam:=false`, `nav2:=false`, `rviz:=false`, `headless:=true`.
-
-Drivetrain only, no navigation stack:
+Map-based localization with the checked-in sample map:
 
 ```bash
-ros2 launch vehicle_bringup sim.launch.py
-ros2 run teleop_twist_keyboard teleop_twist_keyboard
+ros2 launch vehicle_bringup bringup.launch.py \
+  slam:=false nav2:=true \
+  map:=/mnt/d/mecanum-autonomous-robot/ros2_ws/src/vehicle_navigation/maps/demo_map.yaml \
+  initial_pose_x:=0.0 initial_pose_y:=-1.0 initial_pose_yaw:=0.0
 ```
 
-Forward and back with `i` / `,`, strafe with `j` / `l`, rotate with `u` / `o`.
-Do not run teleop and Nav2 at the same time; both publish `/cmd_vel` and there
-is no mux in the default graph.
-
-To save a map once the area is explored:
+Drivetrain-only mode:
 
 ```bash
-ros2 run nav2_map_server map_saver_cli -f src/vehicle_navigation/maps/demo
+ros2 launch vehicle_bringup sim.launch.py headless:=false rviz:=false
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel_teleop
 ```
 
-## Tests
+For CI or a machine without a graphical session, use `headless:=true` and
+`rviz:=false`. WSLg is only needed for the Gazebo/RViz GUI; the simulation and
+all CI acceptance checks run server-only without WSLg. `slam:=false nav2:=true` requires an existing map YAML;
+`nav2:=false` intentionally starts only the simulator and drivetrain even if
+`slam:=true` was supplied.
 
-```bash
-ros2 launch vehicle_bringup sim.launch.py headless:=true rviz:=false   # in one shell
-./scripts/test/validate_mecanum_runtime.sh    # controllers, topics, data flowing
-./scripts/test/validate_mecanum_motion.sh     # motion, against Gazebo ground truth
+## Command and TF contracts
+
+There is one command path to the controller:
+
+```text
+Nav2 -> /cmd_vel_navigation (priority 10) --+
+                                             +-> twist_mux -> /cmd_vel
+teleop -> /cmd_vel_teleop    (priority 100)-+
+                                             +-> TwistStamped adapter
+                                                 -> /mecanum_drive_controller/reference
 ```
 
-The motion test is the acceptance gate for the drivetrain: forward, both strafe
-directions, both rotation directions and a diagonal, each checked against the
-model's true pose rather than `/odom`. Typical results are 74-90% of commanded
-velocity with cross-axis error under 0.01 m/s. It takes about three minutes.
+`twist_mux` is the only publisher of `/cmd_vel`. Teleop overrides navigation
+while its 0.5 s input lease is alive; after the lease expires, navigation is
+selected again. The adapter is the only `Twist` to `TwistStamped` conversion.
 
-`/odom` is wheel dead-reckoning and over-reports diagonal travel by roughly
-1.4x, which is real roller slip. Never use it as a reference for whether the
-robot actually moved; `scripts/test` and
-`docs/experiments/mecanum-friction-direction.md` explain what that mistake
-looked like.
+TF ownership is intentionally non-overlapping:
 
-## How the mecanum wheels work here
-
-Rollers are not modelled. Each wheel is a plain cylinder with anisotropic
-friction: high along the roller axis, low across it, declared per wheel in the
-URDF. The direction vector must be pinned to a non-rotating frame with
-`gz:expressed_in="base_footprint"`, otherwise it spins with the wheel and
-averages to nothing. That single attribute is the difference between strafing
-and not. See `docs/experiments/mecanum-friction-direction.md`.
-
-## Frames
-
-One publisher per edge, which is why there is no AMCL and no EKF in the default
-graph:
-
-| Edge | Owner |
+| Transform | Publisher |
 | --- | --- |
-| `map -> odom` | slam_toolbox |
-| `odom -> base_footprint` | mecanum_drive_controller |
-| `base_footprint -> base_link -> wheels, lidar` | robot_state_publisher |
+| `map -> odom` in mapping | `slam_toolbox` |
+| `map -> odom` in localization | AMCL |
+| `odom -> base_footprint` | `mecanum_drive_controller` |
+| `base_footprint -> base_link -> wheels, lidar` | `robot_state_publisher` |
 
-Gazebo publishes no TF. It does publish `/ground_truth/odom` from the model's
-true world pose, for tests only.
+Gazebo publishes `/ground_truth/odom` for acceptance measurements only; it is
+not connected to the navigation TF tree.
+
+## Maps
+
+`ros2_ws/src/vehicle_navigation/maps/demo_map.yaml` is a 16 m × 16 m,
+320 × 320-cell sample aligned with `test_world.sdf`. Save a map after mapping
+with:
+
+```bash
+ros2 run nav2_map_server map_saver_cli \
+  -f /mnt/d/mecanum-autonomous-robot/ros2_ws/src/vehicle_navigation/maps/my_map
+```
+
+Then pass the generated YAML with `slam:=false nav2:=true map:=...`.
+
+## Acceptance tests
+
+The two drivetrain tests require an already running simulator and publish to
+the teleop mux input, never to the mux output:
+
+```bash
+cd /mnt/d/mecanum-autonomous-robot
+source /opt/ros/jazzy/setup.bash
+source ros2_ws/install/setup.bash
+ros2 launch vehicle_bringup sim.launch.py headless:=true rviz:=false
+
+# in another shell
+bash scripts/test/validate_mecanum_runtime.sh
+bash scripts/test/validate_mecanum_motion.sh
+ros2 run vehicle_bringup validate_twist_mux.py --timeout 0.5
+```
+
+`validate_mecanum_motion.sh` checks six cases: forward, both strafes, both
+rotations and diagonal motion. It measures Gazebo ground truth and sim time,
+not wheel odometry. The full headless sequence used by CI is:
+
+```bash
+bash scripts/test/acceptance_headless.sh
+```
+
+It additionally checks a 250 × 250 minimum map, the complete TF chain, a
+collision-free Nav2 goal at `(2.8, 1.0)`, restarts localization from the demo
+map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
+
+## CI and scope roadmap
+
+`.github/workflows/ci.yml` runs source/static checks, `colcon build`,
+`colcon test`, then the headless acceptance sequence on Ubuntu 24.04. No
+workflow pushes to a remote.
+
+The next hardware phase needs an agreed motor controller, encoder/lidar
+interfaces, electrical limits, firmware protocol and calibration procedure.
+Until those are supplied, `vehicle_hardware`, `vehicle_interfaces` and
+`vehicle_perception` remain placeholders rather than fake implementations.
+
+See [`docs/simulation/mvp-acceptance.md`](docs/simulation/mvp-acceptance.md)
+for the acceptance matrix and [`docs/architecture/mvp-stack.md`](docs/architecture/mvp-stack.md)
+for the graph and failure boundaries.

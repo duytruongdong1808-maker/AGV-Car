@@ -1,0 +1,38 @@
+# MVP stack and ownership
+
+```text
+Gazebo Harmonic
+  ├─ /clock, /scan, /ground_truth/odom  <- ros_gz_bridge
+  ├─ robot_description                  <- xacro + robot_state_publisher
+  └─ gz_ros2_control                    -> controller_manager
+                                             ├─ joint_state_broadcaster
+                                             └─ mecanum_drive_controller
+
+slam_toolbox (mapping) OR map_server + AMCL (localization)
+  └─ map -> odom
+
+Nav2
+  controller_server -> cmd_vel_nav -> velocity_smoother
+    -> collision_monitor -> /cmd_vel_navigation
+
+teleop -> /cmd_vel_teleop
+                    \
+                     twist_mux -> /cmd_vel -> TwistStamped adapter -> controller
+```
+
+The top-level launch starts the simulator and command path immediately, then
+holds Nav2 behind `readiness_gate.py`. The gate waits on live controller state,
+sensor data, the static and dynamic TF edges, and a usable map. Localization
+also waits for AMCL to be active and periodically sends the configured initial
+pose before accepting `map -> odom`.
+
+Only one of SLAM or AMCL is launched in a run. This avoids two authorities for
+`map -> odom`. Gazebo ground truth is bridged solely for tests and never feeds
+Nav2.
+
+## Scope boundary
+
+The simulator is a physics and navigation MVP, not a hardware abstraction
+layer. There is no invented serial/CAN/UDP protocol, motor driver, firmware
+implementation or perception pipeline. Those are roadmap items pending a BOM,
+pinout, sensor model and protocol specification.
