@@ -11,6 +11,18 @@ env:
   ROS_DISTRO: jazzy
 
 jobs:
+  installer-windows:
+    name: Windows WSL installer mock states
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run PowerShell installer mock tests
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\setup\test_install_wsl_ubuntu.ps1
+
   build-static:
     name: Build, test and static checks
     runs-on: ubuntu-24.04
