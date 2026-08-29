@@ -1,0 +1,77 @@
+name: ROS 2 Jazzy simulation CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  ROS_DISTRO: jazzy
+
+jobs:
+  build-static:
+    name: Build, test and static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install ROS 2 Jazzy and Gazebo Harmonic dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-utils
+          bash scripts/setup/setup_ubuntu_jazzy.sh
+
+      - name: Validate source files
+        run: |
+          git diff --check
+          python3 -m compileall -q ros2_ws/src scripts/test
+          find ros2_ws/src -type f \( -name '*.xml' -o -name '*.xacro' -o -name '*.sdf' \) -print0 \
+            | xargs -0 -n1 xmllint --noout
+
+      - name: Build and test workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/ros/${ROS_DISTRO}/setup.bash
+          cd ros2_ws
+          rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
+          colcon build --symlink-install --event-handlers console_direct+
+          source install/setup.bash
+          colcon test --event-handlers console_direct+
+          colcon test-result --verbose
+
+  simulation-acceptance:
+    name: Headless Gazebo/Nav2 acceptance
+    needs: build-static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install ROS 2 Jazzy and Gazebo Harmonic dependencies
+        run: bash scripts/setup/setup_ubuntu_jazzy.sh
+
+      - name: Build workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/ros/${ROS_DISTRO}/setup.bash
+          cd ros2_ws
+          rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
+          colcon build --symlink-install --event-handlers console_direct+
+
+      - name: Run drivetrain, mapping, localization and mux acceptance
+        run: bash scripts/test/acceptance_headless.sh
+
+      - name: Upload simulation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: simulation-logs
+          path: logs/ci
+          if-no-files-found: ignore
