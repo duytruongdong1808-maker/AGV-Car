@@ -1,1 +1,20 @@
-<?xml version="1.0"?><package format="3"><name>vehicle_localization</name><version>0.1.0</version><description>slam_toolbox mapping configuration and launch.</description><maintainer email="truon@users.noreply.github.com">truon</maintainer><license>Apache-2.0</license><buildtool_depend>ament_cmake</buildtool_depend><exec_depend>slam_toolbox</exec_depend><export><build_type>ament_cmake</build_type></export></package>
+<?xml version="1.0"?>
+<package format="3">
+  <name>vehicle_localization</name>
+  <version>0.1.0</version>
+  <description>SLAM mapping and map-based localization launch/configuration.</description>
+  <maintainer email="duy.truongdong1808@hcmut.edu.vn">Truong Dong Duy</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>nav2_amcl</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>nav2_map_server</exec_depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

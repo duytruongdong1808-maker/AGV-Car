@@ -17,7 +17,9 @@
 #     window and accumulated unwrapped. Reading it as a plain difference made
 #     rotation look inverted when it never was.
 #
-# Expects an already-running simulation that accepts /cmd_vel:
+# Expects an already-running simulation. Commands use the high-priority teleop
+# input because /cmd_vel is the mux output and must not be written directly:
+#   /cmd_vel_teleop
 #   ros2 launch vehicle_bringup bringup.launch.py nav2:=false slam:=false
 set -uo pipefail
 
@@ -56,7 +58,7 @@ odom_xy() {
 }
 
 stop_robot() {
-  timeout 2.5 ros2 topic pub -r 20 /cmd_vel geometry_msgs/msg/Twist \
+  timeout 2.5 ros2 topic pub -r 20 /cmd_vel_teleop geometry_msgs/msg/Twist \
     "{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}" >/dev/null 2>&1
 }
 
@@ -66,7 +68,7 @@ run_case() {
   local prev cur yaw_acc ticks
   sleep 2
 
-  ros2 topic pub -r 20 /cmd_vel geometry_msgs/msg/Twist \
+  ros2 topic pub -r 20 /cmd_vel_teleop geometry_msgs/msg/Twist \
     "{linear: {x: $vx, y: $vy, z: 0.0}, angular: {x: 0.0, y: 0.0, z: $wz}}" >/dev/null 2>&1 &
   pub_pid=$!
   sleep "$SPINUP"

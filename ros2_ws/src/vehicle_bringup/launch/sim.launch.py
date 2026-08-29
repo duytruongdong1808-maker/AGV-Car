@@ -15,11 +15,16 @@ def generate_launch_description():
     without waiting for the navigation stack to come up.
     """
     bringup_share = get_package_share_directory('vehicle_bringup')
+    sim_share = get_package_share_directory('vehicle_simulation')
 
     return LaunchDescription([
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false'),
+        DeclareLaunchArgument(
+            'world',
+            default_value=os.path.join(sim_share, 'worlds', 'test_world.sdf'),
+        ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(bringup_share, 'launch', 'bringup.launch.py')
@@ -27,6 +32,7 @@ def generate_launch_description():
             launch_arguments={
                 'use_sim_time': LaunchConfiguration('use_sim_time'),
                 'headless': LaunchConfiguration('headless'),
+                'world': LaunchConfiguration('world'),
                 'rviz': LaunchConfiguration('rviz'),
                 'slam': 'false',
                 'nav2': 'false',

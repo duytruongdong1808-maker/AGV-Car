@@ -1,1 +1,18 @@
-<?xml version="1.0"?><package format="3"><name>vehicle_control</name><version>0.1.0</version><description>Simulator-independent mecanum controller configuration.</description><maintainer email="truon@users.noreply.github.com">truon</maintainer><license>Apache-2.0</license><buildtool_depend>ament_cmake</buildtool_depend><exec_depend>mecanum_drive_controller</exec_depend><exec_depend>joint_state_broadcaster</exec_depend><export><build_type>ament_cmake</build_type></export></package>
+<?xml version="1.0"?>
+<package format="3">
+  <name>vehicle_control</name>
+  <version>0.1.0</version>
+  <description>Simulator-independent mecanum controller configuration.</description>
+  <maintainer email="duy.truongdong1808@hcmut.edu.vn">Truong Dong Duy</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>controller_manager</exec_depend>
+  <exec_depend>hardware_interface</exec_depend>
+  <exec_depend>joint_state_broadcaster</exec_depend>
+  <exec_depend>mecanum_drive_controller</exec_depend>
+  <exec_depend>pluginlib</exec_depend>
+  <exec_depend>ros2_control</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

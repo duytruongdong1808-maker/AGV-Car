@@ -1,19 +1,87 @@
 import os
+import re
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    EmitEvent,
     IncludeLaunchDescription,
-    TimerAction,
+    LogWarning,
+    OpaqueFunction,
+    RegisterEventHandler,
 )
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 
+def _validate_mode(context, *args, **kwargs):
+    del args, kwargs
+    nav2_value = context.perform_substitution(LaunchConfiguration('nav2')).lower()
+    slam_value = context.perform_substitution(LaunchConfiguration('slam')).lower()
+    map_value = context.perform_substitution(LaunchConfiguration('map')).strip()
+    timeout_value = context.perform_substitution(
+        LaunchConfiguration('readiness_timeout')
+    ).strip()
+
+    if nav2_value not in ('true', 'false'):
+        raise RuntimeError("nav2 must be 'true' or 'false'")
+    if slam_value not in ('true', 'false'):
+        raise RuntimeError("slam must be 'true' or 'false'")
+    try:
+        if float(timeout_value) <= 0.0:
+            raise ValueError
+    except ValueError as exc:
+        raise RuntimeError('readiness_timeout must be a positive number') from exc
+
+    if nav2_value == 'true' and slam_value == 'false':
+        if not map_value:
+            raise RuntimeError(
+                'Localization requires map:=<map.yaml> when slam:=false. '
+                'Use slam:=true for mapping or nav2:=false for drivetrain-only.'
+            )
+        map_path = os.path.abspath(os.path.expanduser(map_value))
+        if not os.path.isfile(map_path):
+            raise RuntimeError(f'Localization map YAML does not exist: {map_path}')
+
+        image_value = None
+        with open(map_path, encoding='utf-8') as map_file:
+            for line in map_file:
+                match = re.match(r'^\s*image\s*:\s*(.*?)\s*(?:#.*)?$', line)
+                if match:
+                    image_value = match.group(1).strip().strip("'\"")
+                    break
+        if not image_value:
+            raise RuntimeError(
+                f'Localization map YAML has no image entry: {map_path}'
+            )
+        if image_value.startswith(('package://', 'file://')):
+            raise RuntimeError(
+                'Localization map image must be a local relative or absolute path '
+                f'(got {image_value!r}).'
+            )
+        image_path = os.path.abspath(
+            os.path.join(os.path.dirname(map_path), image_value)
+        )
+        if not os.path.isfile(image_path):
+            raise RuntimeError(
+                f'Localization map image does not exist: {image_path}'
+            )
+    if nav2_value == 'false' and slam_value == 'true':
+        return [
+            LogWarning(
+                msg='nav2:=false selects drivetrain-only mode; slam:=true is ignored.'
+            )
+        ]
+    return []
+
+
 def generate_launch_description():
+    bringup_share = get_package_share_directory('vehicle_bringup')
     sim_share = get_package_share_directory('vehicle_simulation')
     loc_share = get_package_share_directory('vehicle_localization')
     nav_share = get_package_share_directory('vehicle_navigation')
@@ -23,6 +91,12 @@ def generate_launch_description():
     nav2 = LaunchConfiguration('nav2')
     rviz = LaunchConfiguration('rviz')
     headless = LaunchConfiguration('headless')
+    world = LaunchConfiguration('world')
+    map_yaml = LaunchConfiguration('map')
+    readiness_timeout = LaunchConfiguration('readiness_timeout')
+    initial_pose_x = LaunchConfiguration('initial_pose_x')
+    initial_pose_y = LaunchConfiguration('initial_pose_y')
+    initial_pose_yaw = LaunchConfiguration('initial_pose_yaw')
 
     args = [
         DeclareLaunchArgument('use_sim_time', default_value='true'),
@@ -30,6 +104,24 @@ def generate_launch_description():
         DeclareLaunchArgument('nav2', default_value='true'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false'),
+        DeclareLaunchArgument(
+            'world',
+            default_value=os.path.join(sim_share, 'worlds', 'test_world.sdf'),
+            description='Gazebo world file.',
+        ),
+        DeclareLaunchArgument(
+            'map',
+            default_value='',
+            description='Map YAML for localization when slam:=false.',
+        ),
+        DeclareLaunchArgument(
+            'readiness_timeout',
+            default_value='60.0',
+            description='Seconds before startup readiness fails.',
+        ),
+        DeclareLaunchArgument('initial_pose_x', default_value='0.0'),
+        DeclareLaunchArgument('initial_pose_y', default_value='-1.0'),
+        DeclareLaunchArgument('initial_pose_yaw', default_value='0.0'),
     ]
 
     simulation = IncludeLaunchDescription(
@@ -39,16 +131,33 @@ def generate_launch_description():
         launch_arguments={
             'use_sim_time': use_sim_time,
             'headless': headless,
+            'world': world,
         }.items(),
     )
 
-    # mecanum_drive_controller wants a TwistStamped reference; Nav2 and the
-    # teleop tools both speak plain Twist on /cmd_vel.
+    mux = Node(
+        package='twist_mux',
+        executable='twist_mux',
+        name='twist_mux',
+        parameters=[
+            os.path.join(bringup_share, 'config', 'twist_mux.yaml'),
+            {'use_sim_time': use_sim_time},
+        ],
+        remappings=[('cmd_vel_out', '/cmd_vel')],
+        output='screen',
+    )
+
     adapter = Node(
         package='vehicle_bringup',
         executable='twist_to_stamped.py',
         name='cmd_vel_stamped_adapter',
-        parameters=[{'use_sim_time': use_sim_time}],
+        parameters=[
+            {
+                'use_sim_time': use_sim_time,
+                'input_topic': '/cmd_vel',
+                'output_topic': '/mecanum_drive_controller/reference',
+            }
+        ],
         output='screen',
     )
 
@@ -57,7 +166,34 @@ def generate_launch_description():
             os.path.join(loc_share, 'launch', 'slam.launch.py')
         ),
         launch_arguments={'use_sim_time': use_sim_time}.items(),
-        condition=IfCondition(slam),
+        condition=IfCondition(
+            PythonExpression([
+                "'",
+                slam,
+                "'.lower() == 'true' and '",
+                nav2,
+                "'.lower() == 'true'",
+            ])
+        ),
+    )
+
+    localization = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(loc_share, 'launch', 'localization.launch.py')
+        ),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'map': map_yaml,
+        }.items(),
+        condition=IfCondition(
+            PythonExpression([
+                "'",
+                slam,
+                "'.lower() == 'false' and '",
+                nav2,
+                "'.lower() == 'true'",
+            ])
+        ),
     )
 
     navigation = IncludeLaunchDescription(
@@ -65,14 +201,45 @@ def generate_launch_description():
             os.path.join(nav_share, 'launch', 'navigation.launch.py')
         ),
         launch_arguments={'use_sim_time': use_sim_time}.items(),
-        condition=IfCondition(nav2),
     )
 
-    # Both costmaps need a TF chain that reaches map, and the global one gives
-    # up early if it is not there yet. slam_toolbox cannot publish map -> odom
-    # until the robot has spawned, controllers are active and a first scan has
-    # arrived, so Nav2 waits for that to settle.
-    delayed_navigation = TimerAction(period=25.0, actions=[navigation])
+    readiness_mode = PythonExpression(
+        ["'mapping' if '", slam, "'.lower() == 'true' else 'localization'"]
+    )
+    readiness_gate = Node(
+        package='vehicle_bringup',
+        executable='readiness_gate.py',
+        name='readiness_gate',
+        arguments=[
+            '--mode',
+            readiness_mode,
+            '--timeout',
+            readiness_timeout,
+            '--initial-pose-x',
+            initial_pose_x,
+            '--initial-pose-y',
+            initial_pose_y,
+            '--initial-pose-yaw',
+            initial_pose_yaw,
+        ],
+        parameters=[{'use_sim_time': use_sim_time}],
+        condition=IfCondition(nav2),
+        output='screen',
+    )
+
+    def start_navigation(event, _context):
+        if event.returncode == 0:
+            return [navigation]
+        return [
+            EmitEvent(
+                event=Shutdown(
+                    reason=(
+                        'Readiness gate failed; Nav2 was not started '
+                        f'(exit code {event.returncode}).'
+                    )
+                )
+            )
+        ]
 
     visualization = Node(
         package='rviz2',
@@ -84,10 +251,19 @@ def generate_launch_description():
         output='screen',
     )
 
-    return LaunchDescription(args + [
-        simulation,
-        adapter,
-        mapping,
-        delayed_navigation,
-        visualization,
-    ])
+    return LaunchDescription(
+        args
+        + [
+            OpaqueFunction(function=_validate_mode),
+            simulation,
+            mux,
+            adapter,
+            mapping,
+            localization,
+            readiness_gate,
+            RegisterEventHandler(
+                OnProcessExit(target_action=readiness_gate, on_exit=start_navigation)
+            ),
+            visualization,
+        ]
+    )
