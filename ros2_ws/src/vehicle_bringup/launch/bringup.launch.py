@@ -11,7 +11,7 @@ from launch.actions import (
     OpaqueFunction,
     RegisterEventHandler,
 )
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -87,6 +87,7 @@ def generate_launch_description():
     nav_share = get_package_share_directory('vehicle_navigation')
 
     use_sim_time = LaunchConfiguration('use_sim_time')
+    sim = LaunchConfiguration('sim')
     slam = LaunchConfiguration('slam')
     nav2 = LaunchConfiguration('nav2')
     rviz = LaunchConfiguration('rviz')
@@ -99,6 +100,14 @@ def generate_launch_description():
     initial_pose_yaw = LaunchConfiguration('initial_pose_yaw')
 
     args = [
+        DeclareLaunchArgument(
+            'sim',
+            default_value='true',
+            description=(
+                'Start Gazebo and simulation spawners when true. When false, '
+                'the real drivetrain bridge remains a Phase 1 placeholder.'
+            ),
+        ),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('nav2', default_value='true'),
@@ -133,6 +142,16 @@ def generate_launch_description():
             'headless': headless,
             'world': world,
         }.items(),
+        condition=IfCondition(sim),
+    )
+
+    real_drivetrain_placeholder = LogInfo(
+        msg=(
+            '[WARNING] sim:=false selected: Gazebo and simulation spawners '
+            'are disabled. The real drivetrain bridge is not implemented yet; '
+            'this is an intentional Phase 1 placeholder.'
+        ),
+        condition=UnlessCondition(sim),
     )
 
     mux = Node(
@@ -256,6 +275,7 @@ def generate_launch_description():
         + [
             OpaqueFunction(function=_validate_mode),
             simulation,
+            real_drivetrain_placeholder,
             mux,
             adapter,
             mapping,

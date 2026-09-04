@@ -50,6 +50,11 @@ When Nav2 is enabled, a readiness gate waits for active controllers, a scan,
 the robot and lidar TF chain, `/map`, and `map -> odom`; it fails with the
 missing conditions if the timeout expires.
 
+`sim:=true` is the default and starts Gazebo plus the simulation spawners.
+`sim:=false` intentionally skips those processes and logs a warning: the real
+drivetrain bridge is not implemented yet, so this is a Phase 1 placeholder and
+does not start hardware nodes.
+
 Mapping (the default):
 
 ```bash
@@ -69,14 +74,21 @@ ros2 launch vehicle_bringup bringup.launch.py \
 Drivetrain-only mode:
 
 ```bash
-ros2 launch vehicle_bringup sim.launch.py headless:=false rviz:=false
+ros2 launch vehicle_bringup drivetrain.launch.py headless:=false rviz:=false
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel_teleop
+```
+
+Real drivetrain placeholder (no hardware bridge yet):
+
+```bash
+ros2 launch vehicle_bringup bringup.launch.py \
+  sim:=false nav2:=false slam:=false headless:=true rviz:=false
 ```
 
 For CI or a machine without a graphical session, use `headless:=true` and
 `rviz:=false`. WSLg is only needed for the Gazebo/RViz GUI; the simulation and
 all CI acceptance checks run server-only without WSLg. `slam:=false nav2:=true` requires an existing map YAML;
-`nav2:=false` intentionally starts only the simulator and drivetrain even if
+`nav2:=false` intentionally starts only the selected drivetrain path even if
 `slam:=true` was supplied.
 
 ## Command and TF contracts
@@ -129,7 +141,7 @@ the teleop mux input, never to the mux output:
 cd /mnt/d/mecanum-autonomous-robot
 source /opt/ros/jazzy/setup.bash
 source ros2_ws/install/setup.bash
-ros2 launch vehicle_bringup sim.launch.py headless:=true rviz:=false
+ros2 launch vehicle_bringup drivetrain.launch.py headless:=true rviz:=false
 
 # in another shell
 bash scripts/test/validate_mecanum_runtime.sh

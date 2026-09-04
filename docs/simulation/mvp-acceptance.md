@@ -11,6 +11,13 @@ developer visualization, not a CI dependency. WSLg is therefore optional for
 the acceptance path; it is needed only when opening the Gazebo or RViz GUI from
 WSL.
 
+The `vehicle_bringup/drivetrain.launch.py` wrapper is the simulation-only
+drivetrain entry point used by the motion acceptance checks. The top-level
+`vehicle_bringup/bringup.launch.py` defaults to `sim:=true`; setting
+`sim:=false` skips Gazebo and its spawners and emits a warning because the real
+drivetrain bridge is intentionally not implemented yet. That branch is a
+Phase 1 placeholder, not a hardware launch.
+
 ## Matrix
 
 | Area | Check | Pass condition |

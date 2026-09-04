@@ -132,7 +132,7 @@ wait_for_action() {
 }
 
 echo "=== drivetrain, mux and motion ==="
-start_stack drivetrain vehicle_bringup sim.launch.py headless:=true rviz:=false
+start_stack drivetrain vehicle_bringup drivetrain.launch.py headless:=true rviz:=false
 wait_for_topic /scan
 "${REPO_ROOT}/scripts/test/validate_mecanum_runtime.sh"
 "${REPO_ROOT}/scripts/test/validate_mecanum_motion.sh"
