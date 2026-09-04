@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -22,17 +24,6 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener
 
 
-# Static geometry from vehicle_simulation/worlds/test_world.sdf. The check uses
-# the chassis footprint's oriented bounding box, which is conservative and
-# catches a body that enters an obstacle even if the laser safety layer misses
-# a single scan.
-OBSTACLES = (
-    (1.4, 0.0, 0.45, 0.80),
-    (-1.8, 2.2, 0.90, 0.45),
-    (3.2, -2.6, 0.40, 0.40),
-)
-ROOM_HALF_SIZE = 8.0
-WALL_THICKNESS = 0.15
 SAFETY_MARGIN = 0.02
 
 
@@ -58,6 +49,58 @@ def _load_robot_params() -> dict[str, float]:
     return params
 
 
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _world_path() -> Path:
+    """Resolve the world used by the running acceptance stack."""
+
+    candidates: list[Path] = []
+    configured = os.environ.get("VEHICLE_TEST_WORLD")
+    if configured:
+        candidates.append(Path(configured))
+
+    try:
+        from ament_index_python.packages import PackageNotFoundError
+        from ament_index_python.packages import get_package_share_directory
+    except ImportError:
+        pass
+    else:
+        try:
+            candidates.append(
+                Path(get_package_share_directory("vehicle_simulation"))
+                / "worlds"
+                / "test_world.sdf"
+            )
+        except PackageNotFoundError:
+            pass
+
+    candidates.append(
+        _repo_root() / "ros2_ws" / "src" / "vehicle_simulation" / "worlds" / "test_world.sdf"
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    searched = ", ".join(str(candidate) for candidate in candidates)
+    raise FileNotFoundError(f"test_world.sdf not found; searched: {searched}")
+
+
+def _load_world_geometry(world_path: Path):
+    """Load the shared stdlib parser from the source checkout."""
+
+    parser_path = _repo_root() / "tools" / "data_analysis" / "sdf_geometry.py"
+    if not parser_path.is_file():
+        raise FileNotFoundError(f"SDF parser not found at {parser_path}")
+    spec = importlib.util.spec_from_file_location("vehicle_sdf_geometry", parser_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"unable to load SDF parser from {parser_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.parse_world_geometry(world_path)
+
+
 ROBOT_PARAMS = _load_robot_params()
 # This check intentionally uses the chassis box, matching its previous
 # 0.55/2 and 0.42/2 envelope. Nav2's separately named conservative footprint
@@ -77,12 +120,18 @@ class NavigationAcceptance(Node):
         goal_y: float,
         timeout: float,
         max_error: float,
+        world_geometry,
     ) -> None:
         super().__init__('navigation_acceptance')
         self.goal_x = goal_x
         self.goal_y = goal_y
         self.timeout = timeout
         self.max_error = max_error
+        self.obstacles = tuple(
+            (box.x, box.y, box.size_x, box.size_y)
+            for box in world_geometry.obstacles
+        )
+        self.room_bounds = world_geometry.room_bounds()
         self.action_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.tf_buffer = Buffer(cache_time=Duration(seconds=30.0))
         self.tf_listener = TransformListener(self.tf_buffer, self, spin_thread=False)
@@ -107,13 +156,17 @@ class NavigationAcceptance(Node):
         x = pose.position.x
         y = pose.position.y
 
-        wall_limit = ROOM_HALF_SIZE - WALL_THICKNESS / 2.0
-        hit = abs(x) + half_x >= wall_limit or abs(y) + half_y >= wall_limit
+        hit = (
+            x - half_x <= self.room_bounds.min_x
+            or x + half_x >= self.room_bounds.max_x
+            or y - half_y <= self.room_bounds.min_y
+            or y + half_y >= self.room_bounds.max_y
+        )
         if not hit:
             hit = any(
                 abs(x - obstacle_x) <= obstacle_width / 2.0 + half_x
                 and abs(y - obstacle_y) <= obstacle_height / 2.0 + half_y
-                for obstacle_x, obstacle_y, obstacle_width, obstacle_height in OBSTACLES
+                for obstacle_x, obstacle_y, obstacle_width, obstacle_height in self.obstacles
             )
         if hit and not self.collision:
             self.collision_pose = (x, y)
@@ -213,12 +266,18 @@ def main() -> int:
     if options.timeout <= 0 or options.max_error <= 0:
         print('timeout and max-error must be positive', file=sys.stderr)
         return 2
+    try:
+        world_geometry = _load_world_geometry(_world_path())
+    except (FileNotFoundError, ImportError, OSError, ValueError) as exc:
+        print(f'world geometry unavailable: {exc}', file=sys.stderr)
+        return 2
     rclpy.init()
     node = NavigationAcceptance(
         options.goal_x,
         options.goal_y,
         options.timeout,
         options.max_error,
+        world_geometry,
     )
     try:
         return node.run()

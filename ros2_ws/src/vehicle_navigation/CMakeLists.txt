@@ -11,6 +11,10 @@ if(BUILD_TESTING)
     test_use_sim_time
     test/test_use_sim_time.py
   )
+  ament_add_pytest_test(
+    test_map_world_consistency
+    test/test_map_world_consistency.py
+  )
 endif()
 
 ament_package()
