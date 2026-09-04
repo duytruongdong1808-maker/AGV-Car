@@ -5,6 +5,36 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.descriptions import ParameterFile
+from nav2_common.launch import RewrittenYaml
+
+
+_LOCALIZATION_USE_SIM_TIME_PATHS = (
+    'map_server.ros__parameters.use_sim_time',
+    'amcl.ros__parameters.use_sim_time',
+)
+
+
+def _localization_param_rewrites(use_sim_time) -> dict:
+    # Map server and AMCL are separate nodes but share the Nav2 parameter
+    # source. Full paths make the launch argument a typed boolean without
+    # rewriting any unrelated parameter keys.
+    return {
+        path: use_sim_time for path in _LOCALIZATION_USE_SIM_TIME_PATHS
+    }
+
+
+def _configured_params():
+    return ParameterFile(
+        RewrittenYaml(
+            source_file=LaunchConfiguration('params_file'),
+            param_rewrites=_localization_param_rewrites(
+                LaunchConfiguration('use_sim_time')
+            ),
+            convert_types=True,
+        ),
+        allow_substs=True,
+    )
 
 
 def _validate_map(context, *args, **kwargs):
@@ -22,13 +52,10 @@ def _validate_map(context, *args, **kwargs):
 
 def _start_localization(context, *args, **kwargs):
     del args, kwargs
+    configured_params = _configured_params()
     map_path = os.path.abspath(
         os.path.expanduser(context.perform_substitution(LaunchConfiguration('map')))
     )
-    params_file = context.perform_substitution(LaunchConfiguration('params_file'))
-    use_sim_time = context.perform_substitution(
-        LaunchConfiguration('use_sim_time')
-    ).lower() == 'true'
     autostart = context.perform_substitution(
         LaunchConfiguration('autostart')
     ).lower() == 'true'
@@ -40,10 +67,9 @@ def _start_localization(context, *args, **kwargs):
             executable='map_server',
             name='map_server',
             parameters=[
-                params_file,
+                configured_params,
                 {
                     'yaml_filename': map_path,
-                    'use_sim_time': use_sim_time,
                 },
             ],
             remappings=remappings,
@@ -53,7 +79,7 @@ def _start_localization(context, *args, **kwargs):
             package='nav2_amcl',
             executable='amcl',
             name='amcl',
-            parameters=[params_file, {'use_sim_time': use_sim_time}],
+            parameters=[configured_params],
             remappings=remappings,
             output='screen',
         ),

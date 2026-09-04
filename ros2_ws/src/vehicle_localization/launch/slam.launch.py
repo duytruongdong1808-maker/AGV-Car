@@ -5,6 +5,21 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+from nav2_common.launch import RewrittenYaml
+
+
+_SLAM_USE_SIM_TIME_PATHS = (
+    'slam_toolbox.ros__parameters.use_sim_time',
+)
+
+
+def _slam_param_rewrites(use_sim_time) -> dict:
+    # The source YAML deliberately has no simulation default. The explicit
+    # ros__parameters path lets RewrittenYaml add a typed value at launch time
+    # without touching unrelated parameters in a caller-supplied file.
+    return {
+        path: use_sim_time for path in _SLAM_USE_SIM_TIME_PATHS
+    }
 
 
 def generate_launch_description():
@@ -13,6 +28,12 @@ def generate_launch_description():
 
     use_sim_time = LaunchConfiguration('use_sim_time')
     params_file = LaunchConfiguration('slam_params_file')
+
+    configured_params = RewrittenYaml(
+        source_file=params_file,
+        param_rewrites=_slam_param_rewrites(use_sim_time),
+        convert_types=True,
+    )
 
     # async_slam_toolbox_node is a LifecycleNode: started on its own it sits in
     # the unconfigured state forever, publishing no map and no map -> odom, and
@@ -27,7 +48,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'use_sim_time': use_sim_time,
-            'slam_params_file': params_file,
+            'slam_params_file': configured_params,
             'use_lifecycle_manager': 'false',
             'autostart': 'true',
         }.items(),

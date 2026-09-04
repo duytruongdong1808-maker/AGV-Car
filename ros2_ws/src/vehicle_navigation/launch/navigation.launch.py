@@ -28,6 +28,42 @@ def _format_footprint(params: dict[str, float]) -> str:
     )
 
 
+_NAV2_USE_SIM_TIME_PATHS = (
+    'amcl.ros__parameters.use_sim_time',
+    'map_server.ros__parameters.use_sim_time',
+    'controller_server.ros__parameters.use_sim_time',
+    'local_costmap.local_costmap.ros__parameters.use_sim_time',
+    'global_costmap.global_costmap.ros__parameters.use_sim_time',
+    'planner_server.ros__parameters.use_sim_time',
+    'smoother_server.ros__parameters.use_sim_time',
+    'behavior_server.ros__parameters.use_sim_time',
+    'bt_navigator.ros__parameters.use_sim_time',
+    'waypoint_follower.ros__parameters.use_sim_time',
+    'velocity_smoother.ros__parameters.use_sim_time',
+    'collision_monitor.ros__parameters.use_sim_time',
+    'route_server.ros__parameters.use_sim_time',
+    'docking_server.ros__parameters.use_sim_time',
+)
+
+
+def _nav2_use_sim_time_rewrites(use_sim_time) -> dict:
+    # Full paths are intentional: RewrittenYaml can add a missing parameter
+    # only when the path identifies a concrete ros__parameters mapping. This
+    # keeps the source YAML free of a misleading simulation-only default.
+    return {
+        path: use_sim_time for path in _NAV2_USE_SIM_TIME_PATHS
+    }
+
+
+def _nav2_param_rewrites(use_sim_time, footprint: str) -> dict:
+    rewrites = _nav2_use_sim_time_rewrites(use_sim_time)
+    rewrites.update({
+        'local_costmap.local_costmap.ros__parameters.footprint': footprint,
+        'global_costmap.global_costmap.ros__parameters.footprint': footprint,
+    })
+    return rewrites
+
+
 def generate_launch_description():
     pkg_share = get_package_share_directory('vehicle_navigation')
     description_share = get_package_share_directory('vehicle_description')
@@ -40,12 +76,13 @@ def generate_launch_description():
     robot_params_path = Path(description_share) / 'config' / 'robot' / 'robot_params.yaml'
     robot_params = _load_robot_params(robot_params_path)
     footprint = _format_footprint(robot_params)
-    # ROS parameter YAML has no include/import mechanism, so rewrite the two
-    # costmap placeholders while preserving the caller's selected params file.
+    # ROS parameter YAML has no include/import mechanism. Rewrite the two
+    # costmap placeholders and inject use_sim_time into every known Nav2
+    # parameter tree while preserving the caller's selected params file.
     configured_params = RewrittenYaml(
         source_file=params_file,
-        param_rewrites={'footprint': footprint},
-        convert_types=False,
+        param_rewrites=_nav2_param_rewrites(use_sim_time, footprint),
+        convert_types=True,
     )
 
     # navigation_launch.py, not bringup_launch.py: the latter also starts

@@ -17,7 +17,6 @@
 
 amcl:
   ros__parameters:
-    use_sim_time: true
     alpha1: 0.15
     alpha2: 0.15
     alpha3: 0.15
@@ -49,14 +48,12 @@ amcl:
 
 map_server:
   ros__parameters:
-    use_sim_time: true
     yaml_filename: ''
     topic_name: map
     frame_id: map
 
 controller_server:
   ros__parameters:
-    use_sim_time: true
     controller_frequency: 20.0
     min_x_velocity_threshold: 0.001
     min_y_velocity_threshold: 0.001
@@ -155,7 +152,6 @@ controller_server:
 local_costmap:
   local_costmap:
     ros__parameters:
-      use_sim_time: true
       global_frame: odom
       robot_base_frame: base_footprint
       update_frequency: 5.0
@@ -191,7 +187,6 @@ local_costmap:
 global_costmap:
   global_costmap:
     ros__parameters:
-      use_sim_time: true
       global_frame: map
       robot_base_frame: base_footprint
       update_frequency: 1.0
@@ -226,7 +221,6 @@ global_costmap:
 
 planner_server:
   ros__parameters:
-    use_sim_time: true
     expected_planner_frequency: 1.0
     planner_plugins: ["GridBased"]
     GridBased:
@@ -237,7 +231,6 @@ planner_server:
 
 smoother_server:
   ros__parameters:
-    use_sim_time: true
     smoother_plugins: ["simple_smoother"]
     simple_smoother:
       plugin: "nav2_smoother::SimpleSmoother"
@@ -247,7 +240,6 @@ smoother_server:
 
 behavior_server:
   ros__parameters:
-    use_sim_time: true
     local_costmap_topic: local_costmap/costmap_raw
     global_costmap_topic: global_costmap/costmap_raw
     local_footprint_topic: local_costmap/published_footprint
@@ -276,7 +268,6 @@ behavior_server:
 
 bt_navigator:
   ros__parameters:
-    use_sim_time: true
     global_frame: map
     robot_base_frame: base_footprint
     odom_topic: /odom
@@ -288,7 +279,6 @@ bt_navigator:
 
 waypoint_follower:
   ros__parameters:
-    use_sim_time: true
     loop_rate: 20
     stop_on_failure: false
     waypoint_task_executor_plugin: "wait_at_waypoint"
@@ -299,7 +289,6 @@ waypoint_follower:
 
 velocity_smoother:
   ros__parameters:
-    use_sim_time: true
     smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
@@ -327,7 +316,6 @@ velocity_smoother:
 
 collision_monitor:
   ros__parameters:
-    use_sim_time: true
     base_frame_id: base_footprint
     odom_frame_id: odom
     cmd_vel_in_topic: /cmd_vel_smoothed
@@ -358,7 +346,6 @@ collision_monitor:
 
 route_server:
   ros__parameters:
-    use_sim_time: true
     boundary_radius_to_achieve_node: 1.0
     radius_to_achieve_node: 2.0
     smooth_corners: true
@@ -380,7 +367,6 @@ route_server:
 # needs to be able to configure.
 docking_server:
   ros__parameters:
-    use_sim_time: true
     controller_frequency: 50.0
     initial_perception_timeout: 5.0
     wait_charge_timeout: 5.0
