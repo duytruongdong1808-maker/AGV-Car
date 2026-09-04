@@ -5,3 +5,4 @@ logs/ci/
 *.pyc
 __pycache__/
 .vscode/
+.agents/
