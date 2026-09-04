@@ -1,3 +1,6 @@
+# Generated at build time from config/robot/robot_params.yaml.
+# Keep the source of wheel geometry in that flat, firmware-readable file;
+# this ROS controller only receives the derived values its API requires.
 controller_manager:
   ros__parameters:
     update_rate: 100
@@ -13,7 +16,7 @@ mecanum_drive_controller:
     front_right_wheel_state_joint_name: front_right_wheel_joint
     rear_left_wheel_state_joint_name: rear_left_wheel_joint
     rear_right_wheel_state_joint_name: rear_right_wheel_joint
-    kinematics: {wheels_radius: 0.075, sum_of_robot_center_projection_on_X_Y_axis: 0.45}
+    kinematics: {wheels_radius: "@WHEEL_RADIUS@", sum_of_robot_center_projection_on_X_Y_axis: "@WHEEL_BASE_SUM@"}
     base_frame_id: base_footprint
     odom_frame_id: odom
     enable_odom_tf: true

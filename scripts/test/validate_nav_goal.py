@@ -7,7 +7,9 @@ import argparse
 import math
 import sys
 import time
+from pathlib import Path
 
+import yaml
 import rclpy
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped
@@ -31,9 +33,37 @@ OBSTACLES = (
 )
 ROOM_HALF_SIZE = 8.0
 WALL_THICKNESS = 0.15
-CHASSIS_HALF_LENGTH = 0.275
-CHASSIS_HALF_WIDTH = 0.210
 SAFETY_MARGIN = 0.02
+
+
+def _robot_params_path() -> Path:
+    try:
+        from ament_index_python.packages import PackageNotFoundError
+        from ament_index_python.packages import get_package_share_directory
+    except ImportError:
+        return Path(__file__).resolve().parents[2] / 'config' / 'robot' / 'robot_params.yaml'
+
+    try:
+        share = get_package_share_directory('vehicle_description')
+    except PackageNotFoundError:
+        return Path(__file__).resolve().parents[2] / 'config' / 'robot' / 'robot_params.yaml'
+    return Path(share) / 'config' / 'robot' / 'robot_params.yaml'
+
+
+def _load_robot_params() -> dict[str, float]:
+    path = _robot_params_path()
+    params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    if not isinstance(params, dict):
+        raise ValueError(f'{path} must contain a flat robot parameter mapping')
+    return params
+
+
+ROBOT_PARAMS = _load_robot_params()
+# This check intentionally uses the chassis box, matching its previous
+# 0.55/2 and 0.42/2 envelope. Nav2's separately named conservative footprint
+# remains available from the same source without changing acceptance behavior.
+CHASSIS_HALF_LENGTH = float(ROBOT_PARAMS['chassis_length']) / 2.0
+CHASSIS_HALF_WIDTH = float(ROBOT_PARAMS['chassis_width']) / 2.0
 
 
 def quaternion_yaw(x: float, y: float, z: float, w: float) -> float:

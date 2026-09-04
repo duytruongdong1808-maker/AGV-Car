@@ -1,0 +1,31 @@
+# Single-source robot geometry and mass parameters.
+#
+# All lengths are metres, angles are radians where applicable, and masses are
+# kilograms. Keep this file flat and numeric: the ESP32 firmware will consume
+# the same values when it generates robot_config.h.
+wheel_radius: 0.075
+wheel_width: 0.040
+
+# Half the front-to-rear axle distance and half the left-to-right wheel-track
+# distance, respectively. The mecanum controller uses their sum.
+wheel_base_x: 0.22
+wheel_base_y: 0.23
+
+chassis_length: 0.55
+chassis_width: 0.42
+chassis_height: 0.14
+
+# Nav2 has historically used this conservative footprint, which includes the
+# wheel envelope and is intentionally larger than the chassis box. The goal
+# acceptance check keeps using chassis_length/width, as it did before this
+# refactor, so neither safety envelope changes silently.
+footprint_half_length: 0.30
+footprint_half_width: 0.26
+
+lidar_offset_x: 0.08
+lidar_offset_y: 0.0
+lidar_offset_z: 0.15
+
+mass_base_link: 12.0
+mass_wheel_link: 0.45
+mass_lidar_link: 0.18

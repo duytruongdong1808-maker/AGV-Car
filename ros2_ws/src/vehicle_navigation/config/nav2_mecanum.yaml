@@ -164,7 +164,9 @@ local_costmap:
       width: 5
       height: 5
       resolution: 0.05
-      footprint: "[[0.30, 0.26], [0.30, -0.26], [-0.30, -0.26], [-0.30, 0.26]]"
+      # Injected by navigation.launch.py from robot_params.yaml. Keeping the
+      # value out of this file prevents local/global costmaps from drifting.
+      footprint: __robot_footprint_from_robot_params__
       plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -196,7 +198,8 @@ global_costmap:
       publish_frequency: 1.0
       resolution: 0.05
       track_unknown_space: true
-      footprint: "[[0.30, 0.26], [0.30, -0.26], [-0.30, -0.26], [-0.30, 0.26]]"
+      # Injected by navigation.launch.py from robot_params.yaml.
+      footprint: __robot_footprint_from_robot_params__
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
