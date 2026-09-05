@@ -152,7 +152,16 @@ wait_for_action() {
 }
 
 echo "=== drivetrain, mux and motion ==="
-start_stack drivetrain vehicle_bringup drivetrain.launch.py headless:=true rviz:=false
+# An obstacle-free arena on purpose. This stage measures drivetrain kinematics
+# and runs its six velocity cases back to back without resetting the robot
+# pose, so position accumulates; on a slow runner the sampling windows stretch
+# and that drift reaches the box at (1.4, 0). The robot stalls against it and
+# the measured average velocity falls under threshold - which is exactly how
+# the diagonal case failed CI at vx=0.124 against a 0.130 limit. Obstacle
+# avoidance is covered by the three stages that follow.
+OPEN_WORLD="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/test_world_open.sdf"
+start_stack drivetrain vehicle_bringup drivetrain.launch.py \
+  headless:=true rviz:=false world:="${OPEN_WORLD}"
 wait_for_topic /scan
 "${REPO_ROOT}/scripts/test/validate_mecanum_runtime.sh"
 "${REPO_ROOT}/scripts/test/validate_mecanum_motion.sh"

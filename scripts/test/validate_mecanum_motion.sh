@@ -76,16 +76,45 @@ run_case() {
   b_odom=$(odom_xy)               # slow, deliberately outside the timed window
   b_t=$(sim_time); b_pose=$(truth)
   prev=$(yaw_of "$b_pose"); yaw_acc=0; cur="$b_pose"
-  ticks=$(awk -v w="$window" 'BEGIN{printf "%d", w/0.5}')
-  for _ in $(seq 1 "$ticks"); do
+  # Close the window on SIMULATED time, not on a fixed number of wall-clock
+  # naps. The old form slept 0.5 s a fixed `window/0.5` times, but each tick
+  # also runs a `gz model -p`, and on a loaded CI runner with software GL that
+  # query is far slower than the nap. A nominal 4 s window measured 12.62 s of
+  # sim time on GitHub Actions, and at ~0.28 m/s diagonal that is 2.2 m of
+  # travel instead of 1.1 m - far enough to reach the static box at (1.4, 0),
+  # stall against it, and drag the average velocity under the threshold. The
+  # case failed at vx=0.124 against a 0.130 limit for that reason alone.
+  local sim_deadline now_t guard
+  sim_deadline=$(awk -v b="$b_t" -v w="$window" 'BEGIN{printf "%.3f", b + w}')
+  now_t="$b_t"
+  guard=0
+  while :; do
     sleep 0.5
     cur=$(truth)
     yaw_acc=$(awk -v p="$prev" -v c="$(yaw_of "$cur")" -v acc="$yaw_acc" 'BEGIN{
       d=c-p; while(d>3.14159265)d-=6.28318531; while(d<=-3.14159265)d+=6.28318531;
       printf "%.6f", acc+d}')
     prev=$(yaw_of "$cur")
+
+    now_t=$(sim_time)
+    guard=$((guard + 1))
+    # A stalled or unreadable clock must not hang the run, so the iteration cap
+    # stays as a backstop. It is generous: on a healthy machine the sim-time
+    # deadline closes the window in about `window / 0.5` ticks.
+    if [ "$guard" -ge 40 ]; then
+      break
+    fi
+    case "$now_t" in
+      nan|'') continue ;;
+    esac
+    if awk -v n="$now_t" -v d="$sim_deadline" 'BEGIN{exit !(n >= d)}'; then
+      break
+    fi
   done
-  a_pose="$cur"; a_t=$(sim_time)
+  a_pose="$cur"; a_t="$now_t"
+  case "$a_t" in
+    nan|'') a_t=$(sim_time) ;;
+  esac
   kill "$pub_pid" 2>/dev/null; wait "$pub_pid" 2>/dev/null
   a_odom=$(odom_xy)
   stop_robot
