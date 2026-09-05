@@ -26,42 +26,55 @@ export RCUTILS_LOGGING_BUFFERED_STREAM=1
 launch_pid=""
 launch_pgid=""
 launch_log=""
+runner_pgid="$(ps -o pgid= -p "$$" | tr -d ' ')"
+cleanup_in_progress=0
+
+has_safe_launch_group() {
+  [[ -n "${launch_pgid}" && -n "${runner_pgid}" && "${launch_pgid}" != "${runner_pgid}" ]]
+}
+
+signal_process_tree() {
+  local pid="$1"
+  local signal="$2"
+  local child
+  for child in $(pgrep -P "${pid}" 2>/dev/null); do
+    signal_process_tree "${child}" "${signal}"
+  done
+  kill -s "${signal}" "${pid}" 2>/dev/null
+}
+
+launch_is_running() {
+  if has_safe_launch_group; then
+    kill -0 -- "-${launch_pgid}" 2>/dev/null
+  else
+    kill -0 "${launch_pid}" 2>/dev/null
+  fi
+}
+
+signal_launch() {
+  local signal="$1"
+  if has_safe_launch_group; then
+    kill -s "${signal}" -- "-${launch_pgid}" 2>/dev/null
+  else
+    # setsid can leave the launch in this runner's group; only signal its tree.
+    signal_process_tree "${launch_pid}" "${signal}"
+  fi
+}
 
 stop_stack() {
   set +e
-  if [[ -n "${launch_pid}" ]] && {
-    kill -0 "${launch_pid}" 2>/dev/null ||
-      [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null
-  }; then
-    if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
-      kill -INT -- "-${launch_pgid}" 2>/dev/null
-    else
-      kill -INT "${launch_pid}" 2>/dev/null
-    fi
+  if [[ -n "${launch_pid}" ]] && launch_is_running; then
+    signal_launch INT
     for _ in $(seq 1 30); do
-      if [[ -n "${launch_pgid}" ]]; then
-        kill -0 -- "-${launch_pgid}" 2>/dev/null || break
-      else
-        kill -0 "${launch_pid}" 2>/dev/null || break
-      fi
+      launch_is_running || break
       sleep 1
     done
-    if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
-      kill -TERM -- "-${launch_pgid}" 2>/dev/null
-    else
-      kill -TERM "${launch_pid}" 2>/dev/null
-    fi
+    signal_launch TERM
     for _ in $(seq 1 10); do
-      if [[ -n "${launch_pgid}" ]]; then
-        kill -0 -- "-${launch_pgid}" 2>/dev/null || break
-      else
-        kill -0 "${launch_pid}" 2>/dev/null || break
-      fi
+      launch_is_running || break
       sleep 1
     done
-    if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
-      kill -KILL -- "-${launch_pgid}" 2>/dev/null
-    fi
+    signal_launch KILL
     # ros2 launch normally remains in that group, but kill the tracked leader
     # explicitly as a final guard if it detached while reaping a child.
     if kill -0 "${launch_pid}" 2>/dev/null; then
@@ -75,9 +88,16 @@ stop_stack() {
 }
 
 cleanup() {
+  if (( cleanup_in_progress )); then
+    return
+  fi
+  cleanup_in_progress=1
+  trap - EXIT INT TERM
   stop_stack
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 start_stack() {
   local label="$1"
