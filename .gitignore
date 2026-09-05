@@ -6,3 +6,4 @@ logs/ci/
 __pycache__/
 .vscode/
 .agents/
+firmware/**/.pio/

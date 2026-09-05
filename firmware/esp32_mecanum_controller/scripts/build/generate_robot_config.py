@@ -17,7 +17,12 @@ from pathlib import Path
 # ============================================================================
 
 # Firmware root
-FIRMWARE_DIR = Path(__file__).parent.parent.parent.absolute()
+# Note: __file__ may not be defined in SCons context; use current working directory as fallback
+try:
+    FIRMWARE_DIR = Path(__file__).parent.parent.parent.absolute()
+except NameError:
+    # Fallback: assume we're running from within firmware directory
+    FIRMWARE_DIR = Path.cwd()
 
 # Robot parameter files (relative to repo root)
 REPO_ROOT = FIRMWARE_DIR.parent.parent
