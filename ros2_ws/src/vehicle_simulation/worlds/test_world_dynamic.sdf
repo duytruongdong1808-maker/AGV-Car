@@ -1,0 +1,254 @@
+<?xml version="1.0"?>
+<!--
+  Copyright 2026 Truong Dong Duy
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!--
+  A bounded room, not an open plane.
+
+  SLAM needs returns to match against. On an unbounded ground plane almost
+  every lidar ray reaches max range and is discarded, so slam_toolbox produced
+  a 1.5 m patch around the single obstacle, the robot sat outside the global
+  costmap, and every plan failed with START_OUTSIDE_MAP.
+
+  16 x 16 m, walls well inside the 12 m lidar range, and roomy enough that the
+  motion acceptance test can run all six cases without reaching a wall.
+-->
+<!--
+  test_world.sdf plus one obstacle that moves.
+
+  WHY A SEPARATE WORLD: the static world is the reference for two committed
+  artefacts - demo_map.pgm is generated from it, and validate_nav_goal.py reads
+  its boxes to build the collision envelope. A moving model would be baked into
+  the map at its start pose and then treated as static forever, which is worse
+  than not testing dynamics at all. Keeping it in its own file leaves the
+  three-stage static acceptance untouched and green.
+
+  The obstacle drives a circle: VelocityControl takes a body-frame twist, so a
+  constant forward speed plus a constant yaw rate sweeps a closed loop. A
+  straight-line crosser would leave the arena after one pass and turn the test
+  into a race against startup timing; a loop keeps re-entering the robot's path
+  for as long as the run lasts.
+-->
+<sdf version="1.9">
+  <world name="mecanum_test">
+    <physics name="1ms" type="gz-physics-dartsim">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <light type="directional" name="sun">
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>1 1 1 1</diffuse>
+      <specular>0.3 0.3 0.3 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="floor">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <!-- declared explicitly so the contact pair does not depend on defaults -->
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <material>
+            <ambient>0.55 0.55 0.58 1</ambient>
+            <diffuse>0.65 0.65 0.68 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- room walls -->
+    <model name="wall_north">
+      <static>true</static>
+      <pose>8.0 0.0 0.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15 16.15 1.0</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15 16.15 1.0</size></box></geometry>
+          <material>
+            <ambient>0.45 0.45 0.5 1</ambient>
+            <diffuse>0.45 0.45 0.5 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_south">
+      <static>true</static>
+      <pose>-8.0 0.0 0.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.15 16.15 1.0</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.15 16.15 1.0</size></box></geometry>
+          <material>
+            <ambient>0.45 0.45 0.5 1</ambient>
+            <diffuse>0.45 0.45 0.5 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>0.0 -8.0 0.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>16.15 0.15 1.0</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>16.15 0.15 1.0</size></box></geometry>
+          <material>
+            <ambient>0.45 0.45 0.5 1</ambient>
+            <diffuse>0.45 0.45 0.5 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_west">
+      <static>true</static>
+      <pose>0.0 8.0 0.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>16.15 0.15 1.0</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>16.15 0.15 1.0</size></box></geometry>
+          <material>
+            <ambient>0.45 0.45 0.5 1</ambient>
+            <diffuse>0.45 0.45 0.5 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <!-- obstacles to plan around -->
+    <model name="obstacle">
+      <static>true</static>
+      <pose>1.4 0.0 0.4 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.45 0.8 0.8</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.45 0.8 0.8</size></box></geometry>
+          <material>
+            <ambient>0.75 0.35 0.25 1</ambient>
+            <diffuse>0.75 0.35 0.25 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="obstacle_two">
+      <static>true</static>
+      <pose>-1.8 2.2 0.4 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.9 0.45 0.8</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.9 0.45 0.8</size></box></geometry>
+          <material>
+            <ambient>0.75 0.35 0.25 1</ambient>
+            <diffuse>0.75 0.35 0.25 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="pillar">
+      <static>true</static>
+      <pose>3.2 -2.6 0.5 0 0 0</pose>
+      <link name="link">
+        <collision name="collision">
+          <geometry><box><size>0.4 0.4 1.0</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.4 0.4 1.0</size></box></geometry>
+          <material>
+            <ambient>0.75 0.35 0.25 1</ambient>
+            <diffuse>0.75 0.35 0.25 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Dynamic obstacle. Radius of the circle is speed / yaw_rate =
+         0.35 / 0.30 ~ 1.17 m. Starting at (1.6, 1.03) facing +x and turning
+         left puts the centre at (1.6, 2.2), so the loop spans x in
+         [0.43, 2.77] and y in [1.03, 3.37].
+
+         Those bounds are chosen, not guessed. A first attempt centred the loop
+         at (2.2, -0.83) and the box wedged itself against the static obstacle
+         at (1.4, 0) within seconds, then sat there: measured pose froze at
+         x=1.825, whose left face is exactly the static box's right face at
+         x=1.625. The loop must clear every static box or the "moving" obstacle
+         stops moving. Clearances here: 0.43 m to the (1.4, 0) box, and the
+         (-1.8, 2.2) box and (3.2, -2.6) pillar are far outside. -->
+    <model name="moving_obstacle">
+      <pose>1.6 1.03 0.35 0 0 0</pose>
+      <link name="link">
+        <!-- Gravity off, and that is load bearing rather than a shortcut.
+             A first attempt used a gravity-bound 0.35 x 0.35 x 0.8 box: the
+             instant VelocityControl drove it, the tall narrow shape toppled
+             (measured pitch 1.5708, z dropped to 0.175) and then sat still for
+             the rest of the run, so the "dynamic" obstacle was a fallen brick.
+             A scripted obstacle is a moving occupancy volume, not a physics
+             demo; removing gravity keeps it upright and at a constant height
+             without inventing friction or inertia numbers to tune. -->
+        <gravity>false</gravity>
+        <inertial>
+          <mass>2.0</mass>
+          <inertia><ixx>0.12</ixx><iyy>0.12</iyy><izz>0.12</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="collision">
+          <geometry><box><size>0.40 0.40 0.70</size></box></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><box><size>0.40 0.40 0.70</size></box></geometry>
+          <material>
+            <ambient>0.85 0.65 0.10 1</ambient>
+            <diffuse>0.85 0.65 0.10 1</diffuse>
+          </material>
+        </visual>
+      </link>
+
+      <plugin filename="gz-sim-velocity-control-system" name="gz::sim::systems::VelocityControl">
+        <initial_linear>0.35 0 0</initial_linear>
+        <initial_angular>0 0 0.30</initial_angular>
+      </plugin>
+
+      <!-- Ground truth for the acceptance check. The validator needs the live
+           pose to measure clearance; the static SDF box list cannot describe
+           something that moves. -->
+      <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+        <odom_frame>world</odom_frame>
+        <robot_base_frame>link</robot_base_frame>
+        <odom_topic>moving_obstacle/odom</odom_topic>
+        <dimensions>2</dimensions>
+        <odom_publish_frequency>30</odom_publish_frequency>
+      </plugin>
+    </model>
+  </world>
+</sdf>

@@ -135,6 +135,8 @@ class NavigationAcceptance(Node):
         timeout: float,
         max_error: float,
         world_geometry,
+        dynamic_obstacle_topic: str | None = None,
+        dynamic_obstacle_size: tuple[float, float] = (0.0, 0.0),
     ) -> None:
         super().__init__('navigation_acceptance')
         self.goal_x = goal_x
@@ -152,7 +154,30 @@ class NavigationAcceptance(Node):
         self.truth_received = False
         self.collision = False
         self.collision_pose: tuple[float, float] | None = None
+
+        # A moving obstacle cannot be described by the static SDF box list: the
+        # parser would freeze it at its spawn pose and then wave the robot
+        # through wherever it actually is. Its live pose arrives on its own
+        # ground-truth odometry instead, and the clearance check below uses
+        # whatever was last received.
+        self.dynamic_obstacle_size = dynamic_obstacle_size
+        self.dynamic_obstacle_xy: tuple[float, float] | None = None
+        self.dynamic_obstacle_seen = False
+        self.dynamic_obstacle_required = dynamic_obstacle_topic is not None
+        self.min_dynamic_clearance = float('inf')
+        if dynamic_obstacle_topic is not None:
+            self.create_subscription(
+                Odometry, dynamic_obstacle_topic, self._dynamic_callback, 10
+            )
+
         self.create_subscription(Odometry, '/ground_truth/odom', self._truth_callback, 10)
+
+    def _dynamic_callback(self, message: Odometry) -> None:
+        self.dynamic_obstacle_seen = True
+        self.dynamic_obstacle_xy = (
+            message.pose.pose.position.x,
+            message.pose.pose.position.y,
+        )
 
     def _truth_callback(self, message: Odometry) -> None:
         pose = message.pose.pose
@@ -182,6 +207,19 @@ class NavigationAcceptance(Node):
                 and abs(y - obstacle_y) <= obstacle_height / 2.0 + half_y
                 for obstacle_x, obstacle_y, obstacle_width, obstacle_height in self.obstacles
             )
+        if not hit and self.dynamic_obstacle_xy is not None:
+            obstacle_x, obstacle_y = self.dynamic_obstacle_xy
+            obstacle_half_x = self.dynamic_obstacle_size[0] / 2.0
+            obstacle_half_y = self.dynamic_obstacle_size[1] / 2.0
+            gap_x = abs(x - obstacle_x) - (obstacle_half_x + half_x)
+            gap_y = abs(y - obstacle_y) - (obstacle_half_y + half_y)
+            # Separation on either axis is enough to clear an axis-aligned box;
+            # the larger gap is therefore the honest clearance figure.
+            self.min_dynamic_clearance = min(
+                self.min_dynamic_clearance, max(gap_x, gap_y)
+            )
+            hit = gap_x < 0.0 and gap_y < 0.0
+
         if hit and not self.collision:
             self.collision_pose = (x, y)
         self.collision = self.collision or hit
@@ -245,6 +283,13 @@ class NavigationAcceptance(Node):
         if not self.truth_received:
             print('[FAIL] no /ground_truth/odom samples received', file=sys.stderr)
             return 1
+        if self.dynamic_obstacle_required and not self.dynamic_obstacle_seen:
+            print(
+                '[FAIL] no samples from the moving obstacle; dynamic avoidance '
+                'was never actually exercised',
+                file=sys.stderr,
+            )
+            return 1
         if self.collision:
             x, y = self.collision_pose or (float('nan'), float('nan'))
             print(
@@ -263,6 +308,11 @@ class NavigationAcceptance(Node):
             f'final ({final_x:.3f}, {final_y:.3f}), error={error:.3f} m; '
             'ground-truth collision envelope clear'
         )
+        if self.dynamic_obstacle_seen:
+            print(
+                f'[PASS] closest approach to the moving obstacle: '
+                f'{self.min_dynamic_clearance:.3f} m'
+            )
         return 0
 
 
@@ -272,6 +322,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--goal-y', type=float, required=True)
     parser.add_argument('--timeout', type=float, default=120.0)
     parser.add_argument('--max-error', type=float, default=0.35)
+    parser.add_argument(
+        '--dynamic-obstacle-topic',
+        default=None,
+        help='Ground-truth Odometry topic of a moving obstacle to keep clear of.',
+    )
+    parser.add_argument(
+        '--dynamic-obstacle-size',
+        nargs=2,
+        type=float,
+        metavar=('SIZE_X', 'SIZE_Y'),
+        default=(0.0, 0.0),
+        help='Footprint of that obstacle in metres.',
+    )
     return parser.parse_args()
 
 
@@ -292,6 +355,8 @@ def main() -> int:
         options.timeout,
         options.max_error,
         world_geometry,
+        options.dynamic_obstacle_topic,
+        tuple(options.dynamic_obstacle_size),
     )
     try:
         return node.run()

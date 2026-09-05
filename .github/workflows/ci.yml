@@ -93,3 +93,41 @@ jobs:
           name: simulation-logs
           path: logs/ci
           if-no-files-found: ignore
+
+  dynamic-obstacle-acceptance:
+    name: Headless moving-obstacle acceptance
+    needs: build-static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install ROS 2 Jazzy and Gazebo Harmonic dependencies
+        run: bash scripts/setup/setup_ubuntu_jazzy.sh
+
+      - name: Build workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +u
+          source /opt/ros/${ROS_DISTRO}/setup.bash
+          set -u
+          cd ros2_ws
+          rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
+          colcon build --symlink-install --event-handlers console_direct+
+
+      # Deliberately a separate job from simulation-acceptance. A moving
+      # obstacle has more ways to be flaky than static furniture, and this
+      # stage has only one verified green run so far; keeping it isolated means
+      # a flake here cannot mask or block the three proven static stages.
+      - name: Run moving-obstacle navigation acceptance
+        run: bash scripts/test/acceptance_dynamic_obstacle.sh
+
+      - name: Upload simulation logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynamic-obstacle-logs
+          path: logs/ci
+          if-no-files-found: ignore
