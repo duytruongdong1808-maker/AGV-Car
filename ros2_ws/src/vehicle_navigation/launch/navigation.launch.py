@@ -15,13 +15,13 @@
 import os
 from pathlib import Path
 
-import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from nav2_common.launch import RewrittenYaml
+import yaml
 
 
 def _load_robot_params(path: Path) -> dict[str, float]:
@@ -79,6 +79,7 @@ def _nav2_param_rewrites(use_sim_time, footprint: str) -> dict:
 
 
 def generate_launch_description():
+    """Generate the Nav2 navigation launch description."""
     pkg_share = get_package_share_directory('vehicle_navigation')
     description_share = get_package_share_directory('vehicle_description')
     nav2_bringup_share = get_package_share_directory('nav2_bringup')

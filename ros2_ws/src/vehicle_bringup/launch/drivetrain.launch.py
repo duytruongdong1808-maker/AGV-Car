@@ -22,7 +22,8 @@ from launch.substitutions import LaunchConfiguration
 
 
 def generate_launch_description():
-    """Simulation drivetrain and teleop only: no SLAM, no Nav2.
+    """
+    Launch simulation drivetrain and teleop only: no SLAM, no Nav2.
 
     Kept as a separate entry point because it is what the motion acceptance
     test drives, and because it is the fastest way to check the drivetrain

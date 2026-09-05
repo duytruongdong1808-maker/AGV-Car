@@ -14,8 +14,8 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -43,14 +43,14 @@ def _float_attribute(element: ET.Element, name: str) -> float:
 
 
 def _link(root: ET.Element, name: str) -> ET.Element:
-    link = root.find(f"./link[@name='{name}']")
+    link = root.find(f'./link[@name="{name}"]')
     if link is None:
         raise AssertionError(f'URDF does not contain link {name!r}')
     return link
 
 
 def _joint(root: ET.Element, name: str) -> ET.Element:
-    joint = root.find(f"./joint[@name='{name}']")
+    joint = root.find(f'./joint[@name="{name}"]')
     if joint is None:
         raise AssertionError(f'URDF does not contain joint {name!r}')
     return joint

@@ -13,7 +13,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fail-fast readiness gate for the simulated robot stack.
+"""
+Fail-fast readiness gate for the simulated robot stack.
 
 The gate exits zero only after the drivetrain, lidar and transform chain are
 usable. In localization mode it also publishes the configured initial pose so
@@ -29,12 +30,12 @@ import math
 import sys
 import time
 
-import rclpy
 from controller_manager_msgs.srv import ListControllers
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from nav_msgs.msg import OccupancyGrid
+import rclpy
 from rclpy.clock import Clock, ClockType
 from rclpy.duration import Duration
 from rclpy.node import Node

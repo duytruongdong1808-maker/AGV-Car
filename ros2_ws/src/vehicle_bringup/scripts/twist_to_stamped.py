@@ -13,9 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from geometry_msgs.msg import Twist, TwistStamped
 import rclpy
 from rclpy.node import Node
-from geometry_msgs.msg import Twist, TwistStamped
+
+
 class TwistToStampedAdapter(Node):
     def __init__(self):
         super().__init__('cmd_vel_stamped_adapter')
@@ -26,11 +28,13 @@ class TwistToStampedAdapter(Node):
         self.publisher = self.create_publisher(TwistStamped, output_topic, 10)
         self.subscription = self.create_subscription(Twist, input_topic, self.callback, 10)
         self.get_logger().info(f'Bridging {input_topic} (Twist) to {output_topic} (TwistStamped)')
+
     def callback(self, msg):
         stamped = TwistStamped()
         stamped.header.stamp = self.get_clock().now().to_msg()
         stamped.twist = msg
         self.publisher.publish(stamped)
+
 
 def main(args=None):
     rclpy.init(args=args)
@@ -43,6 +47,7 @@ def main(args=None):
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+
 
 if __name__ == '__main__':
     main()

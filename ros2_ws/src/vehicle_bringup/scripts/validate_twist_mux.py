@@ -21,8 +21,8 @@ import argparse
 import sys
 import time
 
-import rclpy
 from geometry_msgs.msg import Twist
+import rclpy
 from rclpy.node import Node
 
 
