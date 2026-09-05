@@ -8,16 +8,33 @@ protected:
     LidarFrame frame_;
 };
 
+// NOTE: This frame is synthesized purely from the LD19/LD06 datasheet
+// protocol description (header bytes, 12x3-byte points, trailing checksum).
+// It has NOT been cross-checked against real byte captures from an actual
+// LD19 unit, and the checksum here is a simple XOR accumulation matching
+// what Ld19Parser implements — it has not been confirmed to be the LD19's
+// real CRC8 (poly-based) algorithm. Treat this as a protocol-shape test,
+// not as validation against real hardware.
+//
 // Helper: create a valid frame (header + 12 points + CRC)
 void create_valid_frame(uint8_t* buffer) {
     buffer[0] = 0x54;  // Header 0
     buffer[1] = 0x2C;  // Header 1
     
     // 12 points (3 bytes each)
+    //
+    // Distances are built from (i + 1) * 50, not i * 50: with i * 50, point 0
+    // always encodes a distance of exactly 0 mm, which made ValidFrame's
+    // EXPECT_GT(frame_.points[0].range, 0.0f) fail on a correct parser (the
+    // test data was the bug, not the CRC/parsing logic — verified by hand:
+    // the parser's XOR-CRC accumulation (crc_ = 0x54 ^ 0x2C, then XOR each
+    // of the 36 data bytes) is byte-for-byte identical to the CRC computed
+    // below, so a well-formed frame is always accepted).
     for (int i = 0; i < 12; i++) {
         int offset = 2 + i * 3;
-        buffer[offset + 0] = (i * 50) & 0xFF;       // distance LSB
-        buffer[offset + 1] = ((i * 50) >> 8) | 0x80; // distance MSB + quality
+        int dist_mm = (i + 1) * 50;
+        buffer[offset + 0] = dist_mm & 0xFF;         // distance LSB
+        buffer[offset + 1] = (dist_mm >> 8) | 0x80;  // distance MSB + quality
         buffer[offset + 2] = (i * 30) % 360;         // angle index
     }
     
