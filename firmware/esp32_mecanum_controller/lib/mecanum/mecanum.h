@@ -111,7 +111,19 @@ public:
     // Inverse of the IK formula above:
     //   vx = (v0 + v1 + v2 + v3) / 4
     //   vy = (-v0 + v1 + v2 - v3) / 4
-    //   wz = (-v0 - v1 + v2 + v3) / (4 * kinematic_scale)
+    //   wz = (v0 - v1 + v2 - v3) / (4 * kinematic_scale)
+    //
+    // Why (v0 - v1 + v2 - v3) and not (-v0 - v1 + v2 + v3):
+    // The IK wz-coefficients are, in wheel order (v0,v1,v2,v3): +s,-s,+s,-s.
+    // The combination (-v0 - v1 + v2 + v3) applies signs -,-,+,+ to those
+    // coefficients, giving -s -(-s) +s +(-s) = -s+s+s-s = 0 — it cancels
+    // wz completely, so that formula always recovers wz = 0 regardless of
+    // input (this was the actual bug: an algebra/sign error, not a
+    // floating-point precision issue).
+    // The correct combination (v0 - v1 + v2 - v3) applies signs +,-,+,-,
+    // matching the IK coefficient pattern, giving s+s+s+s = 4s*wz while the
+    // vx contribution cancels (vx-vx+vx-vx=0) and the vy contribution
+    // cancels (-vy-vy+vy+vy=0), leaving a clean wz recovery.
 
     TwistCmd forward_kinematics(const WheelVelocities& wheels) const {
         TwistCmd twist;
@@ -127,7 +139,7 @@ public:
 
         // Avoid division by zero (should not happen if Lx + Ly > 0)
         if (scale > 1e-6f) {
-            twist.wz = (-v0 - v1 + v2 + v3) / (4.0f * scale);
+            twist.wz = (v0 - v1 + v2 - v3) / (4.0f * scale);
         } else {
             twist.wz = 0.0f;
         }
