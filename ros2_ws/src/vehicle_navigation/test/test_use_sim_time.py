@@ -23,6 +23,71 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
+NAV2_NODES = frozenset({
+    '/amcl',
+    '/map_server',
+    '/controller_server',
+    '/local_costmap',
+    '/global_costmap',
+    '/planner_server',
+    '/smoother_server',
+    '/behavior_server',
+    '/bt_navigator',
+    '/waypoint_follower',
+    '/velocity_smoother',
+    '/collision_monitor',
+    '/route_server',
+    '/docking_server',
+})
+
+LAUNCH_OWNED_NODES = NAV2_NODES | frozenset({
+    '/slam_toolbox',
+    '/twist_mux',
+    '/cmd_vel_stamped_adapter',
+    '/robot_state_publisher',
+})
+
+# These nodes are created inside Gazebo, so they bypass launch and
+# RewrittenYaml. gz_ros2_control forces the embedded controller manager to use
+# simulation time because wall-clock control would corrupt odometry. They do
+# not exist on the real ESP32 vehicle, whose firmware replaces this layer, and
+# use_sim_time:=false while Gazebo runs is therefore architecturally meaningless.
+GZ_OWNED_NODES = frozenset({
+    '/controller_manager',
+    '/joint_state_broadcaster',
+    '/mecanum_drive_controller',
+})
+
+EXPECTED_GZ_OWNED_NODES = frozenset({
+    '/controller_manager',
+    '/joint_state_broadcaster',
+    '/mecanum_drive_controller',
+})
+
+EXPECTED_RUNTIME_NODES = frozenset({
+    '/amcl',
+    '/map_server',
+    '/controller_server',
+    '/local_costmap',
+    '/global_costmap',
+    '/planner_server',
+    '/smoother_server',
+    '/behavior_server',
+    '/bt_navigator',
+    '/waypoint_follower',
+    '/velocity_smoother',
+    '/collision_monitor',
+    '/route_server',
+    '/docking_server',
+    '/slam_toolbox',
+    '/twist_mux',
+    '/cmd_vel_stamped_adapter',
+    '/robot_state_publisher',
+    '/controller_manager',
+    '/joint_state_broadcaster',
+    '/mecanum_drive_controller',
+})
+
 
 def _load_launch_module(name: str, relative_path: str):
     path = REPO_ROOT / relative_path
@@ -49,6 +114,72 @@ def _get_path(data: dict, path: str):
     return current
 
 
+def _perform_substitutions(context, value) -> str:
+    from launch.utilities import normalize_to_list_of_substitutions
+    from launch.utilities import perform_substitutions
+
+    return perform_substitutions(
+        context,
+        normalize_to_list_of_substitutions(value),
+    )
+
+
+def _node_name(node, context) -> str:
+    name = getattr(node, '_Node__node_name')
+    if name is None:
+        name = getattr(node, '_Node__node_executable')
+    return f'/{_perform_substitutions(context, name).lstrip("/")}'
+
+
+def _node_parameters(node):
+    return getattr(node, 'parameters', getattr(node, '_Node__parameters'))
+
+
+def _direct_nodes_by_name(actions, context) -> dict[str, object]:
+    return {
+        _node_name(action, context): action
+        for action in actions
+        if action.__class__.__name__ == 'Node'
+    }
+
+
+def _node_use_sim_time(node, context) -> str:
+    for parameters in _node_parameters(node):
+        if not isinstance(parameters, dict):
+            continue
+        for name, value in parameters.items():
+            if _perform_substitutions(context, name) == 'use_sim_time':
+                return _perform_substitutions(context, value)
+    raise AssertionError(
+        f'{_node_name(node, context)} has no use_sim_time parameter'
+    )
+
+
+def _node_rewritten_use_sim_time(node, context) -> str:
+    for parameter in _node_parameters(node):
+        if parameter.__class__.__name__ != 'ParameterFile':
+            continue
+        for rewritten in getattr(parameter, '_ParameterFile__param_file'):
+            if rewritten.__class__.__name__ != 'RewrittenYaml':
+                continue
+            for path, value in getattr(
+                rewritten,
+                '_RewrittenYaml__param_rewrites',
+            ).items():
+                if path.endswith('.use_sim_time'):
+                    return _perform_substitutions(context, value)
+    raise AssertionError(
+        f'{_node_name(node, context)} has no rewritten use_sim_time parameter'
+    )
+
+
+def _include_use_sim_time(include, context) -> str:
+    for name, value in include.launch_arguments:
+        if _perform_substitutions(context, name) == 'use_sim_time':
+            return _perform_substitutions(context, value)
+    raise AssertionError('Included launch has no use_sim_time argument')
+
+
 @pytest.fixture(scope='module')
 def launch_modules():
     pytest.importorskip('launch')
@@ -66,6 +197,14 @@ def launch_modules():
         'localization': _load_launch_module(
             'vehicle_localization_launch',
             'ros2_ws/src/vehicle_localization/launch/localization.launch.py',
+        ),
+        'bringup': _load_launch_module(
+            'vehicle_bringup_launch',
+            'ros2_ws/src/vehicle_bringup/launch/bringup.launch.py',
+        ),
+        'simulation': _load_launch_module(
+            'vehicle_simulation_launch',
+            'ros2_ws/src/vehicle_simulation/launch/sim.launch.py',
         ),
     }
 
@@ -154,3 +293,79 @@ def test_launch_time_use_sim_time_rewrite_is_typed_and_scoped(
     assert _get_path(
         rewritten, 'unrelated_node.ros__parameters.sentinel'
     ) == 'keep-me'
+
+
+def test_clock_ownership_contract_is_explicit_and_complete():
+    assert LAUNCH_OWNED_NODES.isdisjoint(GZ_OWNED_NODES)
+    assert GZ_OWNED_NODES == EXPECTED_GZ_OWNED_NODES
+    assert LAUNCH_OWNED_NODES | GZ_OWNED_NODES == EXPECTED_RUNTIME_NODES
+
+
+@pytest.mark.parametrize('requested_value', ['false', 'true'])
+def test_direct_launch_nodes_receive_selected_sim_time(
+    launch_modules,
+    requested_value,
+):
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': requested_value,
+        'map': '/tmp/test-map.yaml',
+        'autostart': 'true',
+        'params_file': '/tmp/test-nav2-params.yaml',
+    })
+
+    bringup_actions = (
+        launch_modules['bringup'].generate_launch_description().entities
+    )
+    simulation_actions = (
+        launch_modules['simulation'].generate_launch_description().entities
+    )
+    navigation_actions = (
+        launch_modules['navigation'].generate_launch_description().entities
+    )
+    slam_actions = launch_modules['slam'].generate_launch_description().entities
+    localization_actions = launch_modules['localization']._start_localization(
+        context
+    )
+    direct_nodes = _direct_nodes_by_name(
+        [
+            *bringup_actions,
+            *simulation_actions,
+            *localization_actions,
+        ],
+        context,
+    )
+
+    direct_value_nodes = {
+        '/twist_mux',
+        '/cmd_vel_stamped_adapter',
+        '/robot_state_publisher',
+    }
+    rewritten_parameter_nodes = {
+        '/map_server',
+        '/amcl',
+    }
+    assert direct_value_nodes | rewritten_parameter_nodes <= LAUNCH_OWNED_NODES
+    assert set(direct_nodes) >= direct_value_nodes | rewritten_parameter_nodes
+    for node_name in direct_value_nodes:
+        assert _node_use_sim_time(direct_nodes[node_name], context) == requested_value
+    for node_name in rewritten_parameter_nodes:
+        assert (
+            _node_rewritten_use_sim_time(direct_nodes[node_name], context)
+            == requested_value
+        )
+
+    navigation_include = next(
+        action
+        for action in navigation_actions
+        if action.__class__.__name__ == 'IncludeLaunchDescription'
+    )
+    slam_include = next(
+        action
+        for action in slam_actions
+        if action.__class__.__name__ == 'IncludeLaunchDescription'
+    )
+    assert _include_use_sim_time(navigation_include, context) == requested_value
+    assert _include_use_sim_time(slam_include, context) == requested_value

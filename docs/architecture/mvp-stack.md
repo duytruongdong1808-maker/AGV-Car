@@ -36,3 +36,19 @@ The simulator is a physics and navigation MVP, not a hardware abstraction
 layer. There is no invented serial/CAN/UDP protocol, motor driver, firmware
 implementation or perception pipeline. Those are roadmap items pending a BOM,
 pinout, sensor model and protocol specification.
+
+## Simulation clock ownership
+
+In simulation, the launch system passes `use_sim_time` to Nav2, slam_toolbox,
+AMCL, map_server, twist_mux, the command adapter and robot_state_publisher;
+their parameter files are rewritten at launch time so the selected value is a
+typed boolean. Gazebo owns `/controller_manager`, `/joint_state_broadcaster`,
+and `/mecanum_drive_controller`: gz_ros2_control creates them inside Gazebo,
+outside the launch/RewrittenYaml path, and forces its embedded controller
+manager to use simulation time. A wall-clock controller while Gazebo advances
+simulation time would corrupt odometry, so `use_sim_time:=false` with Gazebo
+running is not a meaningful supported architecture.
+
+With `sim:=false`, Gazebo and its three control nodes are absent. The real
+vehicle instead has ESP32 firmware in the control layer; it owns its own clock
+and replaces the Gazebo controller stack rather than inheriting its exemption.
