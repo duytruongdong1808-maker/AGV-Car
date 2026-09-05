@@ -1,0 +1,153 @@
+// Copyright 2026 Truong Dong Duy
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <cstdint>
+
+#include "interfaces.h"
+#include "mecanum.h"
+
+// ============================================================================
+// Command arbitration and failsafe, as a pure state machine
+// ============================================================================
+//
+// This is the safety-critical half of the firmware, deliberately kept free of
+// Arduino.h, micro-ROS and any hardware header so it can be exercised on a
+// laptop.  Everything it needs from the outside world arrives as arguments:
+// motors through IMotors, and time as an explicit microsecond stamp.
+//
+// Time is injected rather than read from millis() for one reason: a failsafe
+// that can only be tested by sleeping in real time is a failsafe nobody tests.
+// With an injected clock the 0.5 s lease expiry is an ordinary unit test that
+// runs in microseconds.
+//
+// Three independent conditions stop the wheels.  They are separate because
+// they fail separately, and collapsing them would hide which one fired:
+//
+//   1. Command lease expiry — no /cmd_vel within COMMAND_TIMEOUT_US.
+//      This is the normal case: the laptop stopped publishing, or the link
+//      went quiet without the transport noticing yet.
+//   2. Agent disconnect — the micro-ROS session dropped.  A robot that keeps
+//      rolling after losing its agent is the single most dangerous state this
+//      firmware can be in, so this stops immediately rather than waiting for
+//      the lease to run out.
+//   3. Unmeasured hardware constants — hardware_map.h still holds sentinels.
+//      Commanding motors with invented geometry is worse than not moving.
+//
+// The loop rate is enforced by the caller passing monotonically increasing
+// timestamps; update() itself never blocks and never sleeps.
+
+enum class StopReason : uint8_t {
+    kNone = 0,          // wheels are being driven from a live command
+    kNeverCommanded,    // nothing has arrived since boot
+    kCommandTimeout,    // the 0.5 s lease expired
+    kAgentDisconnected, // micro-ROS session lost
+    kHardwareNotMeasured, // hardware_map.h still contains sentinel values
+};
+
+class ControlLoop {
+public:
+    // 0.5 s matches the twist_mux input timeout on the ROS side, so a source
+    // that goes quiet is dropped at the same moment by both ends of the link.
+    static constexpr uint32_t kCommandTimeoutUs = 500000;
+
+    // Wheel command magnitude the drivetrain is allowed to reach, in the same
+    // units inverse_kinematics() produces.  Saturation happens before anything
+    // is written to the motors so a large twist cannot alias into a spin.
+    ControlLoop(IMotors& motors,
+                const MecanumKinematics& kinematics,
+                float max_wheel_velocity,
+                bool hardware_measured)
+        : motors_(motors),
+          kinematics_(kinematics),
+          max_wheel_velocity_(max_wheel_velocity),
+          hardware_measured_(hardware_measured) {}
+
+    // Record a velocity command and the time it arrived.  Called from the
+    // micro-ROS subscription callback on the real robot, directly from tests
+    // otherwise.  Does not touch the motors: only update() drives hardware,
+    // so there is exactly one place where the failsafe can be bypassed.
+    void on_command(const TwistCmd& twist, uint32_t now_us) {
+        command_ = twist;
+        last_command_us_ = now_us;
+        has_command_ = true;
+    }
+
+    void set_agent_connected(bool connected) {
+        agent_connected_ = connected;
+    }
+
+    // Drive one control cycle.  Safe to call at any rate; the caller decides
+    // the period.  Returns the reason the wheels are stopped, or kNone when a
+    // live command is being followed.
+    StopReason update(uint32_t now_us) {
+        const StopReason reason = evaluate(now_us);
+        if (reason != StopReason::kNone) {
+            motors_.stop_all();
+            last_stop_reason_ = reason;
+            return reason;
+        }
+
+        const WheelVelocities wheels = saturate_wheel_velocities(
+            kinematics_.inverse_kinematics(command_), max_wheel_velocity_);
+
+        // Normalise into the [-1, 1] duty the IMotors contract expects. The
+        // mapping from duty to actual wheel speed is not linear on a real
+        // gearmotor; closing that gap is Phase 3's PID, not this layer's job.
+        motors_.set_velocity(0, wheels.v0 / max_wheel_velocity_);
+        motors_.set_velocity(1, wheels.v1 / max_wheel_velocity_);
+        motors_.set_velocity(2, wheels.v2 / max_wheel_velocity_);
+        motors_.set_velocity(3, wheels.v3 / max_wheel_velocity_);
+
+        last_stop_reason_ = StopReason::kNone;
+        return StopReason::kNone;
+    }
+
+    StopReason last_stop_reason() const { return last_stop_reason_; }
+    bool agent_connected() const { return agent_connected_; }
+
+private:
+    StopReason evaluate(uint32_t now_us) const {
+        // Ordered most-fundamental first, so the reported reason names the
+        // root cause rather than a symptom of it.
+        if (!hardware_measured_) {
+            return StopReason::kHardwareNotMeasured;
+        }
+        if (!agent_connected_) {
+            return StopReason::kAgentDisconnected;
+        }
+        if (!has_command_) {
+            return StopReason::kNeverCommanded;
+        }
+        // Unsigned subtraction is deliberate: it stays correct across the
+        // ~71 minute wrap of a 32-bit microsecond counter, which a signed
+        // comparison against now_us would not.
+        if (now_us - last_command_us_ >= kCommandTimeoutUs) {
+            return StopReason::kCommandTimeout;
+        }
+        return StopReason::kNone;
+    }
+
+    IMotors& motors_;
+    MecanumKinematics kinematics_;
+    float max_wheel_velocity_;
+    bool hardware_measured_;
+
+    TwistCmd command_{0.0f, 0.0f, 0.0f};
+    uint32_t last_command_us_ = 0;
+    bool has_command_ = false;
+    bool agent_connected_ = false;
+    StopReason last_stop_reason_ = StopReason::kNeverCommanded;
+};

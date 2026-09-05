@@ -1,0 +1,150 @@
+// Copyright 2026 Truong Dong Duy
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include <gtest/gtest.h>
+
+#include "control_loop.h"
+#include "interfaces.h"
+#include "mecanum.h"
+
+// The failsafe is the reason this class exists, and every case below drives it
+// with an injected clock rather than a real one.  A test that has to sleep for
+// half a second to prove a half-second timeout gets skipped the first time
+// somebody is in a hurry.
+
+namespace {
+
+constexpr float kLx = 0.22f;   // simulation geometry, see robot_params.yaml
+constexpr float kLy = 0.23f;
+constexpr float kMaxWheel = 1.0f;
+
+class ControlLoopTest : public ::testing::Test {
+protected:
+    ControlLoopTest()
+        : kinematics_(kLx, kLy),
+          loop_(motors_, kinematics_, kMaxWheel, /*hardware_measured=*/true) {}
+
+    void SetUp() override { loop_.set_agent_connected(true); }
+
+    // True when every wheel has been commanded to zero.
+    bool wheels_stopped() const {
+        for (int i = 0; i < 4; ++i) {
+            if (motors_.get_commanded_duty(i) != 0.0f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    FakeMotors motors_;
+    MecanumKinematics kinematics_;
+    ControlLoop loop_;
+};
+
+TEST_F(ControlLoopTest, RefusesToDriveBeforeAnyCommand) {
+    EXPECT_EQ(loop_.update(0), StopReason::kNeverCommanded);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, FollowsFreshCommand) {
+    loop_.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    EXPECT_EQ(loop_.update(1000), StopReason::kNone);
+
+    // Pure forward: all four wheels turn the same direction.
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_GT(motors_.get_commanded_duty(i), 0.0f) << "wheel " << i;
+    }
+}
+
+TEST_F(ControlLoopTest, HoldsCommandJustInsideTheLease) {
+    loop_.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    // One microsecond short of the timeout is still a live command.
+    EXPECT_EQ(loop_.update(1000 + ControlLoop::kCommandTimeoutUs - 1),
+              StopReason::kNone);
+    EXPECT_FALSE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, StopsWhenCommandLeaseExpires) {
+    loop_.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+
+    EXPECT_EQ(loop_.update(1000 + ControlLoop::kCommandTimeoutUs),
+              StopReason::kCommandTimeout);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, RecoversWhenCommandsResume) {
+    loop_.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000 + ControlLoop::kCommandTimeoutUs),
+              StopReason::kCommandTimeout);
+
+    // A stale lease must not latch: a new command re-arms the drivetrain.
+    loop_.on_command({0.30f, 0.0f, 0.0f}, 2000000);
+    EXPECT_EQ(loop_.update(2000000), StopReason::kNone);
+    EXPECT_FALSE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, StopsImmediatelyWhenAgentDisconnects) {
+    loop_.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+
+    // Losing the agent does not wait for the lease to run out.
+    loop_.set_agent_connected(false);
+    EXPECT_EQ(loop_.update(1001), StopReason::kAgentDisconnected);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, RefusesToDriveWithUnmeasuredHardware) {
+    FakeMotors motors;
+    MecanumKinematics kinematics(kLx, kLy);
+    ControlLoop loop(motors, kinematics, kMaxWheel, /*hardware_measured=*/false);
+    loop.set_agent_connected(true);
+    loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+
+    // Sentinel geometry outranks a perfectly valid command.
+    EXPECT_EQ(loop.update(1000), StopReason::kHardwareNotMeasured);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_EQ(motors.get_commanded_duty(i), 0.0f);
+    }
+}
+
+TEST_F(ControlLoopTest, LeaseSurvivesMicrosecondCounterWraparound) {
+    // esp_timer's 32-bit microsecond view wraps roughly every 71 minutes. A
+    // signed comparison here would read the wrap as a huge elapsed time and
+    // brake the robot mid-drive, which is exactly the kind of fault that only
+    // shows up an hour into a demo.
+    const uint32_t before_wrap = 0xFFFFFF00u;
+    loop_.on_command({0.30f, 0.0f, 0.0f}, before_wrap);
+
+    const uint32_t after_wrap = before_wrap + 1000;  // wraps past zero
+    EXPECT_EQ(loop_.update(after_wrap), StopReason::kNone);
+    EXPECT_FALSE(wheels_stopped());
+
+    EXPECT_EQ(loop_.update(before_wrap + ControlLoop::kCommandTimeoutUs),
+              StopReason::kCommandTimeout);
+}
+
+TEST_F(ControlLoopTest, SaturatesLargeTwistBeforeReachingMotors) {
+    // A twist far beyond what the drivetrain can do must clamp, not alias into
+    // a different motion by overflowing one wheel and not another.
+    loop_.on_command({50.0f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_LE(motors_.get_commanded_duty(i), 1.0f) << "wheel " << i;
+        EXPECT_GE(motors_.get_commanded_duty(i), -1.0f) << "wheel " << i;
+    }
+}
+
+}  // namespace
