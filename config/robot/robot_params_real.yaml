@@ -1,0 +1,68 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Real hardware parameters for ORC K2 mecanum robot (with ESP32-S3 control hub).
+#
+# CRITICAL: This file is source-of-truth for the REAL vehicle. The simulation
+# continues to use robot_params.yaml. Both files MUST have identical key names
+# so that configuration generators (PlatformIO scripts, URDF generators, etc.)
+# can validate that no field is accidentally omitted.
+#
+# All lengths are metres, angles are radians, masses are kilograms.
+# Sentinel values (0.0) indicate "not measured yet" — Phase 3 must fill these.
+#
+# CẦN ĐO = "Must measure" — see firmware/esp32_mecanum_controller/include/hardware_map.h
+# and docs/hardware/checklist-ngay-co-board.md for measurement procedures.
+
+# Mecanum wheel: OhStem kit includes 60 mm wheels.
+# NOMINAL bán kính hình học = 30 mm.
+# NHƯNG bán kính hiệu dụng (tại điểm tiếp xúc con lăn) khác do công học của bánh mecanum.
+# Chênh lệch thường 5-15% tùy vào chất liệu con lăn và tải trọng.
+# Phase 3: Đặt bánh lên mặt phẳng, quay tay đúng 10 vòng, đo quãng đường đi được.
+#          Chia cho 10 → chu vi hiệu dụng → bán kính = chu vi / (2π).
+wheel_radius: 0.0  # [m] CẦN ĐO; estimate ~0.028 from 60mm wheel minus roller offset
+
+wheel_width: 0.040  # [m] nominal from OhStem kit
+
+# Chassis geometry: ORC K2 frame is built from aluminum extrusion (20x20 or 2020 profile).
+# Wheel spacing depends on exact frame design (standard kit vs. custom build).
+# Phase 3 (với khung lắp hoàn chỉnh):
+#   - chassis_length = distance from front axle (motor 0&1) to rear axle (motor 2&3)
+#   - chassis_width = distance from left wheels (motor 0&2) to right wheels (motor 1&3)
+#
+# Estimate (ORC K2 típico): ~250 mm × 200 mm, nhưng CẦN ĐO bằng thước.
+# wheel_base_x, wheel_base_y = HALF của những giá trị đó.
+chassis_length: 0.0  # [m] CẦN ĐO; ~0.25 initial estimate
+chassis_width: 0.0   # [m] CẦN ĐO; ~0.20 initial estimate
+chassis_height: 0.14  # [m] Conservative estimate (wheel diameter ~0.06 + motor height ~0.08)
+
+wheel_base_x: 0.0  # [m] CẦN ĐO; = chassis_length / 2
+wheel_base_y: 0.0  # [m] CẦN ĐO; = chassis_width / 2
+
+# Footprint: collision envelope for Nav2 planners. More conservative than chassis box.
+# Phase 3: after measuring chassis, set these to include wheel protrusion.
+footprint_half_length: 0.0  # [m] CẦN ĐO; ~chassis_length/2 + wheel radius
+footprint_half_width: 0.0   # [m] CẦN ĐO; ~chassis_width/2 + wheel radius
+
+# LiDAR mounting: LD19/LD06 module can be mounted on top of ORC hub.
+# Phase 3: measure from hub center (x, y) and height (z) above ground.
+lidar_offset_x: 0.0  # [m] CẦN ĐO
+lidar_offset_y: 0.0  # [m] CẦN ĐO
+lidar_offset_z: 0.0  # [m] CẦN ĐO (typically ~0.12-0.15 from base link to LiDAR lens)
+
+# Mass estimates (for URDF <inertial>, affects dynamics sim if ever added).
+# Phase 3: use scale to measure total mass, then estimate component breakdown.
+mass_base_link: 0.0  # [kg] CẦN ĐO; ORC hub + frame + battery, expect ~0.8-1.2 kg
+mass_wheel_link: 0.0  # [kg] CẦN ĐO; one wheel + motor, expect ~0.05-0.08 kg
+mass_lidar_link: 0.0  # [kg] CẦN ĐO; LD19 module, spec ~0.18 kg
