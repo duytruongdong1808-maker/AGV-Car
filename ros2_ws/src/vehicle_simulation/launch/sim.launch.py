@@ -104,21 +104,17 @@ def generate_launch_description():
         output='screen',
     )
 
-    # The spawners block on controller_manager rather than guessing at Gazebo
-    # startup timing.
-    joint_state_broadcaster = Node(
-        package='controller_manager',
-        executable='spawner',
-        arguments=['joint_state_broadcaster', '--controller-manager-timeout', '60'],
-        output='screen',
-    )
-
-    mecanum_drive_controller = Node(
+    # Activate both controllers together so cold Gazebo launches cannot race
+    # independent switch requests.
+    controllers = Node(
         package='controller_manager',
         executable='spawner',
         arguments=[
-            'mecanum_drive_controller',
             '--controller-manager-timeout', '60',
+            '--switch-timeout', '60',
+            '--activate-as-group',
+            '--controller', 'joint_state_broadcaster',
+            '--controller', 'mecanum_drive_controller',
             # Without the tf_odometry remap the controller publishes
             # odom -> base_footprint on its own private topic instead of /tf,
             # and every Nav2 costmap refuses to activate for want of that
@@ -136,6 +132,5 @@ def generate_launch_description():
         robot_state_publisher,
         spawn,
         bridge,
-        joint_state_broadcaster,
-        mecanum_drive_controller,
+        controllers,
     ])

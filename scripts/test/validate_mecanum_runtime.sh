@@ -9,7 +9,7 @@ wait_for_controller() {
   local deadline=$((SECONDS + timeout_seconds))
   while (( SECONDS < deadline )); do
     if ros2 control list_controllers 2>/dev/null \
-      | grep -q "${controller}.*active"; then
+      | awk -v controller="$controller" '$1 == controller && $NF == "active" { found = 1 } END { exit !found }'; then
       return 0
     fi
     sleep 1
