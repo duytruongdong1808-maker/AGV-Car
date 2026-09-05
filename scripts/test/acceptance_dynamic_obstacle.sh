@@ -54,11 +54,25 @@ launch_pid=""
 launch_pgid=""
 bridge_pid=""
 
+# Every wait here is bounded. An unbounded `wait` on the bridge hung this
+# function forever the first time it ran: parameter_bridge ignored SIGINT, the
+# EXIT trap never returned, and the whole stack - Gazebo included - stayed up
+# publishing /clock into whatever ran next.
+wait_for_exit() {
+  local pid="$1"
+  local seconds="$2"
+  for _ in $(seq 1 "${seconds}"); do
+    kill -0 "${pid}" 2>/dev/null || return 0
+    sleep 1
+  done
+  return 1
+}
+
 stop_stack() {
   set +e
   if [[ -n "${bridge_pid}" ]] && kill -0 "${bridge_pid}" 2>/dev/null; then
     kill -INT "${bridge_pid}" 2>/dev/null
-    wait "${bridge_pid}" 2>/dev/null
+    wait_for_exit "${bridge_pid}" 5 || kill -KILL "${bridge_pid}" 2>/dev/null
   fi
   if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
     kill -INT -- "-${launch_pgid}" 2>/dev/null
@@ -69,8 +83,11 @@ stop_stack() {
     kill -KILL -- "-${launch_pgid}" 2>/dev/null
   fi
   # Gazebo occasionally outlives its launcher; a survivor would publish a second
-  # /clock into whatever runs next.
+  # /clock into whatever runs next. Safe inside a script: pkill -f matches full
+  # command lines, and this script's own is just `bash <path>`, so the pattern
+  # cannot match the shell running it the way it would from an inline shell.
   pkill -9 -f "gz sim" 2>/dev/null
+  pkill -9 -f "ros_gz_bridge/parameter_bridge" 2>/dev/null
   bridge_pid=""
   launch_pid=""
   launch_pgid=""
@@ -93,8 +110,13 @@ ros2 run ros_gz_bridge parameter_bridge \
   --ros-args -p use_sim_time:=true >"${LOG_DIR}/dynamic-obstacle-bridge.log" 2>&1 &
 bridge_pid=$!
 
+# `ros2 action list` shows the name as soon as any endpoint is discovered, which
+# is earlier than the server being able to accept a goal: the first run of this
+# stage listed the action and then failed with "action server not available"
+# 15 s later. Wait for an actual action server count instead.
 deadline=$((SECONDS + 180))
-until ros2 action list 2>/dev/null | grep -Fxq /navigate_to_pose; do
+until ros2 action info /navigate_to_pose 2>/dev/null \
+  | grep -qE 'Action servers: [1-9]'; do
   if (( SECONDS >= deadline )); then
     echo "timed out waiting for /navigate_to_pose" >&2
     tail -n 160 "${LAUNCH_LOG}" >&2 || true
