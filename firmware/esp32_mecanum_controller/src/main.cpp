@@ -1,95 +1,115 @@
-// Copyright 2026 Truong Dong Duy
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// ============================================================================
-// ESP32-S3 mecanum firmware — entry point
-// ============================================================================
-//
-// This file is deliberately thin.  Everything worth testing lives in the pure
-// libraries under lib/ and runs on a laptop through `pio test -e native`; what
-// remains here is the part that cannot exist without a board: pin setup, the
-// micro-ROS session, and the wall clock.
-//
-// Not compiled for the native test environment (test_build_src = false).
-//
-// STATE OF THIS FILE — read before flashing anything:
-//   * The control loop, failsafe and mecanum kinematics are complete and
-//     covered by native tests.
-//   * The micro-ROS transport is NOT here yet.  It needs the board in hand
-//     (Phase 0 gives the pinout, Phase 2 wires the drivers), so /cmd_vel is
-//     currently fed by nothing and the loop therefore holds the wheels stopped
-//     with kNeverCommanded.  That is the correct behaviour for a robot whose
-//     command source does not exist.
-//   * Motors are driven through NullMotors below, not real PWM.  Esp32Motors
-//     lands in Phase 2 once hardware_map.h has real pin numbers.
-//
-// In other words: this builds and runs safely on a board today, and does not
-// pretend to drive one.
-
 #ifdef ARDUINO
 
 #include <Arduino.h>
+#include <Wire.h>
 
+#include <cmath>
+
+#include "OhStemRobotics.h"
 #include "control_loop.h"
 #include "hardware_map.h"
 #include "interfaces.h"
 #include "mecanum.h"
-#include "robot_config.h"
+
+using namespace ohstem::robotics;
 
 namespace {
 
-// Stand-in until Phase 0 produces the pinout and Phase 2 writes Esp32Motors.
-// It accepts commands and discards them, so the control loop and its failsafe
-// can be exercised on real hardware timing without any risk of movement.
-class NullMotors : public IMotors {
+class OhStemMotors final : public IMotors {
 public:
+    explicit OhStemMotors(MotorDriverV2& driver) : driver_(driver) {}
+
     void set_velocity(int motor_id, float duty) override {
-        if (motor_id >= 0 && motor_id < 4) {
-            duty_[motor_id] = duty;
-        }
+        if (motor_id < 0 || motor_id >= 4) return;
+        duty = std::fmax(-1.0f, std::fmin(1.0f, duty));
+        duty_[motor_id] = duty;
+        const int percent = static_cast<int>(std::lround(
+            duty * 100.0f * orc_profile::kWheelDirection[motor_id]));
+        driver_.setMotors(orc_profile::kWheelPorts[motor_id], percent);
     }
+
     float get_commanded_duty(int motor_id) const override {
-        return (motor_id >= 0 && motor_id < 4) ? duty_[motor_id] : 0.0f;
+        return motor_id >= 0 && motor_id < 4 ? duty_[motor_id] : 0.0f;
     }
+
     void stop_all() override {
-        for (int i = 0; i < 4; ++i) {
-            duty_[i] = 0.0f;
-        }
+        driver_.stop(orc_profile::kWheelPorts[0] | orc_profile::kWheelPorts[1] |
+                     orc_profile::kWheelPorts[2] | orc_profile::kWheelPorts[3]);
+        for (float& duty : duty_) duty = 0.0f;
     }
 
 private:
+    MotorDriverV2& driver_;
     float duty_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-NullMotors g_motors;
-MecanumKinematics g_kinematics(WHEEL_BASE_X_M, WHEEL_BASE_Y_M);
-ControlLoop g_loop(g_motors, g_kinematics,
-                   /*max_wheel_velocity=*/1.0f,
-                   /*hardware_measured=*/hardware_map_is_valid());
+MotorDriverV2 g_driver(Wire, orc_profile::kMotorDriverAddress);
+OhStemMotors g_motors(g_driver);
+PS4GamepadReceiver g_ps4(Wire, orc_profile::kPs4ReceiverAddress);
+Gamepad g_gamepad(&g_ps4);
+MPU6050Sensor g_imu(Wire);
 
-constexpr uint32_t kLoopPeriodUs = 1000000u / CONTROL_LOOP_FREQ_HZ;
+MecanumKinematics g_kinematics(orc_profile::kMeasuredWheelBaseXM,
+                                orc_profile::kWheelBaseYM,
+                                orc_profile::kMeasuredEffectiveWheelRadiusM);
+ControlLoop g_loop(g_motors, g_kinematics,
+                   orc_profile::kTeleopMaxLinearMps,
+                   orc_profile::hardware_map_is_valid());
+
+bool g_motor_driver_ready = false;
+bool g_imu_ready = false;
 uint32_t g_next_tick_us = 0;
+uint32_t g_last_status_us = 0;
 
 const char* stop_reason_name(StopReason reason) {
     switch (reason) {
         case StopReason::kNone: return "driving";
-        case StopReason::kNeverCommanded: return "no command received yet";
-        case StopReason::kCommandTimeout: return "command lease expired";
-        case StopReason::kAgentDisconnected: return "micro-ROS agent lost";
-        case StopReason::kHardwareNotMeasured: return "hardware_map.h unmeasured";
+        case StopReason::kNeverCommanded: return "no PS4 command yet";
+        case StopReason::kCommandTimeout: return "PS4 command timeout";
+        case StopReason::kAgentDisconnected: return "PS4 receiver disconnected";
+        case StopReason::kHardwareNotMeasured: return "calibration required";
     }
     return "unknown";
+}
+
+void scan_i2c() {
+    Serial.printf("I2C: SDA=%d SCL=%d @ %lu Hz\n", orc_profile::kI2cSdaPin,
+                  orc_profile::kI2cSclPin,
+                  static_cast<unsigned long>(orc_profile::kI2cFrequencyHz));
+    for (uint8_t address = 1; address < 0x7f; ++address) {
+        Wire.beginTransmission(address);
+        if (Wire.endTransmission() == 0) {
+            Serial.printf("I2C device: 0x%02X\n", address);
+        }
+    }
+}
+
+float normalized_axis(int value) {
+    if (std::abs(value) <= orc_profile::kTeleopDeadzonePercent) return 0.0f;
+    return std::fmax(-1.0f, std::fmin(1.0f, value / 100.0f));
+}
+
+TwistCmd gamepad_twist(const GamepadState& state) {
+    const float dpad_yaw = state.left ? 1.0f : (state.right ? -1.0f : 0.0f);
+    return {
+        normalized_axis(state.leftY) * orc_profile::kTeleopMaxLinearMps,
+        normalized_axis(state.leftX) * orc_profile::kTeleopMaxLinearMps,
+        dpad_yaw * orc_profile::kTeleopMaxYawRadps,
+    };
+}
+
+void print_status(StopReason reason) {
+    Serial.printf("[status] %s | mdv2=%s ps4=%s E1=%ld E2=%ld battery=%.1fV\n",
+                  stop_reason_name(reason), g_motor_driver_ready ? "ok" : "missing",
+                  g_ps4.isConnected() ? "connected" : "disconnected",
+                  static_cast<long>(g_driver.getEncoder(E1)),
+                  static_cast<long>(g_driver.getEncoder(E2)), g_driver.battery());
+    if (g_imu_ready) {
+        Vec3f gyro{};
+        if (g_imu.readGyro(gyro)) {
+            Serial.printf("[imu] gyro dps x=%.2f y=%.2f z=%.2f\n", gyro.x, gyro.y, gyro.z);
+        }
+    }
 }
 
 }  // namespace
@@ -97,48 +117,50 @@ const char* stop_reason_name(StopReason reason) {
 void setup() {
     Serial.begin(115200);
     delay(500);
+    Serial.println("\n=== ORC PlatformIO hardware profile ===");
 
-    Serial.println("\n=== ESP32-S3 mecanum firmware ===");
+    Wire.begin(orc_profile::kI2cSdaPin, orc_profile::kI2cSclPin,
+               orc_profile::kI2cFrequencyHz);
+    scan_i2c();
 
-    if (!hardware_map_is_valid()) {
-        // Do NOT halt here. The control loop already refuses to drive motors
-        // while the map holds sentinels, and staying alive lets whoever is
-        // bringing the board up read this message over and over instead of
-        // wondering why the board looks dead.
-        Serial.println("WARN: hardware_map.h still contains sentinel values.");
-        Serial.println("      Motors stay disabled until it is filled in.");
-        Serial.println("      See docs/hardware/checklist-ngay-co-board.md");
-    } else {
-        Serial.println("OK: hardware parameters measured.");
+    g_motor_driver_ready = g_driver.begin();
+    g_imu_ready = g_imu.begin();
+    const bool ps4_present = g_ps4.begin();
+    g_gamepad.attachReceiver(ps4_present ? &g_ps4 : nullptr);
+
+    Serial.printf("Motor Driver V2 (0x54): %s\n", g_motor_driver_ready ? "ready" : "missing");
+    Serial.printf("PS4 receiver (0x55): %s\n", ps4_present ? "ready" : "missing");
+    Serial.printf("MPU6050 (0x68/0x69): %s\n", g_imu_ready ? "ready" : "missing");
+    Serial.printf("Expected encoder ticks/rev: %.0f\n",
+                  orc_profile::kExpectedEncoderTicksPerWheelRev);
+
+    if (!orc_profile::hardware_map_is_valid()) {
+        Serial.println("SAFETY: drive locked until vehicle_measurements.h is filled.");
+        Serial.println("Need wheel-base X, effective wheel radius, and E1 ticks/rev.");
     }
-
-    Serial.println("NOTE: micro-ROS transport arrives in Phase 2; /cmd_vel has");
-    Serial.println("      no publisher yet, so the failsafe holds the wheels.");
-
     g_next_tick_us = micros();
 }
 
 void loop() {
-    // Fixed-rate scheduling without delay(): delay() would block the whole
-    // core, and once micro-ROS lands it needs this loop free to service the
-    // session between control ticks.
     const uint32_t now_us = micros();
-    if (static_cast<int32_t>(now_us - g_next_tick_us) < 0) {
-        return;
+    if (static_cast<int32_t>(now_us - g_next_tick_us) < 0) return;
+    g_next_tick_us += 1000000u / orc_profile::kControlLoopFrequencyHz;
+
+#if defined(ORC_DIAGNOSTIC_ONLY)
+    g_motors.stop_all();
+    const StopReason reason = StopReason::kHardwareNotMeasured;
+#else
+    const bool gamepad_live = g_gamepad.update();
+    g_loop.set_agent_connected(gamepad_live && g_motor_driver_ready);
+    if (gamepad_live) {
+        g_loop.on_command(gamepad_twist(g_gamepad.state()), now_us);
     }
-    g_next_tick_us += kLoopPeriodUs;
-
-    // Phase 2 replaces this with the real session state; until a transport
-    // exists there is no agent, and the loop reports that rather than
-    // pretending otherwise.
-    g_loop.set_agent_connected(false);
-
     const StopReason reason = g_loop.update(now_us);
+#endif
 
-    static uint32_t last_report_us = 0;
-    if (now_us - last_report_us >= 1000000u) {
-        last_report_us = now_us;
-        Serial.printf("[status] %s\n", stop_reason_name(reason));
+    if (now_us - g_last_status_us >= 1000000u) {
+        g_last_status_us = now_us;
+        print_status(reason);
     }
 }
 
