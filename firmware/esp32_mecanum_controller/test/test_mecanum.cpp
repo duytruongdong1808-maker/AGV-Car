@@ -116,15 +116,25 @@ TEST_F(MecanumKinematicsTest, InverseOfInverse) {
     EXPECT_NEAR(recovered.wz, original.wz, 1e-6f);
 }
 
-// Test 6: Saturate wheel velocities
+// Test 6: Desaturate wheel velocities without changing their ratios
 TEST_F(MecanumKinematicsTest, SaturateWheelVelocities) {
     WheelVelocities wheels{2.0f, -1.5f, 1.0f, -2.5f};
     WheelVelocities saturated = saturate_wheel_velocities(wheels, 1.0f);
 
-    EXPECT_EQ(saturated.v0, 1.0f);    // clamped from 2.0
-    EXPECT_EQ(saturated.v1, -1.0f);   // clamped from -1.5
-    EXPECT_EQ(saturated.v2, 1.0f);    // unchanged
-    EXPECT_EQ(saturated.v3, -1.0f);   // clamped from -2.5
+    // The peak is 2.5, so every wheel is multiplied by 1/2.5.  Independent
+    // clipping would change the requested translation/rotation mix.
+    EXPECT_NEAR(saturated.v0, 0.8f, 1e-6f);
+    EXPECT_NEAR(saturated.v1, -0.6f, 1e-6f);
+    EXPECT_NEAR(saturated.v2, 0.4f, 1e-6f);
+    EXPECT_NEAR(saturated.v3, -1.0f, 1e-6f);
+
+    EXPECT_NEAR(saturated.v1 / saturated.v0, wheels.v1 / wheels.v0, 1e-6f);
+    EXPECT_NEAR(saturated.v2 / saturated.v0, wheels.v2 / wheels.v0, 1e-6f);
+    EXPECT_NEAR(saturated.v3 / saturated.v0, wheels.v3 / wheels.v0, 1e-6f);
+    EXPECT_LE(std::fabs(saturated.v0), 1.0f);
+    EXPECT_LE(std::fabs(saturated.v1), 1.0f);
+    EXPECT_LE(std::fabs(saturated.v2), 1.0f);
+    EXPECT_LE(std::fabs(saturated.v3), 1.0f);
 }
 
 // Test 7: Stop command (zero Twist)

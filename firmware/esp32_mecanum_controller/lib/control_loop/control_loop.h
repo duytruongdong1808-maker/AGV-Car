@@ -64,8 +64,9 @@ public:
     static constexpr uint32_t kCommandTimeoutUs = 500000;
 
     // Wheel command magnitude the drivetrain is allowed to reach, in the same
-    // units inverse_kinematics() produces.  Saturation happens before anything
-    // is written to the motors so a large twist cannot alias into a spin.
+    // units inverse_kinematics() produces.  Desaturation happens before
+    // anything is written to the motors so a large combined twist cannot
+    // alias into a different translation/rotation mix.
     ControlLoop(IMotors& motors,
                 const MecanumKinematics& kinematics,
                 float max_wheel_velocity,
@@ -100,7 +101,7 @@ public:
             return reason;
         }
 
-        const WheelVelocities wheels = saturate_wheel_velocities(
+        const WheelVelocities wheels = desaturate_wheel_velocities(
             kinematics_.inverse_kinematics(command_), max_wheel_velocity_);
 
         // Normalise into the [-1, 1] duty the IMotors contract expects. The

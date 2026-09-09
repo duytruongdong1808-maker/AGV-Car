@@ -172,13 +172,29 @@ inline float twist_magnitude(const TwistCmd& t) {
     return std::sqrt(t.vx * t.vx + t.vy * t.vy + t.wz * t.wz);
 }
 
-// Saturate wheel velocities to [-max_vel, max_vel]
+// Desaturate wheel velocities to [-max_vel, max_vel] while preserving the
+// complete four-wheel vector.  Independent per-wheel clamping changes the
+// direction of a mecanum command and therefore changes the requested mix of
+// translation and rotation.  A single scale factor keeps every wheel ratio
+// intact and is the only safe saturation for a combined command.
+inline WheelVelocities desaturate_wheel_velocities(
+    const WheelVelocities& wheels, float max_vel) {
+    if (max_vel <= 0.0f) {
+        return {0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    const float peak = std::fmax(
+        std::fmax(std::fabs(wheels.v0), std::fabs(wheels.v1)),
+        std::fmax(std::fabs(wheels.v2), std::fabs(wheels.v3)));
+    const float scale = peak > max_vel ? max_vel / peak : 1.0f;
+
+    return {wheels.v0 * scale, wheels.v1 * scale, wheels.v2 * scale,
+            wheels.v3 * scale};
+}
+
+// Keep the historical helper name for callers outside the control loop.  Its
+// semantics are intentionally desaturation, not independent clipping.
 inline WheelVelocities saturate_wheel_velocities(
     const WheelVelocities& wheels, float max_vel) {
-    WheelVelocities result;
-    result.v0 = (wheels.v0 > max_vel) ? max_vel : (wheels.v0 < -max_vel ? -max_vel : wheels.v0);
-    result.v1 = (wheels.v1 > max_vel) ? max_vel : (wheels.v1 < -max_vel ? -max_vel : wheels.v1);
-    result.v2 = (wheels.v2 > max_vel) ? max_vel : (wheels.v2 < -max_vel ? -max_vel : wheels.v2);
-    result.v3 = (wheels.v3 > max_vel) ? max_vel : (wheels.v3 < -max_vel ? -max_vel : wheels.v3);
-    return result;
+    return desaturate_wheel_velocities(wheels, max_vel);
 }

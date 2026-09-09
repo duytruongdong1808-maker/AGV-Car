@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "control_loop.h"
 #include "interfaces.h"
 #include "mecanum.h"
@@ -144,6 +146,26 @@ TEST_F(ControlLoopTest, SaturatesLargeTwistBeforeReachingMotors) {
     for (int i = 0; i < 4; ++i) {
         EXPECT_LE(motors_.get_commanded_duty(i), 1.0f) << "wheel " << i;
         EXPECT_GE(motors_.get_commanded_duty(i), -1.0f) << "wheel " << i;
+    }
+}
+
+TEST_F(ControlLoopTest, DesaturatesCombinedCommandWithOneUniformScale) {
+    const TwistCmd command{2.0f, 1.0f, 1.0f};
+    const WheelVelocities raw = kinematics_.inverse_kinematics(command);
+    const float peak = std::fmax(
+        std::fmax(std::fabs(raw.v0), std::fabs(raw.v1)),
+        std::fmax(std::fabs(raw.v2), std::fabs(raw.v3)));
+
+    loop_.on_command(command, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+
+    for (int i = 0; i < 4; ++i) {
+        const float raw_wheel = i == 0 ? raw.v0 : i == 1 ? raw.v1 :
+                                i == 2 ? raw.v2 : raw.v3;
+        EXPECT_NEAR(motors_.get_commanded_duty(i), raw_wheel / peak, 1e-6f)
+            << "wheel " << i;
+        EXPECT_LE(std::fabs(motors_.get_commanded_duty(i)), 1.0f)
+            << "wheel " << i;
     }
 }
 

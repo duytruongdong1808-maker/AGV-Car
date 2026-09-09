@@ -10,6 +10,7 @@
 #include "hardware_map.h"
 #include "interfaces.h"
 #include "mecanum.h"
+#include "teleop/ps4_mapper.h"
 
 using namespace ohstem::robotics;
 
@@ -52,6 +53,12 @@ MPU6050Sensor g_imu(Wire);
 MecanumKinematics g_kinematics(orc_profile::kMeasuredWheelBaseXM,
                                 orc_profile::kWheelBaseYM,
                                 orc_profile::kMeasuredEffectiveWheelRadiusM);
+Ps4Mapper g_ps4_mapper(Ps4MapperConfig{
+    static_cast<float>(orc_profile::kTeleopDeadzonePercent),
+    orc_profile::kTeleopMaxLinearMps,
+    orc_profile::kTeleopMaxYawRadps,
+});
+Ps4MapResult g_last_teleop{};
 ControlLoop g_loop(g_motors, g_kinematics,
                    orc_profile::kTeleopMaxLinearMps,
                    orc_profile::hardware_map_is_valid());
@@ -84,22 +91,11 @@ void scan_i2c() {
     }
 }
 
-float normalized_axis(int value) {
-    if (std::abs(value) <= orc_profile::kTeleopDeadzonePercent) return 0.0f;
-    return std::fmax(-1.0f, std::fmin(1.0f, value / 100.0f));
-}
-
-TwistCmd gamepad_twist(const GamepadState& state) {
-    const float dpad_yaw = state.left ? 1.0f : (state.right ? -1.0f : 0.0f);
-    return {
-        normalized_axis(state.leftY) * orc_profile::kTeleopMaxLinearMps,
-        normalized_axis(state.leftX) * orc_profile::kTeleopMaxLinearMps,
-        dpad_yaw * orc_profile::kTeleopMaxYawRadps,
-    };
-}
-
 void print_status(StopReason reason) {
-    Serial.printf("[status] %s | mdv2=%s ps4=%s E1=%ld E2=%ld battery=%.1fV\n",
+    Serial.printf("[status] dir=%s translation=%.3f m/s yaw=%+.3f rad/s stop=%s | "
+                  "mdv2=%s ps4=%s E1=%ld E2=%ld battery=%.1fV\n",
+                  Ps4Mapper::direction_name(g_last_teleop.direction),
+                  g_last_teleop.translation_speed_mps, g_last_teleop.yaw_radps,
                   stop_reason_name(reason), g_motor_driver_ready ? "ok" : "missing",
                   g_ps4.isConnected() ? "connected" : "disconnected",
                   static_cast<long>(g_driver.getEncoder(E1)),
@@ -153,7 +149,13 @@ void loop() {
     const bool gamepad_live = g_gamepad.update();
     g_loop.set_agent_connected(gamepad_live && g_motor_driver_ready);
     if (gamepad_live) {
-        g_loop.on_command(gamepad_twist(g_gamepad.state()), now_us);
+        // Gamepad::update() still decodes the full PS4 state, including the
+        // D-pad and buttons, for future features.  Teleop wheel motion uses
+        // only the three stick axes below.
+        const GamepadState& state = g_gamepad.state();
+        g_last_teleop = g_ps4_mapper.map_with_details(
+            state.leftX, state.leftY, state.rightX);
+        g_loop.on_command(g_last_teleop.twist, now_us);
     }
     const StopReason reason = g_loop.update(now_us);
 #endif
