@@ -1,79 +1,328 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
-// Odometry: integrate pose from wheel velocities and IMU gyro
-// 
-// State: [x, y, theta]
-// Inputs:
-//   - wheel_velocities: v0, v1, v2, v3 from encoders (m/s)
-//   - gyro_z: angular velocity from IMU (rad/s)
-//   - dt: time step (s)
+#include "mecanum/mecanum.h"
+
+// ============================================================================
+// Encoder + gyro odometry
+// ============================================================================
+//
+// The only encoder-equipped wheels on the ORC vehicle are E1 (rear-left) and
+// E2 (rear-right).  With the mecanum convention used by mecanum.h:
+//
+//   v_E1 = vx + vy + (Lx + Ly) * wz
+//   v_E2 = vx - vy - (Lx + Ly) * wz
+//
+// Therefore the two measured rear wheels and the gyro provide both translation
+// components:
+//
+//   vx = (v_E1 + v_E2) / 2
+//   vy = (v_E1 - v_E2) / 2 - (Lx + Ly) * wz
+//
+// No Arduino or hardware-driver header is used here.  The native tests and the
+// firmware use the same cumulative-tick, polarity, calibration and integration
+// code.
 
 struct Pose {
-    float x;        // [m] in world frame
-    float y;        // [m]
-    float theta;    // [rad] yaw angle (0 = forward, pi/2 = left turn)
+    float x = 0.0f;       // [m] world-frame x
+    float y = 0.0f;       // [m] world-frame y
+    float theta = 0.0f;   // [rad] yaw, wrapped to [-pi, pi]
 };
+struct OdometryCalibration {
+    float wheel_base_x_m = 0.0f;       // Lx, half front-to-rear distance
+    float wheel_base_y_m = 0.0f;       // Ly, half left-to-right distance
+    float wheel_radius_m = 0.0f;
+    float ticks_per_wheel_rev = 0.0f;
+
+    // Canonical positive direction is the positive wheel velocity used by the
+    // mecanum equations.  Zero means polarity has not been measured.
+    int8_t rear_left_encoder_polarity = 0;   // E1: -1 or +1
+    int8_t rear_right_encoder_polarity = 0;  // E2: -1 or +1
+
+    // Sensor-frame gyro z is converted to canonical CCW-positive wz by this
+    // polarity after subtracting the measured sensor-frame bias.
+    int8_t gyro_z_polarity = 0;       // -1 or +1
+    float gyro_z_bias_radps = 0.0f;   // sensor-frame bias, [rad/s]
+    bool gyro_z_bias_valid = false;
+
+    bool is_valid() const {
+        return std::isfinite(wheel_base_x_m) && wheel_base_x_m > 0.0f &&
+               std::isfinite(wheel_base_y_m) && wheel_base_y_m > 0.0f &&
+               std::isfinite(wheel_radius_m) && wheel_radius_m > 0.0f &&
+               std::isfinite(ticks_per_wheel_rev) && ticks_per_wheel_rev > 0.0f &&
+               (rear_left_encoder_polarity == -1 ||
+                rear_left_encoder_polarity == 1) &&
+               (rear_right_encoder_polarity == -1 ||
+                rear_right_encoder_polarity == 1) &&
+               (gyro_z_polarity == -1 || gyro_z_polarity == 1) &&
+               gyro_z_bias_valid && std::isfinite(gyro_z_bias_radps);
+    }
+};
+
+enum class OdometryStatus : uint8_t {
+    kCalibrationMissing = 0,
+    kBaselinePending,
+    kReady,
+    kInvalidSample,
+};
+
+inline const char* odometry_status_name(OdometryStatus status) {
+    switch (status) {
+        case OdometryStatus::kCalibrationMissing: return "calibration-missing";
+        case OdometryStatus::kBaselinePending: return "baseline-pending";
+        case OdometryStatus::kReady: return "ready";
+        case OdometryStatus::kInvalidSample: return "invalid-sample";
+    }
+    return "unknown";
+}
+
+struct OdometryTelemetry {
+    OdometryStatus status = OdometryStatus::kCalibrationMissing;
+    bool valid = false;
+
+    int32_t raw_e1_ticks = 0;
+    int32_t raw_e2_ticks = 0;
+    int64_t raw_delta_e1_ticks = 0;
+    int64_t raw_delta_e2_ticks = 0;
+    // Polarity-corrected deltas.  These remain zero until the corresponding
+    // polarity calibration is valid; raw_delta_* is always available for the
+    // diagnostic ticks/revolution workflow.
+    int64_t delta_e1_ticks = 0;
+    int64_t delta_e2_ticks = 0;
+
+    float rear_left_velocity_mps = 0.0f;
+    float rear_right_velocity_mps = 0.0f;
+    float gyro_z_sensor_radps = 0.0f;
+    float gyro_z_radps = 0.0f;
+    bool gyro_sample_valid = false;
+
+    TwistCmd body_velocity{0.0f, 0.0f, 0.0f};
+    Pose pose{};
+};
+
+// Return a signed cumulative-counter delta while handling one 32-bit wrap.
+// The physical sample interval must be short enough that the true delta is
+// within the signed 32-bit range; that is the normal contract of a counter.
+inline int32_t wrapped_tick_delta(int32_t current, int32_t previous) {
+    int64_t delta = static_cast<int64_t>(
+        static_cast<uint32_t>(current) - static_cast<uint32_t>(previous));
+    if (delta > static_cast<int64_t>(INT32_MAX)) {
+        delta -= (static_cast<int64_t>(UINT32_MAX) + 1);
+    }
+    return static_cast<int32_t>(delta);
+}
 
 class Odometry {
 public:
-    // Constructor: initialize with forward kinematics geometry
-    // Lx = half chassis length, Ly = half chassis width
-    // wheel_radius = radius of wheels (to convert encoder ticks to distance)
-    Odometry(float Lx, float Ly, float wheel_radius, float ticks_per_rev)
-        : Lx_(Lx), Ly_(Ly), wheel_radius_(wheel_radius), ticks_per_rev_(ticks_per_rev),
-          pose_{0.0f, 0.0f, 0.0f} {}
-
-    // Update pose given wheel encoder velocities and gyro angular velocity
-    // Only motors 0 and 1 have encoders. Motors 2 and 3 are open-loop.
-    // wz_gyro: angular velocity from IMU (overrides wheel-derived wz)
-    void update(float v0, float v1, float wz_gyro, float dt) {
-        if (dt <= 0.0f) return;
-
-        // Forward kinematics: wheel velocities -> [vx, vy, wz_wheels]
-        // NOTE: We only use wz_gyro (from IMU), not wz_wheels,
-        // because the gyro is more stable over time.
-
-        float vx = (v0 + v1) / 2.0f;  // Average of front wheels
-        float vy = 0.0f;  // Open-loop, no lateral velocity measured
-        float wz = wz_gyro;
-
-        // Integrate pose in body frame, then rotate to world frame
-        // Using simple Euler integration (good enough for 50 Hz update)
-
-        // Rotation matrix: Rz(theta)
-        float cos_theta = std::cos(pose_.theta);
-        float sin_theta = std::sin(pose_.theta);
-
-        // Velocity in world frame
-        float vx_world = vx * cos_theta - vy * sin_theta;
-        float vy_world = vx * sin_theta + vy * cos_theta;
-
-        // Integrate position
-        pose_.x += vx_world * dt;
-        pose_.y += vy_world * dt;
-        pose_.theta += wz * dt;
-
-        // Wrap theta to [-pi, pi]
-        while (pose_.theta > M_PI) pose_.theta -= 2.0f * M_PI;
-        while (pose_.theta < -M_PI) pose_.theta += 2.0f * M_PI;
+    explicit Odometry(const OdometryCalibration& calibration)
+        : calibration_(calibration),
+          status_(calibration_.is_valid() ? OdometryStatus::kBaselinePending
+                                          : OdometryStatus::kCalibrationMissing) {
+        telemetry_.status = status_;
     }
 
-    // Get current pose
-    const Pose& get_pose() const { return pose_; }
+    // Retain a convenient synthetic-velocity constructor for formula tests.
+    // Real firmware constructs Odometry with the full calibration object, so
+    // unknown hardware polarity/bias can never silently become ready there.
+    Odometry(float wheel_base_x_m, float wheel_base_y_m, float wheel_radius_m,
+             float ticks_per_wheel_rev)
+        : Odometry(OdometryCalibration{wheel_base_x_m, wheel_base_y_m,
+                                       wheel_radius_m, ticks_per_wheel_rev,
+                                       1, 1, 1, 0.0f, true}) {}
 
-    // Reset pose to origin
+    bool calibration_valid() const { return calibration_.is_valid(); }
+    bool is_ready() const { return telemetry_.valid; }
+    OdometryStatus status() const { return status_; }
+    const OdometryCalibration& calibration() const { return calibration_; }
+
+    // Consume raw cumulative E1/E2 ticks.  The first sample establishes a
+    // baseline and intentionally produces no motion estimate. Raw deltas are
+    // still tracked while calibration is missing so diagnostic mode can
+    // measure ticks/revolution without claiming valid odometry.
+    bool update_from_ticks(int32_t raw_e1_ticks, int32_t raw_e2_ticks,
+                           float gyro_z_sensor_radps, float dt,
+                           bool gyro_sample_valid = true) {
+        telemetry_.raw_e1_ticks = raw_e1_ticks;
+        telemetry_.raw_e2_ticks = raw_e2_ticks;
+        telemetry_.gyro_z_sensor_radps = gyro_z_sensor_radps;
+        telemetry_.gyro_sample_valid = gyro_sample_valid;
+        telemetry_.valid = false;
+
+        if (!has_tick_baseline_) {
+            previous_e1_ticks_ = raw_e1_ticks;
+            previous_e2_ticks_ = raw_e2_ticks;
+            has_tick_baseline_ = true;
+            telemetry_.raw_delta_e1_ticks = 0;
+            telemetry_.raw_delta_e2_ticks = 0;
+            telemetry_.delta_e1_ticks = 0;
+            telemetry_.delta_e2_ticks = 0;
+            set_status(calibration_.is_valid() ? OdometryStatus::kBaselinePending
+                                                : OdometryStatus::kCalibrationMissing);
+            return false;
+        }
+
+        const int64_t raw_delta_e1 =
+            wrapped_tick_delta(raw_e1_ticks, previous_e1_ticks_);
+        const int64_t raw_delta_e2 =
+            wrapped_tick_delta(raw_e2_ticks, previous_e2_ticks_);
+        previous_e1_ticks_ = raw_e1_ticks;
+        previous_e2_ticks_ = raw_e2_ticks;
+
+        telemetry_.raw_delta_e1_ticks = raw_delta_e1;
+        telemetry_.raw_delta_e2_ticks = raw_delta_e2;
+
+        if (!calibration_.is_valid()) {
+            telemetry_.delta_e1_ticks = 0;
+            telemetry_.delta_e2_ticks = 0;
+            set_status(OdometryStatus::kCalibrationMissing);
+            return false;
+        }
+
+        telemetry_.delta_e1_ticks =
+            apply_polarity(raw_delta_e1, calibration_.rear_left_encoder_polarity);
+        telemetry_.delta_e2_ticks =
+            apply_polarity(raw_delta_e2, calibration_.rear_right_encoder_polarity);
+
+        if (dt <= 0.0f || !std::isfinite(dt) ||
+            !gyro_sample_valid || !std::isfinite(gyro_z_sensor_radps)) {
+            set_status(OdometryStatus::kInvalidSample);
+            return false;
+        }
+
+        const float metres_per_tick =
+            (2.0f * kPi * calibration_.wheel_radius_m) /
+            calibration_.ticks_per_wheel_rev;
+        const float rear_left_velocity =
+            static_cast<float>(telemetry_.delta_e1_ticks) * metres_per_tick / dt;
+        const float rear_right_velocity =
+            static_cast<float>(telemetry_.delta_e2_ticks) * metres_per_tick / dt;
+        const float corrected_gyro =
+            (gyro_z_sensor_radps - calibration_.gyro_z_bias_radps) *
+            static_cast<float>(calibration_.gyro_z_polarity);
+
+        telemetry_.rear_left_velocity_mps = rear_left_velocity;
+        telemetry_.rear_right_velocity_mps = rear_right_velocity;
+        telemetry_.gyro_z_radps = corrected_gyro;
+
+        const float half_sum = calibration_.wheel_base_x_m +
+                               calibration_.wheel_base_y_m;
+        const float vx = (rear_left_velocity + rear_right_velocity) / 2.0f;
+        const float vy = (rear_left_velocity - rear_right_velocity) / 2.0f -
+                         half_sum * corrected_gyro;
+        integrate(vx, vy, corrected_gyro, dt);
+        telemetry_.body_velocity = {vx, vy, corrected_gyro};
+        telemetry_.pose = pose_;
+        telemetry_.valid = true;
+        set_status(OdometryStatus::kReady);
+        return true;
+    }
+
+    // Synthetic velocity path used by native tests and by future sensor
+    // backends.  Arguments are canonical rear-left/rear-right wheel velocities
+    // in m/s, followed by canonical CCW-positive gyro z in rad/s.
+    bool update(float rear_left_velocity_mps, float rear_right_velocity_mps,
+                float gyro_z_radps, float dt) {
+        if (!calibration_.is_valid() || dt <= 0.0f || !std::isfinite(dt) ||
+            !std::isfinite(rear_left_velocity_mps) ||
+            !std::isfinite(rear_right_velocity_mps) ||
+            !std::isfinite(gyro_z_radps)) {
+            if (!calibration_.is_valid()) {
+                set_status(OdometryStatus::kCalibrationMissing);
+            } else {
+                set_status(OdometryStatus::kInvalidSample);
+            }
+            telemetry_.valid = false;
+            return false;
+        }
+
+        telemetry_.rear_left_velocity_mps = rear_left_velocity_mps;
+        telemetry_.rear_right_velocity_mps = rear_right_velocity_mps;
+        telemetry_.gyro_z_sensor_radps = gyro_z_radps;
+        telemetry_.gyro_z_radps = gyro_z_radps;
+        telemetry_.gyro_sample_valid = true;
+
+        const float half_sum = calibration_.wheel_base_x_m +
+                               calibration_.wheel_base_y_m;
+        const float vx = (rear_left_velocity_mps + rear_right_velocity_mps) / 2.0f;
+        const float vy = (rear_left_velocity_mps - rear_right_velocity_mps) / 2.0f -
+                         half_sum * gyro_z_radps;
+        integrate(vx, vy, gyro_z_radps, dt);
+        telemetry_.body_velocity = {vx, vy, gyro_z_radps};
+        telemetry_.pose = pose_;
+        telemetry_.valid = true;
+        set_status(OdometryStatus::kReady);
+        return true;
+    }
+
+    // Establish a fresh cumulative-tick baseline after an intentional driver
+    // counter reset.  No pose or velocity is changed by this operation.
+    void reset_tick_baseline(int32_t raw_e1_ticks, int32_t raw_e2_ticks) {
+        previous_e1_ticks_ = raw_e1_ticks;
+        previous_e2_ticks_ = raw_e2_ticks;
+        has_tick_baseline_ = true;
+        telemetry_.raw_e1_ticks = raw_e1_ticks;
+        telemetry_.raw_e2_ticks = raw_e2_ticks;
+        telemetry_.raw_delta_e1_ticks = 0;
+        telemetry_.raw_delta_e2_ticks = 0;
+        telemetry_.delta_e1_ticks = 0;
+        telemetry_.delta_e2_ticks = 0;
+        telemetry_.valid = false;
+        set_status(calibration_.is_valid() ? OdometryStatus::kBaselinePending
+                                            : OdometryStatus::kCalibrationMissing);
+    }
+
+    void clear_tick_baseline() {
+        has_tick_baseline_ = false;
+        telemetry_.valid = false;
+        set_status(calibration_.is_valid() ? OdometryStatus::kBaselinePending
+                                            : OdometryStatus::kCalibrationMissing);
+    }
+
+    const Pose& get_pose() const { return pose_; }
+    const TwistCmd& get_velocity() const { return telemetry_.body_velocity; }
+    const OdometryTelemetry& telemetry() const { return telemetry_; }
+
     void reset(float x = 0.0f, float y = 0.0f, float theta = 0.0f) {
-        pose_.x = x;
-        pose_.y = y;
-        pose_.theta = theta;
+        pose_ = {x, y, wrap_theta(theta)};
+        telemetry_.pose = pose_;
     }
 
 private:
-    float Lx_;
-    float Ly_;
-    float wheel_radius_;
-    float ticks_per_rev_;
-    Pose pose_;
+    static constexpr float kPi = 3.14159265358979323846f;
+
+    static int64_t apply_polarity(int64_t delta, int8_t polarity) {
+        return polarity < 0 ? -delta : delta;
+    }
+
+    static float wrap_theta(float theta) {
+        while (theta > kPi) theta -= 2.0f * kPi;
+        while (theta < -kPi) theta += 2.0f * kPi;
+        return theta;
+    }
+
+    void integrate(float vx, float vy, float wz, float dt) {
+        // Midpoint integration reduces the artificial lateral/forward error
+        // during simultaneous translation and rotation at the 50 Hz loop rate.
+        const float theta_mid = pose_.theta + 0.5f * wz * dt;
+        const float cos_theta = std::cos(theta_mid);
+        const float sin_theta = std::sin(theta_mid);
+        pose_.x += (vx * cos_theta - vy * sin_theta) * dt;
+        pose_.y += (vx * sin_theta + vy * cos_theta) * dt;
+        pose_.theta = wrap_theta(pose_.theta + wz * dt);
+    }
+
+    void set_status(OdometryStatus status) {
+        status_ = status;
+        telemetry_.status = status;
+    }
+
+    OdometryCalibration calibration_;
+    Pose pose_{};
+    OdometryTelemetry telemetry_{};
+    OdometryStatus status_ = OdometryStatus::kCalibrationMissing;
+    int32_t previous_e1_ticks_ = 0;
+    int32_t previous_e2_ticks_ = 0;
+    bool has_tick_baseline_ = false;
 };

@@ -1,82 +1,178 @@
 #include <gtest/gtest.h>
+
 #include <cmath>
+#include <cstdint>
+#include <limits>
+
 #include "odometry/odometry.h"
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kWheelRadius = 1.0f / (2.0f * kPi);
+
+OdometryCalibration valid_calibration(int8_t e1_polarity = 1,
+                                       int8_t e2_polarity = 1,
+                                       int8_t gyro_polarity = 1,
+                                       float gyro_bias_radps = 0.0f,
+                                       bool gyro_bias_valid = true) {
+    return {0.20f, 0.30f, kWheelRadius, 100.0f, e1_polarity,
+            e2_polarity, gyro_polarity, gyro_bias_radps, gyro_bias_valid};
+}
 
 class OdometryTest : public ::testing::Test {
 protected:
-    void SetUp() override {
-        odometry_ = Odometry(0.22f, 0.23f, 0.075f, 360.0f);
-    }
-    Odometry odometry_{0.22f, 0.23f, 0.075f, 360.0f};
+    OdometryTest() : odometry_(valid_calibration()) {}
+
+    Odometry odometry_;
 };
 
-TEST_F(OdometryTest, InitialPoseAtOrigin) {
-    const Pose& p = odometry_.get_pose();
-    EXPECT_FLOAT_EQ(p.x, 0.0f);
-    EXPECT_FLOAT_EQ(p.y, 0.0f);
-    EXPECT_FLOAT_EQ(p.theta, 0.0f);
+TEST_F(OdometryTest, StartsAtOriginAndNeedsABaseline) {
+    EXPECT_FLOAT_EQ(odometry_.get_pose().x, 0.0f);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().y, 0.0f);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().theta, 0.0f);
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kBaselinePending);
+
+    EXPECT_FALSE(odometry_.update_from_ticks(123, -45, 0.0f, 0.02f));
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kBaselinePending);
+    EXPECT_FALSE(odometry_.telemetry().valid);
+    EXPECT_EQ(odometry_.telemetry().raw_e1_ticks, 123);
+    EXPECT_EQ(odometry_.telemetry().raw_e2_ticks, -45);
 }
 
-TEST_F(OdometryTest, StraightLineIntegration) {
-    // Move forward at 1.0 m/s for 1 second (20 updates @ 50 Hz)
-    float v = 1.0f;  // m/s forward
-    float dt = 0.02f;  // 50 Hz
-    
-    for (int i = 0; i < 50; i++) {
-        odometry_.update(v, v, 0.0f, dt);
+TEST_F(OdometryTest, RearWheelEquationsRecoverForwardLateralAndYaw) {
+    // Choose wheel velocities for vx=1.0, vy=0.2, wz=0.5.  With Lx+Ly=.5:
+    // E1 = 1.45 m/s, E2 = .55 m/s.  One tick is exactly .01 m here.
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(145, 55, 0.5f, 1.0f));
+
+    const OdometryTelemetry& telemetry = odometry_.telemetry();
+    EXPECT_NEAR(telemetry.rear_left_velocity_mps, 1.45f, 1e-6f);
+    EXPECT_NEAR(telemetry.rear_right_velocity_mps, 0.55f, 1e-6f);
+    EXPECT_NEAR(telemetry.body_velocity.vx, 1.0f, 1e-6f);
+    EXPECT_NEAR(telemetry.body_velocity.vy, 0.2f, 1e-6f);
+    EXPECT_NEAR(telemetry.body_velocity.wz, 0.5f, 1e-6f);
+    EXPECT_EQ(telemetry.delta_e1_ticks, 145);
+    EXPECT_EQ(telemetry.delta_e2_ticks, 55);
+}
+
+TEST_F(OdometryTest, DirectForwardIntegration) {
+    for (int i = 0; i < 50; ++i) {
+        ASSERT_TRUE(odometry_.update(1.0f, 1.0f, 0.0f, 0.02f));
     }
-    
-    const Pose& p = odometry_.get_pose();
-    EXPECT_NEAR(p.x, 1.0f, 0.01f);  // Should be ~1 meter
-    EXPECT_NEAR(p.y, 0.0f, 0.01f);
-    EXPECT_NEAR(p.theta, 0.0f, 0.01f);
+
+    EXPECT_NEAR(odometry_.get_pose().x, 1.0f, 1e-5f);
+    EXPECT_NEAR(odometry_.get_pose().y, 0.0f, 1e-5f);
+    EXPECT_NEAR(odometry_.get_pose().theta, 0.0f, 1e-5f);
 }
 
-TEST_F(OdometryTest, RotationFromGyro) {
-    // Rotate in place at pi/2 rad/s for 1 second (20 updates @ 50 Hz)
-    // This should produce a 90-degree turn
-    float wz = M_PI / 2.0f;  // rad/s
-    float dt = 0.02f;
-    
-    for (int i = 0; i < 50; i++) {
-        odometry_.update(0.0f, 0.0f, wz, dt);
+TEST_F(OdometryTest, DirectLateralIntegrationUsesRearWheelDifference) {
+    ASSERT_TRUE(odometry_.update(1.0f, -1.0f, 0.0f, 1.0f));
+
+    EXPECT_NEAR(odometry_.get_velocity().vx, 0.0f, 1e-6f);
+    EXPECT_NEAR(odometry_.get_velocity().vy, 1.0f, 1e-6f);
+    EXPECT_NEAR(odometry_.get_pose().x, 0.0f, 1e-6f);
+    EXPECT_NEAR(odometry_.get_pose().y, 1.0f, 1e-6f);
+}
+
+TEST_F(OdometryTest, RotationUsesCanonicalGyroZ) {
+    for (int i = 0; i < 50; ++i) {
+        const float rear_left = 0.5f * (kPi / 2.0f);
+        const float rear_right = -0.5f * (kPi / 2.0f);
+        ASSERT_TRUE(odometry_.update(rear_left, rear_right, kPi / 2.0f,
+                                     0.02f));
     }
-    
-    const Pose& p = odometry_.get_pose();
-    EXPECT_NEAR(p.x, 0.0f, 0.01f);
-    EXPECT_NEAR(p.y, 0.0f, 0.01f);
-    EXPECT_NEAR(p.theta, M_PI / 2.0f, 0.05f);  // ~90 degrees
+
+    EXPECT_NEAR(odometry_.get_pose().x, 0.0f, 1e-5f);
+    EXPECT_NEAR(odometry_.get_pose().y, 0.0f, 1e-5f);
+    EXPECT_NEAR(odometry_.get_pose().theta, kPi / 2.0f, 1e-5f);
 }
 
-TEST_F(OdometryTest, ResetPose) {
-    odometry_.update(1.0f, 1.0f, 0.0f, 0.02f);
-    odometry_.reset(2.0f, 3.0f, M_PI / 4.0f);
-    
-    const Pose& p = odometry_.get_pose();
-    EXPECT_FLOAT_EQ(p.x, 2.0f);
-    EXPECT_FLOAT_EQ(p.y, 3.0f);
-    EXPECT_FLOAT_EQ(p.theta, M_PI / 4.0f);
+TEST_F(OdometryTest, EncoderPolarityIsAppliedBeforeKinematics) {
+    Odometry odometry(valid_calibration(-1, 1));
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry.update_from_ticks(100, 100, 0.0f, 1.0f));
+
+    EXPECT_EQ(odometry.telemetry().delta_e1_ticks, -100);
+    EXPECT_EQ(odometry.telemetry().delta_e2_ticks, 100);
+    EXPECT_NEAR(odometry.get_velocity().vx, 0.0f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().vy, -1.0f, 1e-6f);
 }
 
-TEST_F(OdometryTest, ZeroDtIsNoop) {
-    odometry_.update(1.0f, 1.0f, 1.0f, 0.0f);
-    const Pose& p = odometry_.get_pose();
-    EXPECT_NEAR(p.x, 0.0f, 1e-6f);
-    EXPECT_NEAR(p.y, 0.0f, 1e-6f);
-    EXPECT_NEAR(p.theta, 0.0f, 1e-6f);
+TEST_F(OdometryTest, GyroBiasAndPolarityAreApplied) {
+    Odometry odometry(valid_calibration(1, 1, -1, 0.1f));
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry.update_from_ticks(0, 0, 0.3f, 1.0f));
+
+    EXPECT_NEAR(odometry.telemetry().gyro_z_radps, -0.2f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().wz, -0.2f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().vy, 0.1f, 1e-6f);
 }
 
-TEST_F(OdometryTest, ThetaWrapping) {
-    // Rotate more than 2*pi
-    float wz = 2.0f * M_PI + 0.1f;  // rad/s
-    float dt = 0.02f;
-    
-    for (int i = 0; i < 50; i++) {
-        odometry_.update(0.0f, 0.0f, wz, dt);
-    }
-    
-    const Pose& p = odometry_.get_pose();
-    // theta should wrap to [-pi, pi]
-    EXPECT_GT(p.theta, -M_PI);
-    EXPECT_LT(p.theta, M_PI);
+TEST_F(OdometryTest, CumulativeTicksHandleOneSignedWrap) {
+    const int32_t before_wrap = std::numeric_limits<int32_t>::max() - 5;
+    const int32_t after_wrap = std::numeric_limits<int32_t>::min() + 5;
+
+    ASSERT_FALSE(odometry_.update_from_ticks(before_wrap, before_wrap, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(after_wrap, after_wrap, 0.0f, 1.0f));
+
+    EXPECT_EQ(wrapped_tick_delta(after_wrap, before_wrap), 11);
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 11);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 11);
 }
+
+TEST_F(OdometryTest, ResetBaselineDiscardsCounterJump) {
+    ASSERT_FALSE(odometry_.update_from_ticks(100, 100, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(200, 200, 0.0f, 1.0f));
+    const float x_before_reset = odometry_.get_pose().x;
+
+    odometry_.reset_tick_baseline(100000, -100000);
+    ASSERT_TRUE(odometry_.update_from_ticks(100000, -100000, 0.0f, 1.0f));
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 0);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 0);
+    EXPECT_NEAR(odometry_.get_pose().x, x_before_reset, 1e-6f);
+
+    ASSERT_TRUE(odometry_.update_from_ticks(100100, -99900, 0.0f, 1.0f));
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 100);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 100);
+}
+
+TEST_F(OdometryTest, InvalidCalibrationNeverReportsValidOdometry) {
+    OdometryCalibration calibration = valid_calibration();
+    calibration.rear_left_encoder_polarity = 0;
+    Odometry odometry(calibration);
+
+    EXPECT_FALSE(odometry.calibration_valid());
+    EXPECT_FALSE(odometry.update_from_ticks(100, 200, 0.0f, 0.02f));
+    EXPECT_FALSE(odometry.update_from_ticks(120, 180, 0.0f, 0.02f));
+    EXPECT_EQ(odometry.status(), OdometryStatus::kCalibrationMissing);
+    EXPECT_FALSE(odometry.telemetry().valid);
+    EXPECT_EQ(odometry.telemetry().raw_delta_e1_ticks, 20);
+    EXPECT_EQ(odometry.telemetry().raw_delta_e2_ticks, -20);
+    EXPECT_EQ(odometry.telemetry().delta_e1_ticks, 0);
+}
+
+TEST_F(OdometryTest, InvalidGyroSampleDoesNotAdvancePoseAsValid) {
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    EXPECT_FALSE(odometry_.update_from_ticks(10, 10, 0.0f, 1.0f, false));
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kInvalidSample);
+    EXPECT_FALSE(odometry_.telemetry().valid);
+}
+
+TEST_F(OdometryTest, ResetPoseWrapsTheta) {
+    odometry_.reset(2.0f, 3.0f, 3.0f * kPi);
+
+    EXPECT_FLOAT_EQ(odometry_.get_pose().x, 2.0f);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().y, 3.0f);
+    EXPECT_NEAR(odometry_.get_pose().theta, kPi, 1e-6f);
+}
+
+TEST_F(OdometryTest, ZeroDtIsInvalidAndDoesNotMove) {
+    EXPECT_FALSE(odometry_.update(1.0f, 1.0f, 1.0f, 0.0f));
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kInvalidSample);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().x, 0.0f);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().y, 0.0f);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().theta, 0.0f);
+}
+
+}  // namespace

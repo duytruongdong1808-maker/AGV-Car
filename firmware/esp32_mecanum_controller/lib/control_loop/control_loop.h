@@ -55,6 +55,7 @@ enum class StopReason : uint8_t {
     kCommandTimeout,    // the 0.5 s lease expired
     kAgentDisconnected, // micro-ROS session lost
     kHardwareNotMeasured, // hardware_map.h still contains sentinel values
+    kDiagnosticMode,    // outputs are intentionally disabled in diagnostics
 };
 
 class ControlLoop {

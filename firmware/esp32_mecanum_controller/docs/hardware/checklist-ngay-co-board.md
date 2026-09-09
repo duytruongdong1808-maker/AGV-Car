@@ -1,6 +1,9 @@
 # Ngày Đầu Có Board - ORC K2 Hardware Bringup
 
-Khi nhận ESP32-S3 control hub, làm các bước dưới đây **theo thứ tự**. Mỗi bước điền vào một hằng số trong `firmware/esp32_mecanum_controller/include/hardware_map.h`.
+Khi nhận ESP32-S3 control hub, làm các bước dưới đây **theo thứ tự**. Wiring
+constants thuộc `hardware_map.h`; mọi số đo xe thuộc
+`include/vehicle_measurements.h`. Không điền giá trị danh nghĩa hoặc giá trị
+ước lượng để mở khóa motor.
 
 ## Phase 1: USB Serial + I2C
 
@@ -75,39 +78,29 @@ có thiết bị thật, làm theo `docs/hardware/lidar-future.md`.
 
 ## Phase 3: Encoders
 
-### Bước 3.1: Xác định encoder pins
-- Mục tiêu: Tìm A, B pins (quadrature) cho motor 0 và motor 1
-- Cách: Đo trực tiếp tín hiệu hoặc tra cứu sơ đồ
-- Thông thường: GPIO ? (phase A), GPIO ? (phase B)
-- Cập nhật:
-  - `ENCODER_0_A_PIN`, `ENCODER_0_B_PIN`
-  - `ENCODER_1_A_PIN`, `ENCODER_1_B_PIN`
-  - `PCNT_UNIT_0` = 0 (quanh decoder unit 0)
-  - `PCNT_UNIT_1` = 1 (quanh decoder unit 1)
+### Bước 3.1: Xác nhận đúng cổng encoder
+- E1 là bánh **sau-trái**, E2 là bánh **sau-phải** trên Motor Driver V2.
+- Đây là encoder logical trên I2C; không tìm hoặc điền GPIO/PCNT ESP32 cho hai
+  bánh này. M1/M2 là bánh trước và không có encoder.
+- Chỉ dùng `s3_diagnostic`; firmware diagnostic không bao giờ điều khiển motor.
 
 ### Bước 3.2: Calibrate encoder ticks per wheel revolution
-- **Cách 1** (Tay):
-  1. Cơ chế: Quay bánh 0 bằng tay **chính xác 10 vòng** (đếm)
-  2. Code: Đọc PCNT counter
-  3. Tính: `ENCODER_TICKS_PER_WHEEL_REV = counter / 10`
-  
-- **Cách 2** (Motor):
-  1. Chạy motor 0 tại duty D% trong 1 giây
-  2. Đọc PCNT delta ticks
-  3. Tính: `ENCODER_TICKS_PER_WHEEL_REV ≈ ticks * vận_tốc_ref / (distance_traveled / radius)`
-  
-- Cập nhật: `ENCODER_TICKS_PER_WHEEL_REV` (ticks/rev bao gồm gearbox)
+- Nạp `s3_diagnostic`, đặt chassis trên giá an toàn và gửi `RESET_ENCODERS`.
+- Gửi `STATUS`, quay **một bánh bằng tay chính xác 10 vòng**, rồi gửi `STATUS`
+  lần nữa. Tính `abs(delta E1 hoặc E2) / 10`; không dùng con số nominal trong
+  datasheet hoặc comment.
+- Đối chiếu cả E1 và E2. Nếu chênh lệch đáng kể, dừng calibration và kiểm tra
+  cơ khí/encoder trước khi chọn một giá trị chung.
+- Chỉ sau khi có kết quả bench mới điền
+  `kMeasuredEncoderTicksPerWheelRev`.
 
 ### Bước 3.3: Xác định encoder polarity
-- Mục tiêu: Nếu motor quay tới, encoder ticks có tăng hay giảm?
-- Mã:
-  ```cpp
-  int32_t ticks_before = PCNT counter;
-  delay(1000);  // Motor chạy tối đa 1 giây
-  int32_t ticks_after = PCNT counter;
-  if (ticks_after > ticks_before) motor_forward = true;
-  ```
-- Cập nhật: Nếu lùi thì có thể thêm `-1` multiplier khi tính velocity
+- Dùng wheel-test có chassis được nâng và quy trình ARM/killswitch riêng để
+  xác định hướng quay canonical, hoặc dùng quy trình bench đã được người phụ
+  trách phê duyệt.
+- Đọc dấu delta E1/E2 khi bánh quay theo canonical positive wheel velocity.
+- Điền `kMeasuredE1EncoderPolarity` và `kMeasuredE2EncoderPolarity` là `+1`
+  hoặc `-1`. Để `0` nếu chưa đo; odometry sẽ giữ trạng thái not-ready.
 
 ## Phase 4: Motor Electrical
 
@@ -132,21 +125,18 @@ có thiết bị thật, làm theo `docs/hardware/lidar-future.md`.
 
 ### Bước 5.1: Tĩnh IMU offset
 - **Điều kiện**: Đặt robot trên bàn phẳng, không cử động
-- Mã:
-  ```cpp
-  for (int i = 0; i < 100; i++) {
-      ImuData d = imu.read();
-      gyro_sum[x,y,z] += d.gyro_[x,y,z];
-      accel_sum[x,y,z] += d.accel_[x,y,z];
-  }
-  gyro_bias = gyro_sum / 100;
-  accel_bias = (accel_sum / 100) - [0, 0, 9.81];  // Loại bỏ gravity
-  ```
-- Cập nhật:
-  - `GYRO_BIAS_X/Y/Z_DPS`
-  - `ACCEL_BIAS_X/Y/Z_MS2`
+- Nạp `s3_diagnostic`, giữ robot đứng yên và gửi `GYRO_BIAS`. Lệnh lấy 100
+  mẫu gyro-z, in bias đề xuất bằng rad/s và độ lệch chuẩn; nó không ghi source.
+- Chỉ sau khi xác nhận trục z, đơn vị và tư thế đứng yên mới điền
+  `kMeasuredGyroZBiasRadps` và đặt `kMeasuredGyroZBiasValid = true`.
 
-### Bước 5.2: Xác định scale factors (nếu cần)
+### Bước 5.2: Xác định hướng gyro z
+- Dùng một lần quay chassis có hướng biết trước, đối chiếu dấu gyro-z với dấu
+  CCW canonical. Điền `kMeasuredGyroZPolarity` là `+1` hoặc `-1`.
+- Để `0` nếu chưa xác nhận. Gyro bias hợp lệ nhưng thiếu polarity vẫn không
+  làm odometry chuyển sang ready.
+
+### Bước 5.3: Xác định scale factors (nếu cần)
 - Thường không cần nếu dùng default MPU-6050 scale (±250°/s, ±2g)
 - Chỉ cần nếu ORC đã cấu hình khác ±500°/s hay ±4g
 - Cập nhật:
@@ -161,9 +151,10 @@ có thiết bị thật, làm theo `docs/hardware/lidar-future.md`.
   1. Đo từ tâm bánh trái tới tâm bánh phải → **chassis_width** (trừ bánh radius)
   2. Đo từ tâm bánh trước tới tâm bánh sau → **chassis_length**
   
-- Cập nhật:
-  - `CHASSIS_LENGTH_M` (expect ~0.25 m)
-  - `CHASSIS_WIDTH_M` (expect ~0.20 m)
+- Cập nhật số đo thật vào:
+  - `kMeasuredWheelBaseXM = chassis_length / 2`
+  - `kMeasuredWheelBaseYM = chassis_width / 2`
+- Không chép các estimate 0.25 m/0.20 m hoặc track width nominal vào file.
   - `WHEEL_BASE_X_M = CHASSIS_LENGTH / 2`
   - `WHEEL_BASE_Y_M = CHASSIS_WIDTH / 2`
 
@@ -226,28 +217,29 @@ Xe hiện chưa có LiDAR. Parser LD19/LD06 được giữ lại để nâng c�
 firmware không khởi tạo UART hoặc đọc cảm biến. Xem
 `docs/hardware/lidar-future.md` trước khi bổ sung phần cứng.
 
-## Tóm tắt Thay đổi
+## Tóm tắt calibration và khóa an toàn
 
-Sau khi hoàn thành tất cả 8 phase:
-1. `git diff firmware/esp32_mecanum_controller/include/hardware_map.h` → không còn sentinel
-2. `git diff config/robot/robot_params_real.yaml` → không còn 0.0
-3. Tất cả hằng số phải > 0 (hoặc lựa chọn trong phạm vi hợp lệ)
+Drive chỉ có thể rời `calibration-locked` khi bốn số đo metric sau là số đo
+thật: `kMeasuredWheelBaseXM`, `kMeasuredWheelBaseYM`, bán kính hiệu dụng và
+ticks/vòng. Odometry chỉ chuyển `ready` khi thêm đủ ba polarity và gyro bias
+đã xác nhận. Các sentinel bằng `0`/`false` phải được giữ nguyên cho tới khi
+bench calibration hoàn thành; không dùng giá trị danh nghĩa để vượt khóa.
+
+Runtime state được in định kỳ: `diagnostic`, `calibration-locked`, `ready`,
+`driving` hoặc `fault/disconnected`. Stop reason vẫn được in riêng để phân
+biệt timeout 0.5 s, mất tay cầm và thiếu calibration.
 
 ## Build + Test
 
 ```bash
 # Biên dịch cho native (unit test)
-wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/d/mecanum-autonomous-robot && \
-  source ~/.venv-pio/bin/activate && \
-  cd firmware/esp32_mecanum_controller && \
-  pio test -e native'
+cd firmware/esp32_mecanum_controller
+pio test -e native
 
-# Biên dịch cho ESP32-S3 (nếu board ready)
-wsl.exe -d Ubuntu-24.04 -- bash -lc 'cd /mnt/d/mecanum-autonomous-robot && \
-  source ~/.venv-pio/bin/activate && \
-  cd firmware/esp32_mecanum_controller && \
-  pio run -e s3_serial && \
-  pio run -e s3_serial -t upload'
+# Build cả ba image; upload chỉ thực hiện sau khi bench review
+pio run -e s3_serial
+pio run -e s3_diagnostic
+pio run -e s3_wheel_test
 ```
 
 ## Ghi Chú Bảo Trì

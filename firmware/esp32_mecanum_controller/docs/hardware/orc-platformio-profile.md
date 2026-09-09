@@ -39,15 +39,30 @@ or command them.
 
 ## Calibration record
 
-Known nominal values: wheel diameter 60 mm, left-to-right track 300 mm,
-expected E1/E2 count 1496 ticks/wheel revolution (`11 * 4 * 34`).
+The kit documentation contains nominal hints (60 mm wheel and a nominal track
+width), but those values are not calibration and are never used to unlock the
+drive. The firmware keeps all vehicle measurements as sentinels until a bench
+procedure is complete.
 
 Before normal teleop unlocks, measure and copy into
 `include/vehicle_measurements.h`:
 
 1. Half of the front-to-rear wheel-centre distance, in metres.
-2. Effective wheel radius from a ten-revolution ground roll, in metres.
-3. E1 count change divided by ten after ten hand rotations.
+2. Half of the left-to-right wheel-centre distance, in metres.
+3. Effective wheel radius from a ten-revolution ground roll, in metres.
+4. E1/E2 count change divided by ten after ten hand rotations.
+
+Before odometry reports `ready`, also measure and record:
+
+5. `kMeasuredE1EncoderPolarity` and `kMeasuredE2EncoderPolarity` (`+1` or
+   `-1`) relative to the canonical wheel direction.
+6. `kMeasuredGyroZPolarity` and the stationary
+   `kMeasuredGyroZBiasRadps`; set `kMeasuredGyroZBiasValid` only after the
+   stationary sample and axis sign have been reviewed.
+
+Use `s3_diagnostic` commands `HELP`, `STATUS`, `RESET_ENCODERS`, `BASELINE`
+and `GYRO_BIAS`. The diagnostic image never drives motors and never writes
+calibration values back to source.
 
 ## Commands
 

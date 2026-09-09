@@ -22,11 +22,6 @@ constexpr uint8_t kMpu6050Address1 = 0x69;
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};
 constexpr int8_t kWheelDirection[4] = {-1, -1, -1, -1};
 
-constexpr float kNominalWheelDiameterM = 0.060f;
-constexpr float kTrackWidthM = 0.300f;
-constexpr float kWheelBaseYM = kTrackWidthM / 2.0f;
-constexpr float kExpectedEncoderTicksPerWheelRev = 1496.0f;  // 11 * 4 * 34
-
 constexpr uint32_t kControlLoopFrequencyHz = 50;
 constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
