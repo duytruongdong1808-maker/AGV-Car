@@ -35,3 +35,41 @@ TEST(RuntimeStateTest, LostConnectionIsFaultDisconnected) {
               RuntimeState::kFaultDisconnected);
     EXPECT_STREQ(runtime_state_name(state.state()), "fault/disconnected");
 }
+
+TEST(RuntimeStateTest, DeviceFaultIsObservableWithoutPretendingOdometryIsReady) {
+    RuntimeStateMachine state;
+    RuntimeHealth health;
+    health.motor_driver_ready = true;
+    health.ps4_connected = true;
+    health.imu_ready = false;
+    health.odometry_degraded = true;
+
+    EXPECT_EQ(state.update(false, true, health, false), RuntimeState::kReady);
+    EXPECT_EQ(state.fault(), RuntimeFault::kImuUnavailable);
+    EXPECT_STREQ(runtime_fault_name(state.fault()), "imu-unavailable");
+}
+
+TEST(RuntimeStateTest, MotorDriverFaultTakesPriorityAndImpliesStop) {
+    RuntimeStateMachine state;
+    RuntimeHealth health;
+    health.motor_driver_ready = false;
+    health.ps4_connected = true;
+    health.imu_ready = true;
+
+    EXPECT_EQ(state.update(false, true, health, true),
+              RuntimeState::kFaultDisconnected);
+    EXPECT_EQ(state.fault(), RuntimeFault::kMotorDriver);
+}
+
+TEST(RuntimeStateTest, ExpiredHeartbeatForcesFaultState) {
+    RuntimeStateMachine state;
+    RuntimeHealth health;
+    health.motor_driver_ready = true;
+    health.ps4_connected = true;
+    health.imu_ready = true;
+    health.heartbeat_alive = false;
+
+    EXPECT_EQ(state.update(false, true, health, true),
+              RuntimeState::kFaultDisconnected);
+    EXPECT_EQ(state.fault(), RuntimeFault::kHeartbeatExpired);
+}

@@ -27,6 +27,11 @@ constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
 
+// Plausibility ceilings for sensor-fault rejection.  These are safety limits,
+// not vehicle measurements and never unlock the drivetrain or odometry.
+constexpr float kEncoderSafetyMaxWheelVelocityMps = 3.0f;
+constexpr float kGyroSafetyMaxZRadps = 8.0f;
+
 inline bool wiring_is_valid() {
     return kI2cSdaPin >= 0 && kI2cSclPin >= 0 &&
            kMotorDriverAddress == 0x54 && kPs4ReceiverAddress == 0x55;

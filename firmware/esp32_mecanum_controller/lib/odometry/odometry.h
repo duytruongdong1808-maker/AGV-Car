@@ -47,6 +47,11 @@ struct OdometryCalibration {
     float gyro_z_bias_radps = 0.0f;   // sensor-frame bias, [rad/s]
     bool gyro_z_bias_valid = false;
 
+    // Plausibility guards, not calibration values.  They must be explicit and
+    // positive so a missing guard cannot silently make an outlier unbounded.
+    float max_wheel_velocity_mps = 0.0f;
+    float max_gyro_z_radps = 0.0f;
+
     bool is_valid() const {
         return std::isfinite(wheel_base_x_m) && wheel_base_x_m > 0.0f &&
                std::isfinite(wheel_base_y_m) && wheel_base_y_m > 0.0f &&
@@ -57,7 +62,10 @@ struct OdometryCalibration {
                (rear_right_encoder_polarity == -1 ||
                 rear_right_encoder_polarity == 1) &&
                (gyro_z_polarity == -1 || gyro_z_polarity == 1) &&
-               gyro_z_bias_valid && std::isfinite(gyro_z_bias_radps);
+               gyro_z_bias_valid && std::isfinite(gyro_z_bias_radps) &&
+               std::isfinite(max_wheel_velocity_mps) &&
+               max_wheel_velocity_mps > 0.0f &&
+               std::isfinite(max_gyro_z_radps) && max_gyro_z_radps > 0.0f;
     }
 };
 
@@ -66,6 +74,7 @@ enum class OdometryStatus : uint8_t {
     kBaselinePending,
     kReady,
     kInvalidSample,
+    kOutlier,
 };
 
 inline const char* odometry_status_name(OdometryStatus status) {
@@ -74,6 +83,7 @@ inline const char* odometry_status_name(OdometryStatus status) {
         case OdometryStatus::kBaselinePending: return "baseline-pending";
         case OdometryStatus::kReady: return "ready";
         case OdometryStatus::kInvalidSample: return "invalid-sample";
+        case OdometryStatus::kOutlier: return "outlier";
     }
     return "unknown";
 }
@@ -81,6 +91,7 @@ inline const char* odometry_status_name(OdometryStatus status) {
 struct OdometryTelemetry {
     OdometryStatus status = OdometryStatus::kCalibrationMissing;
     bool valid = false;
+    bool outlier = false;
 
     int32_t raw_e1_ticks = 0;
     int32_t raw_e2_ticks = 0;
@@ -130,7 +141,7 @@ public:
              float ticks_per_wheel_rev)
         : Odometry(OdometryCalibration{wheel_base_x_m, wheel_base_y_m,
                                        wheel_radius_m, ticks_per_wheel_rev,
-                                       1, 1, 1, 0.0f, true}) {}
+                                       1, 1, 1, 0.0f, true, 3.0f, 8.0f}) {}
 
     bool calibration_valid() const { return calibration_.is_valid(); }
     bool is_ready() const { return telemetry_.valid; }
@@ -149,6 +160,7 @@ public:
         telemetry_.gyro_z_sensor_radps = gyro_z_sensor_radps;
         telemetry_.gyro_sample_valid = gyro_sample_valid;
         telemetry_.valid = false;
+        telemetry_.outlier = false;
 
         if (!has_tick_baseline_) {
             previous_e1_ticks_ = raw_e1_ticks;
@@ -202,6 +214,17 @@ public:
             (gyro_z_sensor_radps - calibration_.gyro_z_bias_radps) *
             static_cast<float>(calibration_.gyro_z_polarity);
 
+        if (std::fabs(rear_left_velocity) > calibration_.max_wheel_velocity_mps ||
+            std::fabs(rear_right_velocity) > calibration_.max_wheel_velocity_mps ||
+            std::fabs(corrected_gyro) > calibration_.max_gyro_z_radps) {
+            telemetry_.rear_left_velocity_mps = rear_left_velocity;
+            telemetry_.rear_right_velocity_mps = rear_right_velocity;
+            telemetry_.gyro_z_radps = corrected_gyro;
+            telemetry_.outlier = true;
+            set_status(OdometryStatus::kOutlier);
+            return false;
+        }
+
         telemetry_.rear_left_velocity_mps = rear_left_velocity;
         telemetry_.rear_right_velocity_mps = rear_right_velocity;
         telemetry_.gyro_z_radps = corrected_gyro;
@@ -234,6 +257,7 @@ public:
                 set_status(OdometryStatus::kInvalidSample);
             }
             telemetry_.valid = false;
+            telemetry_.outlier = false;
             return false;
         }
 
@@ -248,6 +272,13 @@ public:
         const float vx = (rear_left_velocity_mps + rear_right_velocity_mps) / 2.0f;
         const float vy = (rear_left_velocity_mps - rear_right_velocity_mps) / 2.0f -
                          half_sum * gyro_z_radps;
+        if (std::fabs(rear_left_velocity_mps) > calibration_.max_wheel_velocity_mps ||
+            std::fabs(rear_right_velocity_mps) > calibration_.max_wheel_velocity_mps ||
+            std::fabs(gyro_z_radps) > calibration_.max_gyro_z_radps) {
+            telemetry_.outlier = true;
+            set_status(OdometryStatus::kOutlier);
+            return false;
+        }
         integrate(vx, vy, gyro_z_radps, dt);
         telemetry_.body_velocity = {vx, vy, gyro_z_radps};
         telemetry_.pose = pose_;
@@ -269,6 +300,7 @@ public:
         telemetry_.delta_e1_ticks = 0;
         telemetry_.delta_e2_ticks = 0;
         telemetry_.valid = false;
+        telemetry_.outlier = false;
         set_status(calibration_.is_valid() ? OdometryStatus::kBaselinePending
                                             : OdometryStatus::kCalibrationMissing);
     }

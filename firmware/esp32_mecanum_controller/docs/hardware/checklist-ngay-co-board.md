@@ -136,7 +136,13 @@ có thiết bị thật, làm theo `docs/hardware/lidar-future.md`.
 - Để `0` nếu chưa xác nhận. Gyro bias hợp lệ nhưng thiếu polarity vẫn không
   làm odometry chuyển sang ready.
 
-### Bước 5.3: Xác định scale factors (nếu cần)
+### Bước 5.3: Lưu calibration (chỉ sau khi review)
+- `SAVE_CALIBRATION CONFIRM` chỉ chấp nhận calibration đã validate đầy đủ.
+- Bản firmware hiện tại dùng interface/store testable và chưa bật backend NVS
+  persistent trên ESP32; lệnh không sửa source và không được xem là đã lưu
+  qua reboot cho tới khi backend NVS được nghiệm thu.
+
+### Bước 5.4: Xác định scale factors (nếu cần)
 - Thường không cần nếu dùng default MPU-6050 scale (±250°/s, ±2g)
 - Chỉ cần nếu ORC đã cấu hình khác ±500°/s hay ±4g
 - Cập nhật:

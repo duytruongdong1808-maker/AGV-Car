@@ -1,0 +1,67 @@
+#pragma once
+
+#ifdef ARDUINO
+
+#include <Arduino.h>
+
+#include "calibration/calibration.h"
+#include "control_loop.h"
+#include "diagnostic_console.h"
+#include "odometry/odometry.h"
+#include "orc_hardware.h"
+#include "runtime_state.h"
+#include "runtime_policy.h"
+#include "telemetry.h"
+#include "teleop/ps4_mapper.h"
+
+class FirmwareRuntime final : public IDiagnosticActions {
+public:
+    FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
+                    Odometry& odometry, Ps4Mapper& mapper,
+                    TelemetryReporter& telemetry, ICalibrationStore& store,
+                    Stream& serial, bool drive_calibration_valid,
+                    bool diagnostic_mode,
+                    uint32_t control_frequency_hz);
+
+    void setup();
+    void loop();
+
+    // IDiagnosticActions
+    void diagnostic_help(Print& out) override;
+    void diagnostic_status(Print& out) override;
+    void diagnostic_reset_encoders(Print& out) override;
+    void diagnostic_accept_baseline(Print& out) override;
+    void diagnostic_sample_gyro_bias(Print& out) override;
+    void diagnostic_save_calibration(Print& out) override;
+
+private:
+    void update_odometry(uint32_t now_us, const OrcHardwareSample& sample);
+    TelemetrySnapshot make_snapshot(StopReason reason) const;
+    void print_boot_status();
+
+    OrcHardware& hardware_;
+    ControlLoop& control_loop_;
+    Odometry& odometry_;
+    Ps4Mapper& mapper_;
+    TelemetryReporter& telemetry_;
+    ICalibrationStore& calibration_store_;
+    Stream& serial_;
+    DiagnosticConsole diagnostic_console_;
+
+    const bool drive_calibration_valid_;
+    const bool diagnostic_mode_;
+    const uint32_t tick_period_us_;
+
+    RuntimeStateMachine state_machine_;
+    RuntimeState state_ = RuntimeState::kCalibrationLocked;
+    RuntimeFault fault_ = RuntimeFault::kCalibration;
+    RuntimeHeartbeat heartbeat_{250000};
+    Ps4MapResult last_teleop_{};
+    OrcHardwareSample last_sample_{};
+    uint32_t next_tick_us_ = 0;
+    uint32_t last_sensor_us_ = 0;
+    uint32_t last_status_us_ = 0;
+    bool last_heartbeat_alive_ = true;
+};
+
+#endif  // ARDUINO

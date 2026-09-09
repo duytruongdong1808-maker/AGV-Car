@@ -17,7 +17,8 @@ OdometryCalibration valid_calibration(int8_t e1_polarity = 1,
                                        float gyro_bias_radps = 0.0f,
                                        bool gyro_bias_valid = true) {
     return {0.20f, 0.30f, kWheelRadius, 100.0f, e1_polarity,
-            e2_polarity, gyro_polarity, gyro_bias_radps, gyro_bias_valid};
+            e2_polarity, gyro_polarity, gyro_bias_radps, gyro_bias_valid,
+            3.0f, 8.0f};
 }
 
 class OdometryTest : public ::testing::Test {
@@ -157,6 +158,21 @@ TEST_F(OdometryTest, InvalidGyroSampleDoesNotAdvancePoseAsValid) {
     EXPECT_FALSE(odometry_.update_from_ticks(10, 10, 0.0f, 1.0f, false));
     EXPECT_EQ(odometry_.status(), OdometryStatus::kInvalidSample);
     EXPECT_FALSE(odometry_.telemetry().valid);
+}
+
+TEST_F(OdometryTest, ImplausibleEncoderDeltaResetsBaselineWithoutPoseJump) {
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    EXPECT_FALSE(odometry_.update_from_ticks(100000, -100000, 0.0f, 1.0f));
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kOutlier);
+    EXPECT_TRUE(odometry_.telemetry().outlier);
+    EXPECT_FALSE(odometry_.telemetry().valid);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().x, 0.0f);
+    EXPECT_FLOAT_EQ(odometry_.get_pose().y, 0.0f);
+
+    // The rejected sample became the new baseline, so a normal next sample
+    // does not replay the counter jump into the pose.
+    EXPECT_TRUE(odometry_.update_from_ticks(100001, -99999, 0.0f, 1.0f));
+    EXPECT_NEAR(odometry_.get_velocity().vx, 0.01f, 1e-6f);
 }
 
 TEST_F(OdometryTest, ResetPoseWrapsTheta) {

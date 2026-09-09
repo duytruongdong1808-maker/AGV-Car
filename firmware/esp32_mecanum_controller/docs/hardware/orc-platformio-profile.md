@@ -64,6 +64,14 @@ Use `s3_diagnostic` commands `HELP`, `STATUS`, `RESET_ENCODERS`, `BASELINE`
 and `GYRO_BIAS`. The diagnostic image never drives motors and never writes
 calibration values back to source.
 
+Runtime also retries missing I2C devices with a bounded backoff. A missing
+Motor Driver V2 or PS4 receiver forces the motor stop path; a missing MPU6050
+keeps drive separate from odometry and marks odometry degraded. Encoder
+velocity outliers are rejected and become a fresh tick baseline so a counter
+reset cannot jump the pose. The software heartbeat is an additional liveness
+guard; an ESP32 hardware watchdog backend is still a separate board/toolchain
+bring-up item.
+
 ## Commands
 
 ```powershell

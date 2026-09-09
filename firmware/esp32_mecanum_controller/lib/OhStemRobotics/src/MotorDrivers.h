@@ -82,6 +82,7 @@ class MotorDriverV2 : public MotorDriverBase {
   int16_t getSpeed(uint8_t motors = ALL) override;
   bool hasEncoderSupport() const override { return true; }
   bool hasServoSupport() const override { return true; }
+  bool communicationOk() const { return lastIoOk_; }
 
  private:
   static constexpr uint8_t kRegResetEnc = 0;
@@ -113,6 +114,7 @@ class MotorDriverV2 : public MotorDriverBase {
   int m4In1Pin_;
   int m4In2Pin_;
   bool localMotorsReady_ = false;
+  bool lastIoOk_ = false;
 };
 
 }  // namespace robotics

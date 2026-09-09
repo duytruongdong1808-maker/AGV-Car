@@ -133,7 +133,7 @@ void MotorDriverV2::write8(uint8_t reg, uint8_t value) {
   wire_->beginTransmission(address_);
   wire_->write(reg);
   wire_->write(value);
-  wire_->endTransmission();
+  lastIoOk_ = wire_->endTransmission() == 0;
 }
 
 void MotorDriverV2::write16(uint8_t reg, int16_t value) {
@@ -141,7 +141,7 @@ void MotorDriverV2::write16(uint8_t reg, int16_t value) {
   wire_->write(reg);
   wire_->write(static_cast<uint8_t>(value & 0xFF));
   wire_->write(static_cast<uint8_t>((value >> 8) & 0xFF));
-  wire_->endTransmission();
+  lastIoOk_ = wire_->endTransmission() == 0;
 }
 
 void MotorDriverV2::write16Array(uint8_t reg, const int16_t* data, size_t len) {
@@ -151,7 +151,7 @@ void MotorDriverV2::write16Array(uint8_t reg, const int16_t* data, size_t len) {
     wire_->write(static_cast<uint8_t>(data[i] & 0xFF));
     wire_->write(static_cast<uint8_t>((data[i] >> 8) & 0xFF));
   }
-  wire_->endTransmission();
+  lastIoOk_ = wire_->endTransmission() == 0;
 }
 
 uint8_t MotorDriverV2::read8(uint8_t reg) {
@@ -166,6 +166,7 @@ bool MotorDriverV2::readBytes(uint8_t reg, uint8_t* buffer, size_t len) {
   wire_->beginTransmission(address_);
   wire_->write(reg);
   if (wire_->endTransmission(false) != 0) {
+    lastIoOk_ = false;
     return false;
   }
 
@@ -175,12 +176,14 @@ bool MotorDriverV2::readBytes(uint8_t reg, uint8_t* buffer, size_t len) {
     while (wire_->available()) {
       wire_->read();
     }
+    lastIoOk_ = false;
     return false;
   }
 
   for (size_t i = 0; i < len; ++i) {
     buffer[i] = wire_->read();
   }
+  lastIoOk_ = true;
   return true;
 }
 

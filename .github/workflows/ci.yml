@@ -24,6 +24,12 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('firmware/esp32_mecanum_controller/platformio.ini') }}
+
       - name: Install PlatformIO and firmware build dependencies
         shell: bash
         run: |

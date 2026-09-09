@@ -9,6 +9,24 @@ enum class RuntimeState : uint8_t {
     kDriving,
     kFaultDisconnected,
 };
+
+enum class RuntimeFault : uint8_t {
+    kNone = 0,
+    kCalibration,
+    kMotorDriver,
+    kPs4Disconnected,
+    kImuUnavailable,
+    kOdometryDegraded,
+    kHeartbeatExpired,
+};
+
+struct RuntimeHealth {
+    bool motor_driver_ready = false;
+    bool ps4_connected = false;
+    bool imu_ready = false;
+    bool odometry_degraded = false;
+    bool heartbeat_alive = true;
+};
 inline const char* runtime_state_name(RuntimeState state) {
     switch (state) {
         case RuntimeState::kDiagnostic: return "diagnostic";
@@ -20,6 +38,19 @@ inline const char* runtime_state_name(RuntimeState state) {
     return "unknown";
 }
 
+inline const char* runtime_fault_name(RuntimeFault fault) {
+    switch (fault) {
+        case RuntimeFault::kNone: return "none";
+        case RuntimeFault::kCalibration: return "calibration";
+        case RuntimeFault::kMotorDriver: return "motor-driver";
+        case RuntimeFault::kPs4Disconnected: return "ps4-disconnected";
+        case RuntimeFault::kImuUnavailable: return "imu-unavailable";
+        case RuntimeFault::kOdometryDegraded: return "odometry-degraded";
+        case RuntimeFault::kHeartbeatExpired: return "heartbeat-expired";
+    }
+    return "unknown";
+}
+
 // Pure state derivation keeps the observable lifecycle testable without
 // Arduino, timers or hardware objects.  A neutral live PS4 command is ready,
 // while a non-zero live command is driving.  StopReason remains the detailed
@@ -27,23 +58,54 @@ inline const char* runtime_state_name(RuntimeState state) {
 class RuntimeStateMachine {
 public:
     RuntimeState update(bool diagnostic_mode, bool drive_safe,
-                        bool gamepad_connected, bool active_command) {
+                        const RuntimeHealth& health, bool active_command) {
+        fault_ = RuntimeFault::kNone;
         if (diagnostic_mode) {
             state_ = RuntimeState::kDiagnostic;
         } else if (!drive_safe) {
             state_ = RuntimeState::kCalibrationLocked;
-        } else if (!gamepad_connected) {
+            fault_ = RuntimeFault::kCalibration;
+        } else if (!health.motor_driver_ready) {
             state_ = RuntimeState::kFaultDisconnected;
+            fault_ = RuntimeFault::kMotorDriver;
+        } else if (!health.ps4_connected) {
+            state_ = RuntimeState::kFaultDisconnected;
+            fault_ = RuntimeFault::kPs4Disconnected;
+        } else if (!health.heartbeat_alive) {
+            state_ = RuntimeState::kFaultDisconnected;
+            fault_ = RuntimeFault::kHeartbeatExpired;
         } else if (active_command) {
             state_ = RuntimeState::kDriving;
         } else {
             state_ = RuntimeState::kReady;
         }
+
+        if (state_ != RuntimeState::kFaultDisconnected &&
+            state_ != RuntimeState::kCalibrationLocked &&
+            !health.imu_ready) {
+            fault_ = RuntimeFault::kImuUnavailable;
+        } else if (state_ != RuntimeState::kFaultDisconnected &&
+                   state_ != RuntimeState::kCalibrationLocked &&
+                   health.odometry_degraded) {
+            fault_ = RuntimeFault::kOdometryDegraded;
+        }
         return state_;
     }
 
+    // Compatibility helper for small callers that only know PS4 liveness.
+    RuntimeState update(bool diagnostic_mode, bool drive_safe,
+                        bool gamepad_connected, bool active_command) {
+        RuntimeHealth health;
+        health.motor_driver_ready = drive_safe;
+        health.ps4_connected = gamepad_connected;
+        health.imu_ready = true;
+        return update(diagnostic_mode, drive_safe, health, active_command);
+    }
+
     RuntimeState state() const { return state_; }
+    RuntimeFault fault() const { return fault_; }
 
 private:
     RuntimeState state_ = RuntimeState::kCalibrationLocked;
+    RuntimeFault fault_ = RuntimeFault::kCalibration;
 };
