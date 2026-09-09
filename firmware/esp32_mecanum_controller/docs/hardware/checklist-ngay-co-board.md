@@ -2,7 +2,7 @@
 
 Khi nhận ESP32-S3 control hub, làm các bước dưới đây **theo thứ tự**. Mỗi bước điền vào một hằng số trong `firmware/esp32_mecanum_controller/include/hardware_map.h`.
 
-## Phase 1: Tìm Chân GPIO (USB Serial + I2C + UART)
+## Phase 1: USB Serial + I2C
 
 ### Bước 1.1: Xác định USB Serial pins (debug)
 - Sử dụng: USB cable kết nối ORC hub tới laptop
@@ -25,14 +25,10 @@ Khi nhận ESP32-S3 control hub, làm các bước dưới đây **theo thứ t�
   - `IMU_I2C_SCL_PIN` (hw_map.h)
   - `IMU_I2C_ADDR` (nếu chip khác, ví dụ MPU-9250)
 
-### Bước 1.3: UART LiDAR pins
-- Sử dụng: UART1 (hoặc UART2 nếu UART1 dùng cho debug)
-- Kết nối: LiDAR RX (trên LiDAR) → GPIO TX (trên ORC), LiDAR TX → GPIO RX
-- Xác nhận: Thiết lập serial monitor @ 230400 baud, xem raw bytes từ LiDAR (0x54 0x2C header)
-- Cập nhật:
-  - `LIDAR_UART_NUM`
-  - `LIDAR_UART_RX_PIN`
-  - `LIDAR_UART_TX_PIN`
+### LiDAR chưa được lắp
+
+Không khởi tạo UART LiDAR và không điền GPIO dự đoán trong giai đoạn này. Khi
+có thiết bị thật, làm theo `docs/hardware/lidar-future.md`.
 
 ## Phase 2: Motor PWM + Direction
 
@@ -224,26 +220,11 @@ Khi nhận ESP32-S3 control hub, làm các bước dưới đây **theo thứ t�
   - `PID_KI`
   - `PID_KD`
 
-## Phase 8: LiDAR (Tùy chọn, nếu có)
+## Phase 8: LiDAR (hoãn)
 
-### Bước 8.1: Kết nối LD19 hoặc LD06
-- **Kết nối**: UART TTL 230400 8N1
-- **Cấp nguồn**: Thường 5V (check datasheet)
-- Xác nhận:
-  ```bash
-  screen /dev/ttyUSB1 230400
-  # Nên thấy dòng binary: 0x54 0x2C ...
-  ```
-
-### Bước 8.2: Kiểm tra parser
-- Mã test:
-  ```cpp
-  for (int b : raw_frame_bytes) {
-      if (lidar_parser.feed_byte(b, out_scan)) {
-          printf("Frame OK: %d points\n", out_scan.num_points);
-      }
-  }
-  ```
+Xe hiện chưa có LiDAR. Parser LD19/LD06 được giữ lại để nâng cấp sau, nhưng
+firmware không khởi tạo UART hoặc đọc cảm biến. Xem
+`docs/hardware/lidar-future.md` trước khi bổ sung phần cứng.
 
 ## Tóm tắt Thay đổi
 

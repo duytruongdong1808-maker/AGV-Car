@@ -152,17 +152,12 @@ Motor 1 encoder:
 **Note**: PID tuning is iterative and may span multiple sessions.
 Record measurements and date in git commits for traceability.
 
-## Phase 7: LiDAR (if added later)
+## Phase 7: LiDAR (deferred)
 
-**Scope**: UART pins and baud rate verification
-
-### UART Configuration
-- [ ] Connect LD19/LD06 module to ORC UART2 (RX, TX, GND)
-  - Measure: which GPIO is RX? → `LIDAR_UART_RX_PIN`
-  - Which is TX? → `LIDAR_UART_TX_PIN`
-- [ ] Verify baud rate (should be 230400)
-  - Capture serial trace: should see 0x54 0x2C frames at ~5-10 Hz
-- [ ] Record → `LIDAR_UART_RX_PIN`, `LIDAR_UART_TX_PIN`
+No LiDAR is installed. Do not initialize a LiDAR UART or assign guessed GPIOs
+during the current bring-up. When an LD19/LD06 is added, follow
+`docs/hardware/lidar-future.md`; the preferred Nav2 connection is direct to the
+ROS 2 computer through a compatible USB-to-UART adapter.
 
 ## Summary: Update hardware_map.h
 
