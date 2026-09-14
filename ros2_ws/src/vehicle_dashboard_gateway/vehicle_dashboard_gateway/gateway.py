@@ -19,15 +19,21 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
-from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer, TransformException, TransformListener
 
-from .safety import TeleopWatchdog
-from .transforms import laser_scan_to_points, quaternion_to_yaw
+from .frames import apply_ros_transform_2d, occupancy_grid_payload
+from .frames import transform_to_pose_2d
+from .navigation import NavigationLifecycle
+from .safety import DASHBOARD_CMD_TOPIC, TeleopSafety, TeleopWatchdog
+from .safety import TransformStampTracker
+from .transforms import laser_scan_to_points
 from .web_server import DashboardWebServer
 
 
@@ -50,7 +56,7 @@ class DashboardGateway(Node):
         self._commands: deque[tuple[dict[str, Any], Future[dict[str, Any]]]] = deque()
         # With a 20 Hz timer, a 0.45 s watchdog guarantees the final zero is
         # published no later than 0.5 s after the last browser heartbeat.
-        self._watchdog = TeleopWatchdog(timeout=0.45)
+        self._teleop = TeleopSafety(watchdog=TeleopWatchdog(timeout=0.45))
         self._last_seen: dict[str, float] = {}
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
@@ -64,15 +70,11 @@ class DashboardGateway(Node):
         self._lidar: list[dict[str, float]] = []
         self._controller_active = False
         self._localization_active = False
-        self._navigation: dict[str, Any] = {
-            'state': 'idle',
-            'progress': 0,
-            'distanceRemaining': None,
-        }
-        self._initial_nav_distance: float | None = None
+        self._map_base_stamp = TransformStampTracker()
+        self._navigation = NavigationLifecycle()
         self._goal_handle: Any = None
 
-        self._velocity_publisher = self.create_publisher(Twist, '/cmd_vel_dashboard', 10)
+        self._velocity_publisher = self.create_publisher(Twist, DASHBOARD_CMD_TOPIC, 10)
         map_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -85,7 +87,6 @@ class DashboardGateway(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
-        reliable_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
         self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
         self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._on_odom, qos_profile_sensor_data)
@@ -95,12 +96,12 @@ class DashboardGateway(Node):
             lambda _: self._seen('joint_states'),
             qos_profile_sensor_data,
         )
-        self.create_subscription(TFMessage, '/tf', lambda _: self._seen('tf'), reliable_qos)
-        self.create_subscription(
-            TFMessage,
-            '/tf_static',
-            lambda _: self._seen('tf_static'),
-            tf_static_qos,
+        self._tf_buffer = Buffer()
+        self._tf_listener = TransformListener(
+            self._tf_buffer,
+            self,
+            spin_thread=False,
+            static_qos=tf_static_qos,
         )
         self.create_subscription(
             Clock,
@@ -119,7 +120,8 @@ class DashboardGateway(Node):
         self._navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
 
         self.create_timer(0.05, self._control_tick)
-        self.create_timer(2.0, self._health_tick)
+        self.create_timer(0.1, self._transform_tick)
+        self.create_timer(0.25, self._health_tick)
 
         token = secrets.token_urlsafe(32)
         static_directory = str(self.get_parameter('static_directory').value)
@@ -138,27 +140,11 @@ class DashboardGateway(Node):
             self._last_seen[source] = time.monotonic()
 
     def _on_map(self, message: OccupancyGrid) -> None:
-        origin = message.info.origin
         try:
-            yaw = quaternion_to_yaw(
-                origin.orientation.x,
-                origin.orientation.y,
-                origin.orientation.z,
-                origin.orientation.w,
-            )
+            payload = occupancy_grid_payload(message)
         except (TypeError, ValueError):
-            yaw = 0.0
-        payload = {
-            'width': int(message.info.width),
-            'height': int(message.info.height),
-            'resolution': float(message.info.resolution),
-            'origin': {
-                'x': float(origin.position.x),
-                'y': float(origin.position.y),
-                'yaw': yaw,
-            },
-            'data': list(message.data),
-        }
+            self.get_logger().warning('Discarding map with invalid origin transform')
+            return
         with self._lock:
             self._map = payload
             self._last_seen['map'] = time.monotonic()
@@ -172,42 +158,69 @@ class DashboardGateway(Node):
             message.range_max,
             max_points=self._max_lidar_points,
         )
+        try:
+            transform = self._tf_buffer.lookup_transform(
+                'map',
+                message.header.frame_id.lstrip('/'),
+                Time.from_msg(message.header.stamp),
+                timeout=Duration(seconds=0.02),
+            )
+            map_points = apply_ros_transform_2d(points, transform)
+        except (TransformException, TypeError, ValueError):
+            self._seen('scan_raw')
+            return
         with self._lock:
-            self._lidar = [{'x': x, 'y': y} for x, y in points]
+            self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
 
     def _on_odom(self, message: Odometry) -> None:
-        pose = message.pose.pose
         twist = message.twist.twist
-        try:
-            yaw = quaternion_to_yaw(
-                pose.orientation.x,
-                pose.orientation.y,
-                pose.orientation.z,
-                pose.orientation.w,
-            )
-        except (TypeError, ValueError):
-            yaw = 0.0
+        velocity = (
+            float(twist.linear.x),
+            float(twist.linear.y),
+            float(twist.angular.z),
+        )
+        if not all(math.isfinite(value) for value in velocity):
+            self.get_logger().warning('Discarding odometry with non-finite velocity')
+            return
         with self._lock:
-            self._pose = {'x': float(pose.position.x), 'y': float(pose.position.y), 'yaw': yaw}
             self._velocity = {
-                'vx': float(twist.linear.x),
-                'vy': float(twist.linear.y),
-                'wz': float(twist.angular.z),
+                'vx': velocity[0],
+                'vy': velocity[1],
+                'wz': velocity[2],
             }
             self._last_seen['odom'] = time.monotonic()
+
+    def _transform_tick(self) -> None:
+        try:
+            transform = self._tf_buffer.lookup_transform(
+                'map',
+                'base_footprint',
+                Time(),
+                timeout=Duration(seconds=0.02),
+            )
+            pose = transform_to_pose_2d(transform)
+        except (TransformException, TypeError, ValueError):
+            return
+        with self._lock:
+            self._pose = pose
+            if self._map_base_stamp.observe(
+                transform.header.stamp.sec,
+                transform.header.stamp.nanosec,
+            ):
+                self._last_seen['map_to_base'] = time.monotonic()
 
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
             freshness = dict(self._last_seen)
-            valid = (
-                now - freshness.get('odom', -math.inf) <= 1.5
-                and (
-                    now - freshness.get('map', -math.inf) <= 10.0
-                    or now - freshness.get('scan', -math.inf) <= 1.5
-                )
+            map_valid = (
+                self._map['width'] > 0
+                and self._map['height'] > 0
+                and len(self._map['data'])
+                == self._map['width'] * self._map['height']
             )
+            valid = self._teleop.gate.ready(now, freshness) and map_valid
             payload = {
                 'mode': self._mode,
                 'valid': valid,
@@ -217,14 +230,15 @@ class DashboardGateway(Node):
                 'map': copy.deepcopy(self._map),
                 'lidar': copy.deepcopy(self._lidar),
                 'health': {
-                    'ros': any(now - value <= 2.0 for value in freshness.values()),
+                    'ros': self._teleop.gate.ready(now, freshness),
                     'controller': self._controller_active,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
-                    'localization': self._localization_active and (
-                        now - freshness.get('odom', -math.inf) <= 1.5
+                    'localization': (
+                        now - freshness.get('map_to_base', -math.inf) < 0.45
                     ),
+                    'amcl': self._localization_active,
                 },
-                'navigation': dict(self._navigation),
+                'navigation': self._navigation.snapshot(),
             }
         return payload
 
@@ -247,47 +261,72 @@ class DashboardGateway(Node):
                 queued.append(self._commands.popleft())
         for command, future in queued:
             try:
-                response = self._handle_command(command)
+                response = self._handle_command(command, future)
             except Exception as exc:  # keep malformed/runtime failures off web loop
                 self.get_logger().error(f'Dashboard command failed: {exc}')
                 response = {'error': str(exc)}
-            if not future.done():
+            if response is not None and not future.done():
                 future.set_result(response)
 
-        next_command = self._watchdog.poll(time.monotonic())
+        with self._lock:
+            freshness = dict(self._last_seen)
+        next_command = self._teleop.poll(time.monotonic(), freshness)
         if next_command is not None:
             self._velocity_publisher.publish(self._twist(next_command))
 
-    def _handle_command(self, command: dict[str, Any]) -> dict[str, Any]:
+    def _handle_command(
+        self,
+        command: dict[str, Any],
+        completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
         kind = command['type']
         if kind == 'teleop_heartbeat':
-            self._watchdog.heartbeat(
-                time.monotonic(),
+            now = time.monotonic()
+            with self._lock:
+                freshness = dict(self._last_seen)
+            missing = self._teleop.heartbeat(
+                now,
                 (command['vx'], command['vy'], command['wz']),
                 command['deadman'],
+                freshness,
             )
+            if missing:
+                return {'error': 'required ROS input stale: ' + ', '.join(missing)}
             return {}
         if kind in {'soft_stop', '_disconnect_stop'}:
-            self._watchdog.stop()
+            self._teleop.watchdog.stop(force=kind == 'soft_stop')
             return {}
         if kind == 'navigate_goal':
-            return self._send_navigation_goal(command)
+            return self._send_navigation_goal(command, completion)
         if kind == 'cancel_navigation':
-            if self._goal_handle is None:
-                return {'error': 'no active navigation goal'}
-            self._goal_handle.cancel_goal_async()
             with self._lock:
-                self._navigation = {
-                    'state': 'canceled',
-                    'progress': self._navigation['progress'],
-                    'distanceRemaining': self._navigation['distanceRemaining'],
-                }
-            return {}
+                error = self._navigation.begin_cancel(command['requestId'])
+                goal_handle = self._goal_handle
+            if error is not None or goal_handle is None:
+                return {'error': error or 'no active navigation goal'}
+            try:
+                cancel_future = goal_handle.cancel_goal_async()
+            except Exception as exc:
+                with self._lock:
+                    self._navigation.cancel_response(False)
+                return {'error': f'failed to request Nav2 cancellation: {exc}'}
+            cancel_future.add_done_callback(
+                lambda result: self._on_cancel_response(result, completion)
+            )
+            return None
         return {'error': 'unsupported command'}
 
-    def _send_navigation_goal(self, command: dict[str, Any]) -> dict[str, Any]:
+    def _send_navigation_goal(
+        self,
+        command: dict[str, Any],
+        completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
         if not self._navigate.server_is_ready():
             return {'error': 'Nav2 navigate_to_pose action is unavailable'}
+        with self._lock:
+            error = self._navigation.begin_goal(command['requestId'])
+        if error is not None:
+            return {'error': error}
         goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()
         goal.pose.header.frame_id = 'map'
@@ -297,41 +336,68 @@ class DashboardGateway(Node):
         half_yaw = command['yaw'] * 0.5
         goal.pose.pose.orientation.z = math.sin(half_yaw)
         goal.pose.pose.orientation.w = math.cos(half_yaw)
-        self._initial_nav_distance = None
-        with self._lock:
-            self._navigation = {'state': 'active', 'progress': 0, 'distanceRemaining': None}
-        future = self._navigate.send_goal_async(goal, feedback_callback=self._on_nav_feedback)
-        future.add_done_callback(self._on_goal_response)
-        return {}
+        try:
+            future = self._navigate.send_goal_async(
+                goal,
+                feedback_callback=self._on_nav_feedback,
+            )
+        except Exception as exc:
+            with self._lock:
+                return self._navigation.goal_response(False, str(exc))
+        future.add_done_callback(
+            lambda response: self._on_goal_response(response, completion)
+        )
+        return None
 
-    def _on_goal_response(self, future: Any) -> None:
+    def _on_goal_response(
+        self,
+        future: Any,
+        completion: Future[dict[str, Any]],
+    ) -> None:
         try:
             handle = future.result()
         except Exception as exc:
             self.get_logger().error(f'Nav2 rejected dashboard goal: {exc}')
             with self._lock:
-                self._navigation = {'state': 'idle', 'progress': 0, 'distanceRemaining': None}
+                response = self._navigation.goal_response(False, str(exc))
+            if not completion.done():
+                completion.set_result(response)
             return
         if not handle.accepted:
             with self._lock:
-                self._navigation = {'state': 'idle', 'progress': 0, 'distanceRemaining': None}
+                response = self._navigation.goal_response(False)
+            if not completion.done():
+                completion.set_result(response)
             return
-        self._goal_handle = handle
+        with self._lock:
+            self._goal_handle = handle
+            response = self._navigation.goal_response(True)
+        if not completion.done():
+            completion.set_result(response)
         result = handle.get_result_async()
         result.add_done_callback(self._on_nav_result)
 
-    def _on_nav_feedback(self, feedback_message: Any) -> None:
-        remaining = max(0.0, float(feedback_message.feedback.distance_remaining))
-        if self._initial_nav_distance is None:
-            self._initial_nav_distance = max(remaining, 0.001)
-        ratio = 1.0 - remaining / self._initial_nav_distance
-        progress = int(max(0.0, min(100.0, 100.0 * ratio)))
+    def _on_cancel_response(
+        self,
+        future: Any,
+        completion: Future[dict[str, Any]],
+    ) -> None:
+        try:
+            accepted = bool(future.result().goals_canceling)
+        except Exception:
+            accepted = False
         with self._lock:
-            self._navigation = {
-                'state': 'active',
-                'progress': progress,
-                'distanceRemaining': round(remaining, 3),
-            }
+            response = self._navigation.cancel_response(accepted)
+        if not completion.done():
+            completion.set_result(response)
+
+    def _on_nav_feedback(self, feedback_message: Any) -> None:
+        remaining = float(feedback_message.feedback.distance_remaining)
+        with self._lock:
+            try:
+                self._navigation.feedback(remaining)
+            except ValueError:
+                return
 
     def _on_nav_result(self, future: Any) -> None:
         try:
@@ -341,18 +407,10 @@ class DashboardGateway(Node):
         state = {
             GoalStatus.STATUS_SUCCEEDED: 'succeeded',
             GoalStatus.STATUS_CANCELED: 'canceled',
-        }.get(status, 'idle')
+        }.get(status, 'failed')
         with self._lock:
-            self._navigation = {
-                'state': state,
-                'progress': 100 if state == 'succeeded' else self._navigation['progress'],
-                'distanceRemaining': (
-                    0.0
-                    if state == 'succeeded'
-                    else self._navigation['distanceRemaining']
-                ),
-            }
-        self._goal_handle = None
+            self._navigation.finish(state)
+            self._goal_handle = None
 
     def _health_tick(self) -> None:
         if self._controllers.service_is_ready() and (
@@ -377,6 +435,10 @@ class DashboardGateway(Node):
             active = False
         with self._lock:
             self._controller_active = active
+            if active:
+                self._last_seen['controller'] = time.monotonic()
+            else:
+                self._last_seen.pop('controller', None)
 
     def _on_amcl_state(self, future: Any) -> None:
         try:
@@ -387,7 +449,7 @@ class DashboardGateway(Node):
             self._localization_active = active
 
     def destroy_node(self) -> bool:
-        self._watchdog.stop()
+        self._teleop.watchdog.stop(force=True)
         self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
         self._web.stop()
         self._navigate.destroy()

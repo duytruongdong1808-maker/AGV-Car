@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import Future
+import os
 
 import pytest
 
 
+dispatched = []
+
+
 def _dispatch(command):
+    dispatched.append(command)
     result = Future()
     result.set_result({})
     return result
@@ -63,9 +68,15 @@ async def _exercise_server(aiohttp):
 
 
 def test_server_enforces_host_origin_first_frame_auth_and_request_ack():
-    aiohttp = pytest.importorskip('aiohttp')
+    try:
+        import aiohttp
+    except ImportError:
+        if os.name == 'nt':
+            raise
+        pytest.skip('python3-aiohttp must be installed by rosdep')
     from vehicle_dashboard_gateway.web_server import DashboardWebServer
 
+    dispatched.clear()
     server = DashboardWebServer(
         token='test-token',
         static_directory='',
@@ -77,3 +88,4 @@ def test_server_enforces_host_origin_first_frame_auth_and_request_ack():
         asyncio.run(_exercise_server(aiohttp))
     finally:
         server.stop()
+    assert any(command['type'] == '_disconnect_stop' for command in dispatched)

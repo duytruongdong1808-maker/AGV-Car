@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from vehicle_dashboard_gateway.frames import apply_ros_transform_2d
+from vehicle_dashboard_gateway.frames import occupancy_grid_payload
+from vehicle_dashboard_gateway.frames import transform_point_2d, transform_to_pose_2d
+
+
+def _transform(x, y, yaw):
+    return SimpleNamespace(
+        transform=SimpleNamespace(
+            translation=SimpleNamespace(x=x, y=y),
+            rotation=SimpleNamespace(
+                x=0.0,
+                y=0.0,
+                z=math.sin(yaw / 2.0),
+                w=math.cos(yaw / 2.0),
+            ),
+        )
+    )
+
+
+def test_map_to_base_transform_produces_map_pose():
+    pose = transform_to_pose_2d(_transform(2.5, -1.25, math.pi / 2.0))
+    assert pose['x'] == 2.5
+    assert pose['y'] == -1.25
+    assert pose['yaw'] == pytest.approx(math.pi / 2.0)
+
+
+def test_scan_points_are_rotated_and_translated_into_map_frame():
+    transform = _transform(2.0, 3.0, math.pi / 2.0)
+    assert transform_point_2d(1, 0, 2, 3, 0, 0, math.sqrt(0.5), math.sqrt(0.5)) == pytest.approx((2, 4))
+    points = apply_ros_transform_2d(((1.0, 0.0), (0.0, 2.0)), transform)
+    assert points[0] == pytest.approx({'x': 2.0, 'y': 4.0})
+    assert points[1] == pytest.approx({'x': 0.0, 'y': 3.0})
+
+
+def test_occupancy_payload_keeps_cells_and_origin_yaw():
+    transform = _transform(-4.0, 2.0, -math.pi / 4.0)
+    message = SimpleNamespace(
+        info=SimpleNamespace(
+            width=2,
+            height=2,
+            resolution=0.05,
+            origin=SimpleNamespace(
+                position=transform.transform.translation,
+                orientation=transform.transform.rotation,
+            ),
+        ),
+        data=(-1, 0, 50, 100),
+    )
+    payload = occupancy_grid_payload(message)
+    assert payload['data'] == [-1, 0, 50, 100]
+    assert payload['origin'] == pytest.approx({
+        'x': -4.0,
+        'y': 2.0,
+        'yaw': -math.pi / 4.0,
+    })
+
+
+def test_occupancy_payload_rejects_incomplete_or_invalid_map():
+    transform = _transform(0.0, 0.0, 0.0)
+    origin = SimpleNamespace(
+        position=transform.transform.translation,
+        orientation=transform.transform.rotation,
+    )
+    message = SimpleNamespace(
+        info=SimpleNamespace(width=2, height=2, resolution=0.05, origin=origin),
+        data=(0, 1, 2),
+    )
+    with pytest.raises(ValueError, match='length'):
+        occupancy_grid_payload(message)

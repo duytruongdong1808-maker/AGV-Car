@@ -3,6 +3,50 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field
+
+
+DASHBOARD_CMD_TOPIC = '/cmd_vel_dashboard'
+REQUIRED_ROS_MAX_AGE = {
+    # The control timer runs at 20 Hz. A 0.45 s threshold leaves one complete
+    # timer interval to publish zero within 0.5 s of the final required input.
+    'odom': 0.45,
+    'map_to_base': 0.45,
+    'controller': 0.45,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class RosFreshnessGate:
+    """Define the feedback/control inputs required before teleoperation."""
+
+    max_age: dict[str, float] = field(
+        default_factory=lambda: dict(REQUIRED_ROS_MAX_AGE)
+    )
+
+    def missing(self, now: float, last_seen: dict[str, float]) -> tuple[str, ...]:
+        return tuple(
+            source
+            for source, maximum_age in self.max_age.items()
+            if now - last_seen.get(source, float('-inf')) >= maximum_age
+        )
+
+    def ready(self, now: float, last_seen: dict[str, float]) -> bool:
+        return not self.missing(now, last_seen)
+
+
+@dataclass(slots=True)
+class TransformStampTracker:
+    """Reject repeated TF samples so an old buffered transform becomes stale."""
+
+    last_stamp: tuple[int, int] | None = None
+
+    def observe(self, seconds: int, nanoseconds: int) -> bool:
+        stamp = (seconds, nanoseconds)
+        if stamp == self.last_stamp:
+            return False
+        self.last_stamp = stamp
+        return True
 
 
 @dataclass(slots=True)
@@ -27,10 +71,11 @@ class TeleopWatchdog:
         else:
             self.stop()
 
-    def stop(self) -> None:
+    def stop(self, *, force: bool = False) -> None:
+        should_publish_zero = force or self.active or self.command != (0.0, 0.0, 0.0)
         self.active = False
         self.command = (0.0, 0.0, 0.0)
-        self.zero_pending = True
+        self.zero_pending = self.zero_pending or should_publish_zero
 
     def poll(self, now: float) -> tuple[float, float, float] | None:
         if self.active and now - self.last_heartbeat >= self.timeout:
@@ -41,3 +86,34 @@ class TeleopWatchdog:
             self.zero_pending = False
             return (0.0, 0.0, 0.0)
         return None
+
+
+@dataclass(slots=True)
+class TeleopSafety:
+    """Couple the browser heartbeat watchdog to required ROS freshness."""
+
+    watchdog: TeleopWatchdog = field(default_factory=TeleopWatchdog)
+    gate: RosFreshnessGate = field(default_factory=RosFreshnessGate)
+
+    def heartbeat(
+        self,
+        now: float,
+        command: tuple[float, float, float],
+        deadman: bool,
+        last_seen: dict[str, float],
+    ) -> tuple[str, ...]:
+        missing = self.gate.missing(now, last_seen)
+        if missing:
+            self.watchdog.stop()
+            return missing
+        self.watchdog.heartbeat(now, command, deadman)
+        return ()
+
+    def poll(
+        self,
+        now: float,
+        last_seen: dict[str, float],
+    ) -> tuple[float, float, float] | None:
+        if not self.gate.ready(now, last_seen):
+            self.watchdog.stop()
+        return self.watchdog.poll(now)

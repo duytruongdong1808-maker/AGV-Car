@@ -1,4 +1,5 @@
-from vehicle_dashboard_gateway.safety import TeleopWatchdog
+from vehicle_dashboard_gateway.safety import TeleopSafety, TeleopWatchdog
+from vehicle_dashboard_gateway.safety import TransformStampTracker
 
 
 def test_watchdog_publishes_until_timeout_then_exactly_one_zero():
@@ -19,3 +20,36 @@ def test_disconnect_or_deadman_release_stops_immediately():
     watchdog.heartbeat(2.0, (0.5, 0.4, 1.0), deadman=True)
     watchdog.heartbeat(2.1, (0.5, 0.4, 1.0), deadman=False)
     assert watchdog.poll(2.1) == (0.0, 0.0, 0.0)
+
+
+def test_stale_required_ros_stops_even_during_continued_heartbeats():
+    safety = TeleopSafety(watchdog=TeleopWatchdog(timeout=0.45))
+    fresh = {'odom': 0.0, 'map_to_base': 0.0, 'controller': 0.0}
+    assert safety.heartbeat(0.0, (0.3, 0.0, 0.0), True, fresh) == ()
+    assert safety.poll(0.1, fresh) == (0.3, 0.0, 0.0)
+
+    missing = safety.heartbeat(0.46, (0.3, 0.0, 0.0), True, fresh)
+    assert missing == ('odom', 'map_to_base', 'controller')
+    assert safety.poll(0.46, fresh) == (0.0, 0.0, 0.0)
+
+    # Further browser traffic cannot re-arm motion or repeatedly publish.
+    assert safety.heartbeat(0.6, (0.3, 0.0, 0.0), True, fresh) == (
+        'odom',
+        'map_to_base',
+        'controller',
+    )
+    assert safety.poll(0.6, fresh) is None
+
+
+def test_gateway_watchdog_deadline_is_within_half_a_second():
+    watchdog = TeleopWatchdog(timeout=0.45)
+    watchdog.heartbeat(1.0, (0.2, 0.0, 0.0), deadman=True)
+    assert watchdog.poll(1.44) == (0.2, 0.0, 0.0)
+    assert watchdog.poll(1.451) == (0.0, 0.0, 0.0)
+
+
+def test_repeated_buffered_transform_does_not_refresh_localization():
+    tracker = TransformStampTracker()
+    assert tracker.observe(12, 100)
+    assert not tracker.observe(12, 100)
+    assert tracker.observe(12, 101)
