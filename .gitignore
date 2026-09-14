@@ -6,4 +6,6 @@ logs/ci/
 __pycache__/
 .vscode/
 .agents/
+.Codex/project-context.md
+.Codex/.pipeline-state.json
 firmware/**/.pio/
