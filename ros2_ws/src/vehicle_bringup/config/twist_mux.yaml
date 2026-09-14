@@ -14,8 +14,9 @@
 
 # All command sources terminate at this mux. The output is remapped to the
 # controller-facing /cmd_vel topic by bringup.launch.py. Nav2's final safety
-# stage publishes /cmd_vel_navigation; keyboard teleop publishes
-# /cmd_vel_teleop and has the higher priority.
+# stage publishes /cmd_vel_navigation; the loopback dashboard publishes
+# /cmd_vel_dashboard; physical keyboard teleop publishes /cmd_vel_teleop and
+# remains the highest-priority source.
 twist_mux:
   ros__parameters:
     # Keep all mux inputs as Twist. The single downstream adapter owns the
@@ -26,6 +27,10 @@ twist_mux:
         topic: /cmd_vel_navigation
         timeout: 0.5
         priority: 10
+      dashboard:
+        topic: /cmd_vel_dashboard
+        timeout: 0.5
+        priority: 50
       teleop:
         topic: /cmd_vel_teleop
         timeout: 0.5

@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from vehicle_dashboard_gateway.protocol import ack, ProtocolError
+from vehicle_dashboard_gateway.protocol import validate_authenticate, validate_command
+
+
+def test_authenticate_is_strictly_allowlisted():
+    assert validate_authenticate({'type': 'authenticate', 'token': 'secret'}) == 'secret'
+    with pytest.raises(ProtocolError, match='first message'):
+        validate_authenticate({'type': 'soft_stop', 'token': 'secret'})
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_authenticate({'type': 'authenticate', 'token': 'secret', 'x': 1})
+
+
+@pytest.mark.parametrize('value', [math.nan, math.inf, -math.inf, True, '0.2'])
+def test_teleop_rejects_nonfinite_and_non_numeric_values(value):
+    with pytest.raises(ProtocolError):
+        validate_command({
+            'type': 'teleop_heartbeat',
+            'requestId': 'teleop-1',
+            'vx': value,
+            'vy': 0.0,
+            'wz': 0.0,
+            'deadman': True,
+        })
+
+
+def test_teleop_is_clamped_to_dashboard_limits():
+    command = validate_command({
+        'type': 'teleop_heartbeat',
+        'requestId': 'teleop-1',
+        'vx': 5.0,
+        'vy': -5.0,
+        'wz': 5.0,
+        'deadman': True,
+    })
+    assert (command['vx'], command['vy'], command['wz']) == (0.5, -0.4, 1.0)
+
+
+def test_commands_require_valid_request_id_and_exact_schema():
+    with pytest.raises(ProtocolError, match='requestId'):
+        validate_command({'type': 'soft_stop', 'requestId': 'contains space'})
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({'type': 'soft_stop', 'requestId': 'stop-1', 'vx': 0})
+
+
+def test_navigation_goal_accepts_only_finite_pose():
+    command = validate_command({
+        'type': 'navigate_goal',
+        'requestId': 'goal-1',
+        'x': 1.25,
+        'y': -2,
+        'yaw': 0.5,
+    })
+    assert command == {
+        'type': 'navigate_goal',
+        'requestId': 'goal-1',
+        'x': 1.25,
+        'y': -2.0,
+        'yaw': 0.5,
+    }
+
+
+def test_ack_correlates_success_and_error():
+    assert ack('goal-1') == {'type': 'ack', 'requestId': 'goal-1', 'ok': True}
+    assert ack('goal-1', error='unavailable') == {
+        'type': 'ack',
+        'requestId': 'goal-1',
+        'ok': False,
+        'error': 'unavailable',
+    }
