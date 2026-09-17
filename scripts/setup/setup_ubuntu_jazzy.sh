@@ -58,11 +58,14 @@ export LC_ALL=en_US.UTF-8
 
 # The ROS documentation distributes the apt-source package so the keyring and
 # repository definition stay current. The default version is pinned above so
-# CI does not depend on the unauthenticated GitHub releases API.
+# CI does not depend on the unauthenticated GitHub releases API. Package updates
+# can briefly restart systemd-resolved on hosted runners, so retry transient
+# DNS/network failures while downloading the pinned release asset.
 if ! dpkg-query --showformat='${Status}' --show ros2-apt-source 2>/dev/null | grep -q 'install ok installed'; then
   ros_apt_source_version="${ROS_APT_SOURCE_VERSION:-${DEFAULT_ROS_APT_SOURCE_VERSION}}"
   ros_apt_source_deb="/tmp/ros2-apt-source_${ros_apt_source_version}.${EXPECTED_UBUNTU_CODENAME}_all.deb"
   curl --fail --silent --show-error --location \
+    --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 \
     --output "${ros_apt_source_deb}" \
     "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ros_apt_source_version}/ros2-apt-source_${ros_apt_source_version}.${EXPECTED_UBUNTU_CODENAME}_all.deb"
   if [[ "${ros_apt_source_version}" == "${DEFAULT_ROS_APT_SOURCE_VERSION}" ]]; then
