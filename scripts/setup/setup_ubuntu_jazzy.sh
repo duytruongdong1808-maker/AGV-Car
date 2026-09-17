@@ -7,6 +7,10 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd)"
 readonly EXPECTED_ROS_DISTRO="jazzy"
 readonly EXPECTED_UBUNTU_CODENAME="noble"
+# Keep setup deterministic and independent of unauthenticated GitHub API
+# rate limits. Override ROS_APT_SOURCE_VERSION explicitly when updating this pin.
+readonly DEFAULT_ROS_APT_SOURCE_VERSION="1.3.0"
+readonly DEFAULT_ROS_APT_SOURCE_NOBLE_SHA256="f31d84adf5054c7d60ded0e82c0f776a77ea33af53d08f40b9ad7c94cca55296"
 
 if [[ "${EUID}" -eq 0 ]]; then
   SUDO=()
@@ -53,19 +57,17 @@ export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
 
 # The ROS documentation distributes the apt-source package so the keyring and
-# repository definition stay current. Reinstalling the same package is safe.
+# repository definition stay current. The default version is pinned above so
+# CI does not depend on the unauthenticated GitHub releases API.
 if ! dpkg-query --showformat='${Status}' --show ros2-apt-source 2>/dev/null | grep -q 'install ok installed'; then
-  ros_apt_source_version="$(curl --fail --silent --show-error --location \
-    https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest \
-    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
-  if [[ -z "${ros_apt_source_version}" ]]; then
-    echo 'Could not determine the latest ros2-apt-source release.' >&2
-    exit 1
-  fi
+  ros_apt_source_version="${ROS_APT_SOURCE_VERSION:-${DEFAULT_ROS_APT_SOURCE_VERSION}}"
   ros_apt_source_deb="/tmp/ros2-apt-source_${ros_apt_source_version}.${EXPECTED_UBUNTU_CODENAME}_all.deb"
   curl --fail --silent --show-error --location \
     --output "${ros_apt_source_deb}" \
     "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ros_apt_source_version}/ros2-apt-source_${ros_apt_source_version}.${EXPECTED_UBUNTU_CODENAME}_all.deb"
+  if [[ "${ros_apt_source_version}" == "${DEFAULT_ROS_APT_SOURCE_VERSION}" ]]; then
+    echo "${DEFAULT_ROS_APT_SOURCE_NOBLE_SHA256}  ${ros_apt_source_deb}" | sha256sum --check -
+  fi
   "${SUDO[@]}" dpkg --install "${ros_apt_source_deb}"
 fi
 
