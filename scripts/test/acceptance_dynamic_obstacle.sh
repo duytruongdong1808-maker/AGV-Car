@@ -68,11 +68,25 @@ wait_for_exit() {
   return 1
 }
 
+signal_launch_group_members() {
+  local signal="$1"
+  local pid
+  [[ -n "${launch_pgid}" ]] || return 0
+  for pid in $(ps -eo pid=,pgid= | awk -v group="${launch_pgid}" '$2 == group {print $1}'); do
+    kill -s "${signal}" "${pid}" 2>/dev/null || true
+  done
+}
+
 stop_stack() {
   set +e
   if [[ -n "${bridge_pid}" ]] && kill -0 "${bridge_pid}" 2>/dev/null; then
     kill -INT "${bridge_pid}" 2>/dev/null
     wait_for_exit "${bridge_pid}" 5 || kill -KILL "${bridge_pid}" 2>/dev/null
+  fi
+  # Reap the tracked bridge so Bash does not report its intentional KILL as a
+  # spurious failed background job after an otherwise successful acceptance.
+  if [[ -n "${bridge_pid}" ]]; then
+    wait "${bridge_pid}" 2>/dev/null || true
   fi
   if [[ -n "${launch_pgid}" ]] && kill -0 -- "-${launch_pgid}" 2>/dev/null; then
     kill -INT -- "-${launch_pgid}" 2>/dev/null
@@ -81,13 +95,8 @@ stop_stack() {
       sleep 1
     done
     kill -KILL -- "-${launch_pgid}" 2>/dev/null
+    signal_launch_group_members KILL
   fi
-  # Gazebo occasionally outlives its launcher; a survivor would publish a second
-  # /clock into whatever runs next. Safe inside a script: pkill -f matches full
-  # command lines, and this script's own is just `bash <path>`, so the pattern
-  # cannot match the shell running it the way it would from an inline shell.
-  pkill -9 -f "gz sim" 2>/dev/null
-  pkill -9 -f "ros_gz_bridge/parameter_bridge" 2>/dev/null
   bridge_pid=""
   launch_pid=""
   launch_pgid=""

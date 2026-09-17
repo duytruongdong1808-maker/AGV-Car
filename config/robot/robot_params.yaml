@@ -29,17 +29,31 @@ chassis_length: 0.55
 chassis_width: 0.42
 chassis_height: 0.14
 
-# Nav2 has historically used this conservative footprint, which includes the
-# wheel envelope and is intentionally larger than the chassis box. The goal
-# acceptance check keeps using chassis_length/width, as it did before this
-# refactor, so neither safety envelope changes silently.
-footprint_half_length: 0.30
-footprint_half_width: 0.26
+# Conveyor geometry is a simulation-only estimate traced from the supplied CAD
+# reference. It is deliberately kept here so URDF, collision footprint and
+# Gazebo inertia cannot drift apart; remeasure it before real-vehicle use.
+conveyor_length: 0.72
+conveyor_width: 0.34
+conveyor_height: 0.10
+conveyor_offset_x: 0.04
+conveyor_offset_z: 0.27
+conveyor_support_height: 0.23
 
-lidar_offset_x: 0.08
+# Full collision envelope: wheel rollers plus the conveyor's forward overhang.
+footprint_half_length: 0.42
+footprint_half_width: 0.28
+
+# Scanner is above and behind the belt's rear roller, keeping its scan plane
+# clear of the static conveyor structure.
+lidar_offset_x: -0.32
 lidar_offset_y: 0.0
-lidar_offset_z: 0.15
+lidar_offset_z: 0.38
 
 mass_base_link: 12.0
 mass_wheel_link: 0.45
 mass_lidar_link: 0.18
+# Simulation estimate for the unloaded static deck. The earlier 3.50 kg
+# placeholder was not based on a CAD mass property and saturated the existing
+# velocity-controlled wheel/contact model; 0.50 kg is an explicit estimate,
+# not a real-vehicle measurement.
+mass_conveyor_link: 0.50

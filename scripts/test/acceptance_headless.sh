@@ -61,6 +61,18 @@ signal_launch() {
   fi
 }
 
+signal_launch_group_members() {
+  local signal="$1"
+  local pid
+  [[ -n "${launch_pgid}" ]] || return 0
+  # A launcher may exit before Gazebo has reaped every descendant. Target only
+  # members of this run's dedicated setsid PGID; never sweep other ROS/Gazebo
+  # sessions on the host.
+  for pid in $(ps -eo pid=,pgid= | awk -v group="${launch_pgid}" '$2 == group {print $1}'); do
+    kill -s "${signal}" "${pid}" 2>/dev/null || true
+  done
+}
+
 stop_stack() {
   set +e
   if [[ -n "${launch_pid}" ]] && launch_is_running; then
@@ -75,6 +87,7 @@ stop_stack() {
       sleep 1
     done
     signal_launch KILL
+    signal_launch_group_members KILL
     # ros2 launch normally remains in that group, but kill the tracked leader
     # explicitly as a final guard if it detached while reaping a child.
     if kill -0 "${launch_pid}" 2>/dev/null; then
@@ -167,6 +180,7 @@ wait_for_topic /scan
 "${REPO_ROOT}/scripts/test/validate_mecanum_motion.sh"
 ros2 run vehicle_bringup validate_twist_mux.py --timeout 0.5
 stop_stack
+echo "=== drivetrain stack stopped ==="
 
 echo "=== online mapping and navigation ==="
 start_stack mapping vehicle_bringup bringup.launch.py \
@@ -177,6 +191,7 @@ python3 "${REPO_ROOT}/scripts/test/validate_map_tf.py" \
 python3 "${REPO_ROOT}/scripts/test/validate_nav_goal.py" \
   --goal-x 2.8 --goal-y 1.0 --timeout 120 --max-error 0.35
 stop_stack
+echo "=== mapping stack stopped ==="
 
 echo "=== map restart, AMCL localization and navigation ==="
 MAP_FILE="${WORKSPACE}/src/vehicle_navigation/maps/demo_map.yaml"
@@ -190,5 +205,6 @@ python3 "${REPO_ROOT}/scripts/test/validate_map_tf.py" \
 python3 "${REPO_ROOT}/scripts/test/validate_nav_goal.py" \
   --goal-x -2.0 --goal-y -2.0 --timeout 120 --max-error 0.35
 stop_stack
+echo "=== localization stack stopped ==="
 
 echo 'ALL HEADLESS ACCEPTANCE CASES PASS'

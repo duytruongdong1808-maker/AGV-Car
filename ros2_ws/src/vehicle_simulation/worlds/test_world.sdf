@@ -177,5 +177,21 @@
         </visual>
       </link>
     </model>
+
+    <!-- Warehouse bay: two shelf rows and an end-cap form a wide aisle with a
+         90-degree turn. Their axis-aligned collisions are the source for the
+         committed navigation map, not decorative meshes. -->
+    <model name="warehouse_shelf_north">
+      <static>true</static><pose>-4.6 3.8 0.75 0 0 0</pose>
+      <link name="link"><collision name="collision"><geometry><box><size>2.6 0.45 1.5</size></box></geometry></collision><visual name="visual"><geometry><box><size>2.6 0.45 1.5</size></box></geometry><material><ambient>0.35 0.42 0.50 1</ambient><diffuse>0.35 0.42 0.50 1</diffuse></material></visual></link>
+    </model>
+    <model name="warehouse_shelf_south">
+      <static>true</static><pose>-4.6 1.5 0.75 0 0 0</pose>
+      <link name="link"><collision name="collision"><geometry><box><size>2.6 0.45 1.5</size></box></geometry></collision><visual name="visual"><geometry><box><size>2.6 0.45 1.5</size></box></geometry><material><ambient>0.35 0.42 0.50 1</ambient><diffuse>0.35 0.42 0.50 1</diffuse></material></visual></link>
+    </model>
+    <model name="warehouse_aisle_endcap">
+      <static>true</static><pose>-3.1 2.65 0.75 0 0 0</pose>
+      <link name="link"><collision name="collision"><geometry><box><size>0.45 1.85 1.5</size></box></geometry></collision><visual name="visual"><geometry><box><size>0.45 1.85 1.5</size></box></geometry><material><ambient>0.82 0.57 0.16 1</ambient><diffuse>0.82 0.57 0.16 1</diffuse></material></visual></link>
+    </model>
   </world>
 </sdf>

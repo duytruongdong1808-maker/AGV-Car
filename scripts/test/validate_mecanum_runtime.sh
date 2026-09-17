@@ -52,6 +52,9 @@ for topic in /scan /odom /joint_states /tf; do
 done
 test "$(ros2 topic type /scan)" = sensor_msgs/msg/LaserScan || fail '/scan type'
 test "$(ros2 topic type /odom)" = nav_msgs/msg/Odometry || fail '/odom type'
-timeout 5 ros2 topic echo /scan --once >/dev/null || fail '/scan has no data'
-timeout 5 ros2 topic echo /odom --once >/dev/null || fail '/odom has no data'
+# GPU lidar startup under server-only software GL can take longer than the
+# controller discovery path. A bounded 20 s wait is still fail-fast, while
+# avoiding a false failure from an advertised-but-not-yet-rendered first scan.
+timeout 20 ros2 topic echo /scan --once >/dev/null || fail '/scan has no data'
+timeout 20 ros2 topic echo /odom --once >/dev/null || fail '/odom has no data'
 pass 'scan and odometry receiving data'

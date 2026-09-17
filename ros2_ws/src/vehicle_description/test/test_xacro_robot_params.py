@@ -76,6 +76,23 @@ def test_xacro_expands_the_installed_shared_robot_params():
     assert base_mass is not None
     assert _float_attribute(base_mass, 'value') == params['mass_base_link']
 
+    conveyor = _link(root, 'conveyor_link')
+    conveyor_mass = conveyor.find('./inertial/mass')
+    assert conveyor_mass is not None
+    assert _float_attribute(conveyor_mass, 'value') == params['mass_conveyor_link']
+    conveyor_collision = conveyor.find('./collision/geometry/box')
+    assert conveyor_collision is not None
+    assert [float(value) for value in conveyor_collision.attrib['size'].split()] == [
+        params['conveyor_length'],
+        params['conveyor_width'],
+        params['conveyor_height'],
+    ]
+    conveyor_origin = _joint(root, 'conveyor_joint').find('./origin')
+    assert conveyor_origin is not None
+    assert [float(value) for value in conveyor_origin.attrib['xyz'].split()] == [
+        params['conveyor_offset_x'], 0.0, params['conveyor_offset_z'],
+    ]
+
     expected_wheel_positions = {
         'front_left': (params['wheel_base_x'], params['wheel_base_y']),
         'front_right': (params['wheel_base_x'], -params['wheel_base_y']),

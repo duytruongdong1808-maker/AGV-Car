@@ -26,7 +26,10 @@ set -uo pipefail
 MODEL=${MODEL:-mecanum_vehicle}
 # `ros2 topic pub` needs a couple of seconds to create its node and match the
 # controller's subscription; the window opens only after that.
-SPINUP=${SPINUP:-3.0}
+# The conveyor's fixed deck adds a real transient before velocity reaches its
+# steady value.  Five seconds occur before (not inside) the sim-time measured
+# window, so thresholds and ground-truth acceptance remain unchanged.
+SPINUP=${SPINUP:-5.0}
 FAILURES=0
 
 need() { command -v "$1" >/dev/null || { echo "missing command: $1" >&2; exit 2; }; }

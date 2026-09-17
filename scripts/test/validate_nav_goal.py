@@ -116,11 +116,12 @@ def _load_world_geometry(world_path: Path):
 
 
 ROBOT_PARAMS = _load_robot_params()
-# This check intentionally uses the chassis box, matching its previous
-# 0.55/2 and 0.42/2 envelope. Nav2's separately named conservative footprint
-# remains available from the same source without changing acceptance behavior.
-CHASSIS_HALF_LENGTH = float(ROBOT_PARAMS['chassis_length']) / 2.0
-CHASSIS_HALF_WIDTH = float(ROBOT_PARAMS['chassis_width']) / 2.0
+# Match Nav2's injected footprint rather than only the lower chassis.  The
+# estimate includes the conveyor's forward overhang and the mecanum-wheel
+# envelope, so ground-truth acceptance cannot approve a goal that clips the
+# load while its base box remains clear.
+VEHICLE_HALF_LENGTH = float(ROBOT_PARAMS['footprint_half_length'])
+VEHICLE_HALF_WIDTH = float(ROBOT_PARAMS['footprint_half_width'])
 
 
 def quaternion_yaw(x: float, y: float, z: float, w: float) -> float:
@@ -190,8 +191,11 @@ class NavigationAcceptance(Node):
         self.truth_received = True
         c = abs(math.cos(yaw))
         s = abs(math.sin(yaw))
-        half_x = c * CHASSIS_HALF_LENGTH + s * CHASSIS_HALF_WIDTH + SAFETY_MARGIN
-        half_y = s * CHASSIS_HALF_LENGTH + c * CHASSIS_HALF_WIDTH + SAFETY_MARGIN
+        # Axis-aligned world obstacles are tested against the yaw-aware AABB
+        # projection of the complete rectangular vehicle.  It is conservative
+        # at non-zero yaw and therefore cannot miss a conveyor corner.
+        half_x = c * VEHICLE_HALF_LENGTH + s * VEHICLE_HALF_WIDTH + SAFETY_MARGIN
+        half_y = s * VEHICLE_HALF_LENGTH + c * VEHICLE_HALF_WIDTH + SAFETY_MARGIN
         x = pose.position.x
         y = pose.position.y
 
