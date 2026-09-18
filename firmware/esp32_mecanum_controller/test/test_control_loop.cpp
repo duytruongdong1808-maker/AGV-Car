@@ -169,4 +169,14 @@ TEST_F(ControlLoopTest, DesaturatesCombinedCommandWithOneUniformScale) {
     }
 }
 
+TEST_F(ControlLoopTest, CanonicalPositiveYawUsesObservedLeftTurnMixer) {
+    loop_.on_command({0.0f, 0.0f, 1.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+
+    EXPECT_LT(motors_.get_commanded_duty(0), 0.0f);
+    EXPECT_GT(motors_.get_commanded_duty(1), 0.0f);
+    EXPECT_LT(motors_.get_commanded_duty(2), 0.0f);
+    EXPECT_GT(motors_.get_commanded_duty(3), 0.0f);
+}
+
 }  // namespace

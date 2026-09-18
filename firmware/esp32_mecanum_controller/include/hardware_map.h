@@ -26,9 +26,8 @@ constexpr uint32_t kControlLoopFrequencyHz = 50;
 constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
-// +1 keeps the current left-stick turning direction; change only this value
-// to -1 when the physical chassis turns opposite to the driver input.
-constexpr int8_t kTeleopTurnDirection = 1;
+// PS4 left-stick negative X is mapped to canonical ROS +wz (CCW/left).
+constexpr int8_t kTeleopTurnDirection = -1;
 
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,
 // not vehicle measurements and never unlock the drivetrain or odometry.

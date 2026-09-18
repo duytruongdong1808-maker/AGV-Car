@@ -18,22 +18,26 @@ namespace orc_profile {
 constexpr float kMeasuredWheelBaseXM = orc_robot_config::wheel_base_x;
 constexpr float kMeasuredWheelBaseYM = orc_robot_config::wheel_base_y;
 constexpr float kMeasuredEffectiveWheelRadiusM = orc_robot_config::wheel_radius;
-// Initial average from two five-turn hand measurements: E1=1504.4 and
-// E2=1491.6 ticks/wheel-revolution. Refine with a longer ground-roll test.
+// Hand measurements: the initial five-turn runs gave E1=1504.4 and E2=1491.6;
+// the 2026-09-18 marked ten-turn confirmation gave E1=1494.6 and E2=1498.2
+// ticks/wheel-revolution. Keep the rounded common scale until a ground-roll
+// distance calibration can separate encoder scale from effective wheel radius.
 constexpr float kMeasuredEncoderTicksPerWheelRev = 1498.0f;
 
 // Encoder direction is measured by comparing raw ticks while a wheel is
 // driven in the canonical positive wheel direction.  Zero means unknown.
-constexpr int8_t kMeasuredE1EncoderPolarity = 1;  // E1 rear-left: -1 or +1
+constexpr int8_t kMeasuredE1EncoderPolarity = -1; // E1 rear-left: forward decreased raw ticks
 constexpr int8_t kMeasuredE2EncoderPolarity = 1;  // E2 rear-right: -1 or +1
 
 // MPU6050 gyro z is measured while the chassis is turned in a known CCW
 // direction.  Bias is stored in sensor-frame rad/s after the diagnostic
 // workflow's dps-to-rad/s conversion.  A real zero bias is valid only when the
 // explicit validity flag is set true.
-constexpr int8_t kMeasuredGyroZPolarity = 0;       // -1 or +1
-constexpr float kMeasuredGyroZBiasRadps = 0.0f;     // stationary bias [rad/s]
-constexpr bool kMeasuredGyroZBiasValid = false;
+// A manual CCW chassis rotation produced a negative sensor-frame rate, hence
+// polarity -1. Bias is the mean of 100 stationary samples from GYRO_BIAS.
+constexpr int8_t kMeasuredGyroZPolarity = -1;
+constexpr float kMeasuredGyroZBiasRadps = -0.01160711f;
+constexpr bool kMeasuredGyroZBiasValid = true;
 
 inline bool measurements_are_valid() {
     // Drive safety requires generated measured geometry and encoder scale.

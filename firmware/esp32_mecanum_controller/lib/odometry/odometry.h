@@ -12,14 +12,14 @@
 // The only encoder-equipped wheels on the ORC vehicle are E1 (rear-left) and
 // E2 (rear-right).  With the mecanum convention used by mecanum.h:
 //
-//   v_E1 = vx + vy + (Lx + Ly) * wz
-//   v_E2 = vx - vy - (Lx + Ly) * wz
+//   v_E1 = vx + vy - (Lx + Ly) * wz
+//   v_E2 = vx - vy + (Lx + Ly) * wz
 //
 // Therefore the two measured rear wheels and the gyro provide both translation
 // components:
 //
 //   vx = (v_E1 + v_E2) / 2
-//   vy = (v_E1 - v_E2) / 2 - (Lx + Ly) * wz
+//   vy = (v_E1 - v_E2) / 2 + (Lx + Ly) * wz
 //
 // No Arduino or hardware-driver header is used here.  The native tests and the
 // firmware use the same cumulative-tick, polarity, calibration and integration
@@ -232,7 +232,7 @@ public:
         const float half_sum = calibration_.wheel_base_x_m +
                                calibration_.wheel_base_y_m;
         const float vx = (rear_left_velocity + rear_right_velocity) / 2.0f;
-        const float vy = (rear_left_velocity - rear_right_velocity) / 2.0f -
+        const float vy = (rear_left_velocity - rear_right_velocity) / 2.0f +
                          half_sum * corrected_gyro;
         integrate(vx, vy, corrected_gyro, dt);
         telemetry_.body_velocity = {vx, vy, corrected_gyro};
@@ -247,6 +247,11 @@ public:
     // in m/s, followed by canonical CCW-positive gyro z in rad/s.
     bool update(float rear_left_velocity_mps, float rear_right_velocity_mps,
                 float gyro_z_radps, float dt) {
+        // Every sample starts invalid.  In particular, an outlier must not
+        // leave the previous successful sample marked as current/valid.
+        telemetry_.valid = false;
+        telemetry_.outlier = false;
+
         if (!calibration_.is_valid() || dt <= 0.0f || !std::isfinite(dt) ||
             !std::isfinite(rear_left_velocity_mps) ||
             !std::isfinite(rear_right_velocity_mps) ||
@@ -256,8 +261,6 @@ public:
             } else {
                 set_status(OdometryStatus::kInvalidSample);
             }
-            telemetry_.valid = false;
-            telemetry_.outlier = false;
             return false;
         }
 
@@ -270,7 +273,7 @@ public:
         const float half_sum = calibration_.wheel_base_x_m +
                                calibration_.wheel_base_y_m;
         const float vx = (rear_left_velocity_mps + rear_right_velocity_mps) / 2.0f;
-        const float vy = (rear_left_velocity_mps - rear_right_velocity_mps) / 2.0f -
+        const float vy = (rear_left_velocity_mps - rear_right_velocity_mps) / 2.0f +
                          half_sum * gyro_z_radps;
         if (std::fabs(rear_left_velocity_mps) > calibration_.max_wheel_velocity_mps ||
             std::fabs(rear_right_velocity_mps) > calibration_.max_wheel_velocity_mps ||

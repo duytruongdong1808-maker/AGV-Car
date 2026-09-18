@@ -36,8 +36,8 @@ TEST_F(Ps4MapperTest, MapsLeftStickHorizontalToInPlaceTurns) {
 
     EXPECT_EQ(left.direction, Ps4Direction::kTurnLeft);
     EXPECT_EQ(right.direction, Ps4Direction::kTurnRight);
-    EXPECT_FLOAT_EQ(left.twist.wz, -kMaxYaw);
-    EXPECT_FLOAT_EQ(right.twist.wz, kMaxYaw);
+    EXPECT_FLOAT_EQ(left.twist.wz, kMaxYaw);
+    EXPECT_FLOAT_EQ(right.twist.wz, -kMaxYaw);
     EXPECT_FLOAT_EQ(left.twist.vx, 0.0f);
     EXPECT_FLOAT_EQ(right.twist.vx, 0.0f);
     EXPECT_FLOAT_EQ(left.twist.vy, 0.0f);
@@ -45,10 +45,10 @@ TEST_F(Ps4MapperTest, MapsLeftStickHorizontalToInPlaceTurns) {
 }
 
 TEST(Ps4MapperDirectionTest, TurnDirectionCanBeInvertedWithOneConfigValue) {
-    Ps4Mapper mapper{Ps4MapperConfig{12.0f, kMaxLinear, kMaxYaw, -1}};
+    Ps4Mapper mapper{Ps4MapperConfig{12.0f, kMaxLinear, kMaxYaw, 1}};
 
-    EXPECT_FLOAT_EQ(mapper.map(-100, 0, 0).wz, kMaxYaw);
-    EXPECT_FLOAT_EQ(mapper.map(100, 0, 0).wz, -kMaxYaw);
+    EXPECT_FLOAT_EQ(mapper.map(-100, 0, 0).wz, -kMaxYaw);
+    EXPECT_FLOAT_EQ(mapper.map(100, 0, 0).wz, kMaxYaw);
 }
 
 TEST_F(Ps4MapperTest, TurnInputTakesPriorityOverForwardOrReverse) {
@@ -81,7 +81,7 @@ TEST_F(Ps4MapperTest, DeadzoneAndSpeedRemainSmooth) {
     const Ps4MapResult just_forward = mapper_.map_with_details(0, 13, 0);
     const Ps4MapResult just_turning = mapper_.map_with_details(-13, 0, 0);
     EXPECT_NEAR(just_forward.twist.vx, kMaxLinear / 88.0f, 1e-6f);
-    EXPECT_NEAR(just_turning.twist.wz, -kMaxYaw / 88.0f, 1e-6f);
+    EXPECT_NEAR(just_turning.twist.wz, kMaxYaw / 88.0f, 1e-6f);
 }
 
 }  // namespace

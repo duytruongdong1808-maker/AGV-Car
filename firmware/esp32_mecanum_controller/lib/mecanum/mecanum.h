@@ -20,7 +20,7 @@
 // Mecanum Kinematics
 // ============================================================================
 //
-// Standard mecanum drive: 4 wheels with 45° roller orientation.
+// Four-wheel mecanum drive with the ORC chassis roller/motor sign convention.
 // Inverse kinematics: Twist (vx, vy, wz) → 4 wheel velocities
 // Forward kinematics: 4 wheel velocities → Twist
 //
@@ -73,11 +73,11 @@ public:
     // Input: desired linear and angular velocity
     // Output: 4 wheel velocities (meters/sec or whatever unit input was in)
     //
-    // Formula (standard mecanum):
-    //   v0 =  vx - vy + kinematic_scale * wz   (front-left)
-    //   v1 =  vx + vy - kinematic_scale * wz   (front-right)
-    //   v2 =  vx + vy + kinematic_scale * wz   (rear-left)
-    //   v3 =  vx - vy - kinematic_scale * wz   (rear-right)
+    // Formula for this chassis (REP-103 +wz is CCW/left):
+    //   v0 =  vx - vy - kinematic_scale * wz   (front-left)
+    //   v1 =  vx + vy + kinematic_scale * wz   (front-right)
+    //   v2 =  vx + vy - kinematic_scale * wz   (rear-left)
+    //   v3 =  vx - vy + kinematic_scale * wz   (rear-right)
     //
     // Where kinematic_scale = Lx + Ly = half-chassis-length + half-chassis-width
     //
@@ -94,10 +94,10 @@ public:
         const float vy = twist.vy;
         const float wz = twist.wz;
 
-        w.v0 = vx - vy + scale * wz;
-        w.v1 = vx + vy - scale * wz;
-        w.v2 = vx + vy + scale * wz;
-        w.v3 = vx - vy - scale * wz;
+        w.v0 = vx - vy - scale * wz;
+        w.v1 = vx + vy + scale * wz;
+        w.v2 = vx + vy - scale * wz;
+        w.v3 = vx - vy + scale * wz;
 
         return w;
     }
@@ -111,19 +111,11 @@ public:
     // Inverse of the IK formula above:
     //   vx = (v0 + v1 + v2 + v3) / 4
     //   vy = (-v0 + v1 + v2 - v3) / 4
-    //   wz = (v0 - v1 + v2 - v3) / (4 * kinematic_scale)
+    //   wz = (-v0 + v1 - v2 + v3) / (4 * kinematic_scale)
     //
-    // Why (v0 - v1 + v2 - v3) and not (-v0 - v1 + v2 + v3):
-    // The IK wz-coefficients are, in wheel order (v0,v1,v2,v3): +s,-s,+s,-s.
-    // The combination (-v0 - v1 + v2 + v3) applies signs -,-,+,+ to those
-    // coefficients, giving -s -(-s) +s +(-s) = -s+s+s-s = 0 — it cancels
-    // wz completely, so that formula always recovers wz = 0 regardless of
-    // input (this was the actual bug: an algebra/sign error, not a
-    // floating-point precision issue).
-    // The correct combination (v0 - v1 + v2 - v3) applies signs +,-,+,-,
-    // matching the IK coefficient pattern, giving s+s+s+s = 4s*wz while the
-    // vx contribution cancels (vx-vx+vx-vx=0) and the vy contribution
-    // cancels (-vy-vy+vy+vy=0), leaving a clean wz recovery.
+    // The IK wz-coefficients are, in wheel order (v0,v1,v2,v3): -s,+s,-s,+s.
+    // The matching combination (-v0 + v1 - v2 + v3) cancels vx and vy and
+    // recovers 4s*wz.
 
     TwistCmd forward_kinematics(const WheelVelocities& wheels) const {
         TwistCmd twist;
@@ -139,7 +131,7 @@ public:
 
         // Avoid division by zero (should not happen if Lx + Ly > 0)
         if (scale > 1e-6f) {
-            twist.wz = (v0 - v1 + v2 - v3) / (4.0f * scale);
+            twist.wz = (-v0 + v1 - v2 + v3) / (4.0f * scale);
         } else {
             twist.wz = 0.0f;
         }

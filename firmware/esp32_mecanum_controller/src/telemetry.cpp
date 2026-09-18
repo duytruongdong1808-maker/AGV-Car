@@ -78,7 +78,7 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(snapshot.teleop.twist.vy, 3);
     out_.print(",");
     out_.print(snapshot.teleop.twist.wz, 3);
-    out_.print(") | duty(FL,FR,RL,RR)=(");
+    out_.print(") [ROS REP-103] | duty(logical FL,FR,RL,RR)=(");
     for (int i = 0; i < 4; ++i) {
         if (i != 0) out_.print(",");
         out_.print(snapshot.motor_duty[i], 3);

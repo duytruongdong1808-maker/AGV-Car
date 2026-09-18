@@ -47,7 +47,10 @@ struct Ps4MapperConfig {
     float deadzone_percent = 12.0f;
     float max_linear_mps = 0.35f;
     float max_yaw_radps = 1.20f;
-    int8_t turn_direction = 1;
+    // Convert the PS4 left-stick axis to canonical ROS yaw: left/CCW is +wz.
+    // The stick reports left as a negative X value, so the canonical default
+    // is -1. Hardware-specific actuator inversion belongs in ControlLoop.
+    int8_t turn_direction = -1;
 };
 
 struct Ps4MapResult {
@@ -66,7 +69,8 @@ public:
           turn_direction_(config.turn_direction < 0 ? -1.0f : 1.0f) {}
 
     // Map the PS4 axes to straight-only arcade steering. right_x is ignored so
-    // the left stick is the sole, unambiguous motion control.
+    // the left stick is the sole, unambiguous motion control. The returned
+    // twist uses ROS REP-103 yaw signs (left/CCW = positive wz).
     TwistCmd map(int left_x, int left_y, int right_x) const {
         return map_with_details(left_x, left_y, right_x).twist;
     }

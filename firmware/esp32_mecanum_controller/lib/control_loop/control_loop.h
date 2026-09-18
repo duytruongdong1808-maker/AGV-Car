@@ -103,7 +103,8 @@ public:
         }
 
         const WheelVelocities wheels = desaturate_wheel_velocities(
-            kinematics_.inverse_kinematics(command_), max_wheel_velocity_);
+            kinematics_.inverse_kinematics(command_),
+            max_wheel_velocity_);
 
         // Normalise into the [-1, 1] duty the IMotors contract expects. The
         // mapping from duty to actual wheel speed is not linear on a real
