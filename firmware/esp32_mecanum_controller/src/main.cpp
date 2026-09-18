@@ -9,6 +9,7 @@
 #include "orc_hardware.h"
 #include "telemetry.h"
 #include "teleop/ps4_mapper.h"
+#include "wifi_telemetry.h"
 
 namespace {
 
@@ -20,6 +21,7 @@ Ps4Mapper g_mapper(Ps4MapperConfig{
     static_cast<float>(orc_profile::kTeleopDeadzonePercent),
     orc_profile::kTeleopMaxLinearMps,
     orc_profile::kTeleopMaxYawRadps,
+    orc_profile::kTeleopTurnDirection,
 });
 const OdometryCalibration g_odometry_calibration{
     orc_profile::kMeasuredWheelBaseXM,
@@ -40,6 +42,7 @@ ControlLoop g_control_loop(g_hardware.motors(), g_kinematics,
                            orc_profile::hardware_map_is_valid());
 MemoryCalibrationStore g_calibration_store;
 TelemetryReporter g_telemetry(Serial);
+WifiTelemetryServer g_wifi_telemetry;
 
 #if defined(ORC_DIAGNOSTIC_ONLY)
 constexpr bool kDiagnosticMode = true;
@@ -58,8 +61,12 @@ void setup() {
     Serial.begin(115200);
     delay(500);
     g_runtime.setup();
+    g_wifi_telemetry.begin(Serial);
 }
 
-void loop() { g_runtime.loop(); }
+void loop() {
+    g_runtime.loop();
+    g_wifi_telemetry.update(g_runtime.latest_snapshot());
+}
 
 #endif  // ARDUINO

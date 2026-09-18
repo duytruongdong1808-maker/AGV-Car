@@ -95,10 +95,11 @@ void FirmwareRuntime::loop() {
                                    health, active_command &&
                                                reason == StopReason::kNone);
     fault_ = state_machine_.fault();
+    latest_snapshot_ = make_snapshot(reason);
 
     if (now_us - last_status_us_ >= 1000000u) {
         last_status_us_ = now_us;
-        telemetry_.print(make_snapshot(reason));
+        telemetry_.print(latest_snapshot_);
     }
 }
 
@@ -110,7 +111,10 @@ TelemetrySnapshot FirmwareRuntime::make_snapshot(StopReason reason) const {
     snapshot.drive_calibration_ready = drive_calibration_valid_;
     snapshot.odometry_calibration_ready = odometry_.calibration_valid();
     snapshot.motor_driver_ready = hardware_.status().motor_driver_ready;
+    snapshot.ps4_receiver_ready = hardware_.status().ps4_receiver_ready;
     snapshot.ps4_connected = last_sample_.gamepad_live;
+    snapshot.ps4_packet_bytes = hardware_.status().ps4_packet_bytes;
+    snapshot.ps4_status_byte = hardware_.status().ps4_status_byte;
     snapshot.imu_ready = hardware_.status().imu_ready;
     snapshot.heartbeat_alive = last_heartbeat_alive_ && heartbeat_.alive(micros());
     snapshot.battery_v = hardware_.battery_voltage();

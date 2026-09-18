@@ -22,7 +22,7 @@ import tempfile
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 WORLD = REPO_ROOT / 'ros2_ws/src/vehicle_simulation/worlds/test_world.sdf'
-GENERATOR = REPO_ROOT / 'tools/data_analysis/generate_map_from_world.py'
+GENERATOR = REPO_ROOT / 'tools/simulation/generate_map_from_world.py'
 COMMITTED_PGM = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/maps/demo_map.pgm'
 COMMITTED_YAML = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/maps/demo_map.yaml'
 

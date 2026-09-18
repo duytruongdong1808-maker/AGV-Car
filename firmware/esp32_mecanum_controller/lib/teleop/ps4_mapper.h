@@ -24,9 +24,13 @@
 // ============================================================================
 //
 // The OhStem Gamepad library presents sticks as integer percentages:
-//   leftX  < 0 = left,  leftX  > 0 = right
-//   leftY  < 0 = rear,  leftY  > 0 = forward
-//   rightX < 0 = left,  rightX > 0 = right
+//   leftX  < 0 = turn left,  leftX  > 0 = turn right
+//   leftY  < 0 = reverse,    leftY  > 0 = forward
+//
+// This vehicle intentionally uses arcade steering: it never commands lateral
+// mecanum motion or diagonal motion. Left/right has priority and commands an
+// in-place turn; only a centred leftX permits straight forward/reverse motion.
+// rightX is retained in the interface for receiver compatibility but ignored.
 //
 // This header deliberately has no Arduino dependency.  It is used by the
 // firmware and by the native unit tests with exactly the same arithmetic.
@@ -34,19 +38,16 @@
 enum class Ps4Direction : uint8_t {
     kStopped = 0,
     kForward,
-    kForwardRight,
-    kRight,
-    kRearRight,
     kRear,
-    kRearLeft,
-    kLeft,
-    kForwardLeft,
+    kTurnLeft,
+    kTurnRight,
 };
 
 struct Ps4MapperConfig {
     float deadzone_percent = 12.0f;
     float max_linear_mps = 0.35f;
     float max_yaw_radps = 1.20f;
+    int8_t turn_direction = 1;
 };
 
 struct Ps4MapResult {
@@ -61,10 +62,11 @@ public:
     explicit Ps4Mapper(const Ps4MapperConfig& config = Ps4MapperConfig())
         : deadzone_(clamp(config.deadzone_percent, 0.0f, 99.0f) / 100.0f),
           max_linear_mps_(std::fmax(0.0f, config.max_linear_mps)),
-          max_yaw_radps_(std::fmax(0.0f, config.max_yaw_radps)) {}
+          max_yaw_radps_(std::fmax(0.0f, config.max_yaw_radps)),
+          turn_direction_(config.turn_direction < 0 ? -1.0f : 1.0f) {}
 
-    // Map the three requested PS4 axes to a body-frame velocity command.
-    // Inputs outside the documented [-100, 100] range are safely clipped.
+    // Map the PS4 axes to straight-only arcade steering. right_x is ignored so
+    // the left stick is the sole, unambiguous motion control.
     TwistCmd map(int left_x, int left_y, int right_x) const {
         return map_with_details(left_x, left_y, right_x).twist;
     }
@@ -72,107 +74,43 @@ public:
     // Same mapping with read-only information used by the periodic serial
     // status line.  The command returned here is identical to map(...).
     Ps4MapResult map_with_details(int left_x, int left_y, int right_x) const {
+        (void)right_x;
         Ps4MapResult result;
-        result.direction = quantize_direction(left_x, left_y);
-        result.translation_speed_mps = translation_speed(left_x, left_y);
-        result.yaw_radps = yaw_speed(right_x);
-
-        const float diagonal_component =
-            result.translation_speed_mps * kInvSqrt2;
-        switch (result.direction) {
-            case Ps4Direction::kForward:
-                result.twist.vx = result.translation_speed_mps;
-                break;
-            case Ps4Direction::kForwardRight:
-                result.twist.vx = diagonal_component;
-                result.twist.vy = -diagonal_component;
-                break;
-            case Ps4Direction::kRight:
-                result.twist.vy = -result.translation_speed_mps;
-                break;
-            case Ps4Direction::kRearRight:
-                result.twist.vx = -diagonal_component;
-                result.twist.vy = -diagonal_component;
-                break;
-            case Ps4Direction::kRear:
-                result.twist.vx = -result.translation_speed_mps;
-                break;
-            case Ps4Direction::kRearLeft:
-                result.twist.vx = -diagonal_component;
-                result.twist.vy = diagonal_component;
-                break;
-            case Ps4Direction::kLeft:
-                result.twist.vy = result.translation_speed_mps;
-                break;
-            case Ps4Direction::kForwardLeft:
-                result.twist.vx = diagonal_component;
-                result.twist.vy = diagonal_component;
-                break;
-            case Ps4Direction::kStopped:
-                break;
+        const float turn = axis_after_deadzone(left_x);
+        if (turn < 0.0f) {
+            result.direction = Ps4Direction::kTurnLeft;
+            result.yaw_radps = turn_direction_ * turn * max_yaw_radps_;
+            result.twist.wz = result.yaw_radps;
+            return result;
         }
-        result.twist.wz = result.yaw_radps;
+        if (turn > 0.0f) {
+            result.direction = Ps4Direction::kTurnRight;
+            result.yaw_radps = turn_direction_ * turn * max_yaw_radps_;
+            result.twist.wz = result.yaw_radps;
+            return result;
+        }
+
+        const float linear = axis_after_deadzone(left_y);
+        result.twist.vx = linear * max_linear_mps_;
+        result.translation_speed_mps = std::fabs(result.twist.vx);
+        result.direction = linear > 0.0f ? Ps4Direction::kForward
+                                         : linear < 0.0f ? Ps4Direction::kRear
+                                                        : Ps4Direction::kStopped;
         return result;
-    }
-
-    // Quantize a non-zero left-stick vector into contiguous 45-degree sectors.
-    // Angle zero is forward and positive angle rotates toward the right.  The
-    // boundary convention is [center-22.5, center+22.5), so every input has
-    // exactly one sector and the +22.5-degree boundary belongs to the next
-    // clockwise sector.
-    Ps4Direction quantize_direction(int left_x, int left_y) const {
-        const float x = axis_unit(left_x);
-        const float y = axis_unit(left_y);
-        if (std::hypot(x, y) <= deadzone_) {
-            return Ps4Direction::kStopped;
-        }
-
-        float angle_degrees = std::atan2(x, y) * 180.0f / kPi;
-        if (angle_degrees < 0.0f) {
-            angle_degrees += 360.0f;
-        }
-
-        int sector = static_cast<int>(std::floor(
-            (angle_degrees + kSectorHalfWidthDegrees) / kSectorDegrees));
-        sector %= 8;
-        return static_cast<Ps4Direction>(sector + 1);
-    }
-
-    float translation_speed(int left_x, int left_y) const {
-        const float magnitude = std::fmin(
-            1.0f, std::hypot(axis_unit(left_x), axis_unit(left_y)));
-        if (magnitude <= deadzone_) {
-            return 0.0f;
-        }
-        const float remapped = (magnitude - deadzone_) / (1.0f - deadzone_);
-        return max_linear_mps_ * clamp(remapped, 0.0f, 1.0f);
-    }
-
-    float yaw_speed(int right_x) const {
-        return -axis_after_deadzone(right_x) * max_yaw_radps_;
     }
 
     static const char* direction_name(Ps4Direction direction) {
         switch (direction) {
             case Ps4Direction::kStopped: return "stop";
             case Ps4Direction::kForward: return "forward";
-            case Ps4Direction::kForwardRight: return "forward-right";
-            case Ps4Direction::kRight: return "right";
-            case Ps4Direction::kRearRight: return "rear-right";
             case Ps4Direction::kRear: return "rear";
-            case Ps4Direction::kRearLeft: return "rear-left";
-            case Ps4Direction::kLeft: return "left";
-            case Ps4Direction::kForwardLeft: return "forward-left";
+            case Ps4Direction::kTurnLeft: return "turn-left";
+            case Ps4Direction::kTurnRight: return "turn-right";
         }
         return "unknown";
     }
 
 private:
-    static constexpr float kPi = 3.14159265358979323846f;
-    static constexpr float kSectorDegrees = 45.0f;
-    static constexpr float kSectorHalfWidthDegrees = 22.5f;
-    static constexpr float kInvSqrt2 = 0.70710678118654752440f;
-
     static float clamp(float value, float lower, float upper) {
         return std::fmax(lower, std::fmin(upper, value));
     }
@@ -195,4 +133,5 @@ private:
     float deadzone_;
     float max_linear_mps_;
     float max_yaw_radps_;
+    float turn_direction_;
 };

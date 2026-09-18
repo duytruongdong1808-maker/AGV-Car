@@ -85,20 +85,39 @@ PS4GamepadReceiver::PS4GamepadReceiver(TwoWire& wire, uint8_t address)
 bool PS4GamepadReceiver::begin() {
   wire_->begin();
   wire_->beginTransmission(address_);
-  connected_ = wire_->endTransmission() == 0;
-  return connected_;
+  receiver_present_ = wire_->endTransmission() == 0;
+  connected_ = false;
+  raw_status_ = 0;
+  last_read_count_ = 0;
+  state_.clear();
+  return receiver_present_;
 }
 
 bool PS4GamepadReceiver::update() {
   uint8_t raw[30] = {0};
+
+  // The receiver protocol requires a zero-length write transaction before
+  // each 30-byte read. Besides resetting its read position, this ACK cleanly
+  // distinguishes an absent I2C receiver from an unpaired controller.
+  wire_->beginTransmission(address_);
+  if (wire_->endTransmission() != 0) {
+    receiver_present_ = false;
+    connected_ = false;
+    raw_status_ = 0;
+    last_read_count_ = 0;
+    return false;
+  }
+  receiver_present_ = true;
+
   const size_t count = wire_->requestFrom(static_cast<int>(address_),
                                           static_cast<int>(sizeof(raw)));
+  last_read_count_ = static_cast<uint8_t>(count);
   if (count != sizeof(raw)) {
     while (wire_->available()) {
       wire_->read();
     }
     connected_ = false;
-    state_.clear();
+    raw_status_ = 0;
     return false;
   }
 
@@ -106,10 +125,11 @@ bool PS4GamepadReceiver::update() {
     raw[i] = wire_->read();
   }
 
-  connected_ = raw[0] == 1;
+  receiver_present_ = true;
+  raw_status_ = raw[0];
+  connected_ = raw_status_ != 0;
   if (!connected_) {
-    state_.clear();
-    return false;
+    return true;
   }
 
   convertData(raw);

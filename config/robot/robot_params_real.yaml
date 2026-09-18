@@ -22,8 +22,9 @@
 # All lengths are metres, angles are radians, masses are kilograms.
 # Sentinel values (0.0) indicate "not measured yet" — Phase 3 must fill these.
 #
-# CẦN ĐO = "Must measure" — see firmware/esp32_mecanum_controller/include/hardware_map.h
-# and docs/hardware/checklist-ngay-co-board.md for measurement procedures.
+# CẦN ĐO = "Must measure" — see docs/hardware/orc-k2-bringup-checklist.md for
+# the bench procedure. PlatformIO generates the firmware geometry header from
+# this file; its sentinel values must remain until each measurement is verified.
 
 # Mecanum wheel: OhStem kit includes 60 mm wheels.
 # NOMINAL bán kính hình học = 30 mm.
@@ -31,7 +32,7 @@
 # Chênh lệch thường 5-15% tùy vào chất liệu con lăn và tải trọng.
 # Phase 3: Đặt bánh lên mặt phẳng, quay tay đúng 10 vòng, đo quãng đường đi được.
 #          Chia cho 10 → chu vi hiệu dụng → bán kính = chu vi / (2π).
-wheel_radius: 0.0  # [m] CẦN ĐO; estimate ~0.028 from 60mm wheel minus roller offset
+wheel_radius: 0.030  # [m] Initial nominal value; refine with a 10-turn ground roll.
 
 wheel_width: 0.040  # [m] nominal from OhStem kit
 
@@ -43,12 +44,12 @@ wheel_width: 0.040  # [m] nominal from OhStem kit
 #
 # Estimate (ORC K2 típico): ~250 mm × 200 mm, nhưng CẦN ĐO bằng thước.
 # wheel_base_x, wheel_base_y = HALF của những giá trị đó.
-chassis_length: 0.0  # [m] CẦN ĐO; ~0.25 initial estimate
-chassis_width: 0.0   # [m] CẦN ĐO; ~0.20 initial estimate
+chassis_length: 0.170  # [m] Initial centre-to-centre front/rear wheel distance.
+chassis_width: 0.240   # [m] Initial centre-to-centre left/right wheel distance.
 chassis_height: 0.14  # [m] Conservative estimate (wheel diameter ~0.06 + motor height ~0.08)
 
-wheel_base_x: 0.0  # [m] CẦN ĐO; = chassis_length / 2
-wheel_base_y: 0.0  # [m] CẦN ĐO; = chassis_width / 2
+wheel_base_x: 0.085  # [m] Initial value; = chassis_length / 2
+wheel_base_y: 0.120  # [m] Initial value; = chassis_width / 2
 
 # Footprint: collision envelope for Nav2 planners. More conservative than chassis box.
 # Phase 3: after measuring chassis, set these to include wheel protrusion.

@@ -48,7 +48,10 @@ class PS4GamepadReceiver {
 
   bool begin();
   bool update();
+  bool isReceiverPresent() const { return receiver_present_; }
   bool isConnected() const { return connected_; }
+  uint8_t rawStatus() const { return raw_status_; }
+  uint8_t lastReadCount() const { return last_read_count_; }
   const GamepadState& state() const { return state_; }
 
   void setLedColor(uint8_t red, uint8_t green, uint8_t blue);
@@ -60,7 +63,10 @@ class PS4GamepadReceiver {
 
   TwoWire* wire_;
   uint8_t address_;
+  bool receiver_present_ = false;
   bool connected_ = false;
+  uint8_t raw_status_ = 0;
+  uint8_t last_read_count_ = 0;
   GamepadState state_;
 };
 

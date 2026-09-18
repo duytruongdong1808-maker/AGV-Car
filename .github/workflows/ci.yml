@@ -30,10 +30,18 @@ jobs:
           path: ~/.platformio
           key: ${{ runner.os }}-platformio-${{ hashFiles('firmware/esp32_mecanum_controller/platformio.ini') }}
 
-      - name: Install PlatformIO and firmware build dependencies
+      - name: Install PlatformIO and firmware quality dependencies
         shell: bash
         run: |
-          python -m pip install --upgrade platformio PyYAML
+          python -m pip install --upgrade platformio PyYAML ruff
+
+      - name: Lint build-time Python
+        shell: bash
+        run: |
+          ruff check \
+            firmware/esp32_mecanum_controller/scripts/build \
+            tools/simulation \
+            ros2_ws/src/vehicle_control/test/test_robot_params.py
 
       - name: Run firmware native tests
         shell: bash

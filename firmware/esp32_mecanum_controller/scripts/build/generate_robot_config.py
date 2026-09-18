@@ -1,72 +1,104 @@
 #!/usr/bin/env python3
 # Copyright 2026 Truong Dong Duy
 #
-# PlatformIO pre-build script to generate robot_config.h from robot_params_real.yaml
-# and validate it matches the structure of robot_params.yaml (simulation).
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
 #
-# Usage: PlatformIO calls this automatically via extra_script = pre:... in platformio.ini
-# Output: firmware/esp32_mecanum_controller/include/robot_config.h
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
-import os
-import sys
-import yaml
+"""Generate the real-vehicle firmware configuration from robot YAML.
+
+``config/robot/robot_params_real.yaml`` is the source of truth for measured
+vehicle geometry. The simulation YAML must keep the same flat numeric schema
+so the two profiles cannot silently drift.
+"""
+
+from __future__ import annotations
+
+import math
 from pathlib import Path
+import sys
 
-# ============================================================================
-# Configuration paths
-# ============================================================================
+import yaml
 
-# Firmware root
-# Note: __file__ may not be defined in SCons context; use current working directory as fallback
-try:
-    FIRMWARE_DIR = Path(__file__).parent.parent.parent.absolute()
-except NameError:
-    # Fallback: assume we're running from within firmware directory
-    FIRMWARE_DIR = Path.cwd()
 
-# Robot parameter files (relative to repo root)
-REPO_ROOT = FIRMWARE_DIR.parent.parent
+SCONS_IMPORT = globals().get("Import")
+if SCONS_IMPORT is not None:
+    SCONS_IMPORT("env")
+    FIRMWARE_DIR = Path(globals()["env"]["PROJECT_DIR"]).resolve()
+else:
+    FIRMWARE_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = FIRMWARE_DIR.parents[1]
 ROBOT_PARAMS_SIM = REPO_ROOT / "config" / "robot" / "robot_params.yaml"
 ROBOT_PARAMS_REAL = REPO_ROOT / "config" / "robot" / "robot_params_real.yaml"
-
-# Output: auto-generated header
 ROBOT_CONFIG_H = FIRMWARE_DIR / "include" / "robot_config.h"
 
-# ============================================================================
-# Load and validate
-# ============================================================================
 
-def load_yaml(path):
-    """Load YAML file safely."""
+def load_params(path: Path) -> dict[str, float | int]:
+    """Load one flat numeric robot-parameter profile."""
+
     try:
-        with open(path, 'r') as f:
-            return yaml.safe_load(f)
-    except Exception as e:
-        print(f"ERROR: Failed to load {path}: {e}", file=sys.stderr)
-        sys.exit(1)
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"failed to load {path}: {exc}") from exc
 
-def validate_keys_match(sim_params, real_params):
-    """Ensure both files have identical top-level keys (same structure)."""
-    sim_keys = set(sim_params.keys())
-    real_keys = set(real_params.keys())
+    if not isinstance(loaded, dict) or not loaded:
+        raise ValueError(f"{path} must contain a non-empty mapping")
 
-    missing_in_real = sim_keys - real_keys
-    extra_in_real = real_keys - sim_keys
+    params: dict[str, float | int] = {}
+    for key, value in loaded.items():
+        if (
+            not isinstance(key, str)
+            or not key.isidentifier()
+            or not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+        ):
+            raise ValueError(
+                f"{path} must contain only identifier keys and finite numeric values"
+            )
+        params[key] = value
+    return params
 
+
+def validate_parameter_sets(
+    simulation: dict[str, float | int], real: dict[str, float | int]
+) -> None:
+    """Reject a profile whose schema differs from the simulation profile."""
+
+    missing_in_real = sorted(set(simulation) - set(real))
+    extra_in_real = sorted(set(real) - set(simulation))
     if missing_in_real or extra_in_real:
-        print("ERROR: robot_params_real.yaml does not match robot_params.yaml structure!",
-              file=sys.stderr)
+        details = []
         if missing_in_real:
-            print(f"  Missing in REAL: {missing_in_real}", file=sys.stderr)
+            details.append(f"missing in real: {', '.join(missing_in_real)}")
         if extra_in_real:
-            print(f"  Extra in REAL: {extra_in_real}", file=sys.stderr)
-        return False
+            details.append(f"extra in real: {', '.join(extra_in_real)}")
+        raise ValueError("robot parameter schemas differ (" + "; ".join(details) + ")")
 
-    return True
 
-def generate_header(real_params):
-    """Generate robot_config.h from real params."""
-    header = '''// Copyright 2026 Truong Dong Duy
+def _cpp_float(value: float | int) -> str:
+    rendered = format(float(value), ".9g")
+    if "." not in rendered and "e" not in rendered.lower():
+        rendered += ".0"
+    return f"{rendered}f"
+
+
+def generate_header(real: dict[str, float | int]) -> str:
+    """Return the checked-in C++ view of the real hardware profile."""
+
+    constants = "".join(
+        f"inline constexpr float {key} = {_cpp_float(value)};\n"
+        for key, value in real.items()
+    )
+    return f'''// Copyright 2026 Truong Dong Duy
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -82,67 +114,47 @@ def generate_header(real_params):
 
 #pragma once
 
-// ============================================================================
-// AUTO-GENERATED: Robot configuration from robot_params_real.yaml
-// ============================================================================
-//
-// DO NOT EDIT: This file is generated by scripts/build/generate_robot_config.py
-// at compile time. To change values, edit config/robot/robot_params_real.yaml
-// and rebuild.
+#include <cmath>
 
+// AUTO-GENERATED from config/robot/robot_params_real.yaml.
+// Do not edit this file. Rebuild through PlatformIO after changing the YAML.
+namespace orc_robot_config {{
+
+{constants}
+inline bool robot_config_is_valid() {{
+    return std::isfinite(wheel_radius) && wheel_radius > 0.0f &&
+           std::isfinite(wheel_base_x) && wheel_base_x > 0.0f &&
+           std::isfinite(wheel_base_y) && wheel_base_y > 0.0f;
+}}
+
+}}  // namespace orc_robot_config
 '''
 
-    # Generate constexpr for each parameter
-    for key, value in real_params.items():
-        if isinstance(value, (int, float)):
-            # Determine type
-            if isinstance(value, int):
-                header += f"constexpr int {key.upper()} = {value};\n"
-            else:
-                header += f"constexpr float {key.upper()} = {value}f;\n"
-        elif isinstance(value, str):
-            header += f"constexpr const char* {key.upper()} = \"{value}\";\n"
 
-    header += '''
-// Validator: ensure no sentinel values remain
-inline bool robot_config_is_valid() {
-    // Expect no zero-valued floats (except those explicitly allowed)
-    return WHEEL_RADIUS > 0.0f &&
-           CHASSIS_LENGTH > 0.0f &&
-           CHASSIS_WIDTH > 0.0f &&
-           WHEEL_BASE_X > 0.0f &&
-           WHEEL_BASE_Y > 0.0f;
-}
-'''
-    return header
+def generate(output_path: Path = ROBOT_CONFIG_H) -> None:
+    """Validate both YAML profiles and write the firmware header."""
 
-# ============================================================================
-# Main
-# ============================================================================
+    simulation = load_params(ROBOT_PARAMS_SIM)
+    real = load_params(ROBOT_PARAMS_REAL)
+    validate_parameter_sets(simulation, real)
+    content = generate_header(real)
+    if output_path.exists() and output_path.read_text(encoding="utf-8") == content:
+        return
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(content, encoding="utf-8")
 
-def main():
-    print(f"[robot_config] Loading params from:", file=sys.stderr)
-    print(f"  SIM:  {ROBOT_PARAMS_SIM}", file=sys.stderr)
-    print(f"  REAL: {ROBOT_PARAMS_REAL}", file=sys.stderr)
 
-    # Load both
-    sim_params = load_yaml(ROBOT_PARAMS_SIM)
-    real_params = load_yaml(ROBOT_PARAMS_REAL)
+def main() -> int:
+    try:
+        generate()
+    except (OSError, ValueError) as exc:
+        print(f"[robot_config] ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(f"[robot_config] generated {ROBOT_CONFIG_H}", file=sys.stderr)
+    return 0
 
-    # Validate structure
-    print(f"[robot_config] Validating structure...", file=sys.stderr)
-    if not validate_keys_match(sim_params, real_params):
-        sys.exit(1)
 
-    # Generate header
-    print(f"[robot_config] Generating {ROBOT_CONFIG_H}", file=sys.stderr)
-    content = generate_header(real_params)
-
-    ROBOT_CONFIG_H.parent.mkdir(parents=True, exist_ok=True)
-    with open(ROBOT_CONFIG_H, 'w') as f:
-        f.write(content)
-
-    print(f"[robot_config] OK: {ROBOT_CONFIG_H}", file=sys.stderr)
-
-if __name__ == "__main__":
-    main()
+if SCONS_IMPORT is not None:
+    generate()
+elif __name__ == "__main__":
+    raise SystemExit(main())

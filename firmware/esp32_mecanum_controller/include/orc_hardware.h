@@ -10,12 +10,15 @@
 #include "hardware_map.h"
 #include "interfaces.h"
 #include "runtime_policy.h"
+#include "ps4_link.h"
 
 struct OrcHardwareStatus {
     bool motor_driver_ready = false;
     bool motor_driver_io_ok = false;
     bool ps4_receiver_ready = false;
     bool ps4_connected = false;
+    uint8_t ps4_packet_bytes = 0;
+    uint8_t ps4_status_byte = 0;
     bool imu_ready = false;
     bool imu_sample_valid = false;
 };
@@ -85,6 +88,7 @@ private:
     ReconnectBackoff motor_retry_{kReconnectBackoffUs};
     ReconnectBackoff ps4_retry_{kReconnectBackoffUs};
     ReconnectBackoff imu_retry_{kReconnectBackoffUs};
+    Ps4PacketFreshness ps4_freshness_;
     uint8_t imu_read_failures_ = 0;
 };
 

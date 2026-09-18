@@ -25,6 +25,7 @@ public:
 
     void setup();
     void loop();
+    const TelemetrySnapshot& latest_snapshot() const { return latest_snapshot_; }
 
     // IDiagnosticActions
     void diagnostic_help(Print& out) override;
@@ -62,6 +63,7 @@ private:
     uint32_t last_sensor_us_ = 0;
     uint32_t last_status_us_ = 0;
     bool last_heartbeat_alive_ = true;
+    TelemetrySnapshot latest_snapshot_{};
 };
 
 #endif  // ARDUINO

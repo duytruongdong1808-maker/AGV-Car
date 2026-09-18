@@ -103,7 +103,7 @@ def _world_path() -> Path:
 def _load_world_geometry(world_path: Path):
     """Load the shared stdlib parser from the source checkout."""
 
-    parser_path = _repo_root() / "tools" / "data_analysis" / "sdf_geometry.py"
+    parser_path = _repo_root() / "tools" / "simulation" / "sdf_geometry.py"
     if not parser_path.is_file():
         raise FileNotFoundError(f"SDF parser not found at {parser_path}")
     spec = importlib.util.spec_from_file_location("vehicle_sdf_geometry", parser_path)

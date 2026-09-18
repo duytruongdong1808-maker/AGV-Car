@@ -45,6 +45,7 @@ void OrcHardware::begin(uint32_t now_us) {
     status_ = {};
     motor_retry_.reset();
     ps4_retry_.reset();
+    ps4_freshness_.reset();
     imu_retry_.reset();
     try_motor_driver(now_us);
     try_ps4(now_us);
@@ -77,6 +78,9 @@ void OrcHardware::try_ps4(uint32_t now_us) {
     const bool present = ps4_receiver_.begin();
     status_.ps4_receiver_ready = present;
     status_.ps4_connected = false;
+    status_.ps4_packet_bytes = 0;
+    status_.ps4_status_byte = 0;
+    ps4_freshness_.reset();
     gamepad_.attachReceiver(present ? &ps4_receiver_ : nullptr);
     if (present) {
         ps4_retry_.reset();
@@ -107,6 +111,9 @@ void OrcHardware::mark_motor_driver_lost(uint32_t now_us) {
 void OrcHardware::mark_ps4_lost(uint32_t now_us) {
     status_.ps4_receiver_ready = false;
     status_.ps4_connected = false;
+    status_.ps4_packet_bytes = 0;
+    status_.ps4_status_byte = 0;
+    ps4_freshness_.reset();
     gamepad_.attachReceiver(nullptr);
     ps4_retry_.schedule(now_us);
 }
@@ -131,14 +138,21 @@ OrcHardwareSample OrcHardware::poll(uint32_t now_us) {
     }
 
     if (status_.ps4_receiver_ready) {
-        sample.gamepad_live = gamepad_.update() && ps4_receiver_.isConnected();
-        status_.ps4_connected = sample.gamepad_live;
-        if (sample.gamepad_live) {
-            sample.gamepad = gamepad_.state();
-        } else {
+        const bool packet_valid = gamepad_.update();
+        status_.ps4_receiver_ready = ps4_receiver_.isReceiverPresent();
+        status_.ps4_packet_bytes = ps4_receiver_.lastReadCount();
+        status_.ps4_status_byte = ps4_receiver_.rawStatus();
+        if (packet_valid && ps4_receiver_.isConnected()) {
+            ps4_freshness_.mark_packet(now_us);
+        }
+        if (!status_.ps4_receiver_ready) {
             mark_ps4_lost(now_us);
         }
     }
+
+    sample.gamepad_live = ps4_freshness_.live(now_us);
+    status_.ps4_connected = sample.gamepad_live;
+    if (sample.gamepad_live) sample.gamepad = gamepad_.state();
 
     if (status_.imu_ready) {
         sample.gyro_sample_valid = read_gyro_z_sensor_radps(

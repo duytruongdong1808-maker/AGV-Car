@@ -32,10 +32,12 @@ Nav2.
 
 ## Scope boundary
 
-The simulator is a physics and navigation MVP, not a hardware abstraction
-layer. There is no invented serial/CAN/UDP protocol, motor driver, firmware
-implementation or perception pipeline. Those are roadmap items pending a BOM,
-pinout, sensor model and protocol specification.
+The ROS workspace is a physics and navigation MVP, not a hardware abstraction
+layer. The physical ORC K2 firmware lives separately in
+`firmware/esp32_mecanum_controller` and currently owns PS4 teleoperation and
+read-only Wi-Fi telemetry. A ROS-to-ESP32 command/telemetry bridge and a
+physical perception pipeline remain roadmap items pending their transport and
+safety contracts.
 
 ## Simulation clock ownership
 

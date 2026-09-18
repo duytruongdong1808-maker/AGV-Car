@@ -68,7 +68,6 @@ def _params_path() -> Path:
         )
     except ImportError as exc:
         raise RuntimeError('No source or installed robot_params.yaml found') from exc
-
     try:
         return (
             Path(get_package_share_directory('vehicle_description'))
@@ -78,6 +77,13 @@ def _params_path() -> Path:
         )
     except PackageNotFoundError as exc:
         raise RuntimeError('No source or installed robot_params.yaml found') from exc
+
+
+def _real_params_path() -> Path:
+    repository_root = _repository_root()
+    if repository_root is None:
+        pytest.skip('real hardware parameter source is not available')
+    return repository_root / 'config' / 'robot' / 'robot_params_real.yaml'
 
 
 def _load_module(path: Path):
@@ -134,3 +140,33 @@ def test_controller_config_is_derived_from_robot_params(tmp_path):
     assert kinematics['sum_of_robot_center_projection_on_X_Y_axis'] == (
         EXPECTED_PARAMS['wheel_base_x'] + EXPECTED_PARAMS['wheel_base_y']
     )
+
+
+def test_firmware_config_is_generated_from_the_real_profile():
+    repository_root = _repository_root()
+    if repository_root is None:
+        pytest.skip('firmware config generator source is not available')
+
+    generator = _load_module(
+        repository_root
+        / 'firmware'
+        / 'esp32_mecanum_controller'
+        / 'scripts'
+        / 'build'
+        / 'generate_robot_config.py'
+    )
+    simulation = generator.load_params(_params_path())
+    real = generator.load_params(_real_params_path())
+    generator.validate_parameter_sets(simulation, real)
+
+    generated_header = generator.generate_header(real)
+    committed_header = (
+        repository_root
+        / 'firmware'
+        / 'esp32_mecanum_controller'
+        / 'include'
+        / 'robot_config.h'
+    ).read_text(encoding='utf-8')
+    assert committed_header == generated_header
+    for name in real:
+        assert f'inline constexpr float {name} =' in generated_header

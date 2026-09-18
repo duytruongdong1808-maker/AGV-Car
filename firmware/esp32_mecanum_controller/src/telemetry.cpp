@@ -16,53 +16,76 @@ const char* stop_reason_name(StopReason reason) {
     return "unknown";
 }
 
-void print_bool(Print& out, bool value) { out.print(value ? "yes" : "no"); }
+const char* status_name(bool value) { return value ? "OK" : "MISSING"; }
+
+void print_battery(Print& out, float voltage) {
+    out.print("BATTERY   : ");
+    if (voltage <= 0.0f) {
+        out.println("UNAVAILABLE (0.0 V)");
+        return;
+    }
+
+    out.print(voltage, 1);
+    out.println(" V");
+}
 
 }  // namespace
 
 void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     const OdometryTelemetry& odom = snapshot.odometry;
 
-    out_.print("[status] state=");
-    out_.print(runtime_state_name(snapshot.state));
-    out_.print(" fault=");
-    out_.print(runtime_fault_name(snapshot.fault));
-    out_.print(" stop=");
-    out_.print(stop_reason_name(snapshot.stop_reason));
-    out_.print(" drive_cal=");
-    print_bool(out_, snapshot.drive_calibration_ready);
-    out_.print(" odom=");
-    out_.print(odometry_status_name(odom.status));
-    out_.print(" ps4=");
-    print_bool(out_, snapshot.ps4_connected);
-    out_.print(" mdv2=");
-    print_bool(out_, snapshot.motor_driver_ready);
-    out_.print(" imu=");
-    print_bool(out_, snapshot.imu_ready);
-    out_.print(" heartbeat=");
-    print_bool(out_, snapshot.heartbeat_alive);
-    out_.print(" battery=");
-    out_.print(snapshot.battery_v, 1);
-    out_.println("V");
+    out_.println();
+    out_.println("========== ORC K2 STATUS ==========");
 
-    out_.print("[teleop] dir=");
+    out_.print("STATE     : ");
+    out_.print(runtime_state_name(snapshot.state));
+    out_.print(" | FAULT: ");
+    out_.print(runtime_fault_name(snapshot.fault));
+    out_.print(" | STOP: ");
+    out_.print(stop_reason_name(snapshot.stop_reason));
+    out_.println();
+
+    out_.print("CALIBRATION: drive=");
+    out_.print(snapshot.drive_calibration_ready ? "READY" : "REQUIRED");
+    out_.print(" | odometry=");
+    out_.print(odometry_status_name(odom.status));
+    out_.println();
+
+    out_.print("HARDWARE  : MDV2=");
+    out_.print(status_name(snapshot.motor_driver_ready));
+    out_.print(" | IMU=");
+    out_.print(status_name(snapshot.imu_ready));
+    out_.print(" | PS4_RECEIVER=");
+    out_.print(status_name(snapshot.ps4_receiver_ready));
+    out_.print(" | PS4=");
+    out_.print(snapshot.ps4_connected ? "CONNECTED" : "DISCONNECTED");
+    out_.print(" | PS4_BYTES=");
+    out_.print(snapshot.ps4_packet_bytes);
+    out_.print(" | PS4_STATUS=0x");
+    if (snapshot.ps4_status_byte < 0x10) out_.print("0");
+    out_.print(snapshot.ps4_status_byte, HEX);
+    out_.print(" | HEARTBEAT=");
+    out_.println(status_name(snapshot.heartbeat_alive));
+    print_battery(out_, snapshot.battery_v);
+
+    out_.print("COMMAND   : ");
     out_.print(Ps4Mapper::direction_name(snapshot.teleop.direction));
-    out_.print(" translation=");
+    out_.print(" | speed=");
     out_.print(snapshot.teleop.translation_speed_mps, 3);
-    out_.print(" cmd=(");
+    out_.print(" m/s | cmd(vx,vy,wz)=(");
     out_.print(snapshot.teleop.twist.vx, 3);
     out_.print(",");
     out_.print(snapshot.teleop.twist.vy, 3);
     out_.print(",");
     out_.print(snapshot.teleop.twist.wz, 3);
-    out_.print(") duty=(");
+    out_.print(") | duty(FL,FR,RL,RR)=(");
     for (int i = 0; i < 4; ++i) {
         if (i != 0) out_.print(",");
         out_.print(snapshot.motor_duty[i], 3);
     }
     out_.println(")");
 
-    out_.print("[sensors] E1 raw=");
+    out_.print("ENCODERS  : E1 raw=");
     out_.print(odom.raw_e1_ticks);
     out_.print(" delta=");
     out_.print(static_cast<long long>(odom.raw_delta_e1_ticks));
@@ -74,22 +97,22 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(static_cast<long long>(odom.raw_delta_e2_ticks));
     out_.print(" v=");
     out_.print(odom.rear_right_velocity_mps, 4);
-    out_.print(" m/s | gyro_z sensor=");
+    out_.print(" m/s\nIMU       : gyro_z raw=");
     out_.print(odom.gyro_z_sensor_radps, 5);
-    out_.print(" canonical=");
+    out_.print(" rad/s | corrected=");
     out_.print(odom.gyro_z_radps, 5);
-    out_.print(" rad/s valid=");
-    print_bool(out_, odom.gyro_sample_valid);
+    out_.print(" rad/s | sample=");
+    out_.print(odom.gyro_sample_valid ? "VALID" : "INVALID");
     out_.println();
 
     if (odom.valid) {
-        out_.print("[odom] vx=");
+        out_.print("ODOMETRY  : VALID | velocity(vx,vy,wz)=(");
         out_.print(odom.body_velocity.vx, 4);
-        out_.print(" vy=");
+        out_.print(",");
         out_.print(odom.body_velocity.vy, 4);
-        out_.print(" wz=");
+        out_.print(",");
         out_.print(odom.body_velocity.wz, 4);
-        out_.print(" pose=(");
+        out_.print(") | pose(x,y,yaw)=(");
         out_.print(odom.pose.x, 4);
         out_.print(",");
         out_.print(odom.pose.y, 4);
@@ -97,8 +120,10 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
         out_.print(odom.pose.theta, 4);
         out_.println(")");
     } else {
-        out_.println("[odom] invalid/not-ready; no pose is reported as valid");
+        out_.println("ODOMETRY  : NOT READY (no valid pose)");
     }
+
+    out_.println("===================================");
 }
 
 #endif  // ARDUINO

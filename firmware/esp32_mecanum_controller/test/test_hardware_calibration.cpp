@@ -2,9 +2,10 @@
 
 #include "hardware_map.h"
 
-TEST(HardwareCalibrationTest, UnmeasuredVehicleStaysDriveLocked) {
-    EXPECT_FALSE(orc_profile::measurements_are_valid());
-    EXPECT_FALSE(orc_profile::hardware_map_is_valid());
+TEST(HardwareCalibrationTest, InitialDriveMeasurementsUnlockTeleopButKeepOdometryLocked) {
+    EXPECT_TRUE(orc_robot_config::robot_config_is_valid());
+    EXPECT_TRUE(orc_profile::measurements_are_valid());
+    EXPECT_TRUE(orc_profile::hardware_map_is_valid());
     EXPECT_FALSE(orc_profile::odometry_measurements_are_valid());
 }
 TEST(HardwareCalibrationTest, LogicalWheelMappingKeepsOnlyRearEncoders) {

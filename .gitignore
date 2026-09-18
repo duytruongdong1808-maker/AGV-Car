@@ -1,11 +1,16 @@
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
-logs/ci/
+logs/
 *.pyc
 __pycache__/
+.pytest_cache/
+.ruff_cache/
 .vscode/
 .agents/
 .Codex/project-context.md
 .Codex/.pipeline-state.json
 firmware/**/.pio/
+firmware/orc_probe/
+firmware/esp32_mecanum_controller/include/wifi_secrets.h
+.vendor-src-orc/

@@ -20,12 +20,15 @@ constexpr uint8_t kMpu6050Address1 = 0x69;
 
 // OhStem Motor Driver V2 port bitmasks: M1, M2, E1, E2.
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};
-constexpr int8_t kWheelDirection[4] = {-1, -1, -1, -1};
+constexpr int8_t kWheelDirection[4] = {1, -1, -1, 1};
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
 constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
+// +1 keeps the current left-stick turning direction; change only this value
+// to -1 when the physical chassis turns opposite to the driver input.
+constexpr int8_t kTeleopTurnDirection = 1;
 
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,
 // not vehicle measurements and never unlock the drivetrain or odometry.

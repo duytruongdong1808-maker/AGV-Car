@@ -1,11 +1,15 @@
-# Mecanum autonomous robot simulation
+# ORC K2 mecanum robot + ROS 2 simulation
 
-This repository contains a reproducible MVP for a holonomic mecanum robot:
-Gazebo Harmonic, ROS 2 Jazzy, `gz_ros2_control`, SLAM with `slam_toolbox`,
-map-based localization with AMCL, and navigation with Nav2. Hardware,
-firmware, custom interfaces and perception drivers are deliberately out of
-scope until a BOM, pinout and wire protocol exist; the roadmap records those
-future interfaces without inventing a driver.
+This repository contains the current ORC K2 / OhStem Yolo Uno ESP32-S3
+firmware and a reproducible ROS 2 Jazzy simulation for a holonomic mecanum
+robot. The firmware owns physical PS4 teleoperation, Motor Driver V2 I2C,
+encoder/IMU telemetry, serial diagnostics, and optional read-only Wi-Fi status;
+the ROS workspace owns Gazebo Harmonic, `gz_ros2_control`, SLAM, localization,
+Nav2, acceptance tests, and the dashboard gateway.
+
+The ESP32 Wi-Fi endpoint is telemetry-only. A ROS hardware bridge that consumes
+that endpoint and turns ROS commands into physical robot commands is not yet
+implemented; `sim:=false` therefore remains an explicit placeholder.
 
 ## Platform and installation
 
@@ -32,6 +36,30 @@ The Linux setup script is safe to re-run. It configures the official ROS apt
 source, installs ROS 2 Jazzy, the ROS-vendor Gazebo Harmonic pairing, Nav2,
 SLAM Toolbox, `twist_mux`, build tools and rosdep dependencies.
 
+## Physical ORC K2 firmware
+
+The active PlatformIO project is `firmware/esp32_mecanum_controller`. Its
+default image is `s3_serial`; diagnostic and one-wheel safety images are
+available as `s3_diagnostic` and `s3_wheel_test`.
+
+```bash
+cd firmware/esp32_mecanum_controller
+pio test -e native
+pio run -e s3_serial
+pio run -e s3_diagnostic
+```
+
+Copy `include/wifi_secrets.example.h` to the ignored
+`include/wifi_secrets.h` and set the 2.4 GHz network credentials before
+uploading if Wi-Fi status is required. The firmware serves read-only
+`/healthz` and `/status` data, including battery voltage and PS4/hardware
+state; it never accepts motion commands over Wi-Fi.
+
+Hardware wiring and calibration safety steps are documented in
+[`docs/hardware/orc-k2-bringup-checklist.md`](docs/hardware/orc-k2-bringup-checklist.md)
+and the active board profile is in
+[`firmware/esp32_mecanum_controller/docs/hardware/orc-platformio-profile.md`](firmware/esp32_mecanum_controller/docs/hardware/orc-platformio-profile.md).
+
 ## Build
 
 ```bash
@@ -42,6 +70,23 @@ source install/setup.bash
 colcon test --event-handlers console_direct+
 colcon test-result --verbose
 ```
+
+## Dashboard and ROS gateway
+
+The control dashboard is preserved as an external Git submodule. Initialise it
+only when working on the UI:
+
+```bash
+git submodule update --init --recursive dashboard
+cd dashboard && npm ci && npm run lint && npm run build
+```
+
+The repository CI intentionally does not fetch this separately hosted
+submodule because its access policy is not available to public CI runners.
+
+`vehicle_dashboard_gateway` serves the dashboard through ROS and supports the
+simulation/placeholder robot modes. It does not yet bridge the ESP32 Wi-Fi
+telemetry endpoint into ROS or send physical commands to the ORC K2.
 
 ## Launch modes
 
@@ -167,10 +212,9 @@ map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
 `colcon test`, then the headless acceptance sequence on Ubuntu 24.04. No
 workflow pushes to a remote.
 
-The next hardware phase needs an agreed motor controller, encoder/lidar
-interfaces, electrical limits, firmware protocol and calibration procedure.
-Until those are supplied, `vehicle_hardware`, `vehicle_interfaces` and
-`vehicle_perception` remain placeholders rather than fake implementations.
+The physical firmware and ROS simulation are intentionally separate until a
+ROS-to-ESP32 transport, command safety contract, and LiDAR integration are
+implemented and verified on the vehicle.
 
 See [`docs/simulation/mvp-acceptance.md`](docs/simulation/mvp-acceptance.md)
 for the acceptance matrix and [`docs/architecture/mvp-stack.md`](docs/architecture/mvp-stack.md)
