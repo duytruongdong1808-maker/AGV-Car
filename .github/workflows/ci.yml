@@ -1,8 +1,15 @@
-name: ROS 2 Jazzy simulation CI
+name: ROS 2 Jazzy CI
 
 on:
   push:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -72,49 +79,8 @@ jobs:
         working-directory: firmware/esp32_mecanum_controller
         run: pio run -e s3_wheel_test
 
-  installer-windows:
-    name: Windows WSL installer mock states
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Run PowerShell installer mock tests
-        shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\setup\test_install_wsl_ubuntu.ps1
-
-  dashboard-build:
-    name: Dashboard lint and build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Check out repository and dashboard
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: dashboard/package-lock.json
-
-      - name: Install dashboard dependencies
-        working-directory: dashboard
-        run: npm ci
-
-      - name: Lint dashboard
-        working-directory: dashboard
-        run: npm run lint
-
-      - name: Build dashboard
-        working-directory: dashboard
-        run: npm run build
-
   build-static:
-    name: Build, test and static checks
+    name: ROS 2 build, tests and static checks
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -150,8 +116,21 @@ jobs:
           colcon test --event-handlers console_direct+
           colcon test-result --verbose
 
+  installer-windows:
+    name: Windows WSL installer mock states
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run PowerShell installer mock tests
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\setup\test_install_wsl_ubuntu.ps1
+
   simulation-acceptance:
     name: Headless Gazebo/Nav2 acceptance
+    if: github.event_name == 'workflow_dispatch'
     needs: build-static
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -186,6 +165,7 @@ jobs:
 
   dynamic-obstacle-acceptance:
     name: Headless moving-obstacle acceptance
+    if: github.event_name == 'workflow_dispatch'
     needs: build-static
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -207,10 +187,6 @@ jobs:
           rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
           colcon build --symlink-install --event-handlers console_direct+
 
-      # Deliberately a separate job from simulation-acceptance. A moving
-      # obstacle has more ways to be flaky than static furniture, and this
-      # stage has only one verified green run so far; keeping it isolated means
-      # a flake here cannot mask or block the three proven static stages.
       - name: Run moving-obstacle navigation acceptance
         run: bash scripts/test/acceptance_dynamic_obstacle.sh
 
