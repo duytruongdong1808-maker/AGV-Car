@@ -36,6 +36,25 @@ Important defaults include:
 Wheel ports and direction signs must be verified on the real chassis before
 normal driving.
 
+## Source layout
+
+The PlatformIO project keeps ownership boundaries explicit:
+
+| Path | Contents and ownership |
+| --- | --- |
+| `src/` | Firmware entry points and hardware/runtime integration. |
+| `include/` | Project-wide public headers, board mappings, and generated configuration. |
+| `lib/<module>/` | Project-owned reusable headers grouped by module (`mecanum`, `odometry`, `control_loop`, etc.). |
+| `test/` | Host-side GoogleTest cases for project-owned modules. |
+| `lib/OhStemRobotics/` | Vendored OhStemRobotics implementation; do not edit during normal firmware work. |
+| `variants/` and `boards/` | Board definition and Arduino pin variant. |
+| `scripts/build/` | Build-time generation helpers. |
+| `.pio/` | PlatformIO build/dependency output; generated and not source. |
+
+Project-owned module headers use qualified include paths such as
+`mecanum/mecanum.h` to make the owning module clear. The vendored library keeps
+its upstream-style includes.
+
 ## Build environments
 
 | Environment | Purpose |
@@ -69,6 +88,12 @@ Real-vehicle geometry is generated from
 `../../../config/robot/robot_params_real.yaml`. Firmware-specific calibration
 records are kept in `include/vehicle_measurements.h`.
 
+`include/robot_config.h` is generated output, not a hand-edited source file.
+The YAML under `config/robot/` is the source of truth; change that file and
+let the PlatformIO pre-build generator refresh the header. Measured drivetrain
+and sensor values remain separate in `include/vehicle_measurements.h` and must
+only be updated from real calibration results.
+
 Do not treat nominal simulation geometry as measured real hardware data.
 Calibration gates are deliberately used to prevent incomplete measurements from
 silently becoming valid odometry or motion configuration.
@@ -101,10 +126,13 @@ to the physical controller.
 ```text
 include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
+include/robot_config.h          generated geometry (do not edit by hand)
 include/telemetry.h             telemetry snapshot contract
 include/wifi_telemetry.h        read-only Wi-Fi service
 src/main.cpp                    normal firmware entry point
 src/wheel_test.cpp              guarded wheel-port mapping utility
+lib/<module>/                    reusable project-owned modules
+test/                            host-side unit tests
 platformio.ini                  build environments
 ```
 

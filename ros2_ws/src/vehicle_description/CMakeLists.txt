@@ -22,7 +22,10 @@ set_property(
   DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../config/robot/robot_params.yaml"
 )
-install(DIRECTORY urdf launch DESTINATION share/${PROJECT_NAME})
+install(
+  DIRECTORY urdf
+  DESTINATION share/${PROJECT_NAME}
+)
 install(
   FILES
     ../../../config/robot/robot_params.yaml

@@ -16,9 +16,9 @@
 
 #include <cmath>
 
-#include "control_loop.h"
+#include "control_loop/control_loop.h"
 #include "interfaces.h"
-#include "mecanum.h"
+#include "mecanum/mecanum.h"
 
 // The failsafe is the reason this class exists, and every case below drives it
 // with an injected clock rather than a real one.  A test that has to sleep for

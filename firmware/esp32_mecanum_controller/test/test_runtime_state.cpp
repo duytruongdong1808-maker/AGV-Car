@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "runtime_state.h"
+#include "control_loop/runtime_state.h"
 
 TEST(RuntimeStateTest, DiagnosticTakesPriority) {
     RuntimeStateMachine state;

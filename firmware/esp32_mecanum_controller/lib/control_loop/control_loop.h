@@ -17,14 +17,14 @@
 #include <cstdint>
 
 #include "interfaces.h"
-#include "mecanum.h"
+#include "mecanum/mecanum.h"
 
 // ============================================================================
 // Command arbitration and failsafe, as a pure state machine
 // ============================================================================
 //
 // This is the safety-critical half of the firmware, deliberately kept free of
-// Arduino.h, micro-ROS and any hardware header so it can be exercised on a
+// Arduino.h and any hardware header so it can be exercised on a
 // laptop.  Everything it needs from the outside world arrives as arguments:
 // motors through IMotors, and time as an explicit microsecond stamp.
 //
@@ -36,13 +36,13 @@
 // Three independent conditions stop the wheels.  They are separate because
 // they fail separately, and collapsing them would hide which one fired:
 //
-//   1. Command lease expiry — no /cmd_vel within COMMAND_TIMEOUT_US.
-//      This is the normal case: the laptop stopped publishing, or the link
-//      went quiet without the transport noticing yet.
-//   2. Agent disconnect — the micro-ROS session dropped.  A robot that keeps
-//      rolling after losing its agent is the single most dangerous state this
-//      firmware can be in, so this stops immediately rather than waiting for
-//      the lease to run out.
+//   1. Command lease expiry — no fresh teleop command within
+//      COMMAND_TIMEOUT_US. This is the normal case when the PS4 input stream
+//      goes quiet without the receiver noticing yet.
+//   2. Command-link disconnect — the local PS4 input or hardware heartbeat is
+//      no longer live. A robot that keeps rolling after losing its command
+//      source is the single most dangerous state this firmware can be in, so
+//      this stops immediately rather than waiting for the lease to run out.
 //   3. Unmeasured hardware constants — hardware_map.h still holds sentinels.
 //      Commanding motors with invented geometry is worse than not moving.
 //
@@ -53,7 +53,7 @@ enum class StopReason : uint8_t {
     kNone = 0,          // wheels are being driven from a live command
     kNeverCommanded,    // nothing has arrived since boot
     kCommandTimeout,    // the 0.5 s lease expired
-    kAgentDisconnected, // micro-ROS session lost
+    kAgentDisconnected, // local command source or heartbeat lost
     kHardwareNotMeasured, // hardware_map.h still contains sentinel values
     kDiagnosticMode,    // outputs are intentionally disabled in diagnostics
 };
@@ -77,10 +77,9 @@ public:
           max_wheel_velocity_(max_wheel_velocity),
           hardware_measured_(hardware_measured) {}
 
-    // Record a velocity command and the time it arrived.  Called from the
-    // micro-ROS subscription callback on the real robot, directly from tests
-    // otherwise.  Does not touch the motors: only update() drives hardware,
-    // so there is exactly one place where the failsafe can be bypassed.
+    // Record a local PS4 teleop command (or a test command) and its arrival
+    // time. Does not touch the motors: only update() drives hardware, so there
+    // is exactly one place where the failsafe can be bypassed.
     void on_command(const TwistCmd& twist, uint32_t now_us) {
         command_ = twist;
         last_command_us_ = now_us;

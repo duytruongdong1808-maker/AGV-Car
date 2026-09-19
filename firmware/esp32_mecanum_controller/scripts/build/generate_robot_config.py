@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # Copyright 2026 Truong Dong Duy
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,8 +22,8 @@ so the two profiles cannot silently drift.
 from __future__ import annotations
 
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import yaml
 
@@ -41,7 +40,7 @@ ROBOT_PARAMS_REAL = REPO_ROOT / "config" / "robot" / "robot_params_real.yaml"
 ROBOT_CONFIG_H = FIRMWARE_DIR / "include" / "robot_config.h"
 
 
-def load_params(path: Path) -> dict[str, float | int]:
+def load_params(path: Path) -> dict[str, float]:
     """Load one flat numeric robot-parameter profile."""
 
     try:
@@ -52,7 +51,7 @@ def load_params(path: Path) -> dict[str, float | int]:
     if not isinstance(loaded, dict) or not loaded:
         raise ValueError(f"{path} must contain a non-empty mapping")
 
-    params: dict[str, float | int] = {}
+    params: dict[str, float] = {}
     for key, value in loaded.items():
         if (
             not isinstance(key, str)
@@ -69,7 +68,7 @@ def load_params(path: Path) -> dict[str, float | int]:
 
 
 def validate_parameter_sets(
-    simulation: dict[str, float | int], real: dict[str, float | int]
+    simulation: dict[str, float], real: dict[str, float]
 ) -> None:
     """Reject a profile whose schema differs from the simulation profile."""
 
@@ -84,14 +83,14 @@ def validate_parameter_sets(
         raise ValueError("robot parameter schemas differ (" + "; ".join(details) + ")")
 
 
-def _cpp_float(value: float | int) -> str:
+def _cpp_float(value: float) -> str:
     rendered = format(float(value), ".9g")
     if "." not in rendered and "e" not in rendered.lower():
         rendered += ".0"
     return f"{rendered}f"
 
 
-def generate_header(real: dict[str, float | int]) -> str:
+def generate_header(real: dict[str, float]) -> str:
     """Return the checked-in C++ view of the real hardware profile."""
 
     constants = "".join(

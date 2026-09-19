@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "runtime_policy.h"
+#include "control_loop/runtime_policy.h"
 
 TEST(RuntimePolicyTest, ReconnectBackoffIsWrapSafeAndBounded) {
     ReconnectBackoff backoff(100);

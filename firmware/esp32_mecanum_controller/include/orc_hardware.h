@@ -6,11 +6,11 @@
 #include <Wire.h>
 
 #include "OhStemRobotics.h"
-#include "control_loop.h"
+#include "control_loop/control_loop.h"
 #include "hardware_map.h"
 #include "interfaces.h"
-#include "runtime_policy.h"
-#include "ps4_link.h"
+#include "control_loop/runtime_policy.h"
+#include "control_loop/ps4_link.h"
 
 struct OrcHardwareStatus {
     bool motor_driver_ready = false;

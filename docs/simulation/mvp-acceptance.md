@@ -11,6 +11,12 @@ developer visualization, not a CI dependency. WSLg is therefore optional for
 the acceptance path; it is needed only when opening the Gazebo or RViz GUI from
 WSL.
 
+The standard push and pull-request CI job builds and tests the ROS workspace.
+The full headless acceptance matrix below runs only from a manual
+`workflow_dispatch` invocation of the `simulation-acceptance` job; the
+moving-obstacle scenario is a separate manual `dynamic-obstacle-acceptance`
+job.
+
 The `vehicle_bringup/drivetrain.launch.py` wrapper is the simulation-only
 drivetrain entry point used by the motion acceptance checks. The top-level
 `vehicle_bringup/bringup.launch.py` defaults to `sim:=true`; setting

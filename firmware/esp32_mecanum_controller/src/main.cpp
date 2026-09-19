@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 
-#include "control_loop.h"
+#include "control_loop/control_loop.h"
 #include "firmware_runtime.h"
 #include "hardware_map.h"
 #include "odometry/odometry.h"

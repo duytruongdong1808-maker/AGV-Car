@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # Copyright 2026 Truong Dong Duy
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,8 +23,8 @@ from __future__ import annotations
 
 import argparse
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from sdf_geometry import BoxCollision, parse_world_geometry
 
@@ -172,8 +171,10 @@ def render_pgm(
     extent_y = height * resolution
     lines = [
         "P2",
-        f"# {_format_extent(extent_x)} m x {_format_extent(extent_y)} m "
-        f"demo map matching {world_name}; 0=occupied, 254=free",
+        (
+            f"# {_format_extent(extent_x)} m x {_format_extent(extent_y)} m "
+            f"demo map matching {world_name}; 0=occupied, 254=free"
+        ),
         f"{width} {height}",
         str(MAX_VALUE),
     ]

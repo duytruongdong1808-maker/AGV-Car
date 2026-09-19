@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 # Copyright 2026 Truong Dong Duy
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,10 +22,10 @@ envelope from the same SDF source.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
 
 
 _POSE_COMPONENTS = 6

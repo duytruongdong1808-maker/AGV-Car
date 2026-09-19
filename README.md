@@ -11,6 +11,22 @@ The ESP32 Wi-Fi endpoint is telemetry-only. A ROS hardware bridge that consumes
 that endpoint and turns ROS commands into physical robot commands is not yet
 implemented; `sim:=false` therefore remains an explicit placeholder.
 
+## Repository layout
+
+| Path | Responsibility |
+| --- | --- |
+| [`firmware/esp32_mecanum_controller/`](firmware/esp32_mecanum_controller/README.md) | ESP32-S3 PS4 control, hardware access, odometry, diagnostics, and read-only Wi-Fi telemetry. |
+| [`ros2_ws/src/`](ros2_ws/src/) | ROS packages for description, control, simulation, localization, navigation, bringup, and the dashboard gateway. |
+| [`dashboard/`](dashboard/README.md) | Nested dashboard checkout and its browser UI. |
+| [`config/robot/`](config/robot/) | Shared simulation and real-vehicle parameter sources. |
+| [`scripts/`](scripts/README.md) | Environment setup, gateway startup, and acceptance runners. |
+| [`tools/`](tools/README.md) | Offline simulation and map-generation utilities. |
+| [`tests/`](tests/README.md) | Repository-level setup tests; subsystem tests remain beside their code. |
+| [`docs/`](docs/) | Architecture, hardware bring-up, simulation acceptance, and archived design notes. |
+
+Each ROS package documents its own ownership and focused commands in its local
+README. Start with `vehicle_bringup` for the supported end-to-end ROS launch.
+
 ## Platform and installation
 
 The supported development platform is Ubuntu 24.04 (Noble), either directly or
@@ -132,7 +148,8 @@ ros2 launch vehicle_bringup bringup.launch.py \
 
 For CI or a machine without a graphical session, use `headless:=true` and
 `rviz:=false`. WSLg is only needed for the Gazebo/RViz GUI; the simulation and
-all CI acceptance checks run server-only without WSLg. `slam:=false nav2:=true` requires an existing map YAML;
+the manually dispatched CI acceptance jobs run server-only without WSLg.
+`slam:=false nav2:=true` requires an existing map YAML;
 `nav2:=false` intentionally starts only the selected drivetrain path even if
 `slam:=true` was supplied.
 
@@ -196,7 +213,8 @@ ros2 run vehicle_bringup validate_twist_mux.py --timeout 0.5
 
 `validate_mecanum_motion.sh` checks six cases: forward, both strafes, both
 rotations and diagonal motion. It measures Gazebo ground truth and sim time,
-not wheel odometry. The full headless sequence used by CI is:
+not wheel odometry. The full headless sequence used by the manually dispatched
+simulation-acceptance CI job is:
 
 ```bash
 bash scripts/test/acceptance_headless.sh
@@ -208,9 +226,10 @@ map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
 
 ## CI and scope roadmap
 
-`.github/workflows/ci.yml` runs source/static checks, `colcon build`,
-`colcon test`, then the headless acceptance sequence on Ubuntu 24.04. No
-workflow pushes to a remote.
+`.github/workflows/ci.yml` runs firmware checks plus ROS source/static checks,
+`colcon build`, and `colcon test` on pushes and pull requests. The headless
+Gazebo/Nav2 and dynamic-obstacle acceptance jobs run only when the workflow is
+manually dispatched. No workflow pushes to a remote.
 
 The physical firmware and ROS simulation are intentionally separate until a
 ROS-to-ESP32 transport, command safety contract, and LiDAR integration are

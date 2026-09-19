@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "ps4_link.h"
+#include "control_loop/ps4_link.h"
 
 TEST(Ps4PacketFreshnessTest, RequiresAPacketAndAllowsShortGaps) {
     Ps4PacketFreshness freshness;

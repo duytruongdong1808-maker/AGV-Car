@@ -51,6 +51,8 @@ manager to use simulation time. A wall-clock controller while Gazebo advances
 simulation time would corrupt odometry, so `use_sim_time:=false` with Gazebo
 running is not a meaningful supported architecture.
 
-With `sim:=false`, Gazebo and its three control nodes are absent. The real
-vehicle instead has ESP32 firmware in the control layer; it owns its own clock
-and replaces the Gazebo controller stack rather than inheriting its exemption.
+With `sim:=false`, Gazebo and its three control nodes are absent. This is an
+explicit Phase 1 placeholder: it does not start a ROS hardware node or bridge
+commands and telemetry to the ESP32. The physical firmware owns its own clock;
+a ROS transport and safety contract are required before a real-hardware launch
+can replace the Gazebo controller stack.

@@ -5,12 +5,12 @@
 #include <Arduino.h>
 
 #include "calibration/calibration.h"
-#include "control_loop.h"
+#include "control_loop/control_loop.h"
 #include "diagnostic_console.h"
 #include "odometry/odometry.h"
 #include "orc_hardware.h"
-#include "runtime_state.h"
-#include "runtime_policy.h"
+#include "control_loop/runtime_state.h"
+#include "control_loop/runtime_policy.h"
 #include "telemetry.h"
 #include "teleop/ps4_mapper.h"
 
