@@ -13,11 +13,12 @@ The firmware currently owns:
 - encoder and IMU acquisition;
 - mecanum kinematics and local odometry support;
 - serial diagnostics and telemetry;
-- optional read-only Wi-Fi status.
+- optional Wi-Fi status and mode-gated, low-speed gesture control.
 
-Wi-Fi is **telemetry only**. It does not accept motion commands. A ROS-to-ESP32
-hardware bridge is not implemented yet, so the physical drivetrain is not
-currently driven by ROS 2 `/cmd_vel`.
+The Wi-Fi service exposes read-only status plus low-speed hand gesture commands
+for the dashboard demo. PS4 is the default mode and remains the higher-priority
+local controller. The service does not bridge ROS 2 `/cmd_vel` to the physical
+drivetrain.
 
 ## Hardware profile
 
@@ -107,7 +108,7 @@ The wheel mapping image is deliberately conservative: lift the chassis, type
 `ARM`, then select one port (`1` to `4`). Each command produces only a
 short low-speed pulse and disarms afterwards.
 
-## Wi-Fi telemetry
+## Wi-Fi status and gesture drive
 
 To enable optional Wi-Fi status:
 
@@ -115,16 +116,37 @@ To enable optional Wi-Fi status:
 cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
-Fill in the 2.4 GHz network values in the ignored
-`include/wifi_secrets.h`. For an open network, set the SSID and leave
-`ORC_WIFI_PASSWORD` as an empty string. The Wi-Fi service passes a null
-passphrase for open access points.
+Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
+may be empty for temporary bench testing. Gesture routes have no application
+token, so every host on the same network can request Camera mode and send finger
+counts after the explicit mode and arm flow. For this test setup, use an
+isolated network and keep the robot stationary or lift its wheels.
 
-The serial console reports the Wi-Fi state and IP every 10 seconds. Use the IP
-in `dashboard/.env.local` if `orc-k2.local` does not resolve on the PC.
+The serial console reports the Wi-Fi state and IP every 10 seconds. Set
+`VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
+`orc-k2.local` does not resolve on the PC, then restart the dashboard.
 
-The firmware exposes read-only health/status data. Motion control remains local
-to the physical controller.
+The dashboard's Manual Control camera view can send finger counts to the
+physical ESP32:
+
+| Request | Body | Effect |
+| --- | --- | --- |
+| `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
+| `POST /gesture/arm` | empty | Arms at zero speed while Camera mode is selected and all firmware interlocks are clear. |
+| `POST /gesture/cmd` | `0`–`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
+| `POST /gesture/stop` | empty | Immediately stops and disarms while leaving the selected mode unchanged. |
+
+The firmware chooses the speed and caps it at half the configured PS4 linear
+speed (0.175 m/s with the current 0.35 m/s setting); clients cannot send a
+speed value. Commands must refresh the 500 ms lease. A camera, browser, model,
+or Wi-Fi failure therefore stops the gesture source when its lease expires.
+Any live PS4 connection has priority and disarms gesture control. The existing
+`GET /status` and `/healthz` routes remain available; `/status` reports the
+armed gesture state, selected mode, and active command source.
+HTTP parsing runs on a separate FreeRTOS task; validated gesture events enter a
+bounded queue and the 50 Hz motor loop rechecks calibration, driver I/O,
+heartbeat, PS4 priority, and event age before applying them. Queue overflow
+requests a stop.
 
 ## Key source files
 
@@ -133,7 +155,7 @@ include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
 include/robot_config.h          generated geometry (do not edit by hand)
 include/telemetry.h             telemetry snapshot contract
-include/wifi_telemetry.h        read-only Wi-Fi service
+include/wifi_telemetry.h        Wi-Fi status and mode-gated gesture service
 src/main.cpp                    normal firmware entry point
 src/wheel_test.cpp              guarded wheel-port mapping utility
 lib/<module>/                    reusable project-owned modules

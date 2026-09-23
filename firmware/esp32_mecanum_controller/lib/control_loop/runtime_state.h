@@ -14,7 +14,7 @@ enum class RuntimeFault : uint8_t {
     kNone = 0,
     kCalibration,
     kMotorDriver,
-    kPs4Disconnected,
+    kCommandSourceUnavailable,
     kImuUnavailable,
     kOdometryDegraded,
     kHeartbeatExpired,
@@ -23,6 +23,7 @@ enum class RuntimeFault : uint8_t {
 struct RuntimeHealth {
     bool motor_driver_ready = false;
     bool ps4_connected = false;
+    bool gesture_armed = false;
     bool imu_ready = false;
     bool odometry_degraded = false;
     bool heartbeat_alive = true;
@@ -43,7 +44,8 @@ inline const char* runtime_fault_name(RuntimeFault fault) {
         case RuntimeFault::kNone: return "none";
         case RuntimeFault::kCalibration: return "calibration";
         case RuntimeFault::kMotorDriver: return "motor-driver";
-        case RuntimeFault::kPs4Disconnected: return "ps4-disconnected";
+        case RuntimeFault::kCommandSourceUnavailable:
+            return "command-source-unavailable";
         case RuntimeFault::kImuUnavailable: return "imu-unavailable";
         case RuntimeFault::kOdometryDegraded: return "odometry-degraded";
         case RuntimeFault::kHeartbeatExpired: return "heartbeat-expired";
@@ -52,8 +54,8 @@ inline const char* runtime_fault_name(RuntimeFault fault) {
 }
 
 // Pure state derivation keeps the observable lifecycle testable without
-// Arduino, timers or hardware objects.  A neutral live PS4 command is ready,
-// while a non-zero live command is driving.  StopReason remains the detailed
+// Arduino, timers or hardware objects. A live PS4 or gesture source is ready,
+// while a non-zero live command is driving. StopReason remains the detailed
 // safety explanation printed alongside this coarse lifecycle state.
 class RuntimeStateMachine {
 public:
@@ -68,9 +70,9 @@ public:
         } else if (!health.motor_driver_ready) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kMotorDriver;
-        } else if (!health.ps4_connected) {
+        } else if (!health.ps4_connected && !health.gesture_armed) {
             state_ = RuntimeState::kFaultDisconnected;
-            fault_ = RuntimeFault::kPs4Disconnected;
+            fault_ = RuntimeFault::kCommandSourceUnavailable;
         } else if (!health.heartbeat_alive) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kHeartbeatExpired;

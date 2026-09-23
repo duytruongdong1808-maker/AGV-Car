@@ -14,11 +14,27 @@ export interface Pose {
 
 export interface HardwareState {
   motorDriver: boolean | null;
+  motorDriverIoOk: boolean | null;
   ps4ReceiverReady: boolean | null;
   ps4Connected: boolean | null;
   imuReady: boolean | null;
   gyroSampleValid: boolean | null;
   heartbeatAlive: boolean | null;
+}
+
+export interface GestureDriveState {
+  available: boolean | null;
+  mode: "ps4" | "camera" | null;
+  armed: boolean | null;
+  fingerCount: number | null;
+  vx: number | null;
+  speedLimitMps: number | null;
+  leaseMs: number | null;
+}
+
+export interface ActiveControlState {
+  source: "ps4" | "gesture" | "none" | null;
+  vx: number | null;
 }
 
 export interface RosHealth {
@@ -44,6 +60,8 @@ export interface RobotTelemetry {
   pose: Pose | null;
   odometryStatus: string | null;
   hardware: HardwareState;
+  gesture: GestureDriveState | null;
+  activeControl: ActiveControlState | null;
   motorDuty: Array<number | null>;
   encoders: {
     e1Raw: number | null;

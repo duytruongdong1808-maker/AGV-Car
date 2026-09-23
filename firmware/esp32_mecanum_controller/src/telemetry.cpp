@@ -9,7 +9,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kNone: return "none/driving";
         case StopReason::kNeverCommanded: return "no PS4 command yet";
         case StopReason::kCommandTimeout: return "PS4 command timeout";
-        case StopReason::kAgentDisconnected: return "PS4 receiver disconnected";
+        case StopReason::kAgentDisconnected: return "command source disconnected";
         case StopReason::kHardwareNotMeasured: return "calibration required";
         case StopReason::kDiagnosticMode: return "diagnostic mode";
     }

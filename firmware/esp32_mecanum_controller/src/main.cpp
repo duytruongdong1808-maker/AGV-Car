@@ -8,6 +8,7 @@
 #include "odometry/odometry.h"
 #include "orc_hardware.h"
 #include "telemetry.h"
+#include "teleop/gesture_lease.h"
 #include "teleop/ps4_mapper.h"
 #include "wifi_telemetry.h"
 
@@ -23,6 +24,7 @@ Ps4Mapper g_mapper(Ps4MapperConfig{
     orc_profile::kTeleopMaxYawRadps,
     orc_profile::kTeleopTurnDirection,
 });
+GestureLease g_gesture_lease;
 const OdometryCalibration g_odometry_calibration{
     orc_profile::kMeasuredWheelBaseXM,
     orc_profile::kMeasuredWheelBaseYM,
@@ -42,7 +44,7 @@ ControlLoop g_control_loop(g_hardware.motors(), g_kinematics,
                            orc_profile::hardware_map_is_valid());
 MemoryCalibrationStore g_calibration_store;
 TelemetryReporter g_telemetry(Serial);
-WifiTelemetryServer g_wifi_telemetry;
+WifiTelemetryServer g_wifi_telemetry(g_gesture_lease);
 
 #if defined(ORC_DIAGNOSTIC_ONLY)
 constexpr bool kDiagnosticMode = true;
@@ -51,7 +53,8 @@ constexpr bool kDiagnosticMode = false;
 #endif
 
 FirmwareRuntime g_runtime(
-    g_hardware, g_control_loop, g_odometry, g_mapper, g_telemetry,
+    g_hardware, g_control_loop, g_odometry, g_mapper, g_gesture_lease,
+    g_telemetry,
     g_calibration_store, Serial, orc_profile::hardware_map_is_valid(),
     kDiagnosticMode, orc_profile::kControlLoopFrequencyHz);
 
@@ -67,6 +70,7 @@ void setup() {
 void loop() {
     g_runtime.loop();
     g_wifi_telemetry.update(g_runtime.latest_snapshot());
+    g_wifi_telemetry.process_pending_gesture_commands();
 }
 
 #endif  // ARDUINO

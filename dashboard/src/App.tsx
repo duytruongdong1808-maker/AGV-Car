@@ -14,7 +14,8 @@ import { Icon, type IconName } from "./components/Icon";
 import { PosePlot } from "./components/RobotVisuals";
 import { formatAge, formatValue } from "./lib/format";
 import { useRobotTelemetry } from "./hooks/useRobotTelemetry";
-import type { ConnectionState } from "./types/telemetry";
+import { GestureControlPanel } from "./components/GestureControlPanel";
+import type { ConnectionState, DataSource } from "./types/telemetry";
 
 type PageKey =
   | "overview"
@@ -43,7 +44,7 @@ const PAGE_COPY: Record<PageKey, { title: string; description: string }> = {
   control: {
     title: "Manual Control",
     description:
-      "Controller status and the current read-only control boundary.",
+      "Preview your hand, confirm the robot interlocks, then arm gesture drive.",
   },
   telemetry: {
     title: "Telemetry",
@@ -90,11 +91,13 @@ function connectionLabel(state: ConnectionState): string {
 
 function Sidebar({
   active,
+  source,
   onSelect,
   open,
   onClose,
 }: {
   active: PageKey;
+  source: DataSource;
   onSelect: (page: PageKey) => void;
   open: boolean;
   onClose: () => void;
@@ -164,7 +167,12 @@ function Sidebar({
             </span>
           </div>
           <p className="sidebar-privacy">
-            <span className="privacy-dot" /> Local session · Read-only
+            <span className="privacy-dot" />
+            {source === "ros2"
+              ? "ROS session · Read-only"
+              : active === "control"
+                ? "Local session · Gesture control"
+                : "Local session · Telemetry"}
           </p>
         </div>
       </aside>
@@ -253,65 +261,6 @@ function Header({
         </div>
       </div>
     </header>
-  );
-}
-
-function ManualControlPage({
-  telemetry,
-}: {
-  telemetry: ReturnType<typeof useRobotTelemetry>["telemetry"];
-}) {
-  const connected = telemetry?.hardware.ps4Connected;
-  return (
-    <div className="single-page-grid">
-      <Panel
-        title="Controller input"
-        subtitle="PS4 receiver status from firmware telemetry"
-        icon="gamepad"
-        className="control-notice-panel"
-      >
-        <div className="control-status-row">
-          <span className="control-status-icon">
-            <Icon name="gamepad" size={28} />
-          </span>
-          <div>
-            <span>PS4 controller</span>
-            <strong>
-              {connected === true
-                ? "Connected"
-                : connected === false
-                  ? "Disconnected"
-                  : "-"}
-            </strong>
-          </div>
-        </div>
-        <div className="readonly-banner">
-          <span className="readonly-lock">◎</span>
-          <div>
-            <strong>This dashboard is read-only</strong>
-            <p>
-              Drive commands remain on the physical controller. No motor control
-              endpoint is exposed here.
-            </p>
-          </div>
-        </div>
-        <div
-          className="read-only-controls"
-          aria-label="Controls are unavailable in this dashboard"
-        >
-          <span>FORWARD</span>
-          <div className="control-pad">
-            <i />
-            <i />
-            <i />
-            <i />
-            <b />
-          </div>
-          <span>LEFT · RIGHT · REVERSE</span>
-        </div>
-      </Panel>
-      <MotionCard telemetry={telemetry} />
-    </div>
   );
 }
 
@@ -529,12 +478,14 @@ function SettingsPage({ source }: { source: "esp32" | "ros2" }) {
 
 function PageContent({
   page,
+  source,
   telemetry,
   connection,
   endpoint,
   history,
 }: {
   page: PageKey;
+  source: DataSource;
   telemetry: ReturnType<typeof useRobotTelemetry>["telemetry"];
   connection: ConnectionState;
   endpoint: string;
@@ -565,7 +516,13 @@ function PageContent({
         </>
       );
     case "control":
-      return <ManualControlPage telemetry={telemetry} />;
+      return (
+        <GestureControlPanel
+          source={source}
+          telemetry={telemetry}
+          connection={connection}
+        />
+      );
     case "telemetry":
       return (
         <TelemetryPage
@@ -602,6 +559,7 @@ export default function App() {
     <div className="app-shell">
       <Sidebar
         active={page}
+        source={telemetryState.source}
         onSelect={setPage}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
@@ -655,6 +613,7 @@ export default function App() {
             )}
           <PageContent
             page={page}
+            source={telemetryState.source}
             telemetry={telemetryState.telemetry}
             connection={telemetryState.connection}
             endpoint={endpoint}
@@ -663,7 +622,10 @@ export default function App() {
           <footer className="app-footer">
             <span>ORC K2 · Mecanum mobile platform</span>
             <span>
-              <i /> Read-only telemetry · Local connection
+              <i />
+              {page === "control" && telemetryState.source === "esp32"
+                ? "Gesture lease · PS4 priority"
+                : "Read-only telemetry · Local connection"}
             </span>
           </footer>
         </div>
