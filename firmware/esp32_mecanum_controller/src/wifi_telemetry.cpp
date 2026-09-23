@@ -16,7 +16,7 @@ constexpr char kHostname[] = "orc-k2";
 
 bool has_credentials() {
     return std::strcmp(ORC_WIFI_SSID, "") != 0 &&
-           std::strcmp(ORC_WIFI_PASSWORD, "") != 0;
+           std::strcmp(ORC_WIFI_SSID, "YOUR_2_4_GHZ_WIFI_NAME") != 0;
 }
 
 bool deadline_reached(uint32_t now_ms, uint32_t deadline_ms) {
@@ -59,6 +59,7 @@ void append_json_int64(String& output, int64_t value) {
 
 void WifiTelemetryServer::begin(Print& log) {
     log_ = &log;
+    next_link_report_ms_ = millis() + kLinkReportPeriodMs;
     configured_ = has_credentials();
     if (!configured_) {
         log_->println("WiFi telemetry disabled: set wifi_secrets.h before upload.");
@@ -78,9 +79,21 @@ void WifiTelemetryServer::begin(Print& log) {
 
 void WifiTelemetryServer::update(const TelemetrySnapshot& snapshot) {
     snapshot_ = snapshot;
+    const uint32_t now_ms = millis();
+    if (deadline_reached(now_ms, next_link_report_ms_)) {
+        next_link_report_ms_ = now_ms + kLinkReportPeriodMs;
+        if (!configured_) {
+            log_->println("WiFi telemetry: disabled");
+        } else if (WiFi.status() == WL_CONNECTED) {
+            log_->print("WiFi telemetry IP: ");
+            log_->println(WiFi.localIP());
+        } else {
+            log_->print("WiFi telemetry: waiting for network, status=");
+            log_->println(static_cast<int>(WiFi.status()));
+        }
+    }
     if (!configured_) return;
 
-    const uint32_t now_ms = millis();
     if (WiFi.status() == WL_CONNECTED) {
         if (!connected_) announce_connection();
         if (server_started_) server_.handleClient();
@@ -98,7 +111,10 @@ void WifiTelemetryServer::update(const TelemetrySnapshot& snapshot) {
 
 void WifiTelemetryServer::start_connection(uint32_t now_ms) {
     WiFi.disconnect(false, false);
-    WiFi.begin(ORC_WIFI_SSID, ORC_WIFI_PASSWORD);
+    const char* password = ORC_WIFI_PASSWORD[0] == '\0'
+                               ? nullptr
+                               : ORC_WIFI_PASSWORD;
+    WiFi.begin(ORC_WIFI_SSID, password);
     next_connection_attempt_ms_ = now_ms + kReconnectPeriodMs;
     if (log_ != nullptr) log_->println("WiFi telemetry: connecting to configured network...");
 }

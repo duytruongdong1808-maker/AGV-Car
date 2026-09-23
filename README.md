@@ -17,7 +17,7 @@ implemented; `sim:=false` therefore remains an explicit placeholder.
 | --- | --- |
 | [`firmware/esp32_mecanum_controller/`](firmware/esp32_mecanum_controller/README.md) | ESP32-S3 PS4 control, hardware access, odometry, diagnostics, and read-only Wi-Fi telemetry. |
 | [`ros2_ws/src/`](ros2_ws/src/) | ROS packages for description, control, simulation, localization, navigation, bringup, and the dashboard gateway. |
-| [`dashboard/`](dashboard/README.md) | Nested dashboard checkout and its browser UI. |
+| [`dashboard/`](dashboard/README.md) | Local React/Vite telemetry dashboard and its browser UI. |
 | [`config/robot/`](config/robot/) | Shared simulation and real-vehicle parameter sources. |
 | [`scripts/`](scripts/README.md) | Environment setup, gateway startup, and acceptance runners. |
 | [`tools/`](tools/README.md) | Offline simulation and map-generation utilities. |
@@ -89,20 +89,21 @@ colcon test-result --verbose
 
 ## Dashboard and ROS gateway
 
-The control dashboard is preserved as an external Git submodule. Initialise it
-only when working on the UI:
+The dashboard is a local React/Vite app in `dashboard/`. It reads the ESP32's
+read-only `/status` endpoint through a local development proxy:
 
 ```bash
-git submodule update --init --recursive dashboard
-cd dashboard && npm ci && npm run lint && npm run build
+cd dashboard
+npm ci
+npm run dev
 ```
 
-The repository CI intentionally does not fetch this separately hosted
-submodule because its access policy is not available to public CI runners.
-
-`vehicle_dashboard_gateway` serves the dashboard through ROS and supports the
-simulation/placeholder robot modes. It does not yet bridge the ESP32 Wi-Fi
-telemetry endpoint into ROS or send physical commands to the ORC K2.
+Set `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to change the default
+`http://orc-k2.local` endpoint. The same app can be built to `dashboard/dist`
+and served by `vehicle_dashboard_gateway`; opening the gateway's private
+session URL switches the UI to read-only ROS WebSocket telemetry. The gateway
+still supports simulation/placeholder robot modes and does not bridge ESP32
+Wi-Fi telemetry into ROS or send physical commands to the ORC K2.
 
 ## Launch modes
 
@@ -226,7 +227,7 @@ map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
 
 ## CI and scope roadmap
 
-`.github/workflows/ci.yml` runs firmware checks plus ROS source/static checks,
+`.github/workflows/ci.yml` runs dashboard, firmware, and ROS checks,
 `colcon build`, and `colcon test` on pushes and pull requests. The headless
 Gazebo/Nav2 and dynamic-obstacle acceptance jobs run only when the workflow is
 manually dispatched. No workflow pushes to a remote.

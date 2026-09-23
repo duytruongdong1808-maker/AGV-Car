@@ -1,0 +1,186 @@
+import type {
+  Pose,
+  RobotTelemetry,
+  RosHealth,
+  Velocity,
+} from "../types/telemetry";
+
+type JsonRecord = Record<string, unknown>;
+
+function record(value: unknown): JsonRecord | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as JsonRecord)
+    : null;
+}
+
+function finite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function boolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function string(value: unknown): string | null {
+  return typeof value === "string" && value.length ? value : null;
+}
+
+function velocityFrom(value: unknown): Velocity | null {
+  const source = record(value);
+  if (!source) return null;
+  const vx = finite(source.vx);
+  const vy = finite(source.vy);
+  const wz = finite(source.wz);
+  return vx === null || vy === null || wz === null ? null : { vx, vy, wz };
+}
+
+function poseFrom(value: unknown): Pose | null {
+  const source = record(value);
+  if (!source) return null;
+  const x = finite(source.x);
+  const y = finite(source.y);
+  const yaw = finite(source.yaw);
+  return x === null || y === null || yaw === null ? null : { x, y, yaw };
+}
+
+function emptyRosHealth(): RosHealth {
+  return {
+    ros: null,
+    controller: null,
+    lidar: null,
+    localization: null,
+    amcl: null,
+  };
+}
+
+export function normalizeFirmwareStatus(
+  input: unknown,
+  receivedAt = Date.now(),
+): RobotTelemetry {
+  const payload = record(input) ?? {};
+  const hardwareSource = record(payload.hardware) ?? {};
+  const calibration = record(payload.calibration) ?? {};
+  const commandSource = record(payload.command) ?? {};
+  const odometry = record(payload.odometry) ?? {};
+  const encoders = record(payload.encoders) ?? {};
+  const imu = record(payload.imu) ?? {};
+  const driverReady = boolean(hardwareSource.motor_driver);
+  const odometryValid = odometry.valid === true;
+  const ps4Connected = boolean(hardwareSource.ps4_connected);
+  const state = string(payload.state);
+  const command =
+    ps4Connected && state !== "diagnostic" ? velocityFrom(commandSource) : null;
+  const odomVelocity = odometryValid ? velocityFrom(odometry) : null;
+  const pose = odometryValid ? poseFrom(odometry) : null;
+  const duty = Array.isArray(payload.motor_duty) ? payload.motor_duty : [];
+  const batteryVoltage = finite(payload.battery_v);
+
+  return {
+    source: "esp32",
+    receivedAt,
+    mode: null,
+    state,
+    fault: string(payload.fault),
+    stopReason: string(payload.stop_reason),
+    driveCalibrationReady: boolean(calibration.drive_ready),
+    odometryCalibrationReady: boolean(calibration.odometry_ready),
+    batteryV:
+      driverReady === true && batteryVoltage !== null && batteryVoltage > 0
+        ? batteryVoltage
+        : null,
+    velocity: odomVelocity,
+    command,
+    pose,
+    odometryStatus: string(odometry.status),
+    hardware: {
+      motorDriver: driverReady,
+      ps4ReceiverReady: boolean(hardwareSource.ps4_receiver_ready),
+      ps4Connected,
+      imuReady: boolean(hardwareSource.imu),
+      gyroSampleValid: boolean(imu.sample_valid),
+      heartbeatAlive: boolean(hardwareSource.heartbeat),
+    },
+    motorDuty: [0, 1, 2, 3].map((index) =>
+      driverReady === true && Array.isArray(payload.motor_duty)
+        ? finite(duty[index])
+        : null,
+    ),
+    encoders: {
+      e1Raw: driverReady === true ? finite(encoders.e1_raw) : null,
+      e1Delta: driverReady === true ? finite(encoders.e1_delta) : null,
+      e2Raw: driverReady === true ? finite(encoders.e2_raw) : null,
+      e2Delta: driverReady === true ? finite(encoders.e2_delta) : null,
+    },
+    gyro: {
+      rawRadps: imu.sample_valid === true ? finite(imu.gyro_z_raw_radps) : null,
+      calibratedRadps:
+        imu.sample_valid === true ? finite(imu.gyro_z_radps) : null,
+    },
+    rosHealth: emptyRosHealth(),
+    navigationState: null,
+  };
+}
+
+export function normalizeRosSnapshot(
+  input: unknown,
+  receivedAt = Date.now(),
+): RobotTelemetry | null {
+  const payload = record(input);
+  if (!payload || payload.valid !== true) return null;
+
+  const health = record(payload.health) ?? {};
+  const navigation = record(payload.navigation) ?? {};
+  const velocity = velocityFrom(payload.velocity);
+  const pose = poseFrom(payload.pose);
+  return {
+    source: "ros2",
+    receivedAt,
+    mode: string(payload.mode),
+    state:
+      velocity && Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
+        ? "driving"
+        : "ready",
+    fault: null,
+    stopReason: null,
+    driveCalibrationReady: null,
+    odometryCalibrationReady: null,
+    batteryV: null,
+    velocity,
+    command: velocity,
+    pose,
+    odometryStatus: null,
+    hardware: {
+      motorDriver: null,
+      ps4ReceiverReady: null,
+      ps4Connected: null,
+      imuReady: null,
+      gyroSampleValid: null,
+      heartbeatAlive: null,
+    },
+    motorDuty: [null, null, null, null],
+    encoders: { e1Raw: null, e1Delta: null, e2Raw: null, e2Delta: null },
+    gyro: { rawRadps: null, calibratedRadps: null },
+    rosHealth: {
+      ros: boolean(health.ros),
+      controller: boolean(health.controller),
+      lidar: boolean(health.lidar),
+      localization: boolean(health.localization),
+      amcl: boolean(health.amcl),
+    },
+    navigationState: string(navigation.state),
+  };
+}
+
+export async function fetchFirmwareStatus(
+  signal: AbortSignal,
+): Promise<RobotTelemetry> {
+  const response = await fetch("/api/robot/status", {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) throw new Error(`Robot returned HTTP ${response.status}`);
+  const payload: unknown = await response.json();
+  return normalizeFirmwareStatus(payload);
+}

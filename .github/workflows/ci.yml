@@ -22,6 +22,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dashboard-checks:
+    name: Dashboard lint, types, tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Lint, typecheck, test and build
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
   firmware-build-test:
     name: Firmware native tests and ESP32-S3 builds
     runs-on: ubuntu-24.04

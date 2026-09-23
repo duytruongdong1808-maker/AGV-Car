@@ -81,20 +81,23 @@ Launch arguments:
 If no valid static directory is supplied, the ROS/WebSocket service can still
 start, but static dashboard pages are unavailable.
 
-## Dashboard submodule
+## Dashboard client
 
-The UI is stored as the repository's `dashboard` Git submodule. From the
-repository root:
+The UI is maintained in the repository's `dashboard/` directory. From the
+repository root, build it with:
 
 ```bash
-git submodule update --init --recursive dashboard
 cd dashboard
 npm ci
 npm run lint
+npm run typecheck
+npm test
 npm run build
 ```
 
-Point `static_directory` at the resulting static build directory.
+Point `static_directory` at `dashboard/dist`. The client uses the private
+session token from the gateway URL and consumes snapshots over the existing
+WebSocket. This dashboard view is read-only and sends no gateway commands.
 
 ## Current physical-robot boundary
 
