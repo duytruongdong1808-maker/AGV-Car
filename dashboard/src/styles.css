@@ -4017,8 +4017,13 @@ button:disabled {
   }
 
   .topbar-meta {
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: flex-start;
     gap: 8px;
+  }
+
+  .topbar-meta > * {
+    max-width: 100%;
   }
 }
 
