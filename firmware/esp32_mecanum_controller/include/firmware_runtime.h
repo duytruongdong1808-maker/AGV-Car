@@ -12,12 +12,14 @@
 #include "control_loop/runtime_state.h"
 #include "control_loop/runtime_policy.h"
 #include "telemetry.h"
+#include "teleop/gesture_lease.h"
 #include "teleop/ps4_mapper.h"
 
 class FirmwareRuntime final : public IDiagnosticActions {
 public:
     FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                     Odometry& odometry, Ps4Mapper& mapper,
+                    GestureLease& gesture_lease,
                     TelemetryReporter& telemetry, ICalibrationStore& store,
                     Stream& serial, bool drive_calibration_valid,
                     bool diagnostic_mode,
@@ -44,6 +46,7 @@ private:
     ControlLoop& control_loop_;
     Odometry& odometry_;
     Ps4Mapper& mapper_;
+    GestureLease& gesture_lease_;
     TelemetryReporter& telemetry_;
     ICalibrationStore& calibration_store_;
     Stream& serial_;

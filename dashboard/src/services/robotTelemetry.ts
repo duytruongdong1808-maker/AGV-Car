@@ -1,5 +1,7 @@
 import type {
   Pose,
+  ActiveControlState,
+  GestureDriveState,
   RobotTelemetry,
   RosHealth,
   Velocity,
@@ -43,6 +45,32 @@ function poseFrom(value: unknown): Pose | null {
   return x === null || y === null || yaw === null ? null : { x, y, yaw };
 }
 
+function gestureFrom(value: unknown): GestureDriveState | null {
+  const source = record(value);
+  if (!source) return null;
+  const mode = string(source.mode);
+  return {
+    available: boolean(source.available),
+    mode: mode === "ps4" || mode === "camera" ? mode : null,
+    armed: boolean(source.armed),
+    fingerCount: finite(source.finger_count),
+    vx: finite(source.vx),
+    speedLimitMps: finite(source.speed_limit_mps),
+    leaseMs: finite(source.lease_ms),
+  };
+}
+
+function activeControlFrom(value: unknown): ActiveControlState | null {
+  const source = record(value);
+  if (!source) return null;
+  const name = string(source.source);
+  return {
+    source:
+      name === "ps4" || name === "gesture" || name === "none" ? name : null,
+    vx: finite(source.vx),
+  };
+}
+
 function emptyRosHealth(): RosHealth {
   return {
     ros: null,
@@ -61,6 +89,8 @@ export function normalizeFirmwareStatus(
   const hardwareSource = record(payload.hardware) ?? {};
   const calibration = record(payload.calibration) ?? {};
   const commandSource = record(payload.command) ?? {};
+  const gestureSource = record(payload.gesture);
+  const activeControlSource = record(payload.active_control);
   const odometry = record(payload.odometry) ?? {};
   const encoders = record(payload.encoders) ?? {};
   const imu = record(payload.imu) ?? {};
@@ -90,10 +120,13 @@ export function normalizeFirmwareStatus(
         : null,
     velocity: odomVelocity,
     command,
+    gesture: gestureFrom(gestureSource),
+    activeControl: activeControlFrom(activeControlSource),
     pose,
     odometryStatus: string(odometry.status),
     hardware: {
       motorDriver: driverReady,
+      motorDriverIoOk: boolean(hardwareSource.motor_driver_io_ok),
       ps4ReceiverReady: boolean(hardwareSource.ps4_receiver_ready),
       ps4Connected,
       imuReady: boolean(hardwareSource.imu),
@@ -147,10 +180,13 @@ export function normalizeRosSnapshot(
     batteryV: null,
     velocity,
     command: velocity,
+    gesture: null,
+    activeControl: null,
     pose,
     odometryStatus: null,
     hardware: {
       motorDriver: null,
+      motorDriverIoOk: null,
       ps4ReceiverReady: null,
       ps4Connected: null,
       imuReady: null,

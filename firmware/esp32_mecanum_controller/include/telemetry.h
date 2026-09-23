@@ -13,14 +13,19 @@ struct TelemetrySnapshot {
     bool drive_calibration_ready = false;
     bool odometry_calibration_ready = false;
     bool motor_driver_ready = false;
+    bool motor_driver_io_ok = false;
     bool ps4_receiver_ready = false;
     bool ps4_connected = false;
     uint8_t ps4_packet_bytes = 0;
     uint8_t ps4_status_byte = 0;
     bool imu_ready = false;
     bool heartbeat_alive = false;
+    bool gesture_armed = false;
+    bool gesture_camera_mode = false;
+    uint8_t gesture_finger_count = 0;
 
     float battery_v = 0.0f;
+    float gesture_vx = 0.0f;
     Ps4MapResult teleop{};
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     OdometryTelemetry odometry{};

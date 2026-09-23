@@ -8,6 +8,7 @@
 
 FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                                  Odometry& odometry, Ps4Mapper& mapper,
+                                 GestureLease& gesture_lease,
                                  TelemetryReporter& telemetry,
                                  ICalibrationStore& store, Stream& serial,
                                  bool drive_calibration_valid,
@@ -17,6 +18,7 @@ FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loo
       control_loop_(control_loop),
       odometry_(odometry),
       mapper_(mapper),
+      gesture_lease_(gesture_lease),
       telemetry_(telemetry),
       calibration_store_(store),
       serial_(serial),
@@ -65,15 +67,29 @@ void FirmwareRuntime::loop() {
     const OrcHardwareStatus& hw = hardware_.status();
 
     if (diagnostic_mode_) {
+        gesture_lease_.stop();
         diagnostic_console_.poll();
         hardware_.stop_all();
         reason = StopReason::kDiagnosticMode;
     } else {
-        const bool command_link_live = last_sample_.gamepad_live &&
-                                       hw.motor_driver_ready &&
-                                       heartbeat_was_alive;
+        if (!drive_calibration_valid_ || !hw.motor_driver_ready ||
+            !hw.motor_driver_io_ok ||
+            !heartbeat_was_alive) {
+            gesture_lease_.stop();
+        }
+        const bool ps4_command_live = last_sample_.gamepad_live &&
+                                      hw.motor_driver_ready &&
+                                      hw.motor_driver_io_ok &&
+                                      heartbeat_was_alive;
+        bool gesture_command_live = false;
+        if (hw.motor_driver_ready && hw.motor_driver_io_ok &&
+            heartbeat_was_alive) {
+            gesture_command_live = gesture_lease_.update(
+                now_us, last_sample_.gamepad_live);
+        }
+        const bool command_link_live = ps4_command_live || gesture_command_live;
         control_loop_.set_agent_connected(command_link_live);
-        if (command_link_live) {
+        if (ps4_command_live) {
             last_teleop_ = mapper_.map_with_details(
                 last_sample_.gamepad.leftX, last_sample_.gamepad.leftY,
                 last_sample_.gamepad.rightX);
@@ -81,6 +97,12 @@ void FirmwareRuntime::loop() {
                              std::fabs(last_teleop_.twist.vy) > 1e-4f ||
                              std::fabs(last_teleop_.twist.wz) > 1e-4f;
             control_loop_.on_command(last_teleop_.twist, now_us);
+        } else if (gesture_command_live) {
+            const TwistCmd& gesture = gesture_lease_.command();
+            active_command = std::fabs(gesture.vx) > 1e-4f ||
+                             std::fabs(gesture.vy) > 1e-4f ||
+                             std::fabs(gesture.wz) > 1e-4f;
+            control_loop_.on_command(gesture, now_us);
         }
         reason = control_loop_.update(now_us);
     }
@@ -88,6 +110,7 @@ void FirmwareRuntime::loop() {
     RuntimeHealth health;
     health.motor_driver_ready = hw.motor_driver_ready && hw.motor_driver_io_ok;
     health.ps4_connected = last_sample_.gamepad_live;
+    health.gesture_armed = gesture_lease_.armed();
     health.imu_ready = hw.imu_ready;
     health.odometry_degraded = !odometry_.is_ready();
     health.heartbeat_alive = heartbeat_was_alive;
@@ -111,12 +134,18 @@ TelemetrySnapshot FirmwareRuntime::make_snapshot(StopReason reason) const {
     snapshot.drive_calibration_ready = drive_calibration_valid_;
     snapshot.odometry_calibration_ready = odometry_.calibration_valid();
     snapshot.motor_driver_ready = hardware_.status().motor_driver_ready;
+    snapshot.motor_driver_io_ok = hardware_.status().motor_driver_io_ok;
     snapshot.ps4_receiver_ready = hardware_.status().ps4_receiver_ready;
     snapshot.ps4_connected = last_sample_.gamepad_live;
     snapshot.ps4_packet_bytes = hardware_.status().ps4_packet_bytes;
     snapshot.ps4_status_byte = hardware_.status().ps4_status_byte;
     snapshot.imu_ready = hardware_.status().imu_ready;
     snapshot.heartbeat_alive = last_heartbeat_alive_ && heartbeat_.alive(micros());
+    snapshot.gesture_armed = gesture_lease_.armed();
+    snapshot.gesture_camera_mode =
+        gesture_lease_.mode() == GestureLease::ControlMode::kCamera;
+    snapshot.gesture_finger_count = gesture_lease_.finger_count();
+    snapshot.gesture_vx = gesture_lease_.command().vx;
     snapshot.battery_v = hardware_.battery_voltage();
     snapshot.teleop = last_teleop_;
     for (int i = 0; i < 4; ++i) {

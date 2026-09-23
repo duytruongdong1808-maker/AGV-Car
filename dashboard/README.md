@@ -1,9 +1,10 @@
 # Mecanum Robot Control Dashboard
 
-Local, read-only telemetry UI for the ORC K2 mecanum robot. The default data
-source is the ESP32-S3 `GET /status` endpoint. When served by the existing ROS 2
-gateway with its private `#token=...` session URL, the dashboard reads the
-gateway's WebSocket snapshots instead.
+Local dashboard for the ORC K2 mecanum robot. It reads the ESP32-S3 `GET /status`
+endpoint and provides camera-based gesture control through the
+authenticated ESP32 routes. When served by the existing ROS 2 gateway with its
+private `#token=...` session URL, the dashboard reads read-only gateway
+WebSocket snapshots instead.
 
 ## Run locally
 
@@ -14,8 +15,9 @@ npm run dev
 ```
 
 Open the local URL printed by Vite. The dev server binds to `127.0.0.1` and
-proxies `/api/robot/status` to the robot, so the browser does not call the ESP32
-across origins and no browser security settings need to be changed.
+proxies robot API requests through the local server. This keeps camera access
+on a secure localhost origin and avoids browser cross-origin requests to the
+ESP32.
 
 Set a different robot hostname or address in `dashboard/.env.local`:
 
@@ -39,15 +41,32 @@ the robot's 115200 baud serial console as the base URL.
   firmware uses zero for unavailable voltage. No battery percentage is estimated.
 - Firmware does not expose Wi-Fi RSSI or uptime. The header shows the configured
   endpoint and `-` for robot uptime.
-- Manual Control is informational. The dashboard sends no motor or navigation
-  commands.
+- Manual Control previews the laptop camera and detected finger count. One
+  finger drives forward, two drive backward, and no hand or any other count
+  sends a stop command. The firmware enforces half the configured PS4 linear
+  speed and a 500 ms lease.
+- MediaPipe hand detection and its model are bundled under `public/mediapipe`,
+  so camera inference does not require internet after dependencies are installed.
+- PS4 is the default control mode. Selecting Camera switches firmware mode,
+  then arms after camera, model, and robot interlocks are ready; the UI waits for
+  firmware status confirmation before sending counts. Selecting PS4 immediately
+  stops and revokes gesture control. Camera, model, tab visibility, or Wi-Fi
+  failures return to PS4 when possible; the firmware lease stops motion if the
+  browser cannot reach the robot.
+- An open Wi-Fi network works for temporary testing. Gesture routes have no
+  application token, so any host on the same network can request Camera mode
+  and send commands after firmware interlocks allow it. Use an isolated test
+  network.
+- A live PS4 connection has priority and disarms gesture control. The ROS 2
+  gateway remains read-only and does not send physical motor commands.
 
 ## ROS 2 gateway build
 
 Build static files with `npm run build`, then pass `dashboard/dist` to
 `vehicle_dashboard_gateway` as `static_directory`. Open the gateway's private
 session URL to use ROS telemetry. The client authenticates with the URL token
-and only consumes snapshots; it does not send commands.
+and only consumes snapshots; it does not send ROS teleop or physical gesture
+commands. Use the local Vite UI for the laptop-camera demo.
 
 ## Quality checks
 
