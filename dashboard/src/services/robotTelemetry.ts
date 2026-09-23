@@ -2,12 +2,15 @@ import type {
   Pose,
   ActiveControlState,
   GestureDriveState,
+  OccupancyGrid,
+  Point2D,
   RobotTelemetry,
   RosHealth,
   Velocity,
 } from "../types/telemetry";
 
 type JsonRecord = Record<string, unknown>;
+let cachedOccupancyGrid: OccupancyGrid | null = null;
 
 function record(value: unknown): JsonRecord | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -43,6 +46,79 @@ function poseFrom(value: unknown): Pose | null {
   const y = finite(source.y);
   const yaw = finite(source.yaw);
   return x === null || y === null || yaw === null ? null : { x, y, yaw };
+}
+
+function occupancyGridFrom(value: unknown): OccupancyGrid | null {
+  const source = record(value);
+  if (!source) return null;
+  const width = finite(source.width);
+  const height = finite(source.height);
+  const resolution = finite(source.resolution);
+  const origin = poseFrom(source.origin);
+  const cells = source.data;
+  if (
+    width === null ||
+    height === null ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width > 2048 ||
+    height > 2048 ||
+    width * height > 4_194_304 ||
+    resolution === null ||
+    resolution <= 0 ||
+    !origin ||
+    !Array.isArray(cells) ||
+    cells.length !== width * height
+  ) {
+    return null;
+  }
+
+  let unchanged =
+    cachedOccupancyGrid !== null &&
+    cachedOccupancyGrid.width === width &&
+    cachedOccupancyGrid.height === height &&
+    cachedOccupancyGrid.resolution === resolution &&
+    cachedOccupancyGrid.origin.x === origin.x &&
+    cachedOccupancyGrid.origin.y === origin.y &&
+    cachedOccupancyGrid.origin.yaw === origin.yaw;
+  for (let index = 0; index < cells.length; index += 1) {
+    const cell: unknown = cells[index];
+    if (
+      typeof cell !== "number" ||
+      !Number.isInteger(cell) ||
+      cell < -1 ||
+      cell > 100
+    ) {
+      return null;
+    }
+    if (unchanged && cachedOccupancyGrid?.data[index] !== cell)
+      unchanged = false;
+  }
+  if (unchanged && cachedOccupancyGrid) return cachedOccupancyGrid;
+  const grid: OccupancyGrid = {
+    width,
+    height,
+    resolution,
+    origin,
+    data: cells as number[],
+  };
+  cachedOccupancyGrid = grid;
+  return grid;
+}
+
+function lidarFrom(value: unknown): Point2D[] | null {
+  if (!Array.isArray(value) || value.length > 2000) return null;
+  const points: Point2D[] = [];
+  for (const item of value) {
+    const point = record(item);
+    const x = point ? finite(point.x) : null;
+    const y = point ? finite(point.y) : null;
+    if (x === null || y === null) return null;
+    points.push({ x, y });
+  }
+  return points;
 }
 
 function gestureFrom(value: unknown): GestureDriveState | null {
@@ -123,6 +199,10 @@ export function normalizeFirmwareStatus(
     gesture: gestureFrom(gestureSource),
     activeControl: activeControlFrom(activeControlSource),
     pose,
+    occupancyGrid: null,
+    lidarPoints: null,
+    mapStatus: "unsupported",
+    lidarStatus: "unsupported",
     odometryStatus: string(odometry.status),
     hardware: {
       motorDriver: driverReady,
@@ -165,6 +245,9 @@ export function normalizeRosSnapshot(
   const navigation = record(payload.navigation) ?? {};
   const velocity = velocityFrom(payload.velocity);
   const pose = poseFrom(payload.pose);
+  const occupancyGrid = occupancyGridFrom(payload.map);
+  const lidarPoints = lidarFrom(payload.lidar);
+  if (!velocity || !pose || !occupancyGrid) return null;
   return {
     source: "ros2",
     receivedAt,
@@ -179,10 +262,21 @@ export function normalizeRosSnapshot(
     odometryCalibrationReady: null,
     batteryV: null,
     velocity,
-    command: velocity,
+    command: null,
     gesture: null,
     activeControl: null,
     pose,
+    occupancyGrid,
+    lidarPoints,
+    mapStatus: "ready",
+    lidarStatus:
+      boolean(health.lidar) === false
+        ? "stale"
+        : lidarPoints === null
+          ? payload.lidar === undefined
+            ? "missing"
+            : "invalid"
+          : "ready",
     odometryStatus: null,
     hardware: {
       motorDriver: null,

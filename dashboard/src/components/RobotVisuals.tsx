@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { Pose, TrendSample, Velocity } from "../types/telemetry";
-import { formatValue } from "../lib/format";
+import { formatValue, motionDirectionState } from "../lib/format";
 
 const SERIES = [
   { key: "vx", label: "vx", unit: "m/s", color: "#159a69" },
@@ -9,69 +9,70 @@ const SERIES = [
 ] as const;
 
 export function RobotTopView({ motion }: { motion: Velocity | null }) {
-  const isActive = (value: number | undefined) =>
-    value !== undefined && Math.abs(value) > 0.01;
-  const active = motion !== null;
+  const direction = motionDirectionState(motion);
   return (
-    <div
-      className="robot-topview"
-      aria-label="Top view of a four-wheel mecanum robot"
-    >
+    <div className="robot-diagram">
       <div
-        className={`motion-direction forward ${active && isActive(motion?.vy) && motion!.vy > 0 ? "is-active" : ""}`}
+        className="robot-topview"
+        role="img"
+        aria-label={`Top view of a four-wheel mecanum robot. ${direction.label}. ${direction.mode}.`}
       >
-        <span className="direction-shaft" />
-        <span>Forward</span>
-      </div>
-      <div
-        className={`motion-direction backward ${active && isActive(motion?.vy) && motion!.vy < 0 ? "is-active" : ""}`}
-      >
-        <span className="direction-shaft" />
-        <span>Reverse</span>
-      </div>
-      <div
-        className={`motion-direction left ${active && isActive(motion?.vx) && motion!.vx < 0 ? "is-active" : ""}`}
-      >
-        <span className="direction-shaft" />
-        <span>Left</span>
-      </div>
-      <div
-        className={`motion-direction right ${active && isActive(motion?.vx) && motion!.vx > 0 ? "is-active" : ""}`}
-      >
-        <span className="direction-shaft" />
-        <span>Right</span>
-      </div>
-      <div className="robot-chassis">
-        <div className="wheel wheel-fl">
-          <span>FL</span>
+        <div
+          className={`motion-direction forward ${direction.forward ? "is-active" : ""}`}
+        >
+          <span className="direction-shaft" />
+          <span>Forward</span>
         </div>
-        <div className="wheel wheel-fr">
-          <span>FR</span>
+        <div
+          className={`motion-direction backward ${direction.reverse ? "is-active" : ""}`}
+        >
+          <span className="direction-shaft" />
+          <span>Reverse</span>
         </div>
-        <div className="wheel wheel-rl">
-          <span>RL</span>
+        <div
+          className={`motion-direction left ${direction.left ? "is-active" : ""}`}
+        >
+          <span className="direction-shaft" />
+          <span>Strafe left</span>
         </div>
-        <div className="wheel wheel-rr">
-          <span>RR</span>
+        <div
+          className={`motion-direction right ${direction.right ? "is-active" : ""}`}
+        >
+          <span className="direction-shaft" />
+          <span>Strafe right</span>
         </div>
-        <div className="chassis-body">
-          <span className="chassis-nose" />
-          <span className="chassis-sensor sensor-top-left" />
-          <span className="chassis-sensor sensor-top-right" />
-          <span className="chassis-sensor sensor-bottom-left" />
-          <span className="chassis-sensor sensor-bottom-right" />
-          <span className="chassis-panel" />
-          <span className="chassis-label">ORC K2</span>
+        <div className="robot-chassis">
+          <div className="wheel wheel-fl">
+            <span>FL</span>
+          </div>
+          <div className="wheel wheel-fr">
+            <span>FR</span>
+          </div>
+          <div className="wheel wheel-rl">
+            <span>RL</span>
+          </div>
+          <div className="wheel wheel-rr">
+            <span>RR</span>
+          </div>
+          <div className="chassis-body">
+            <span className="chassis-nose" />
+            <span className="chassis-sensor sensor-top-left" />
+            <span className="chassis-sensor sensor-top-right" />
+            <span className="chassis-sensor sensor-bottom-left" />
+            <span className="chassis-sensor sensor-bottom-right" />
+            <span className="chassis-panel" />
+            <span className="chassis-label">ORC K2</span>
+          </div>
         </div>
-      </div>
-      <div
-        className={`rotation-indicator ${active && isActive(motion?.wz) ? "is-active" : ""}`}
-      >
-        {active && isActive(motion?.wz) ? (motion!.wz > 0 ? "↶" : "↷") : "↻"}
-        <span>Yaw</span>
+        <div
+          className={`rotation-indicator ${direction.rotating ? "is-active" : ""}`}
+        >
+          {direction.turnLeft ? "↶" : direction.turnRight ? "↷" : "↻"}
+          <span>{direction.mode}</span>
+        </div>
       </div>
       <p className="diagram-note">
-        Motion arrows follow the active command or measured velocity.
+        vx: forward / reverse · vy: strafe left / right · wz: turn left / right
       </p>
     </div>
   );
@@ -88,21 +89,33 @@ export function PosePlot({
   const pad = 24;
   const inner = size - pad * 2;
   const domain = useMemo(() => {
-    if (!pose) return { minX: -2, maxX: 2, minY: -2, maxY: 2 };
-    return {
-      minX: Math.min(-2, pose.x - 1),
-      maxX: Math.max(2, pose.x + 1),
-      minY: Math.min(-2, pose.y - 1),
-      maxY: Math.max(2, pose.y + 1),
-    };
+    const extent = Math.max(
+      2,
+      Math.abs(pose?.x ?? 0) + 1,
+      Math.abs(pose?.y ?? 0) + 1,
+    );
+    return { minX: -extent, maxX: extent, minY: -extent, maxY: extent };
   }, [pose]);
   const xAt = (value: number) =>
     pad + ((value - domain.minX) / (domain.maxX - domain.minX)) * inner;
   const yAt = (value: number) =>
     pad + ((domain.maxY - value) / (domain.maxY - domain.minY)) * inner;
-  const ticks = [-2, -1, 0, 1, 2].filter(
-    (tick) => tick >= domain.minX && tick <= domain.maxX,
-  );
+  const rawTick = domain.maxX / 2;
+  const magnitude = 10 ** Math.floor(Math.log10(rawTick));
+  const normalizedTick = rawTick / magnitude;
+  const tickStep =
+    (normalizedTick <= 1
+      ? 1
+      : normalizedTick <= 2
+        ? 2
+        : normalizedTick <= 5
+          ? 5
+          : 10) * magnitude;
+  const ticks = Array.from(
+    { length: Math.floor((domain.maxX - domain.minX) / tickStep) + 1 },
+    (_, index) =>
+      Math.ceil(domain.minX / tickStep) * tickStep + index * tickStep,
+  ).filter((tick) => tick <= domain.maxX);
 
   return (
     <div className={`pose-plot ${large ? "pose-plot-large" : ""}`}>
@@ -110,7 +123,7 @@ export function PosePlot({
         <svg
           viewBox={`0 0 ${size} ${size}`}
           role="img"
-          aria-label={`Robot pose at ${formatValue(pose.x)} metres by ${formatValue(pose.y)} metres`}
+          aria-label={`Odometry position at ${formatValue(pose.x)} metres by ${formatValue(pose.y)} metres. Zero yaw points along positive X; positive yaw turns left.`}
         >
           {ticks.map((tick) => (
             <g key={`grid-${tick}`}>
@@ -164,11 +177,11 @@ export function PosePlot({
             transform={`translate(${xAt(pose.x)} ${yAt(pose.y)}) rotate(${(-pose.yaw * 180) / Math.PI})`}
           >
             <circle r="11" className="pose-marker-halo" />
-            <path d="M0 -14 8 7 0 3 -8 7Z" className="pose-marker" />
+            <path d="M14 0 -7 -8 -7 8Z" className="pose-marker" />
           </g>
           <text
             x={size - 13}
-            y={size - 7}
+            y={pad - 8}
             textAnchor="end"
             className="plot-axis-label"
           >

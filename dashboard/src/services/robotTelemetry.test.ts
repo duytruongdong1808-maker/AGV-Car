@@ -138,12 +138,93 @@ describe("ROS gateway normalization", () => {
       mode: "simulation",
       pose: { x: 0, y: 0, yaw: 0 },
       velocity: { vx: 0, vy: 0, wz: 0 },
+      map: {
+        width: 2,
+        height: 2,
+        resolution: 0.1,
+        origin: { x: -1, y: -1, yaw: 0 },
+        data: [0, 100, -1, 50],
+      },
+      lidar: [{ x: 1.2, y: -0.4 }],
       health: { ros: true, controller: true, lidar: true, localization: true },
       navigation: { state: "idle" },
     });
     expect(telemetry?.pose).toEqual({ x: 0, y: 0, yaw: 0 });
     expect(telemetry?.velocity).toEqual({ vx: 0, vy: 0, wz: 0 });
+    expect(telemetry?.command).toBeNull();
+    expect(telemetry?.occupancyGrid?.data).toEqual([0, 100, -1, 50]);
+    expect(telemetry?.lidarPoints).toEqual([{ x: 1.2, y: -0.4 }]);
+    expect(telemetry?.mapStatus).toBe("ready");
+    expect(telemetry?.lidarStatus).toBe("ready");
     expect(telemetry?.batteryV).toBeNull();
     expect(telemetry?.hardware.imuReady).toBeNull();
+    const firmware = normalizeFirmwareStatus({
+      hardware: { motor_driver: true },
+    });
+    expect(firmware.source).toBe("esp32");
+    expect(firmware.mapStatus).toBe("unsupported");
+    expect(firmware.occupancyGrid).toBeNull();
+  });
+
+  it("rejects snapshots with missing or malformed occupancy grids", () => {
+    const base = {
+      valid: true,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+    };
+    expect(normalizeRosSnapshot(base)).toBeNull();
+    expect(
+      normalizeRosSnapshot({
+        ...base,
+        map: {
+          width: 2,
+          height: 2,
+          resolution: 0.1,
+          origin: { x: 0, y: 0, yaw: 0 },
+          data: [0, 1, 2],
+        },
+      }),
+    ).toBeNull();
+    expect(
+      normalizeRosSnapshot({
+        ...base,
+        map: {
+          width: 2,
+          height: 2,
+          resolution: Number.NaN,
+          origin: { x: 0, y: 0, yaw: 0 },
+          data: [0, 0, 0, 0],
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps malformed or stale lidar out of the rendered overlay", () => {
+    const map = {
+      width: 1,
+      height: 1,
+      resolution: 0.1,
+      origin: { x: 0, y: 0, yaw: 0 },
+      data: [0],
+    };
+    const base = {
+      valid: true,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+      map,
+      health: { lidar: false },
+    };
+    const stale = normalizeRosSnapshot({
+      ...base,
+      lidar: [{ x: 0.5, y: 0.5 }],
+    });
+    expect(stale?.lidarStatus).toBe("stale");
+    const malformed = normalizeRosSnapshot({
+      ...base,
+      health: { lidar: true },
+      lidar: [{ x: Number.POSITIVE_INFINITY, y: 0 }],
+    });
+    expect(malformed?.lidarPoints).toBeNull();
+    expect(malformed?.lidarStatus).toBe("invalid");
   });
 });

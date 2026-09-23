@@ -101,6 +101,18 @@ export function useRobotTelemetry(): TelemetryState {
             if (snapshot) {
               lastSnapshotAt = Date.now();
               acceptSnapshot(snapshot);
+            } else {
+              const receivedAt = Date.now();
+              lastSnapshotAt = receivedAt;
+              authenticatedAt = 0;
+              setState((previous) => ({
+                ...previous,
+                connection: "stale",
+                telemetry: null,
+                lastPacketAt: receivedAt,
+                error:
+                  "Invalid ROS snapshot. Waiting for valid pose, velocity, and occupancy map data.",
+              }));
             }
           }
         } catch {

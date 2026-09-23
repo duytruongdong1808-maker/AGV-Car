@@ -12,6 +12,22 @@ export interface Pose {
   yaw: number;
 }
 
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface OccupancyGrid {
+  width: number;
+  height: number;
+  resolution: number;
+  origin: Pose;
+  data: number[];
+}
+
+export type RosDataStatus =
+  "ready" | "missing" | "invalid" | "stale" | "unsupported";
+
 export interface HardwareState {
   motorDriver: boolean | null;
   motorDriverIoOk: boolean | null;
@@ -58,6 +74,10 @@ export interface RobotTelemetry {
   velocity: Velocity | null;
   command: Velocity | null;
   pose: Pose | null;
+  occupancyGrid: OccupancyGrid | null;
+  lidarPoints: Point2D[] | null;
+  mapStatus: RosDataStatus;
+  lidarStatus: RosDataStatus;
   odometryStatus: string | null;
   hardware: HardwareState;
   gesture: GestureDriveState | null;

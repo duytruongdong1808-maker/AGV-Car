@@ -1,8 +1,13 @@
 import type { CSSProperties, ReactNode } from "react";
 import { describeMotion, formatInteger, formatValue } from "../lib/format";
-import type { ConnectionState, RobotTelemetry } from "../types/telemetry";
+import type {
+  ConnectionState,
+  DataSource,
+  RobotTelemetry,
+} from "../types/telemetry";
 import { Icon, type IconName } from "./Icon";
 import { PosePlot, RobotTopView, SpeedTrend } from "./RobotVisuals";
+import { RosMapCanvas } from "./RosMapCanvas";
 
 interface PanelProps {
   title: string;
@@ -152,10 +157,12 @@ export function StatusCards({
         ? `ROS 2 · ${pretty(telemetry.mode)}`
         : "ROS 2 telemetry"
       : telemetry?.command
-        ? describeMotion(telemetry.command)
-        : telemetry?.stopReason
-          ? pretty(telemetry.stopReason)
-          : "-";
+        ? `PS4 command · ${describeMotion(telemetry.command)}`
+        : telemetry?.velocity
+          ? `Measured · ${describeMotion(telemetry.velocity)}`
+          : telemetry?.stopReason
+            ? pretty(telemetry.stopReason)
+            : "-";
 
   return (
     <div className="status-grid">
@@ -280,17 +287,17 @@ export function MotionCard({
   const motion = telemetry?.command ?? telemetry?.velocity ?? null;
   const label = describeMotion(motion);
   const source = telemetry?.command
-    ? "PS4 command"
+    ? "Commanded · PS4 input"
     : telemetry?.source === "ros2"
-      ? "ROS odometry"
+      ? "Measured · ROS odometry"
       : telemetry?.velocity
-        ? "Measured odometry"
+        ? "Measured · ESP32 odometry"
         : "Waiting for valid motion data";
 
   return (
     <Panel
-      title="Robot Motion"
-      subtitle="Top view · mecanum wheel layout"
+      title="Motion direction"
+      subtitle="Robot-frame axes · 0.01 display threshold"
       icon="robot"
       className="motion-panel"
     >
@@ -305,6 +312,59 @@ export function MotionCard({
           <span className="motion-summary-source">{source}</span>
         </div>
       </div>
+    </Panel>
+  );
+}
+
+export function MapLocationCard({
+  source,
+  telemetry,
+  connection,
+  theme,
+}: {
+  source: DataSource;
+  telemetry: RobotTelemetry | null;
+  connection: ConnectionState;
+  theme: string;
+}) {
+  const live = connection === "connected";
+  const pose = live ? (telemetry?.pose ?? null) : null;
+  const ros = source === "ros2";
+  return (
+    <Panel
+      title={ros ? "ROS occupancy map" : "Odometry position"}
+      subtitle={
+        ros
+          ? "Occupied cells, map-frame LiDAR and robot pose"
+          : "ESP32 odometry only · no ROS occupancy map is available"
+      }
+      icon={ros ? "sensors" : "odometry"}
+      className="map-panel"
+      action={
+        <span className={`map-source-tag ${ros ? "is-ros" : "is-esp32"}`}>
+          {ros ? "ROS 2 · MAP FRAME" : "ESP32 · ODOMETRY"}
+        </span>
+      }
+    >
+      {ros ? (
+        <RosMapCanvas
+          map={live ? (telemetry?.occupancyGrid ?? null) : null}
+          pose={pose}
+          lidarPoints={live ? (telemetry?.lidarPoints ?? null) : null}
+          lidarStatus={live ? (telemetry?.lidarStatus ?? "missing") : "stale"}
+          stale={!live}
+          theme={theme}
+        />
+      ) : (
+        <div className="odom-map-viewer">
+          <PosePlot pose={pose} large />
+          <p>
+            {pose
+              ? "Odometry position · X right, Y up · zero yaw points along +X"
+              : "Live odometry position appears after a valid sample arrives."}
+          </p>
+        </div>
+      )}
     </Panel>
   );
 }
@@ -353,8 +413,12 @@ export function OdometryCard({
   const pose = telemetry?.pose ?? null;
   return (
     <Panel
-      title="Odometry"
-      subtitle="Estimated pose · world frame"
+      title="Odometry position"
+      subtitle={
+        telemetry?.source === "ros2"
+          ? "Estimated pose · ROS map frame"
+          : "Estimated pose · ESP32 odometry frame"
+      }
       icon="odometry"
       className="odometry-panel"
     >
