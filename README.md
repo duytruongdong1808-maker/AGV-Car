@@ -89,20 +89,21 @@ colcon test-result --verbose
 
 ## Dashboard and ROS gateway
 
-The control dashboard is preserved as an external Git submodule. Initialise it
-only when working on the UI:
+The dashboard is a local React/Vite app in `dashboard/`. It reads the ESP32's
+read-only `/status` endpoint through a local development proxy:
 
 ```bash
-git submodule update --init --recursive dashboard
-cd dashboard && npm ci && npm run lint && npm run build
+cd dashboard
+npm ci
+npm run dev
 ```
 
-The repository CI intentionally does not fetch this separately hosted
-submodule because its access policy is not available to public CI runners.
-
-`vehicle_dashboard_gateway` serves the dashboard through ROS and supports the
-simulation/placeholder robot modes. It does not yet bridge the ESP32 Wi-Fi
-telemetry endpoint into ROS or send physical commands to the ORC K2.
+Set `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to change the default
+`http://orc-k2.local` endpoint. The same app can be built to `dashboard/dist`
+and served by `vehicle_dashboard_gateway`; opening the gateway's private
+session URL switches the UI to read-only ROS WebSocket telemetry. The gateway
+still supports simulation/placeholder robot modes and does not bridge ESP32
+Wi-Fi telemetry into ROS or send physical commands to the ORC K2.
 
 ## Launch modes
 
