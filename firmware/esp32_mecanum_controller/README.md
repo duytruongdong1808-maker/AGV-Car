@@ -115,8 +115,13 @@ To enable optional Wi-Fi status:
 cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
-Fill in the 2.4 GHz network credentials in the ignored
-`include/wifi_secrets.h`.
+Fill in the 2.4 GHz network values in the ignored
+`include/wifi_secrets.h`. For an open network, set the SSID and leave
+`ORC_WIFI_PASSWORD` as an empty string. The Wi-Fi service passes a null
+passphrase for open access points.
+
+The serial console reports the Wi-Fi state and IP every 10 seconds. Use the IP
+in `dashboard/.env.local` if `orc-k2.local` does not resolve on the PC.
 
 The firmware exposes read-only health/status data. Motion control remains local
 to the physical controller.
