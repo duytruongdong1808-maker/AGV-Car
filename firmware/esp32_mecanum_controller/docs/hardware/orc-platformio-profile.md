@@ -69,8 +69,11 @@ Motor Driver V2 or PS4 receiver forces the motor stop path; a missing MPU6050
 keeps drive separate from odometry and marks odometry degraded. Encoder
 velocity outliers are rejected and become a fresh tick baseline so a counter
 reset cannot jump the pose. The software heartbeat is an additional liveness
-guard; an ESP32 hardware watchdog backend is still a separate board/toolchain
-bring-up item.
+guard. The Arduino loop task is also subscribed to the ESP32 task watchdog,
+using the framework's existing 5-second panic timeout. A watchdog registration
+or feed failure locks motor commands. `WDT_STALL` in the diagnostic build
+provides a controlled way to check watchdog reset reporting; an external
+watchdog remains a separate hardware bring-up item.
 
 ## Commands
 

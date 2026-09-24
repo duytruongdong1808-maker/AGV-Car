@@ -73,3 +73,16 @@ TEST(RuntimeStateTest, ExpiredHeartbeatForcesFaultState) {
               RuntimeState::kFaultDisconnected);
     EXPECT_EQ(state.fault(), RuntimeFault::kHeartbeatExpired);
 }
+
+TEST(RuntimeStateTest, MissingLoopWatchdogLocksTheDrive) {
+    RuntimeStateMachine state;
+    RuntimeHealth health;
+    health.motor_driver_ready = true;
+    health.ps4_connected = true;
+    health.imu_ready = true;
+    health.loop_watchdog_ready = false;
+
+    EXPECT_EQ(state.update(false, true, health, true),
+              RuntimeState::kFaultDisconnected);
+    EXPECT_EQ(state.fault(), RuntimeFault::kLoopWatchdogUnavailable);
+}

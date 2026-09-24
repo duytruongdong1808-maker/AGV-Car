@@ -20,6 +20,7 @@ struct TelemetrySnapshot {
     uint8_t ps4_status_byte = 0;
     bool imu_ready = false;
     bool heartbeat_alive = false;
+    bool loop_watchdog_ready = false;
     bool gesture_armed = false;
     bool gesture_camera_mode = false;
     uint8_t gesture_finger_count = 0;

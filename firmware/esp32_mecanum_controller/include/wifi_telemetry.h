@@ -12,6 +12,7 @@
 
 #include "telemetry.h"
 #include "teleop/gesture_lease.h"
+#include "control_loop/runtime_policy.h"
 
 // Exposes read-only telemetry plus the mode-gated, low-speed gesture lease.
 class WifiTelemetryServer {
@@ -30,6 +31,7 @@ private:
 
     void start_connection(uint32_t now_ms);
     void announce_connection();
+    void ensure_http_task(uint32_t now_ms);
     void handle_healthz();
     void handle_status();
     void handle_gesture_mode();
@@ -61,15 +63,16 @@ private:
     TelemetrySnapshot snapshot_{};
     QueueHandle_t gesture_events_ = nullptr;
     TaskHandle_t client_task_handle_ = nullptr;
+    TaskStartRetry http_task_retry_{1000};
     portMUX_TYPE snapshot_mutex_ = portMUX_INITIALIZER_UNLOCKED;
     std::atomic<bool> emergency_stop_requested_{false};
     std::atomic<bool> force_ps4_mode_requested_{false};
     uint32_t next_connection_attempt_ms_ = 0;
     uint32_t next_link_report_ms_ = 0;
     bool configured_ = false;
-    bool gesture_configured_ = false;
+    bool gesture_queue_ready_ = false;
+    std::atomic<bool> gesture_configured_{false};
     bool connected_ = false;
-    bool server_started_ = false;
     bool mdns_started_ = false;
 };
 

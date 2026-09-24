@@ -6,6 +6,14 @@
 
 #include "hardware_map.h"
 
+namespace {
+
+uint32_t period_from_frequency(uint32_t frequency_hz) {
+    return frequency_hz == 0 ? 1000000u : 1000000u / frequency_hz;
+}
+
+}  // namespace
+
 FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                                  Odometry& odometry, Ps4Mapper& mapper,
                                  GestureLease& gesture_lease,
@@ -25,13 +33,13 @@ FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loo
       diagnostic_console_(serial, *this),
       drive_calibration_valid_(drive_calibration_valid),
       diagnostic_mode_(diagnostic_mode),
-      tick_period_us_(1000000u / control_frequency_hz) {}
+      tick_scheduler_(period_from_frequency(control_frequency_hz)) {}
 
 void FirmwareRuntime::setup() {
     const uint32_t now_us = micros();
     hardware_.begin(now_us);
     heartbeat_.feed(now_us);
-    next_tick_us_ = now_us;
+    tick_scheduler_.reset(now_us);
     print_boot_status();
     if (diagnostic_mode_) diagnostic_console_.print_help();
 }
@@ -51,8 +59,7 @@ void FirmwareRuntime::update_odometry(uint32_t now_us,
 
 void FirmwareRuntime::loop() {
     const uint32_t now_us = micros();
-    if (static_cast<int32_t>(now_us - next_tick_us_) < 0) return;
-    next_tick_us_ += tick_period_us_;
+    if (!tick_scheduler_.due_and_advance(now_us)) return;
 
     const bool heartbeat_was_alive = heartbeat_.alive(now_us);
     last_heartbeat_alive_ = heartbeat_was_alive;
@@ -74,16 +81,17 @@ void FirmwareRuntime::loop() {
     } else {
         if (!drive_calibration_valid_ || !hw.motor_driver_ready ||
             !hw.motor_driver_io_ok ||
-            !heartbeat_was_alive) {
+            !heartbeat_was_alive || !loop_watchdog_ready_) {
             gesture_lease_.stop();
         }
         const bool ps4_command_live = last_sample_.gamepad_live &&
                                       hw.motor_driver_ready &&
                                       hw.motor_driver_io_ok &&
-                                      heartbeat_was_alive;
+                                      heartbeat_was_alive &&
+                                      loop_watchdog_ready_;
         bool gesture_command_live = false;
         if (hw.motor_driver_ready && hw.motor_driver_io_ok &&
-            heartbeat_was_alive) {
+            heartbeat_was_alive && loop_watchdog_ready_) {
             gesture_command_live = gesture_lease_.update(
                 now_us, last_sample_.gamepad_live);
         }
@@ -107,6 +115,13 @@ void FirmwareRuntime::loop() {
         reason = control_loop_.update(now_us);
     }
 
+    if (hardware_.motor_io_faulted()) {
+        gesture_lease_.stop();
+        hardware_.report_motor_io_failure(now_us);
+        control_loop_.set_agent_connected(false);
+        reason = StopReason::kMotorIoFailure;
+    }
+
     RuntimeHealth health;
     health.motor_driver_ready = hw.motor_driver_ready && hw.motor_driver_io_ok;
     health.ps4_connected = last_sample_.gamepad_live;
@@ -114,6 +129,7 @@ void FirmwareRuntime::loop() {
     health.imu_ready = hw.imu_ready;
     health.odometry_degraded = !odometry_.is_ready();
     health.heartbeat_alive = heartbeat_was_alive;
+    health.loop_watchdog_ready = loop_watchdog_ready_;
     state_ = state_machine_.update(diagnostic_mode_, drive_calibration_valid_,
                                    health, active_command &&
                                                reason == StopReason::kNone);
@@ -141,6 +157,7 @@ TelemetrySnapshot FirmwareRuntime::make_snapshot(StopReason reason) const {
     snapshot.ps4_status_byte = hardware_.status().ps4_status_byte;
     snapshot.imu_ready = hardware_.status().imu_ready;
     snapshot.heartbeat_alive = last_heartbeat_alive_ && heartbeat_.alive(micros());
+    snapshot.loop_watchdog_ready = loop_watchdog_ready_;
     snapshot.gesture_armed = gesture_lease_.armed();
     snapshot.gesture_camera_mode =
         gesture_lease_.mode() == GestureLease::ControlMode::kCamera;
@@ -163,6 +180,8 @@ void FirmwareRuntime::print_boot_status() {
     serial_.println(hardware_.status().ps4_receiver_ready ? "ready" : "missing");
     serial_.print("MPU6050: ");
     serial_.println(hardware_.status().imu_ready ? "ready" : "missing");
+    serial_.print("Loop task watchdog: ");
+    serial_.println(loop_watchdog_ready_ ? "ready (5 s TWDT)" : "UNAVAILABLE: drive locked");
     serial_.print("Drive calibration: ");
     serial_.println(drive_calibration_valid_ ? "ready" : "LOCKED: measured values missing");
     serial_.print("Odometry calibration: ");
@@ -182,6 +201,7 @@ void FirmwareRuntime::diagnostic_help(Print& out) {
     out.println("  BASELINE              accept current E1/E2 as odometry baseline");
     out.println("  GYRO_BIAS             sample stationary gyro-z readings");
     out.println("  SAVE_CALIBRATION CONFIRM  validate and save a versioned record");
+    out.println("  WDT_STALL             diagnostic-only 6 s loopTask watchdog test");
     out.println("No command writes source; motor output remains disabled.");
 }
 
@@ -253,6 +273,17 @@ void FirmwareRuntime::diagnostic_save_calibration(Print& out) {
     } else {
         out.println("Calibration record rejected by version/checksum validation.");
     }
+}
+
+void FirmwareRuntime::diagnostic_stall_loop_for_watchdog(Print& out) {
+    if (!diagnostic_mode_) {
+        out.println("WDT_STALL is only available in diagnostic firmware.");
+        return;
+    }
+    hardware_.stop_all();
+    out.println("Blocking loopTask for 6 seconds; a 5-second TWDT reset is expected.");
+    delay(6000);
+    out.println("WDT_STALL returned: task watchdog did not reset the hub.");
 }
 
 #endif  // ARDUINO

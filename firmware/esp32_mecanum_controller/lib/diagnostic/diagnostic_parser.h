@@ -11,6 +11,7 @@ enum class DiagnosticCommand : uint8_t {
     kBaseline,
     kGyroBias,
     kSaveCalibration,
+    kWatchdogStall,
     kInvalid,
 };
 struct DiagnosticCommandEvent {
@@ -69,6 +70,7 @@ private:
         if (equals("SAVE_CALIBRATION CONFIRM")) {
             return DiagnosticCommand::kSaveCalibration;
         }
+        if (equals("WDT_STALL")) return DiagnosticCommand::kWatchdogStall;
         if (length_ == 0) return DiagnosticCommand::kNone;
         return DiagnosticCommand::kInvalid;
     }

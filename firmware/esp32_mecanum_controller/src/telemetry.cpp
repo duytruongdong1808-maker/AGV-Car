@@ -12,6 +12,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kAgentDisconnected: return "command source disconnected";
         case StopReason::kHardwareNotMeasured: return "calibration required";
         case StopReason::kDiagnosticMode: return "diagnostic mode";
+        case StopReason::kMotorIoFailure: return "motor driver I/O failure";
     }
     return "unknown";
 }
@@ -65,7 +66,9 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     if (snapshot.ps4_status_byte < 0x10) out_.print("0");
     out_.print(snapshot.ps4_status_byte, HEX);
     out_.print(" | HEARTBEAT=");
-    out_.println(status_name(snapshot.heartbeat_alive));
+    out_.print(status_name(snapshot.heartbeat_alive));
+    out_.print(" | LOOP_WDT=");
+    out_.println(status_name(snapshot.loop_watchdog_ready));
     print_battery(out_, snapshot.battery_v);
 
     out_.print("COMMAND   : ");

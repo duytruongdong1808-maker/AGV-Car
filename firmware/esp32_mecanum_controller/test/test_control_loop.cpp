@@ -54,6 +54,35 @@ protected:
     ControlLoop loop_;
 };
 
+class FaultInjectingMotors final : public IMotors {
+public:
+    bool set_velocity(int motor_id, float duty) override {
+        ++set_calls;
+        if (set_calls == fail_on_set_call) return false;
+        duty_[motor_id] = duty;
+        return true;
+    }
+
+    float get_commanded_duty(int motor_id) const override {
+        return duty_[motor_id];
+    }
+
+    bool stop_all() override {
+        ++stop_calls;
+        if (fail_stop) return false;
+        for (float& duty : duty_) duty = 0.0f;
+        return true;
+    }
+
+    int fail_on_set_call = -1;
+    int set_calls = 0;
+    int stop_calls = 0;
+    bool fail_stop = false;
+
+private:
+    float duty_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
 TEST_F(ControlLoopTest, RefusesToDriveBeforeAnyCommand) {
     EXPECT_EQ(loop_.update(0), StopReason::kNeverCommanded);
     EXPECT_TRUE(wheels_stopped());
@@ -177,6 +206,33 @@ TEST_F(ControlLoopTest, CanonicalPositiveYawUsesObservedLeftTurnMixer) {
     EXPECT_GT(motors_.get_commanded_duty(1), 0.0f);
     EXPECT_LT(motors_.get_commanded_duty(2), 0.0f);
     EXPECT_GT(motors_.get_commanded_duty(3), 0.0f);
+}
+
+TEST(ControlLoopIoFailureTest, StopsInTheSameCycleAndDoesNotWriteLaterWheels) {
+    FaultInjectingMotors motors;
+    motors.fail_on_set_call = 3;
+    MecanumKinematics kinematics(kLx, kLy);
+    ControlLoop loop(motors, kinematics, kMaxWheel, true);
+    loop.set_agent_connected(true);
+    loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+
+    EXPECT_EQ(loop.update(1000), StopReason::kMotorIoFailure);
+    EXPECT_EQ(motors.set_calls, 3);
+    EXPECT_EQ(motors.stop_calls, 1);
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+    }
+}
+
+TEST(ControlLoopIoFailureTest, FailedFailsafeStopBecomesMotorIoFailure) {
+    FaultInjectingMotors motors;
+    MecanumKinematics kinematics(kLx, kLy);
+    ControlLoop loop(motors, kinematics, kMaxWheel, true);
+    loop.set_agent_connected(false);
+    motors.fail_stop = true;
+
+    EXPECT_EQ(loop.update(1000), StopReason::kMotorIoFailure);
+    EXPECT_EQ(motors.stop_calls, 1);
 }
 
 }  // namespace

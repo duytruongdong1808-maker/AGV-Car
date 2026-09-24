@@ -132,10 +132,10 @@ void apply_wheel_command(const openbot_drive::WheelCommand& wheels) {
 
 void set_mode_led() {
     if (drive_mode == DriveMode::kOpenBot) {
-        neopixelWrite(openbot_config::kHubRgbLedPin,
+        neopixelWrite(PIN_NEOPIXEL,
                       openbot_config::kModeLedBrightness, 0, 0);
     } else {
-        neopixelWrite(openbot_config::kHubRgbLedPin, 0,
+        neopixelWrite(PIN_NEOPIXEL, 0,
                       openbot_config::kModeLedBrightness, 0);
     }
 }

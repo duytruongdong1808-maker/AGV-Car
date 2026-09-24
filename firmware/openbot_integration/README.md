@@ -18,7 +18,7 @@ Android app.
 | Rear-left wheel + encoder | Driver port | `E1` / `0x10` |
 | Rear-right wheel + encoder | Driver port | `E2` / `0x20` |
 | Android connection | ESP32-S3 native USB CDC | 115200, 8N1 |
-| Control hub RGB LED | ESP32-S3 GPIO | 48 |
+| Yolo Uno RGB NeoPixel | ESP32-S3 GPIO | 45 |
 
 The current wheel direction signs are `M1=+1`, `M2=-1`, `E1=-1`, `E2=+1`.
 They match `esp32_mecanum_controller/include/hardware_map.h`. The rear encoder

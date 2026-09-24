@@ -15,6 +15,20 @@ The firmware currently owns:
 - serial diagnostics and telemetry;
 - optional Wi-Fi status and mode-gated, low-speed gesture control.
 
+## Hub status LED
+
+The Yolo Uno's onboard RGB NeoPixel uses GPIO45; GPIO48 is the separate D13
+LED. The firmware updates the RGB LED only when its status color changes.
+
+| Color | Status |
+| --- | --- |
+| Green | Ready |
+| Cyan | Driving |
+| Purple | Camera control mode |
+| Yellow | Calibration locked, no controller, or degraded IMU/odometry |
+| Red | Motor driver fault, expired heartbeat, or unavailable loop watchdog |
+| Blue | Read-only diagnostic mode |
+
 The Wi-Fi service exposes read-only status plus low-speed hand gesture commands
 for the dashboard demo. PS4 is the default mode and remains the higher-priority
 local controller. The service does not bridge ROS 2 `/cmd_vel` to the physical
@@ -83,6 +97,13 @@ pio device monitor
 
 The serial monitor runs at 115200 baud.
 
+Boot output includes the ESP reset reason and loop task watchdog registration.
+The firmware requires the existing 5-second ESP32 task watchdog with panic
+enabled; if loop-task registration or feeding fails, motor commands stay
+disabled. In the `s3_diagnostic` image, `WDT_STALL` blocks the loop task for
+6 seconds so the expected task-watchdog reset and next boot's reset reason can
+be checked with the chassis wheels lifted.
+
 ## Calibration and safety
 
 Real-vehicle geometry is generated from
@@ -131,7 +152,7 @@ physical ESP32:
 
 | Request | Body | Effect |
 | --- | --- | --- |
-| `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
+| `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, loop watchdog, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
 | `POST /gesture/arm` | empty | Arms at zero speed while Camera mode is selected and all firmware interlocks are clear. |
 | `POST /gesture/cmd` | `0`–`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
 | `POST /gesture/stop` | empty | Immediately stops and disarms while leaving the selected mode unchanged. |
@@ -145,8 +166,10 @@ Any live PS4 connection has priority and disarms gesture control. The existing
 armed gesture state, selected mode, and active command source.
 HTTP parsing runs on a separate FreeRTOS task; validated gesture events enter a
 bounded queue and the 50 Hz motor loop rechecks calibration, driver I/O,
-heartbeat, PS4 priority, and event age before applying them. Queue overflow
-requests a stop.
+heartbeat, loop watchdog, PS4 priority, and event age before applying them.
+Queue overflow requests a stop. If HTTP task creation fails, the firmware
+retries once per second; gesture availability is reported only after the task
+and event queue are ready.
 
 ## Key source files
 
