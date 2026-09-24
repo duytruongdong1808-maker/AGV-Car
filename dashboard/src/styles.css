@@ -4178,3 +4178,265 @@ button:disabled {
     justify-content: center;
   }
 }
+
+/* Interactive ORC K2 model */
+.robot-model-3d {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.robot-model-stage {
+  position: relative;
+  display: flex;
+  min-height: 290px;
+  flex: 1;
+  overflow: hidden;
+  border: 1px solid #e7e9df;
+  border-radius: 13px;
+  background: #f7f8f4;
+  cursor: grab;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+}
+
+.robot-model-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.robot-model-canvas {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.robot-model-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f7f8f4;
+}
+
+.robot-model-fallback > img {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  object-fit: contain;
+}
+
+.robot-model-fallback-copy {
+  display: grid;
+  gap: 2px;
+  margin: 0 10px 10px;
+  padding: 7px 9px;
+  border: 1px solid rgba(220, 225, 215, 0.88);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.91);
+  box-shadow: 0 5px 18px rgba(37, 47, 47, 0.08);
+}
+
+.robot-model-fallback-copy > span {
+  color: #9c6324;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.robot-model-fallback-copy strong {
+  color: #2c3a3b;
+  font-size: 12px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.robot-model-fallback-copy small {
+  color: #778385;
+  font-size: 10px;
+}
+
+.robot-model-3d:has(.robot-model-fallback) .robot-camera-controls,
+.robot-model-3d:has(.robot-model-fallback) .robot-model-instructions,
+.robot-model-3d:has(.robot-model-fallback) .robot-model-interaction-description,
+.robot-model-stage:has(.robot-model-fallback) > .robot-model-badge,
+.robot-model-stage:has(.robot-model-fallback) > .robot-model-front-tag {
+  display: none;
+}
+
+.robot-model-badge,
+.robot-model-front-tag {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border: 1px solid rgba(222, 226, 218, 0.92);
+  border-radius: 7px;
+  color: #586466;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 3px 10px rgba(37, 47, 47, 0.06);
+  font-size: 9px;
+  font-weight: 760;
+  letter-spacing: 0.08em;
+}
+
+.robot-model-badge {
+  top: 11px;
+  left: 11px;
+}
+
+.robot-model-badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e7772c;
+}
+
+.robot-model-front-tag {
+  bottom: 11px;
+  left: 11px;
+  color: #6e7b71;
+}
+
+.robot-model-front-tag b {
+  color: #27855f;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.robot-camera-controls {
+  align-self: flex-end;
+  display: grid;
+  grid-template-columns: repeat(7, 30px);
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: 0 4px 14px rgba(37, 47, 47, 0.08);
+  cursor: default;
+}
+
+.robot-camera-button {
+  display: grid;
+  width: 30px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.robot-camera-button:hover {
+  border-color: #d3dfd3;
+  color: #277853;
+  background: #f2f7f1;
+}
+
+.robot-camera-button.is-reset {
+  color: #9a6324;
+  font-size: 19px;
+}
+
+.robot-camera-button:focus-visible {
+  outline: 3px solid #2d75db;
+  outline-offset: 2px;
+}
+
+.robot-model-instructions {
+  align-self: flex-start;
+  color: #929d98;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.motion-panel .motion-summary {
+  flex: 0 0 auto;
+}
+
+.motion-summary strong {
+  white-space: normal;
+}
+
+:root[data-theme="dark"] .robot-model-stage {
+  border-color: #3c4748;
+  background: #26343b;
+}
+
+:root[data-theme="dark"] .robot-model-badge,
+:root[data-theme="dark"] .robot-model-front-tag {
+  border-color: #46545a;
+  color: #d9e2e3;
+  background: rgba(27, 39, 45, 0.92);
+}
+
+:root[data-theme="dark"] .robot-model-fallback {
+  background: #26343b;
+}
+
+:root[data-theme="dark"] .robot-model-fallback-copy {
+  border-color: rgba(222, 226, 218, 0.92);
+  background: rgba(255, 255, 255, 0.93);
+}
+
+@media (max-width: 1180px) {
+  .robot-model-stage {
+    min-height: 295px;
+  }
+}
+
+@media (max-width: 720px) {
+  .robot-model-stage {
+    min-height: 300px;
+  }
+}
+
+@media (max-width: 440px) {
+  .robot-model-stage {
+    min-height: 270px;
+  }
+
+  .robot-camera-controls {
+    grid-template-columns: repeat(7, 27px);
+    gap: 3px;
+    padding: 4px;
+  }
+
+  .robot-camera-button {
+    width: 27px;
+    height: 26px;
+  }
+
+  .robot-model-badge,
+  .robot-model-front-tag {
+    left: 8px;
+    padding: 5px 6px;
+    font-size: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .robot-camera-button {
+    transition: none;
+  }
+}

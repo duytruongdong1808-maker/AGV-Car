@@ -1,13 +1,18 @@
 import type { CSSProperties, ReactNode } from "react";
-import { describeMotion, formatInteger, formatValue } from "../lib/format";
+import {
+  describeMotionForSource as motionDescriptionForSource,
+  formatInteger,
+  formatValue,
+  motionDisplayState,
+} from "../lib/format";
 import type {
   ConnectionState,
   DataSource,
   RobotTelemetry,
-  Velocity,
 } from "../types/telemetry";
 import { Icon, type IconName } from "./Icon";
-import { PosePlot, RobotTopView, SpeedTrend } from "./RobotVisuals";
+import { RobotModel3D } from "./RobotModel3D";
+import { PosePlot, SpeedTrend } from "./RobotVisuals";
 import { RosMapCanvas } from "./RosMapCanvas";
 
 interface PanelProps {
@@ -84,29 +89,6 @@ function pretty(value: string | null): string {
   return value
     .replace(/[-_/]+/g, " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function motionForDisplay(
-  motion: Velocity | null,
-  source: DataSource,
-  motionType: "commanded" | "measured",
-): Velocity | null {
-  return source === "esp32" && motionType === "commanded" && motion
-    ? { ...motion, vy: 0 }
-    : motion;
-}
-
-function motionDescriptionForSource(
-  motion: Velocity | null,
-  source: DataSource,
-  motionType: "commanded" | "measured",
-): string {
-  const label = describeMotion(motionForDisplay(motion, source, motionType));
-  return source === "esp32" && motionType === "measured"
-    ? label
-        .replaceAll("Strafe left", "Lateral drift left (measured)")
-        .replaceAll("Strafe right", "Lateral drift right (measured)")
-    : label;
 }
 
 function stateTone(telemetry: RobotTelemetry | null): StatusCardProps["tone"] {
@@ -312,7 +294,8 @@ export function MotionCard({
 }) {
   const motion = telemetry?.command ?? telemetry?.velocity ?? null;
   const motionType = telemetry?.command ? "commanded" : "measured";
-  const label = motionDescriptionForSource(motion, source, motionType);
+  const motionState = motionDisplayState(motion, source, motionType);
+  const label = motionState.label;
   const motionSource = telemetry?.command
     ? "Commanded · PS4 input"
     : telemetry?.velocity
@@ -330,7 +313,7 @@ export function MotionCard({
       icon="robot"
       className="motion-panel"
     >
-      <RobotTopView motion={motion} source={source} motionType={motionType} />
+      <RobotModel3D motionState={motionState} motionSource={motionSource} />
       <div className="motion-summary">
         <span className="motion-summary-icon">
           <Icon name="activity" size={21} />

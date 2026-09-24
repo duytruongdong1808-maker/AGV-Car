@@ -60,6 +60,15 @@ the robot's 115200 baud serial console as the base URL.
 - A live PS4 connection has priority and disarms gesture control. The ROS 2
   gateway remains read-only and does not send physical motor commands.
 
+## 3D motion view
+
+The Overview's ORC K2 model is an approximate visual reconstruction from
+reference images, not measured CAD geometry. Drag or touch to orbit, scroll or
+use the buttons to zoom, and use Reset to return to the default camera. Motion
+highlights use the robot-frame telemetry labels; the model never sends drive
+commands. If WebGL is unavailable, a static poster and the current motion text
+remain visible.
+
 ## ROS 2 gateway build
 
 Build static files with `npm run build`, then pass `dashboard/dist` to

@@ -91,6 +91,8 @@ describe("ROS stale-data transition", () => {
 
     expect(cards).toContain("ROS gateway");
     expect(cards).toContain("Waiting for valid ROS motion data");
+    expect(cards).toContain("Current motion · Waiting for motion data");
+    expect(cards).toContain('src="/models/orc-k2-poster.png"');
     expect(cards).toContain("ROS odometry · body velocity");
     expect(cards).toContain("ROS map frame");
     expect(cards).not.toContain("Wi-Fi link");

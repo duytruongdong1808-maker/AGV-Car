@@ -1,3 +1,5 @@
+import type { DataSource, Velocity } from "../types/telemetry";
+
 export interface FormatOptions {
   digits?: number;
   suffix?: string;
@@ -109,4 +111,59 @@ export function describeMotion(
   velocity: { vx: number; vy: number; wz: number } | null,
 ): string {
   return motionDirectionState(velocity).label;
+}
+
+export type MotionType = "commanded" | "measured";
+
+export interface MotionDisplayState extends MotionDirectionState {
+  source: DataSource;
+  motionType: MotionType;
+  displayedMotion: Velocity | null;
+  lateralLabel: "strafe" | "lateral drift";
+}
+
+/** Apply source-specific display rules before labeling or drawing motion. */
+export function motionForDisplay(
+  motion: Velocity | null,
+  source: DataSource,
+  motionType: MotionType,
+): Velocity | null {
+  return source === "esp32" && motionType === "commanded" && motion
+    ? { ...motion, vy: 0 }
+    : motion;
+}
+
+/** Keep the direction mapping and its source-specific wording in one place. */
+export function motionDisplayState(
+  motion: Velocity | null,
+  source: DataSource,
+  motionType: MotionType,
+): MotionDisplayState {
+  const displayedMotion = motionForDisplay(motion, source, motionType);
+  const direction = motionDirectionState(displayedMotion);
+  const measuredEsp32 = source === "esp32" && motionType === "measured";
+  const label = !direction.available
+    ? "Waiting for motion data"
+    : measuredEsp32
+      ? direction.label
+          .replaceAll("Strafe left", "Lateral drift left (measured)")
+          .replaceAll("Strafe right", "Lateral drift right (measured)")
+      : direction.label;
+
+  return {
+    ...direction,
+    label,
+    source,
+    motionType,
+    displayedMotion,
+    lateralLabel: measuredEsp32 ? "lateral drift" : "strafe",
+  };
+}
+
+export function describeMotionForSource(
+  motion: Velocity | null,
+  source: DataSource,
+  motionType: MotionType,
+): string {
+  return motionDisplayState(motion, source, motionType).label;
 }

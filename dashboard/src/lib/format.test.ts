@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { describeMotion, motionDirectionState } from "./format";
+import {
+  describeMotion,
+  describeMotionForSource,
+  motionDirectionState,
+  motionDisplayState,
+  motionForDisplay,
+} from "./format";
 
 describe("shared motion direction labels and indicators", () => {
   it.each([
@@ -47,5 +53,47 @@ describe("shared motion direction labels and indicators", () => {
     expect(describeMotion({ vx: 0, vy: 0, wz: 0 })).toBe("Stationary");
     expect(describeMotion(null)).toBe("-");
     expect(motionDirectionState(null).available).toBe(false);
+  });
+
+  it("suppresses ESP32 PS4 lateral command input without mutating telemetry", () => {
+    const command = { vx: 0.2, vy: 0.4, wz: -0.3 };
+    expect(motionForDisplay(command, "esp32", "commanded")).toEqual({
+      vx: 0.2,
+      vy: 0,
+      wz: -0.3,
+    });
+    expect(command.vy).toBe(0.4);
+    expect(
+      motionDisplayState(command, "esp32", "commanded"),
+    ).toMatchObject({
+      forward: true,
+      reverse: false,
+      left: false,
+      right: false,
+      turnLeft: false,
+      turnRight: true,
+      label: "Forward · Turn right",
+      lateralLabel: "strafe",
+    });
+  });
+
+  it("describes measured ESP32 lateral velocity as drift and keeps stale data clear", () => {
+    expect(
+      motionDisplayState(
+        { vx: 0, vy: -0.2, wz: 0 },
+        "esp32",
+        "measured",
+      ),
+    ).toMatchObject({
+      right: true,
+      label: "Lateral drift right (measured)",
+      lateralLabel: "lateral drift",
+    });
+    expect(
+      describeMotionForSource(null, "ros2", "measured"),
+    ).toBe("Waiting for motion data");
+    expect(
+      motionDisplayState(null, "ros2", "measured").available,
+    ).toBe(false);
   });
 });
