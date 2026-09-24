@@ -4,6 +4,7 @@ import type {
   ConnectionState,
   DataSource,
   RobotTelemetry,
+  Velocity,
 } from "../types/telemetry";
 import { Icon, type IconName } from "./Icon";
 import { PosePlot, RobotTopView, SpeedTrend } from "./RobotVisuals";
@@ -85,6 +86,29 @@ function pretty(value: string | null): string {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function motionForDisplay(
+  motion: Velocity | null,
+  source: DataSource,
+  motionType: "commanded" | "measured",
+): Velocity | null {
+  return source === "esp32" && motionType === "commanded" && motion
+    ? { ...motion, vy: 0 }
+    : motion;
+}
+
+function motionDescriptionForSource(
+  motion: Velocity | null,
+  source: DataSource,
+  motionType: "commanded" | "measured",
+): string {
+  const label = describeMotion(motionForDisplay(motion, source, motionType));
+  return source === "esp32" && motionType === "measured"
+    ? label
+        .replaceAll("Strafe left", "Lateral drift left (measured)")
+        .replaceAll("Strafe right", "Lateral drift right (measured)")
+    : label;
+}
+
 function stateTone(telemetry: RobotTelemetry | null): StatusCardProps["tone"] {
   if (!telemetry?.state) return "neutral";
   if (telemetry.state === "driving" || telemetry.state === "ready")
@@ -152,16 +176,18 @@ export function StatusCards({
         : driverValue === "Online"
           ? "Driver ready"
           : "-";
-  const motion = telemetry?.velocity ?? telemetry?.command ?? null;
+  const motion = telemetry?.command ?? telemetry?.velocity ?? null;
+  const motionType = telemetry?.command ? "commanded" : "measured";
+  const motionLabel = motionDescriptionForSource(motion, source, motionType);
   const robotDetail =
     source === "ros2"
       ? telemetry?.mode
         ? `ROS 2 · ${pretty(telemetry.mode)}`
         : "ROS 2 telemetry"
       : telemetry?.command
-        ? `PS4 command · ${describeMotion(telemetry.command)}`
+        ? `PS4 command · ${motionDescriptionForSource(telemetry.command, source, "commanded")}`
         : telemetry?.velocity
-          ? `Measured · ${describeMotion(telemetry.velocity)}`
+          ? `Measured · ${motionDescriptionForSource(telemetry.velocity, source, "measured")}`
           : telemetry?.stopReason
             ? pretty(telemetry.stopReason)
             : "-";
@@ -252,11 +278,7 @@ export function StatusCards({
               : "neutral"
         }
       />
-      {motion && (
-        <span className="sr-only">
-          Current motion: {describeMotion(motion)}
-        </span>
-      )}
+      {motion && <span className="sr-only">Current motion: {motionLabel}</span>}
     </div>
   );
 }
@@ -289,7 +311,8 @@ export function MotionCard({
   telemetry: RobotTelemetry | null;
 }) {
   const motion = telemetry?.command ?? telemetry?.velocity ?? null;
-  const label = describeMotion(motion);
+  const motionType = telemetry?.command ? "commanded" : "measured";
+  const label = motionDescriptionForSource(motion, source, motionType);
   const motionSource = telemetry?.command
     ? "Commanded · PS4 input"
     : telemetry?.velocity
@@ -307,7 +330,7 @@ export function MotionCard({
       icon="robot"
       className="motion-panel"
     >
-      <RobotTopView motion={motion} />
+      <RobotTopView motion={motion} source={source} motionType={motionType} />
       <div className="motion-summary">
         <span className="motion-summary-icon">
           <Icon name="activity" size={21} />

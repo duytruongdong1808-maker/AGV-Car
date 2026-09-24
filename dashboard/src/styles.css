@@ -676,271 +676,32 @@ button:focus-visible {
   border-radius: 11px;
   background: radial-gradient(circle at center, #f9fbfe, #fff 66%);
 }
-.robot-topview::before,
-.robot-topview::after {
-  position: absolute;
-  z-index: 0;
-  background: #edf1f7;
-  content: "";
-}
-.robot-topview::before {
-  width: 1px;
-  height: 74%;
-}
-.robot-topview::after {
-  width: 74%;
-  height: 1px;
-}
-.robot-chassis {
-  position: relative;
-  z-index: 2;
-  width: 178px;
-  height: 194px;
-}
-.chassis-body {
-  position: absolute;
-  inset: 15px 29px;
-  overflow: hidden;
-  border: 2px solid #66758b;
-  border-radius: 18px;
-  background: linear-gradient(135deg, #53647d 0%, #35445b 54%, #28374d 100%);
-  box-shadow:
-    0 14px 24px rgba(42, 57, 78, 0.19),
-    inset 0 1px 0 rgba(255, 255, 255, 0.17);
-}
-.chassis-body::before,
-.chassis-body::after {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  height: 8px;
-  border-radius: 5px;
-  background: rgba(231, 239, 250, 0.08);
-  content: "";
-}
-.chassis-body::before {
-  top: 28px;
-}
-.chassis-body::after {
-  bottom: 28px;
-}
-.chassis-nose {
-  position: absolute;
-  z-index: 1;
-  top: 8px;
-  left: 50%;
-  width: 0;
-  height: 0;
-  transform: translateX(-50%);
-  border-right: 7px solid transparent;
-  border-bottom: 11px solid #61a8ff;
-  border-left: 7px solid transparent;
-}
-.chassis-sensor {
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  border-radius: 50%;
-  background: #b9c8dc;
-}
-.sensor-top-left {
-  top: 23px;
-  left: 12px;
-}
-.sensor-top-right {
-  top: 23px;
-  right: 12px;
-}
-.sensor-bottom-left {
-  bottom: 23px;
-  left: 12px;
-}
-.sensor-bottom-right {
-  right: 12px;
-  bottom: 23px;
-}
-.chassis-panel {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 24px;
-  height: 63px;
-  transform: translate(-50%, -50%);
-  border: 1px solid rgba(205, 219, 238, 0.18);
-  border-radius: 5px;
-  background: repeating-linear-gradient(
-    0deg,
-    rgba(198, 213, 232, 0.16) 0 1px,
-    transparent 1px 4px
-  );
-}
-.chassis-label {
-  position: absolute;
-  right: 0;
-  bottom: 9px;
-  left: 0;
-  color: rgba(235, 242, 251, 0.62);
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.16em;
-  text-align: center;
-}
-.wheel {
-  position: absolute;
-  z-index: 3;
-  display: grid;
-  width: 38px;
-  height: 62px;
-  place-items: end center;
-  padding-bottom: 3px;
-  border: 2px solid #29364a;
-  border-radius: 10px;
-  background: repeating-linear-gradient(
-    135deg,
-    #59697e 0 5px,
-    #252f40 5px 9px,
-    #7e8ca0 9px 11px
-  );
-  box-shadow: 0 3px 6px rgba(19, 31, 49, 0.2);
-}
-.wheel::before {
-  position: absolute;
-  inset: 7px 5px;
-  border: 1px solid rgba(224, 234, 246, 0.23);
-  border-radius: 6px;
-  content: "";
-}
-.wheel span {
-  position: relative;
-  z-index: 1;
-  padding: 1px 3px;
-  border-radius: 3px;
-  color: #26364d;
-  background: #d8e2ef;
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 600;
-}
-.wheel-fl {
-  top: 11px;
-  left: 0;
-}
-.wheel-fr {
-  top: 11px;
-  right: 0;
-}
-.wheel-rl {
-  bottom: 11px;
-  left: 0;
-}
-.wheel-rr {
-  right: 0;
-  bottom: 11px;
-}
-.motion-direction {
-  position: absolute;
-  z-index: 1;
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  color: #9daabd;
-  font-size: 12px;
-  font-weight: 650;
-  transition:
-    color 0.2s ease,
-    opacity 0.2s ease;
-}
-.direction-shaft {
-  position: relative;
+.orc-k2-illustration {
   display: block;
-  width: 31px;
-  height: 3px;
-  border-radius: 3px;
-  background: #c5cedc;
+  width: min(100%, 400px);
+  height: auto;
+  max-height: 100%;
+  aspect-ratio: 1;
 }
-.direction-shaft::after {
-  position: absolute;
-  top: -4px;
-  right: -1px;
-  width: 9px;
-  height: 9px;
-  transform: rotate(45deg);
-  border-top: 2px solid #c5cedc;
-  border-right: 2px solid #c5cedc;
-  content: "";
+.motion-indicator {
+  color: var(--muted-text);
+  transition: color 0.2s ease;
 }
-.forward {
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+.motion-indicator > path {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5px;
 }
-.forward .direction-shaft {
-  width: 3px;
-  height: 28px;
-}
-.forward .direction-shaft::after {
-  top: -1px;
-  right: -3px;
-  transform: rotate(-45deg);
-}
-.backward {
-  bottom: 13px;
-  left: 50%;
-  transform: translateX(-50%) rotate(180deg);
-}
-.backward span:last-child {
-  transform: rotate(180deg);
-}
-.backward .direction-shaft {
-  width: 3px;
-  height: 28px;
-}
-.backward .direction-shaft::after {
-  top: -1px;
-  right: -3px;
-  transform: rotate(-45deg);
-}
-.left {
-  top: 50%;
-  left: 17px;
-  transform: translateY(-50%) rotate(180deg);
-}
-.left span:last-child {
-  transform: rotate(180deg);
-}
-.right {
-  top: 50%;
-  right: 17px;
-  transform: translateY(-50%);
-}
-.motion-direction.is-active {
-  color: #2873e3;
-}
-.motion-direction.is-active .direction-shaft {
-  background: #2873e3;
-  box-shadow: 0 0 0 4px rgba(45, 111, 232, 0.09);
-}
-.motion-direction.is-active .direction-shaft::after {
-  border-color: #2873e3;
-}
-.rotation-indicator {
-  position: absolute;
-  right: 14px;
-  bottom: 15px;
-  display: grid;
-  justify-items: center;
-  gap: 1px;
-  color: #9ba8b9;
-  font-size: 20px;
-  line-height: 1;
-}
-.rotation-indicator span {
+.motion-indicator > text {
+  fill: currentColor;
+  font-family: inherit;
   font-size: 12px;
   font-weight: 650;
 }
-.rotation-indicator.is-active {
-  color: #9256dd;
+.motion-indicator.is-active {
+  color: var(--accent);
 }
 .diagram-note {
   position: absolute;
@@ -3303,7 +3064,7 @@ body {
   text-align: center;
 }
 
-.robot-topview {
+.robot-diagram .robot-topview {
   min-height: 250px;
   border-color: var(--border);
   border-radius: 7px;
@@ -3322,48 +3083,18 @@ body {
   background-size: 28px 28px;
 }
 
-.robot-topview::before,
-.robot-topview::after {
-  background: var(--border);
+.robot-diagram .motion-indicator {
+  color: var(--muted-text);
 }
 
-.motion-direction,
+.robot-diagram .motion-indicator.is-active {
+  color: var(--accent);
+}
+
 .diagram-note,
 .motion-summary-label,
 .motion-summary-source {
   color: var(--muted-text);
-}
-
-.motion-direction {
-  font-size: 12px;
-}
-
-.motion-direction.is-active {
-  color: var(--accent);
-}
-
-.direction-shaft {
-  background: var(--border);
-}
-
-.direction-shaft::after {
-  border-color: var(--border);
-}
-
-.motion-direction.is-active .direction-shaft,
-.motion-direction.is-active .direction-shaft::after {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.rotation-indicator {
-  color: var(--muted-text);
-  font-size: 18px;
-}
-
-.rotation-indicator span {
-  color: var(--muted-text);
-  font-size: 12px;
 }
 
 .diagram-note {
