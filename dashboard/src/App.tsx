@@ -312,10 +312,12 @@ function Header({
 }
 
 function TelemetryPage({
+  source,
   telemetry,
   history,
   connection,
 }: {
+  source: DataSource;
   telemetry: ReturnType<typeof useRobotTelemetry>["telemetry"];
   history: ReturnType<typeof useRobotTelemetry>["history"];
   connection: ConnectionState;
@@ -323,11 +325,11 @@ function TelemetryPage({
   const command = telemetry?.command;
   return (
     <div className="single-page-grid telemetry-page-grid">
-      <TelemetryCard telemetry={telemetry} />
+      <TelemetryCard source={source} telemetry={telemetry} />
       <Panel
-        title={telemetry?.source === "ros2" ? "Control command" : "PS4 command"}
+        title={source === "ros2" ? "Control command" : "PS4 command"}
         subtitle={
-          telemetry?.source === "ros2"
+          source === "ros2"
             ? "The ROS gateway reports measured odometry, not input commands"
             : "Requested velocity · only when the receiver is live"
         }
@@ -352,7 +354,7 @@ function TelemetryPage({
         </div>
       </Panel>
       <SpeedTrendCard
-        telemetry={telemetry}
+        source={source}
         history={history}
         stale={connection !== "connected" && history.length > 0}
       />
@@ -361,10 +363,12 @@ function TelemetryPage({
 }
 
 function SensorsPage({
+  source,
   telemetry,
   connection,
   endpoint,
 }: {
+  source: DataSource;
   telemetry: ReturnType<typeof useRobotTelemetry>["telemetry"];
   connection: ConnectionState;
   endpoint: string;
@@ -373,6 +377,7 @@ function SensorsPage({
   return (
     <div className="single-page-grid sensor-page-grid">
       <StatusCards
+        source={source}
         telemetry={telemetry}
         connection={connection}
         endpoint={endpoint}
@@ -412,16 +417,22 @@ function SensorsPage({
 }
 
 function OdometryPage({
+  source,
   telemetry,
 }: {
+  source: DataSource;
   telemetry: ReturnType<typeof useRobotTelemetry>["telemetry"];
 }) {
   const pose = telemetry?.pose ?? null;
   return (
     <div className="single-page-grid odometry-page-grid">
       <Panel
-        title="World pose"
-        subtitle="The plot stays empty until odometry reports a valid pose."
+        title="Odometry position"
+        subtitle={
+          source === "ros2"
+            ? "ROS map-frame pose, when the gateway reports a valid sample."
+            : "ESP32 odometry pose, when firmware reports a valid sample."
+        }
         icon="odometry"
         className="large-pose-panel"
       >
@@ -457,15 +468,13 @@ function OdometryPage({
                     : "-"}
               </strong>
               <small>
-                {telemetry?.source === "ros2"
-                  ? "ROS transform"
-                  : "firmware sample"}
+                {source === "ros2" ? "ROS transform" : "ESP32 sample"}
               </small>
             </div>
           </div>
         </div>
       </Panel>
-      <TelemetryCard telemetry={telemetry} />
+      <TelemetryCard source={source} telemetry={telemetry} />
     </div>
   );
 }
@@ -556,8 +565,9 @@ function PageContent({
               theme={theme}
             />
             <div className="overview-rail">
-              <MotionCard telemetry={telemetry} />
+              <MotionCard source={source} telemetry={telemetry} />
               <StatusCards
+                source={source}
                 telemetry={telemetry}
                 connection={connection}
                 endpoint={endpoint}
@@ -565,16 +575,20 @@ function PageContent({
             </div>
           </div>
           <div className="overview-grid overview-secondary">
-            <TelemetryCard telemetry={telemetry} />
-            <OdometryCard telemetry={telemetry} />
+            <TelemetryCard source={source} telemetry={telemetry} />
+            <OdometryCard source={source} telemetry={telemetry} />
             <MotorDutyCard telemetry={telemetry} />
             <EncoderCard telemetry={telemetry} />
             <SpeedTrendCard
-              telemetry={telemetry}
+              source={source}
               history={history}
               stale={connection !== "connected" && history.length > 0}
             />
-            <DiagnosticsCard telemetry={telemetry} connection={connection} />
+            <DiagnosticsCard
+              source={source}
+              telemetry={telemetry}
+              connection={connection}
+            />
           </div>
         </>
       );
@@ -589,6 +603,7 @@ function PageContent({
     case "telemetry":
       return (
         <TelemetryPage
+          source={source}
           telemetry={telemetry}
           history={history}
           connection={connection}
@@ -597,15 +612,22 @@ function PageContent({
     case "sensors":
       return (
         <SensorsPage
+          source={source}
           telemetry={telemetry}
           connection={connection}
           endpoint={endpoint}
         />
       );
     case "odometry":
-      return <OdometryPage telemetry={telemetry} />;
+      return <OdometryPage source={source} telemetry={telemetry} />;
     case "diagnostics":
-      return <DiagnosticsCard telemetry={telemetry} connection={connection} />;
+      return (
+        <DiagnosticsCard
+          source={source}
+          telemetry={telemetry}
+          connection={connection}
+        />
+      );
     case "settings":
       return <SettingsPage source={source} />;
   }
