@@ -138,12 +138,10 @@ cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
 Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
-may be empty for temporary bench testing. Generate a 64-character hex token
-with `python -c "import secrets; print(secrets.token_hex(32))"` and set
-`ORC_GESTURE_TOKEN` in `wifi_secrets.h`. Set the same value in the dashboard's
-ignored `.env.local` without a `VITE_` prefix. Camera control stays unavailable
-when the firmware token is missing or malformed. Use a protected, isolated
-network: the token is sent over HTTP and is not encrypted by this firmware.
+may be empty for temporary bench testing. Gesture routes have no application
+token, so every host on the same network can request Camera mode and send finger
+counts after the explicit mode and arm flow. For this test setup, use an
+isolated network and keep the robot stationary or lift its wheels.
 
 The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
@@ -158,12 +156,6 @@ physical ESP32:
 | `POST /gesture/arm` | empty | Arms at zero speed while Camera mode is selected and all firmware interlocks are clear. |
 | `POST /gesture/cmd` | `0`–`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
 | `POST /gesture/stop` | empty | Immediately stops and disarms while leaving the selected mode unchanged. |
-
-`/gesture/mode`, `/gesture/arm`, and `/gesture/cmd` require
-`Authorization: Bearer <64-character-token>` before their bodies or events are
-processed. Missing or incorrect credentials return HTTP 401. `/gesture/stop`
-remains available without credentials so a client can always request a stop.
-`GET /status` and `/healthz` remain read-only and do not require a token.
 
 The firmware chooses the speed and caps it at half the configured PS4 linear
 speed (0.175 m/s with the current 0.35 m/s setting); clients cannot send a

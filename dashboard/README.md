@@ -23,16 +23,11 @@ Set a different robot hostname or address in `dashboard/.env.local`:
 
 ```env
 VITE_ROBOT_BASE_URL=http://192.168.x.x
-ORC_GESTURE_TOKEN=<same 64-character hex token as the firmware>
 ```
 
 The default is `http://orc-k2.local`. Restart Vite after changing the endpoint.
 If the `.local` name does not resolve, use the `WiFi telemetry IP` printed on
-the robot's 115200 baud serial console as the base URL. Generate the token with
-`python -c "import secrets; print(secrets.token_hex(32))"` and put it in the
-ignored firmware `include/wifi_secrets.h` as `ORC_GESTURE_TOKEN` too. Vite keeps
-the token server-side and attaches it only to same-origin Camera control
-requests; it is not included in the browser bundle. Stop requests need no token.
+the robot's 115200 baud serial console as the base URL.
 
 ## Data handling
 
@@ -58,9 +53,10 @@ requests; it is not included in the browser bundle. Stop requests need no token.
   stops and revokes gesture control. Camera, model, tab visibility, or Wi-Fi
   failures return to PS4 when possible; the firmware lease stops motion if the
   browser cannot reach the robot.
-- Camera mode, arm, and command requests require the configured bearer token.
-  The transport to ESP32 is still plain HTTP, so use a protected, isolated
-  network; a listener on an untrusted network could capture and replay it.
+- An open Wi-Fi network works for temporary testing. Gesture routes have no
+  application token, so any host on the same network can request Camera mode
+  and send commands after firmware interlocks allow it. Use an isolated test
+  network.
 - A live PS4 connection has priority and disarms gesture control. The ROS 2
   gateway remains read-only and does not send physical motor commands.
 

@@ -67,10 +67,9 @@ pio run -e s3_diagnostic
 ```
 
 Copy `include/wifi_secrets.example.h` to the ignored
-`include/wifi_secrets.h` and set the 2.4 GHz Wi-Fi SSID and a 64-character
-`ORC_GESTURE_TOKEN` before uploading. The firmware keeps `/healthz` and
-`/status` read-only and accepts gesture motion only with the token after the
-explicit Camera mode switch and arm flow.
+`include/wifi_secrets.h` and set the 2.4 GHz Wi-Fi SSID before uploading. The
+password may be empty for temporary testing. The firmware keeps `/healthz` and `/status` read-only and
+accepts gesture motion only after the explicit Camera mode switch and arm flow.
 The dedicated gesture protocol caps speed at half the configured PS4 linear
 maximum, stops on a 500 ms lease timeout, and gives a live PS4 connection
 priority. See the
@@ -110,10 +109,10 @@ Set `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to change the default
 Camera switches and arms gesture drive after camera, model, and robot readiness
 checks; selecting PS4 revokes the gesture lease. One raised finger moves
 forward, two move backward, and no hand or any other count stops. Run the Vite
-app on the laptop for camera access and the same-origin robot proxy. Set the
-same token in the ignored `dashboard/.env.local`; the proxy supplies it without
-including it in browser code. The ESP32 connection remains plain HTTP, so use
-a protected, isolated test network.
+app on the laptop for camera access and the same-origin robot proxy. An open
+network works for temporary testing; any host on that LAN can request Camera
+mode and send commands after the firmware interlocks allow it. Use an isolated
+test network.
 
 The dashboard can also be built to `dashboard/dist` and served by
 `vehicle_dashboard_gateway`; that gateway session remains read-only ROS

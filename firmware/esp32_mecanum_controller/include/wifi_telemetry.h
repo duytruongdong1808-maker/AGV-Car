@@ -40,7 +40,6 @@ private:
     void handle_gesture_stop();
     void handle_not_found();
     void send_gesture_error(int status, const char* message);
-    bool authorize_gesture_request();
     bool queue_gesture_event(uint8_t kind, uint8_t finger_count = 0);
     TelemetrySnapshot snapshot_copy();
     static void client_task_entry(void* context);
