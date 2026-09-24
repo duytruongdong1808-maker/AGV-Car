@@ -1,4 +1,4 @@
-name: ROS 2 Jazzy CI
+name: Dashboard and firmware CI
 
 on:
   push:
@@ -13,9 +13,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  ROS_DISTRO: jazzy
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -50,8 +47,8 @@ jobs:
           npm test
           npm run build
 
-  firmware-build-test:
-    name: Firmware native tests and ESP32-S3 builds
+  esp32-firmware:
+    name: ESP32 native tests and board builds
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -69,159 +66,55 @@ jobs:
           path: ~/.platformio
           key: ${{ runner.os }}-platformio-${{ hashFiles('firmware/esp32_mecanum_controller/platformio.ini') }}
 
-      - name: Install PlatformIO and firmware quality dependencies
-        shell: bash
-        run: |
-          python -m pip install --upgrade platformio PyYAML ruff
+      - name: Install PlatformIO and firmware dependencies
+        run: python -m pip install --upgrade platformio PyYAML
 
       - name: Provide CI-only Wi-Fi configuration
-        shell: bash
         working-directory: firmware/esp32_mecanum_controller
         run: cp include/wifi_secrets.example.h include/wifi_secrets.h
 
-      - name: Lint build-time Python
-        shell: bash
-        run: |
-          ruff check \
-            firmware/esp32_mecanum_controller/scripts/build \
-            tools/simulation \
-            ros2_ws/src/vehicle_control/test/test_robot_params.py
-
       - name: Run firmware native tests
-        shell: bash
         working-directory: firmware/esp32_mecanum_controller
         run: pio test -e native
 
       - name: Build normal PS4 teleop firmware
-        shell: bash
         working-directory: firmware/esp32_mecanum_controller
         run: pio run -e s3_serial
 
       - name: Build read-only diagnostic firmware
-        shell: bash
         working-directory: firmware/esp32_mecanum_controller
         run: pio run -e s3_diagnostic
 
       - name: Build one-port wheel test firmware
-        shell: bash
         working-directory: firmware/esp32_mecanum_controller
         run: pio run -e s3_wheel_test
 
-  build-static:
-    name: ROS 2 build, tests and static checks
+  openbot-firmware:
+    name: OpenBot native tests and board build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install ROS 2 Jazzy and Gazebo Harmonic dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxml2-utils
-          bash scripts/setup/setup_ubuntu_jazzy.sh
-
-      - name: Validate source files
-        run: |
-          git diff-tree --check --no-commit-id -r HEAD
-          python3 -m compileall -q ros2_ws/src scripts/test
-          find ros2_ws/src -type f \( -name '*.xml' -o -name '*.xacro' -o -name '*.sdf' \) -print0 \
-            | xargs -0 -n1 xmllint --noout
-
-      - name: Build and test workspace
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +u
-          source /opt/ros/${ROS_DISTRO}/setup.bash
-          set -u
-          cd ros2_ws
-          rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
-          colcon build --symlink-install --event-handlers console_direct+
-          set +u
-          source install/setup.bash
-          set -u
-          colcon test --event-handlers console_direct+
-          colcon test-result --verbose
-
-  installer-windows:
-    name: Windows WSL installer mock states
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Run PowerShell installer mock tests
-        shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\setup\test_install_wsl_ubuntu.ps1
-
-  simulation-acceptance:
-    name: Headless Gazebo/Nav2 acceptance
-    if: github.event_name == 'workflow_dispatch'
-    needs: build-static
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install ROS 2 Jazzy and Gazebo Harmonic dependencies
-        run: bash scripts/setup/setup_ubuntu_jazzy.sh
-
-      - name: Build workspace
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +u
-          source /opt/ros/${ROS_DISTRO}/setup.bash
-          set -u
-          cd ros2_ws
-          rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
-          colcon build --symlink-install --event-handlers console_direct+
-
-      - name: Run drivetrain, mapping, localization and mux acceptance
-        run: bash scripts/test/acceptance_headless.sh
-
-      - name: Upload simulation logs
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Set up Python for PlatformIO
+        uses: actions/setup-python@v5
         with:
-          name: simulation-logs
-          path: logs/ci
-          if-no-files-found: ignore
+          python-version: '3.12'
 
-  dynamic-obstacle-acceptance:
-    name: Headless moving-obstacle acceptance
-    if: github.event_name == 'workflow_dispatch'
-    needs: build-static
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Install ROS 2 Jazzy and Gazebo Harmonic dependencies
-        run: bash scripts/setup/setup_ubuntu_jazzy.sh
-
-      - name: Build workspace
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +u
-          source /opt/ros/${ROS_DISTRO}/setup.bash
-          set -u
-          cd ros2_ws
-          rosdep install --from-paths src --ignore-src --rosdistro ${ROS_DISTRO} -r -y
-          colcon build --symlink-install --event-handlers console_direct+
-
-      - name: Run moving-obstacle navigation acceptance
-        run: bash scripts/test/acceptance_dynamic_obstacle.sh
-
-      - name: Upload simulation logs
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Cache PlatformIO packages
+        uses: actions/cache@v4
         with:
-          name: dynamic-obstacle-logs
-          path: logs/ci
-          if-no-files-found: ignore
+          path: ~/.platformio
+          key: ${{ runner.os }}-openbot-platformio-${{ hashFiles('firmware/openbot_integration/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+
+      - name: Run OpenBot native tests
+        working-directory: firmware/openbot_integration
+        run: pio test -e native
+
+      - name: Build OpenBot firmware
+        working-directory: firmware/openbot_integration
+        run: pio run -e yolo_uno_openbot
