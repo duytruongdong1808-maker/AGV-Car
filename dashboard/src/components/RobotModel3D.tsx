@@ -65,7 +65,7 @@ function PosterFallback({
       className="robot-model-fallback"
       role="img"
       aria-label={
-        "ORC K2 robot model poster. Current motion: " +
+        "AGV car robot model poster. Current motion: " +
         motionState.label +
         ". " +
         motionSource
@@ -77,7 +77,7 @@ function PosterFallback({
             ? "/models/orc-k2-poster-dark.png"
             : "/models/orc-k2-poster.png"
         }
-        alt="ORC K2 mecanum robot with an elevated white and yellow conveyor, orange supports, and four yellow and black mecanum wheels"
+        alt="AGV car mecanum robot with an elevated white and yellow conveyor, orange supports, and four yellow and black mecanum wheels"
       />
       <div className="robot-model-fallback-copy">
         <span>
@@ -103,7 +103,7 @@ class ModelErrorBoundary extends Component<
   }
 
   componentDidCatch(error: Error) {
-    console.error("Unable to render the ORC K2 3D model.", error);
+    console.error("Unable to render the AGV car 3D model.", error);
   }
 
   render() {
@@ -285,13 +285,13 @@ export function RobotModel3D({
           </ModelErrorBoundary>
         )}
         <span className="sr-only" role="img">
-          ORC K2 model with an elevated conveyor and four mecanum wheels. Front
+          AGV car model with an elevated conveyor and four mecanum wheels. Front
           marker points along +vx. Current motion: {motionState.label}.
           {directionSummary ? " Active directions: " + directionSummary : ""}
         </span>
         <div className="robot-model-badge" aria-hidden="true">
           <span className="robot-model-badge-dot" />
-          <span>ORC K2 · INSPECTION VIEW</span>
+          <span>AGV CAR · INSPECTION VIEW</span>
         </div>
         <div className="robot-model-front-tag" aria-hidden="true">
           FRONT <b>+vx</b>

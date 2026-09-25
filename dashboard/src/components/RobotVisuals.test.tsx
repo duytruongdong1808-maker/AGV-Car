@@ -12,7 +12,7 @@ function renderMotionCard(
   );
 }
 
-describe("ORC K2 3D motion view", () => {
+describe("AGV car 3D motion view", () => {
   it("marks forward and left turning from positive vx and wz", () => {
     const markup = renderMotionCard("ros2", {
       command: null,

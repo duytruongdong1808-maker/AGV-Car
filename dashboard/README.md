@@ -1,6 +1,6 @@
-# Mecanum Robot Control Dashboard
+# AGV car Control Dashboard
 
-Local dashboard for the ORC K2 mecanum robot. It reads the ESP32-S3 `GET /status`
+Local dashboard for the AGV car mecanum robot. It reads the ESP32-S3 `GET /status`
 endpoint and provides camera-based gesture control through the
 authenticated ESP32 routes. When served by the existing ROS 2 gateway with its
 private `#token=...` session URL, the dashboard reads read-only gateway
@@ -39,8 +39,8 @@ the robot's 115200 baud serial console as the base URL.
 - Trend history stores at most 90 valid odometry samples and is not persisted.
 - Battery voltage is shown when the motor driver reports a positive reading;
   firmware uses zero for unavailable voltage. No battery percentage is estimated.
-- Firmware does not expose Wi-Fi RSSI or uptime. The header shows the configured
-  endpoint and `-` for robot uptime.
+- Firmware does not expose Wi-Fi RSSI or uptime. The header shows the active
+  connection and configured endpoint.
 - Manual Control previews the laptop camera and detected finger count. One
   finger drives forward, two drive backward, and no hand or any other count
   sends a stop command. The firmware enforces half the configured PS4 linear
@@ -62,7 +62,7 @@ the robot's 115200 baud serial console as the base URL.
 
 ## 3D motion view
 
-The Overview's ORC K2 model is an approximate visual reconstruction from
+The Overview's AGV car model is an approximate visual reconstruction from
 reference images, not measured CAD geometry. Drag or touch to orbit, scroll or
 use the buttons to zoom, and use Reset to return to the default camera. Motion
 highlights use the robot-frame telemetry labels; the model never sends drive

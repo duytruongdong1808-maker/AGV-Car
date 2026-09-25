@@ -4,8 +4,6 @@ import {
   EncoderCard,
   MapLocationCard,
   MotionCard,
-  MotorDutyCard,
-  OdometryCard,
   Panel,
   SpeedTrendCard,
   StatusCards,
@@ -13,9 +11,11 @@ import {
 } from "./components/Cards";
 import { Icon, type IconName } from "./components/Icon";
 import { PosePlot } from "./components/RobotVisuals";
-import { formatAge, formatValue } from "./lib/format";
+import { formatValue } from "./lib/format";
 import { useRobotTelemetry } from "./hooks/useRobotTelemetry";
 import { GestureControlPanel } from "./components/GestureControlPanel";
+import { OperatorStatusStrip } from "./components/OperatorStatusStrip";
+import { buildOperatorStatus } from "./lib/operatorStatus";
 import type { ConnectionState, DataSource } from "./types/telemetry";
 
 type PageKey =
@@ -45,7 +45,7 @@ const PAGE_COPY: Record<PageKey, { title: string; description: string }> = {
   control: {
     title: "Manual Control",
     description:
-      "Preview your hand, confirm the robot interlocks, then arm gesture drive.",
+      "Check each safety interlock, select Camera when ready, monitor the drive lease, or return to PS4.",
   },
   telemetry: {
     title: "Telemetry",
@@ -86,7 +86,7 @@ function endpointHost(): string {
 function connectionLabel(state: ConnectionState): string {
   if (state === "connected") return "Connected";
   if (state === "connecting") return "Connecting";
-  if (state === "stale") return "Waiting for data";
+  if (state === "stale") return "Data stale";
   return "Disconnected";
 }
 
@@ -167,7 +167,7 @@ function Sidebar({
               <span className="sidebar-bot-avatar">
                 <Icon name="robot" size={18} />
               </span>
-              <strong>ORC K2</strong>
+              <strong>AGV car</strong>
               <span className="local-tag">LOCAL</span>
             </div>
             <p>
@@ -198,8 +198,6 @@ function Header({
   page,
   connection,
   source,
-  lastPacketAt,
-  error,
   theme,
   menuOpen,
   onMenu,
@@ -208,18 +206,11 @@ function Header({
   page: PageKey;
   connection: ConnectionState;
   source: "esp32" | "ros2";
-  lastPacketAt: number | null;
-  error: string | null;
   theme: ThemePreference;
   menuOpen: boolean;
   onMenu: () => void;
   onThemeCycle: () => void;
 }) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   const copy = PAGE_COPY[page];
 
   return (
@@ -240,9 +231,9 @@ function Header({
             <span className="breadcrumb-separator">/</span>
             <span>{copy.title.toUpperCase()}</span>
           </div>
-          <h1>Mecanum Robot Control Dashboard</h1>
+          <h1>AGV car control room</h1>
           <p>
-            Monitor <i /> Control <i /> Explore{" "}
+            Mecanum mobile robot ·{" "}
             <span className="topbar-project">University Robotics Project</span>
           </p>
         </div>
@@ -257,45 +248,6 @@ function Header({
             </small>
           </span>
         </div>
-        <div className="header-source" aria-label="Telemetry source">
-          <span>DATA SOURCE</span>
-          <strong>
-            {source === "ros2" ? "ROS 2 gateway" : "ESP32 controller"}
-          </strong>
-        </div>
-        <div className="header-stat header-clock">
-          <span>
-            {now.toLocaleDateString(undefined, {
-              weekday: "short",
-              month: "short",
-              day: "2-digit",
-              year: "numeric",
-            })}
-          </span>
-          <strong>
-            {now.toLocaleTimeString(undefined, {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-              hour12: false,
-            })}
-          </strong>
-        </div>
-        <div className="last-packet">
-          <span>DATA AGE</span>
-          <strong>{formatAge(lastPacketAt, now.getTime())}</strong>
-        </div>
-        {error && (
-          <span
-            className="header-error"
-            role="status"
-            aria-label={error}
-            title={error}
-          >
-            <Icon name="alert" size={16} />
-            <span>Needs attention</span>
-          </span>
-        )}
         <button
           type="button"
           className="theme-toggle"
@@ -541,6 +493,7 @@ function PageContent({
   source,
   telemetry,
   connection,
+  lastPacketAt,
   endpoint,
   history,
   theme,
@@ -549,6 +502,7 @@ function PageContent({
   source: DataSource;
   telemetry: ReturnType<typeof useRobotTelemetry>["telemetry"];
   connection: ConnectionState;
+  lastPacketAt: number | null;
   endpoint: string;
   history: ReturnType<typeof useRobotTelemetry>["history"];
   theme: ThemePreference;
@@ -557,6 +511,13 @@ function PageContent({
     case "overview":
       return (
         <>
+          <OperatorStatusStrip
+            connection={connection}
+            source={source}
+            endpoint={endpoint}
+            telemetry={telemetry}
+            lastPacketAt={lastPacketAt}
+          />
           <div className="overview-operations">
             <MapLocationCard
               source={source}
@@ -566,19 +527,10 @@ function PageContent({
             />
             <div className="overview-rail">
               <MotionCard source={source} telemetry={telemetry} />
-              <StatusCards
-                source={source}
-                telemetry={telemetry}
-                connection={connection}
-                endpoint={endpoint}
-              />
             </div>
           </div>
           <div className="overview-grid overview-secondary">
             <TelemetryCard source={source} telemetry={telemetry} />
-            <OdometryCard source={source} telemetry={telemetry} />
-            <MotorDutyCard telemetry={telemetry} />
-            <EncoderCard telemetry={telemetry} />
             <SpeedTrendCard
               source={source}
               history={history}
@@ -645,6 +597,14 @@ export default function App() {
     theme === "system" ? (systemPrefersDark ? "dark" : "light") : theme;
   const copy = PAGE_COPY[page];
   const endpoint = endpointHost();
+  const operatorStatus = buildOperatorStatus({
+    connection: telemetryState.connection,
+    source: telemetryState.source,
+    endpoint,
+    telemetry: telemetryState.telemetry,
+    lastPacketAt: telemetryState.lastPacketAt,
+    now: Date.now(),
+  });
 
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -687,8 +647,6 @@ export default function App() {
           page={page}
           connection={telemetryState.connection}
           source={telemetryState.source}
-          lastPacketAt={telemetryState.lastPacketAt}
-          error={telemetryState.error}
           onMenu={() => setMenuOpen(true)}
           theme={theme}
           menuOpen={menuOpen}
@@ -707,19 +665,22 @@ export default function App() {
               <p>{copy.description}</p>
             </div>
             <div
-              className={`snapshot-badge ${telemetryState.connection === "connected" ? "is-live" : ""}`}
+              className={`snapshot-badge ${operatorStatus.freshness.tone === "good" ? "is-live" : ""}`}
             >
               <span className="snapshot-light" />
               <span>
-                {telemetryState.connection === "connected"
+                {operatorStatus.freshness.tone === "good"
                   ? "Live snapshot"
-                  : connectionLabel(telemetryState.connection)}
+                  : operatorStatus.freshness.label}
               </span>
             </div>
           </div>
           {telemetryState.error &&
             telemetryState.connection !== "connecting" && (
-              <div className="connection-notice" role="status">
+              <div
+                className={`connection-notice ${telemetryState.connection === "disconnected" ? "is-error" : ""}`}
+                role="status"
+              >
                 <Icon
                   name={
                     telemetryState.connection === "connected" ? "info" : "alert"
@@ -738,12 +699,13 @@ export default function App() {
             source={telemetryState.source}
             telemetry={telemetryState.telemetry}
             connection={telemetryState.connection}
+            lastPacketAt={telemetryState.lastPacketAt}
             endpoint={endpoint}
             history={telemetryState.history}
             theme={effectiveTheme}
           />
           <footer className="app-footer">
-            <span>ORC K2 · Mecanum mobile platform</span>
+            <span>AGV car · Mecanum mobile platform</span>
             <span>
               <i />
               {page === "control" && telemetryState.source === "esp32"
