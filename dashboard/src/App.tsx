@@ -4,6 +4,7 @@ import {
   EncoderCard,
   MapLocationCard,
   MotionCard,
+  MotorDutyCard,
   Panel,
   SpeedTrendCard,
   StatusCards,
@@ -364,6 +365,7 @@ function SensorsPage({
         </div>
       </Panel>
       <EncoderCard telemetry={telemetry} />
+      <MotorDutyCard telemetry={telemetry} />
     </div>
   );
 }

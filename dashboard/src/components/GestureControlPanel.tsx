@@ -19,6 +19,7 @@ import {
 } from "../services/gestureControl";
 import { Icon } from "./Icon";
 import { Panel } from "./Cards";
+import { describeControlSelection } from "../lib/operatorStatus";
 
 type ResourceState = "starting" | "ready" | "error";
 
@@ -201,17 +202,17 @@ export function GestureControlPanel({
     telemetry?.hardware.motorDriver === true,
     telemetry?.hardware.motorDriverIoOk === true,
     telemetry?.hardware.heartbeatAlive === true,
-    telemetry?.hardware.ps4Connected !== true,
+    telemetry?.hardware.ps4Connected === false,
   ];
   const readyCheckCount = readinessChecks.filter(Boolean).length;
-  const activeControlLabel =
-    controlMode === "camera" && armed && firmwareConfirmed
-      ? "Camera lease active"
-      : controlMode === "camera"
-        ? "Camera selected · disarmed"
-        : localControl
-          ? "PS4 control active"
-          : "ROS session is read-only";
+  const controlSelectionLabel = describeControlSelection({
+    localControl,
+    controlMode,
+    fresh,
+    ps4Connected: telemetry?.hardware.ps4Connected,
+    armed,
+    firmwareConfirmed,
+  });
   readyRef.current = robotReady;
 
   const disarm = useCallback((message?: string) => {
@@ -618,9 +619,7 @@ export function GestureControlPanel({
           <span>3</span>
           <div>
             <strong>Monitor or return</strong>
-            <small>
-              {activeControlLabel} · PS4 is available as the safe return path
-            </small>
+            <small>{controlSelectionLabel}</small>
           </div>
         </li>
       </ol>

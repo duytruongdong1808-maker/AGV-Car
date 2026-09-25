@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { RobotTelemetry } from "../types/telemetry";
-import { buildOperatorStatus } from "./operatorStatus";
+import {
+  buildOperatorStatus,
+  describeControlSelection,
+} from "./operatorStatus";
 
 const NOW = 10_000;
 
@@ -160,5 +163,74 @@ describe("buildOperatorStatus", () => {
 
     expect(status.fault.label).toBe("Not reported");
     expect(status.fault.tone).toBe("neutral");
+  });
+
+  it("describes ROS state from measured velocity instead of firmware readiness", () => {
+    const stationary = snapshot("connected", {
+      source: "ros2",
+      telemetry: makeTelemetry({
+        source: "ros2",
+        state: "ready",
+        velocity: { vx: 0, vy: 0, wz: 0 },
+      }),
+    });
+    const moving = snapshot("connected", {
+      source: "ros2",
+      telemetry: makeTelemetry({
+        source: "ros2",
+        state: "ready",
+        velocity: { vx: 0.02, vy: 0, wz: 0 },
+      }),
+    });
+
+    expect(stationary.robot.label).toBe("Stationary");
+    expect(stationary.robot.detail).toBe("Inferred from ROS odometry");
+    expect(stationary.robot.tone).toBe("info");
+    expect(moving.robot.label).toBe("Moving");
+    expect(moving.robot.detail).toBe("Inferred from ROS odometry");
+    expect(moving.robot.tone).toBe("info");
+  });
+
+  it("labels PS4 active only when fresh telemetry confirms the controller", () => {
+    const selectedOffline = describeControlSelection({
+      localControl: true,
+      controlMode: "ps4",
+      fresh: false,
+      ps4Connected: null,
+      armed: false,
+      firmwareConfirmed: false,
+    });
+    const selectedUnknown = describeControlSelection({
+      localControl: true,
+      controlMode: "ps4",
+      fresh: true,
+      ps4Connected: null,
+      armed: false,
+      firmwareConfirmed: false,
+    });
+    const disconnected = describeControlSelection({
+      localControl: true,
+      controlMode: "ps4",
+      fresh: true,
+      ps4Connected: false,
+      armed: false,
+      firmwareConfirmed: false,
+    });
+    const active = describeControlSelection({
+      localControl: true,
+      controlMode: "ps4",
+      fresh: true,
+      ps4Connected: true,
+      armed: false,
+      firmwareConfirmed: false,
+    });
+
+    expect(selectedOffline).toContain("selected");
+    expect(selectedOffline).not.toContain("active");
+    expect(selectedUnknown).toContain("status unknown");
+    expect(selectedUnknown).not.toContain("active");
+    expect(disconnected).toContain("controller not connected");
+    expect(disconnected).not.toContain("active");
+    expect(active).toBe("PS4 control active");
   });
 });

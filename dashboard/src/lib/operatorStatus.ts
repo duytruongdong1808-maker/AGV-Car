@@ -30,7 +30,35 @@ export interface OperatorStatusInput {
   now: number;
 }
 
+export interface ControlSelectionInput {
+  localControl: boolean;
+  controlMode: "ps4" | "camera";
+  fresh: boolean;
+  ps4Connected: boolean | null | undefined;
+  armed: boolean;
+  firmwareConfirmed: boolean;
+}
+
 const STALE_AFTER_MS = 1_600;
+
+export function describeControlSelection({
+  localControl,
+  controlMode,
+  fresh,
+  ps4Connected,
+  armed,
+  firmwareConfirmed,
+}: ControlSelectionInput): string {
+  if (!localControl) return "ROS session is read-only";
+  if (controlMode === "camera")
+    return armed && firmwareConfirmed
+      ? "Camera lease active"
+      : "Camera selected · disarmed";
+  if (fresh && ps4Connected === true) return "PS4 control active";
+  if (!fresh) return "PS4 selected · awaiting live confirmation";
+  if (ps4Connected === false) return "PS4 selected · controller not connected";
+  return "PS4 selected · controller status unknown";
+}
 
 function pretty(value: string): string {
   return value
@@ -151,32 +179,54 @@ export function buildOperatorStatus(
     const activeStop =
       present(telemetry.stopReason) && !isClear(telemetry.stopReason);
 
-    robot = activeFault
-      ? { label: "Fault", detail: pretty(telemetry.fault!), tone: "bad" }
-      : activeStop
-        ? {
-            label: "Stopped",
-            detail: pretty(telemetry.stopReason!),
-            tone: "warn",
-          }
-        : present(state)
+    const rosSpeed =
+      source === "ros2" && telemetry.velocity
+        ? Math.hypot(
+            telemetry.velocity.vx,
+            telemetry.velocity.vy,
+            telemetry.velocity.wz,
+          )
+        : null;
+
+    robot =
+      source === "ros2"
+        ? rosSpeed === null
           ? {
-              label: pretty(state),
-              detail: "Current firmware state",
-              tone:
-                state.toLowerCase() === "ready" ||
-                state.toLowerCase() === "driving"
-                  ? "good"
-                  : state.toLowerCase().includes("fault") ||
-                      state.toLowerCase().includes("error")
-                    ? "bad"
-                    : "warn",
+              label: "Unknown",
+              detail: "ROS velocity was not reported",
+              tone: "neutral",
             }
           : {
-              label: "Unknown",
-              detail: "Robot state was not reported",
-              tone: "neutral",
-            };
+              label: rosSpeed > 0.01 ? "Moving" : "Stationary",
+              detail: "Inferred from ROS odometry",
+              tone: "info",
+            }
+        : activeFault
+          ? { label: "Fault", detail: pretty(telemetry.fault!), tone: "bad" }
+          : activeStop
+            ? {
+                label: "Stopped",
+                detail: pretty(telemetry.stopReason!),
+                tone: "warn",
+              }
+            : present(state)
+              ? {
+                  label: pretty(state),
+                  detail: "Current firmware state",
+                  tone:
+                    state.toLowerCase() === "ready" ||
+                    state.toLowerCase() === "driving"
+                      ? "good"
+                      : state.toLowerCase().includes("fault") ||
+                          state.toLowerCase().includes("error")
+                        ? "bad"
+                        : "warn",
+                }
+              : {
+                  label: "Unknown",
+                  detail: "Robot state was not reported",
+                  tone: "neutral",
+                };
 
     if (source === "ros2") {
       fault = {
