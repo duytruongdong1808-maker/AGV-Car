@@ -631,27 +631,57 @@ export function GestureControlPanel({
           className="gesture-interlock-panel"
         >
           <div className="gesture-checks">
-            <div className={cameraState === "ready" ? "is-ready" : ""}>
+            <div
+              className={
+                cameraState === "ready"
+                  ? "is-ready"
+                  : localControl && cameraState === "error"
+                    ? "is-error"
+                    : ""
+              }
+            >
               <i /> <span>Laptop camera</span>
               <strong>
                 {cameraState === "ready"
                   ? "READY"
-                  : cameraState === "error"
-                    ? "ERROR"
-                    : "WAIT"}
+                  : !localControl
+                    ? "N/A"
+                    : cameraState === "error"
+                      ? "ERROR"
+                      : "WAIT"}
               </strong>
             </div>
-            <div className={modelState === "ready" ? "is-ready" : ""}>
+            <div
+              className={
+                modelState === "ready"
+                  ? "is-ready"
+                  : localControl && modelState === "error"
+                    ? "is-error"
+                    : ""
+              }
+            >
               <i /> <span>Hand model</span>
               <strong>
                 {modelState === "ready"
                   ? "LOCAL"
-                  : modelState === "error"
-                    ? "ERROR"
-                    : "WAIT"}
+                  : !localControl
+                    ? "N/A"
+                    : modelState === "error"
+                      ? "ERROR"
+                      : "WAIT"}
               </strong>
             </div>
-            <div className={fresh ? "is-ready" : ""}>
+            <div
+              className={
+                fresh
+                  ? "is-ready"
+                  : connection === "disconnected"
+                    ? "is-error"
+                    : connection === "stale"
+                      ? "is-warning"
+                      : ""
+              }
+            >
               <i /> <span>Robot telemetry</span>
               <strong>
                 {fresh
@@ -665,19 +695,29 @@ export function GestureControlPanel({
             </div>
             <div
               className={
-                telemetry?.hardware.motorDriverIoOk === true ? "is-ready" : ""
+                telemetry?.hardware.motorDriverIoOk === true
+                  ? "is-ready"
+                  : telemetry?.hardware.motorDriverIoOk === false
+                    ? "is-error"
+                    : ""
               }
             >
               <i /> <span>Motor driver I/O</span>
               <strong>
                 {telemetry?.hardware.motorDriverIoOk === true
                   ? "READY"
-                  : "WAIT"}
+                  : telemetry?.hardware.motorDriverIoOk === false
+                    ? "FAULT"
+                    : "WAIT"}
               </strong>
             </div>
             <div
               className={
-                telemetry?.hardware.ps4Connected === false ? "is-ready" : ""
+                telemetry?.hardware.ps4Connected === false
+                  ? "is-ready"
+                  : telemetry?.hardware.ps4Connected === true
+                    ? "is-warning"
+                    : ""
               }
             >
               <i /> <span>PS4 priority</span>
@@ -792,12 +832,16 @@ export function GestureControlPanel({
               </span>
               <strong>
                 {cameraState === "error"
-                  ? "Camera unavailable"
+                  ? localControl
+                    ? "Camera unavailable"
+                    : "Local control unavailable"
                   : "Starting camera preview"}
               </strong>
               <small>
                 {cameraState === "error"
-                  ? "Allow camera access, then reload Manual Control."
+                  ? localControl
+                    ? "Allow camera access, then reload Manual Control."
+                    : "ROS gateway sessions are read-only. Use the local dashboard for gesture control."
                   : "Allow browser access to the laptop camera."}
               </small>
             </div>
