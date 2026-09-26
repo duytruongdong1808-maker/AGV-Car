@@ -26,6 +26,7 @@ FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loo
       control_loop_(control_loop),
       odometry_(odometry),
       mapper_(mapper),
+      conveyor_control_(hardware.conveyor(), mapper),
       gesture_lease_(gesture_lease),
       telemetry_(telemetry),
       calibration_store_(store),
@@ -115,8 +116,20 @@ void FirmwareRuntime::loop() {
         reason = control_loop_.update(now_us);
     }
 
+    ConveyorInterlocks conveyor_interlocks;
+    conveyor_interlocks.ps4_live = last_sample_.gamepad_live;
+    conveyor_interlocks.motor_driver_ready = hw.motor_driver_ready;
+    conveyor_interlocks.motor_driver_io_ok = hw.motor_driver_io_ok;
+    conveyor_interlocks.motor_io_faulted = hardware_.motor_io_faulted();
+    conveyor_interlocks.heartbeat_alive = heartbeat_was_alive;
+    conveyor_interlocks.loop_watchdog_ready = loop_watchdog_ready_;
+    conveyor_interlocks.diagnostic_mode = diagnostic_mode_;
+    conveyor_control_.update(last_sample_.gamepad.rightY,
+                             conveyor_interlocks);
+
     if (hardware_.motor_io_faulted()) {
         gesture_lease_.stop();
+        hardware_.stop_all();
         hardware_.report_motor_io_failure(now_us);
         control_loop_.set_agent_connected(false);
         reason = StopReason::kMotorIoFailure;
@@ -168,6 +181,7 @@ TelemetrySnapshot FirmwareRuntime::make_snapshot(StopReason reason) const {
     for (int i = 0; i < 4; ++i) {
         snapshot.motor_duty[i] = hardware_.motors().get_commanded_duty(i);
     }
+    snapshot.conveyor_percent = hardware_.conveyor().get_commanded_percent();
     snapshot.odometry = odometry_.telemetry();
     return snapshot;
 }

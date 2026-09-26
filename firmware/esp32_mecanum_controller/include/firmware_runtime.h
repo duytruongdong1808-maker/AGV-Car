@@ -12,6 +12,7 @@
 #include "control_loop/runtime_state.h"
 #include "control_loop/runtime_policy.h"
 #include "telemetry.h"
+#include "teleop/conveyor_control.h"
 #include "teleop/gesture_lease.h"
 #include "teleop/ps4_mapper.h"
 
@@ -48,6 +49,7 @@ private:
     ControlLoop& control_loop_;
     Odometry& odometry_;
     Ps4Mapper& mapper_;
+    ConveyorControl conveyor_control_;
     GestureLease& gesture_lease_;
     TelemetryReporter& telemetry_;
     ICalibrationStore& calibration_store_;

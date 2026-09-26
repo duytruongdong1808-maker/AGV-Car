@@ -9,6 +9,7 @@ simulation stack.
 The firmware currently owns:
 
 - physical PS4 teleoperation;
+- independent PS4 right-stick control of the M3 conveyor;
 - OhStem Motor Driver V2 control over I2C;
 - encoder and IMU acquisition;
 - mecanum kinematics and local odometry support;
@@ -50,6 +51,10 @@ Important defaults include:
 
 Wheel ports and direction signs must be verified on the real chassis before
 normal driving.
+
+The conveyor uses Motor Driver V2 M3 (`0x04`) and PS4 rightY with a 12%
+deadzone. Verify its polarity on the bench and follow
+`docs/hardware/orc-platformio-profile.md` before operating the conveyor.
 
 ## Source layout
 

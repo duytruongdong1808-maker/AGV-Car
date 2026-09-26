@@ -86,7 +86,9 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
         if (i != 0) out_.print(",");
         out_.print(snapshot.motor_duty[i], 3);
     }
-    out_.println(")");
+    out_.print(") | M3 conveyor=");
+    out_.print(snapshot.conveyor_percent);
+    out_.println("%");
 
     out_.print("ENCODERS  : E1 raw=");
     out_.print(odom.raw_e1_ticks);

@@ -40,6 +40,7 @@ void OrcHardware::service_reconnects(uint32_t now_us) {
 void OrcHardware::try_motor_driver(uint32_t now_us) {
     if (!motor_retry_.due(now_us)) return;
     motors_.stop_all();
+    motors_.stop();
     status_.motor_driver_ready = driver_.begin();
     status_.motor_driver_io_ok = status_.motor_driver_ready &&
                                  driver_.communicationOk();
@@ -87,7 +88,10 @@ void OrcHardware::mark_motor_driver_lost(uint32_t now_us, bool attempt_stop) {
     status_.motor_driver_ready = false;
     status_.motor_driver_io_ok = false;
     motors_.latch_io_fault();
-    if (attempt_stop) motors_.stop_all();
+    if (attempt_stop) {
+        motors_.stop_all();
+        motors_.stop();
+    }
     if (was_ready) motor_retry_.schedule(now_us);
 }
 
@@ -149,7 +153,9 @@ OrcHardwareSample OrcHardware::poll(uint32_t now_us) {
 }
 
 bool OrcHardware::stop_all() {
-    const bool stopped = motors_.stop_all();
+    const bool wheels_stopped = motors_.stop_all();
+    const bool conveyor_stopped = motors_.stop();
+    const bool stopped = wheels_stopped && conveyor_stopped;
     if (!stopped) mark_motor_driver_lost(micros(), false);
     return stopped;
 }

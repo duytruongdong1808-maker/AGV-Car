@@ -18,6 +18,7 @@
 | --- | --- | --- |
 | Front-left wheel | M1 | Motor Driver V2 `0x54`, reversed |
 | Front-right wheel | M2 | Motor Driver V2 `0x54`, reversed |
+| Conveyor | M3 | Motor Driver V2 `0x54`, polarity pending bench verification |
 | Rear-left wheel | E1 | Motor Driver V2 `0x54`, reversed, encoder 1 |
 | Rear-right wheel | E2 | Motor Driver V2 `0x54`, reversed, encoder 2 |
 | PS4 receiver | I2C3 | `0x55` |
@@ -29,13 +30,39 @@ Python program that has already run correctly on this vehicle. The addresses
 and pin map come from the matching OhStem C++ runtime and are pending the
 diagnostic read above.
 
-M1/M2/E1/E2 are Motor Driver V2 ports. Do not probe them as ESP32 PWM or PCNT
-GPIOs. The only direct ESP32 transport is the I2C bus.
+M1/M2/M3/E1/E2 are Motor Driver V2 ports. Do not probe them as ESP32 PWM or
+PCNT GPIOs. The only direct ESP32 transport is the I2C bus.
 
 ## Deliberately excluded
 
-M3, M4, S1, S2 and LiDAR are not installed. The firmware must not initialize
-or command them.
+M4, S1, S2 and LiDAR are not used by this firmware.
+
+## M3 conveyor bench verification
+
+M3 is controlled independently from the four wheels by PS4 rightY: stick up
+commands positive conveyor speed and stick down commands reverse. The mapper
+uses the configured 12% deadzone and scales the remaining stick travel
+proportionally to `-100..100%`. The default `kConveyorDirection` in
+`include/hardware_map.h` is `+1`; change it to `-1` only if the verified motor
+direction is opposite to the intended conveyor feed direction.
+
+Before running the check, remove material from the belt, keep hands clear of
+the rollers, and make sure the robot cannot move. Flash `s3_serial`, wait for
+the motor driver and PS4 status to be ready, then test:
+
+1. Center rightY; M3 must remain stopped.
+2. Move rightY up a little, then to full travel; the belt must move forward
+   with speed increasing with stick travel.
+3. Move rightY down; the belt must reverse, again with proportional speed.
+4. Release rightY; the belt must stop. Disconnect the PS4 receiver while the
+   belt is moving; loss of fresh packets must stop it.
+5. Confirm wheel calibration can remain locked while M3 responds. M3 still
+   stops for a motor-driver I/O fault, expired software heartbeat, unavailable
+   loop watchdog, diagnostic firmware, or global hardware stop.
+
+If direction is wrong, stop the test and power down before changing the
+conveyor wiring or setting `kConveyorDirection = -1`. Rebuild and repeat the
+forward, reverse, neutral, and disconnect checks before normal operation.
 
 ## Calibration record
 

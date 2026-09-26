@@ -75,6 +75,13 @@ public:
         return map_with_details(left_x, left_y, right_x).twist;
     }
 
+    // Map rightY directly to signed conveyor speed. The PS4 receiver reports
+    // up as positive, and the same configured deadzone is used for teleop.
+    int map_conveyor_percent(int right_y) const {
+        return static_cast<int>(std::lround(
+            axis_after_deadzone(right_y) * 100.0f));
+    }
+
     // Same mapping with read-only information used by the periodic serial
     // status line.  The command returned here is identical to map(...).
     Ps4MapResult map_with_details(int left_x, int left_y, int right_x) const {

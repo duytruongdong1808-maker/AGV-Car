@@ -4,8 +4,8 @@
 
 #include "vehicle_measurements.h"
 
-// M1/M2/E1/E2 are logical Motor Driver V2 ports, not ESP32 PWM or encoder
-// GPIOs. The controller talks to the driver over the Yolo Uno I2C bus.
+// Motor Driver V2 ports are logical ports, not ESP32 PWM or encoder GPIOs.
+// The controller talks to the driver over the Yolo Uno I2C bus.
 
 namespace orc_profile {
 
@@ -18,9 +18,13 @@ constexpr uint8_t kPs4ReceiverAddress = 0x55;
 constexpr uint8_t kMpu6050Address0 = 0x68;
 constexpr uint8_t kMpu6050Address1 = 0x69;
 
-// OhStem Motor Driver V2 port bitmasks: M1, M2, E1, E2.
+// OhStem Motor Driver V2 port bitmasks: M1, M2, M3, E1, E2.
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};
 constexpr int8_t kWheelDirection[4] = {1, -1, -1, 1};
+constexpr uint8_t kConveyorPort = 0x04;
+// Flip to -1 only if bench testing confirms the installed conveyor wiring is
+// reversed relative to PS4 rightY (up = forward).
+constexpr int8_t kConveyorDirection = 1;
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
 constexpr float kTeleopMaxLinearMps = 0.35f;

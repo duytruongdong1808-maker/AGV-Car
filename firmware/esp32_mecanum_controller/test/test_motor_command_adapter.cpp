@@ -82,6 +82,55 @@ TEST(MotorCommandAdapterTest, MapsEachWheelAndDirectionToItsDriverPort) {
     }
 }
 
+TEST(MotorCommandAdapterTest, WheelStopDoesNotStopTheIndependentConveyor) {
+    FakeMotorDriver driver;
+    MotorCommandAdapter<FakeMotorDriver> adapter(driver);
+
+    ASSERT_TRUE(adapter.set_percent(35));
+    ASSERT_TRUE(adapter.stop_all());
+    EXPECT_EQ(driver.last_stop_mask,
+              orc_profile::kWheelPorts[0] | orc_profile::kWheelPorts[1] |
+                  orc_profile::kWheelPorts[2] | orc_profile::kWheelPorts[3]);
+    EXPECT_EQ(adapter.get_commanded_percent(), 35);
+
+    ASSERT_TRUE(adapter.stop());
+    EXPECT_EQ(driver.last_stop_mask, orc_profile::kConveyorPort);
+    EXPECT_EQ(adapter.get_commanded_percent(), 0);
+}
+
+TEST(MotorCommandAdapterTest, MapsAndClampsConveyorSpeedOnM3) {
+    FakeMotorDriver driver;
+    MotorCommandAdapter<FakeMotorDriver> adapter(driver);
+
+    ASSERT_TRUE(adapter.set_percent(42));
+    EXPECT_EQ(driver.last_port, orc_profile::kConveyorPort);
+    EXPECT_EQ(driver.last_percent,
+              42 * orc_profile::kConveyorDirection);
+    EXPECT_EQ(adapter.get_commanded_percent(), 42);
+
+    ASSERT_TRUE(adapter.set_percent(-140));
+    EXPECT_EQ(driver.last_port, orc_profile::kConveyorPort);
+    EXPECT_EQ(driver.last_percent,
+              -100 * orc_profile::kConveyorDirection);
+    EXPECT_EQ(adapter.get_commanded_percent(), -100);
+}
+
+TEST(MotorCommandAdapterTest, FailedConveyorWriteLatchesMotorIoFault) {
+    FakeMotorDriver driver;
+    MotorCommandAdapter<FakeMotorDriver> adapter(driver);
+    driver.fail_on_set_call = 1;
+
+    EXPECT_FALSE(adapter.set_percent(25));
+    EXPECT_TRUE(adapter.io_faulted());
+    EXPECT_FALSE(adapter.set_percent(50));
+    EXPECT_EQ(driver.set_call_count, 1);
+
+    driver.fail_on_set_call = -1;
+    EXPECT_TRUE(adapter.stop());
+    EXPECT_EQ(driver.last_stop_mask, orc_profile::kConveyorPort);
+    EXPECT_TRUE(adapter.io_faulted());
+}
+
 TEST(MotorCommandAdapterTest, FailedStopLatchesFaultButRecoveredBusCanStop) {
     FakeMotorDriver driver;
     driver.fail_stop = true;

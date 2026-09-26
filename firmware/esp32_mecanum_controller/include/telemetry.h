@@ -29,6 +29,7 @@ struct TelemetrySnapshot {
     float gesture_vx = 0.0f;
     Ps4MapResult teleop{};
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    int conveyor_percent = 0;
     OdometryTelemetry odometry{};
 };
 

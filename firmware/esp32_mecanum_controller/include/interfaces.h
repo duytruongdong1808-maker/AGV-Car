@@ -47,9 +47,21 @@ public:
     // Read back most recent commanded duty (for diagnostics).
     virtual float get_commanded_duty(int motor_id) const = 0;
 
-    // Stop all motors immediately (failsafe).
+    // Stop the four wheel motors immediately (failsafe).
     // Returns false when the hardware did not acknowledge the stop command.
     virtual bool stop_all() = 0;
+};
+
+// Independent M3 conveyor output. It deliberately does not share the wheel
+// command contract so a drivetrain calibration lock cannot disable it.
+class IConveyor {
+public:
+    virtual ~IConveyor() = default;
+
+    // Set signed speed in percent, clamped to [-100, 100].
+    virtual bool set_percent(int percent) = 0;
+    virtual bool stop() = 0;
+    virtual int get_commanded_percent() const = 0;
 };
 
 // ============================================================================

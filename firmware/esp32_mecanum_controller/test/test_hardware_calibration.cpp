@@ -18,3 +18,8 @@ TEST(HardwareCalibrationTest, LogicalWheelMappingKeepsOnlyRearEncoders) {
     EXPECT_EQ(orc_profile::kWheelPorts[2], 0x10);  // E1 rear-left
     EXPECT_EQ(orc_profile::kWheelPorts[3], 0x20);  // E2 rear-right
 }
+
+TEST(HardwareCalibrationTest, ConveyorUsesIndependentM3PortAndForwardPolarity) {
+    EXPECT_EQ(orc_profile::kConveyorPort, 0x04);
+    EXPECT_EQ(orc_profile::kConveyorDirection, 1);
+}

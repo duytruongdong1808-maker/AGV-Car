@@ -1,0 +1,39 @@
+#pragma once
+
+#include "interfaces.h"
+#include "teleop/ps4_mapper.h"
+
+struct ConveyorInterlocks {
+    bool ps4_live = false;
+    bool motor_driver_ready = false;
+    bool motor_driver_io_ok = false;
+    bool motor_io_faulted = false;
+    bool heartbeat_alive = false;
+    bool loop_watchdog_ready = false;
+    bool diagnostic_mode = false;
+
+    bool clear() const {
+        return ps4_live && motor_driver_ready && motor_driver_io_ok &&
+               !motor_io_faulted && heartbeat_alive && loop_watchdog_ready &&
+               !diagnostic_mode;
+    }
+};
+
+// The drivetrain calibration gate is intentionally absent from this control
+// path: the conveyor is an independent M3 actuator.
+class ConveyorControl {
+public:
+    ConveyorControl(IConveyor& conveyor, const Ps4Mapper& mapper)
+        : conveyor_(conveyor), mapper_(mapper) {}
+
+    bool update(int right_y, const ConveyorInterlocks& interlocks) {
+        if (!interlocks.clear()) return conveyor_.stop();
+        const int percent = mapper_.map_conveyor_percent(right_y);
+        return percent == 0 ? conveyor_.stop()
+                            : conveyor_.set_percent(percent);
+    }
+
+private:
+    IConveyor& conveyor_;
+    const Ps4Mapper& mapper_;
+};

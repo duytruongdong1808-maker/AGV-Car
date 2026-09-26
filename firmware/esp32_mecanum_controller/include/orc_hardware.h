@@ -44,6 +44,7 @@ public:
     OrcHardwareSample poll(uint32_t now_us);
 
     IMotors& motors() { return motors_; }
+    IConveyor& conveyor() { return motors_; }
     const OrcHardwareStatus& status() const { return status_; }
 
     bool stop_all();

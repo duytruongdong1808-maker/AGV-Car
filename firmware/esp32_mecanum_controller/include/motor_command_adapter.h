@@ -9,7 +9,7 @@
 // Host-testable bridge from the motor-driver API to the control-loop contract.
 // Driver must provide setMotors(), stop(), and communicationOk().
 template <typename Driver>
-class MotorCommandAdapter final : public IMotors {
+class MotorCommandAdapter final : public IMotors, public IConveyor {
 public:
     explicit MotorCommandAdapter(Driver& driver) : driver_(driver) {}
 
@@ -40,6 +40,29 @@ public:
         return stopped;
     }
 
+    bool set_percent(int percent) override {
+        if (io_faulted_) return false;
+        percent = clamp_percent(percent);
+        driver_.setMotors(orc_profile::kConveyorPort,
+                          percent * orc_profile::kConveyorDirection);
+        if (!driver_.communicationOk()) {
+            latch_io_fault();
+            return false;
+        }
+        conveyor_percent_ = percent;
+        return true;
+    }
+
+    bool stop() override {
+        driver_.stop(orc_profile::kConveyorPort);
+        const bool stopped = driver_.communicationOk();
+        conveyor_percent_ = 0;
+        if (!stopped) latch_io_fault();
+        return stopped;
+    }
+
+    int get_commanded_percent() const override { return conveyor_percent_; }
+
     bool io_faulted() const { return io_faulted_; }
 
     void latch_io_fault() {
@@ -54,11 +77,16 @@ public:
     }
 
 private:
+    static int clamp_percent(int percent) {
+        return percent < -100 ? -100 : percent > 100 ? 100 : percent;
+    }
+
     void clear_cached_duties() {
         for (float& duty : duty_) duty = 0.0f;
     }
 
     Driver& driver_;
     float duty_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    int conveyor_percent_ = 0;
     bool io_faulted_ = false;
 };
