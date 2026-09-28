@@ -148,6 +148,18 @@ public:
     OdometryStatus status() const { return status_; }
     const OdometryCalibration& calibration() const { return calibration_; }
 
+    void invalidate_sample() {
+        telemetry_.valid = false;
+        telemetry_.outlier = false;
+        telemetry_.raw_delta_e1_ticks = 0;
+        telemetry_.raw_delta_e2_ticks = 0;
+        telemetry_.delta_e1_ticks = 0;
+        telemetry_.delta_e2_ticks = 0;
+        has_tick_baseline_ = false;
+        set_status(calibration_.is_valid() ? OdometryStatus::kInvalidSample
+                                           : OdometryStatus::kCalibrationMissing);
+    }
+
     // Consume raw cumulative E1/E2 ticks.  The first sample establishes a
     // baseline and intentionally produces no motion estimate. Raw deltas are
     // still tracked while calibration is missing so diagnostic mode can

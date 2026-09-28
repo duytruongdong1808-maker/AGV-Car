@@ -9,6 +9,11 @@
 #include <cstring>
 
 #include "wifi_secrets.h"
+#include "security/bearer_token.h"
+
+#ifndef ORC_GESTURE_API_TOKEN
+#define ORC_GESTURE_API_TOKEN ""
+#endif
 
 namespace {
 
@@ -69,6 +74,10 @@ void WifiTelemetryServer::begin(Print& log) {
         log_->println("Wi-Fi service disabled: set wifi_secrets.h before upload.");
         return;
     }
+    if (!bearer_token::configured(ORC_GESTURE_API_TOKEN)) {
+        log_->println(
+            "Wi-Fi gesture control disabled: configure a 32+ character API token.");
+    }
 
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
@@ -81,6 +90,8 @@ void WifiTelemetryServer::begin(Print& log) {
     server_.on("/gesture/cmd", HTTP_POST, [this] { handle_gesture_command(); });
     server_.on("/gesture/stop", HTTP_POST, [this] { handle_gesture_stop(); });
     server_.onNotFound([this] { handle_not_found(); });
+    const char* header_keys[] = {"Authorization"};
+    server_.collectHeaders(header_keys, 1);
 
     if (!gesture_queue_ready_) {
         log_->println(
@@ -295,9 +306,11 @@ void WifiTelemetryServer::ensure_http_task(uint32_t now_ms) {
     if (created == pdPASS && task_handle != nullptr) {
         client_task_handle_ = task_handle;
         http_task_retry_.succeeded();
-        const bool gesture_available = configured_ && gesture_queue_ready_;
+        const bool gesture_available = configured_ && gesture_queue_ready_ &&
+                                       bearer_token::configured(
+                                           ORC_GESTURE_API_TOKEN);
         gesture_configured_.store(gesture_available, std::memory_order_release);
-        if (!gesture_available && log_ != nullptr) {
+        if (!gesture_queue_ready_ && log_ != nullptr) {
             log_->println("Wi-Fi gesture control unavailable: event queue allocation failed.");
         }
         return;
@@ -426,7 +439,21 @@ void WifiTelemetryServer::send_gesture_error(int status, const char* message) {
     server_.send(status, "application/json", body);
 }
 
+bool WifiTelemetryServer::authorize_gesture_request() {
+    if (!bearer_token::configured(ORC_GESTURE_API_TOKEN)) {
+        send_gesture_error(503, "gesture API token is not configured");
+        return false;
+    }
+    if (!bearer_token::matches(server_.header("Authorization").c_str(),
+                               ORC_GESTURE_API_TOKEN)) {
+        send_gesture_error(401, "valid bearer token required");
+        return false;
+    }
+    return true;
+}
+
 void WifiTelemetryServer::handle_gesture_mode() {
+    if (!authorize_gesture_request()) return;
     const String body = server_.arg("plain");
     if (body == "ps4") {
         if (!queue_gesture_event(kGesturePs4ModeEvent)) {
@@ -478,6 +505,7 @@ void WifiTelemetryServer::handle_gesture_mode() {
 }
 
 void WifiTelemetryServer::handle_gesture_arm() {
+    if (!authorize_gesture_request()) return;
     if (!gesture_configured_.load(std::memory_order_acquire)) {
         send_gesture_error(503, "gesture control is not available on this network");
         return;
@@ -523,6 +551,7 @@ void WifiTelemetryServer::handle_gesture_arm() {
 }
 
 void WifiTelemetryServer::handle_gesture_command() {
+    if (!authorize_gesture_request()) return;
     if (!gesture_configured_.load(std::memory_order_acquire)) {
         send_gesture_error(503, "gesture control is not available on this network");
         return;

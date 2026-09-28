@@ -47,7 +47,10 @@ void FirmwareRuntime::setup() {
 
 void FirmwareRuntime::update_odometry(uint32_t now_us,
                                       const OrcHardwareSample& sample) {
-    if (!sample.encoder_sample_valid) return;
+    if (!sample.encoder_sample_valid) {
+        odometry_.invalidate_sample();
+        return;
+    }
 
     const float dt = last_sensor_us_ == 0
                          ? 0.0f

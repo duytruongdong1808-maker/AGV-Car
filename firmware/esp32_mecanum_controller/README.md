@@ -121,6 +121,11 @@ let the PlatformIO pre-build generator refresh the header. Measured drivetrain
 and sensor values remain separate in `include/vehicle_measurements.h` and must
 only be updated from real calibration results.
 
+The real profile keeps `wheel_radius`, `wheel_base_x`, and `wheel_base_y` at
+`0.0` until measured and reviewed. The normal `s3_serial` image remains motor-
+locked while any of these sentinels remain. The separately gated
+`s3_wheel_test` image is still available for lifted-chassis port mapping.
+
 Do not treat nominal simulation geometry as measured real hardware data.
 Calibration gates are deliberately used to prevent incomplete measurements from
 silently becoming valid odometry or motion configuration.
@@ -143,17 +148,21 @@ cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
 Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
-may be empty for temporary bench testing. Gesture routes have no application
-token, so every host on the same network can request Camera mode and send finger
-counts after the explicit mode and arm flow. For this test setup, use an
-isolated network and keep the robot stationary or lift its wheels.
+may be empty for temporary bench testing. Generate a private token with
+`openssl rand -hex 32` and set it as `ORC_GESTURE_API_TOKEN` in that ignored
+header. Gesture mode, arm, and command routes stay disabled if the token is
+missing or shorter than 32 characters. `/gesture/stop` remains unauthenticated.
+Set the same token as `ROBOT_GESTURE_API_TOKEN` in `dashboard/.env.local`; the
+Vite server proxy adds it to upstream requests, so it is not compiled into the
+browser bundle. Use secured or isolated Wi-Fi because the bearer token travels
+over plain HTTP; keep the robot stationary or lift its wheels during testing.
 
 The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
 `orc-k2.local` does not resolve on the PC, then restart the dashboard.
 
-The dashboard's Manual Control camera view can send finger counts to the
-physical ESP32:
+The local Vite dashboard's Manual Control camera view can send authenticated
+finger counts to the physical ESP32:
 
 | Request | Body | Effect |
 | --- | --- | --- |

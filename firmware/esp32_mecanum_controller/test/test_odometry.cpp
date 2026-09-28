@@ -161,6 +161,37 @@ TEST_F(OdometryTest, InvalidGyroSampleDoesNotAdvancePoseAsValid) {
     EXPECT_FALSE(odometry_.telemetry().valid);
 }
 
+TEST_F(OdometryTest, MissingEncoderSampleInvalidatesPreviouslyValidOdometry) {
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(1, 1, 0.0f, 1.0f));
+    ASSERT_TRUE(odometry_.is_ready());
+
+    odometry_.invalidate_sample();
+
+    EXPECT_FALSE(odometry_.is_ready());
+    EXPECT_FALSE(odometry_.telemetry().valid);
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kInvalidSample);
+}
+
+TEST_F(OdometryTest, MissingEncoderSampleRequiresANewTickBaseline) {
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(1, 1, 0.0f, 1.0f));
+    const float pose_before_gap = odometry_.get_pose().x;
+
+    odometry_.invalidate_sample();
+
+    EXPECT_FALSE(odometry_.update_from_ticks(1000, -1000, 0.0f, 1.0f));
+    EXPECT_FALSE(odometry_.is_ready());
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 0);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 0);
+    EXPECT_NEAR(odometry_.get_pose().x, pose_before_gap, 1e-6f);
+
+    ASSERT_TRUE(odometry_.update_from_ticks(1001, -999, 0.0f, 1.0f));
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 1);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 1);
+    EXPECT_NEAR(odometry_.get_pose().x, pose_before_gap + 0.01f, 1e-6f);
+}
+
 TEST_F(OdometryTest, ImplausibleEncoderDeltaResetsBaselineWithoutPoseJump) {
     ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
     EXPECT_FALSE(odometry_.update_from_ticks(100000, -100000, 0.0f, 1.0f));
