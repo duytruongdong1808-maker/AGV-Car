@@ -46,6 +46,7 @@ class DashboardWebServer:
         self._started = threading.Event()
         self._start_error: BaseException | None = None
         self._clients: set[web.WebSocketResponse] = set()
+        self._client_map_revisions: dict[web.WebSocketResponse, int] = {}
         self._connecting = False
         self._broadcast_task: asyncio.Task[None] | None = None
 
@@ -119,11 +120,16 @@ class DashboardWebServer:
                 return socket
 
             authenticated = True
-            self._clients.add(socket)
-            await socket.send_json(ack('authenticate'))
             initial_snapshot = self.snapshot()
+            await socket.send_json(ack('authenticate'))
             if initial_snapshot.get('valid', True):
                 await socket.send_json({'type': 'snapshot', 'payload': initial_snapshot})
+                revision = initial_snapshot.get('map_revision')
+                if isinstance(revision, int):
+                    self._client_map_revisions[socket] = revision
+            # Make the socket broadcast-eligible only after its initial full
+            # snapshot is sent. Keep this registration block await-free.
+            self._clients.add(socket)
             async for message in socket:
                 if message.type is WSMsgType.TEXT:
                     request_id = 'invalid'
@@ -143,6 +149,7 @@ class DashboardWebServer:
         finally:
             self._connecting = False
             self._clients.discard(socket)
+            self._client_map_revisions.pop(socket, None)
             if authenticated:
                 # Fire-and-forget: the ROS watchdog also provides a deterministic
                 # backstop if shutdown is already in progress.
@@ -157,12 +164,23 @@ class DashboardWebServer:
             snapshot = self.snapshot()
             if not snapshot.get('valid', True):
                 continue
-            message = {'type': 'snapshot', 'payload': snapshot}
+            revision = snapshot.get('map_revision')
             for socket in tuple(self._clients):
+                payload = snapshot
+                if (
+                    isinstance(revision, int)
+                    and self._client_map_revisions.get(socket) == revision
+                ):
+                    payload = {
+                        key: value for key, value in snapshot.items() if key != 'map'
+                    }
                 try:
-                    await socket.send_json(message)
+                    await socket.send_json({'type': 'snapshot', 'payload': payload})
+                    if isinstance(revision, int):
+                        self._client_map_revisions[socket] = revision
                 except (ConnectionError, RuntimeError):
                     self._clients.discard(socket)
+                    self._client_map_revisions.pop(socket, None)
 
     async def _start(self) -> None:
         app = web.Application(middlewares=[self._host_guard], client_max_size=MAX_MESSAGE_BYTES)

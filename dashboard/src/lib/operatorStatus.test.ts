@@ -45,6 +45,7 @@ function makeTelemetry(
     rosHealth: {
       ros: null,
       controller: null,
+      odometry: null,
       lidar: null,
       localization: null,
       amcl: null,

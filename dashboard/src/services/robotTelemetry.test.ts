@@ -129,7 +129,7 @@ describe("firmware status normalization", () => {
 });
 
 describe("ROS gateway normalization", () => {
-  it("uses only valid, finite gateway snapshots", () => {
+  it("keeps the map visible when ROS telemetry is valid", () => {
     expect(
       normalizeRosSnapshot({ valid: false, pose: { x: 0, y: 0, yaw: 0 } }),
     ).toBeNull();
@@ -164,6 +164,71 @@ describe("ROS gateway normalization", () => {
     expect(firmware.source).toBe("esp32");
     expect(firmware.mapStatus).toBe("unsupported");
     expect(firmware.occupancyGrid).toBeNull();
+  });
+
+  it("keeps the map visible and hides pose when localization TF is stale", () => {
+    const telemetry = normalizeRosSnapshot({
+      valid: true,
+      mode: "simulation",
+      pose: null,
+      velocity: { vx: 0, vy: 0, wz: 0 },
+      map: {
+        width: 1,
+        height: 1,
+        resolution: 0.1,
+        origin: { x: 0, y: 0, yaw: 0 },
+        data: [100],
+      },
+      lidar: [],
+      health: {
+        ros: false,
+        controller: false,
+        odometry: true,
+        lidar: false,
+        localization: false,
+        amcl: false,
+      },
+    });
+
+    expect(telemetry?.occupancyGrid?.data).toEqual([100]);
+    expect(telemetry?.mapStatus).toBe("ready");
+    expect(telemetry?.pose).toBeNull();
+    expect(telemetry?.velocity).toEqual({ vx: 0, vy: 0, wz: 0 });
+    expect(telemetry?.state).toBe("fault/disconnected");
+    expect(telemetry?.fault).toBe("teleop-inputs-unavailable");
+    expect(telemetry?.rosHealth).toEqual({
+      ros: false,
+      controller: false,
+      odometry: true,
+      lidar: false,
+      localization: false,
+      amcl: false,
+    });
+  });
+
+  it("reuses the prior map when unchanged snapshots omit its cells", () => {
+    const map = {
+      width: 1,
+      height: 1,
+      resolution: 0.1,
+      origin: { x: 0, y: 0, yaw: 0 },
+      data: [0],
+    };
+    const first = normalizeRosSnapshot({
+      valid: true,
+      map_revision: 9001,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+      map,
+    });
+    const next = normalizeRosSnapshot({
+      valid: true,
+      map_revision: 9001,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+    });
+
+    expect(next?.occupancyGrid).toBe(first?.occupancyGrid);
   });
 
   it("rejects snapshots with missing or malformed occupancy grids", () => {

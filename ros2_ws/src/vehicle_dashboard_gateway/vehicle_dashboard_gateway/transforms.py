@@ -299,6 +299,29 @@ def laser_scan_to_points(
     return downsample_points(points, max_points)
 
 
+def try_laser_scan_to_points(
+    ranges: Iterable[Real],
+    angle_min: Real,
+    angle_increment: Real,
+    range_min: Real = 0.0,
+    range_max: Real = math.inf,
+    *,
+    max_points: int | None = None,
+) -> tuple[tuple[float, float], ...] | None:
+    """Convert a scan from a callback without propagating malformed metadata."""
+    try:
+        return laser_scan_to_points(
+            ranges,
+            angle_min,
+            angle_increment,
+            range_min,
+            range_max,
+            max_points=max_points,
+        )
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class TeleopLimits:
     """Inclusive mecanum teleoperation velocity limits in SI units."""

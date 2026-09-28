@@ -3,7 +3,7 @@ set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "${script_dir}/../.." && pwd)"
-static_dir="${repo_root}/dashboard/dist/client"
+static_dir="${repo_root}/dashboard/dist"
 workspace="${repo_root}/ros2_ws"
 
 if [[ ! -f "${static_dir}/index.html" ]]; then
@@ -17,7 +17,9 @@ if [[ ! -f "${workspace}/install/setup.bash" ]]; then
 fi
 
 # shellcheck disable=SC1091
+set +u
 source "${workspace}/install/setup.bash"
+set -u
 exec ros2 launch vehicle_dashboard_gateway dashboard_gateway.launch.py \
   static_directory:="${static_dir}" \
   "$@"

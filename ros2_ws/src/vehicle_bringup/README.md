@@ -90,6 +90,11 @@ When Nav2 is requested, `readiness_gate.py` checks the required runtime
 conditions before navigation starts. A failure shuts the launch down instead of
 allowing Nav2 to start against an incomplete graph.
 
+The gate requires a well-formed, non-empty `/scan` receipt within the last
+1.5 seconds. Empty, all-NaN, or malformed scans do not refresh readiness;
+positive-infinity no-return samples are valid. The receipt clock uses monotonic
+time, so freshness remains meaningful before `/clock` starts.
+
 The checks cover the active drivetrain/controller path, LiDAR scan, required TF
 chain, map availability and `map -> odom` ownership appropriate to mapping or
 localization mode.

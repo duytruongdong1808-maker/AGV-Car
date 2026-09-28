@@ -11,6 +11,7 @@ import type {
 
 type JsonRecord = Record<string, unknown>;
 let cachedOccupancyGrid: OccupancyGrid | null = null;
+let cachedOccupancyMapRevision: number | null = null;
 
 function record(value: unknown): JsonRecord | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -151,6 +152,7 @@ function emptyRosHealth(): RosHealth {
   return {
     ros: null,
     controller: null,
+    odometry: null,
     lidar: null,
     localization: null,
     amcl: null,
@@ -245,18 +247,35 @@ export function normalizeRosSnapshot(
   const navigation = record(payload.navigation) ?? {};
   const velocity = velocityFrom(payload.velocity);
   const pose = poseFrom(payload.pose);
-  const occupancyGrid = occupancyGridFrom(payload.map);
+  const mapIncluded = Object.prototype.hasOwnProperty.call(payload, "map");
+  const mapRevision = finite(payload.map_revision);
+  const occupancyGrid = mapIncluded
+    ? occupancyGridFrom(payload.map)
+    : Number.isInteger(mapRevision) &&
+        mapRevision === cachedOccupancyMapRevision
+      ? cachedOccupancyGrid
+      : null;
+  if (mapIncluded) {
+    cachedOccupancyMapRevision =
+      occupancyGrid &&
+      mapRevision !== null &&
+      Number.isInteger(mapRevision) &&
+      mapRevision >= 0
+        ? mapRevision
+        : null;
+  }
   const lidarPoints = lidarFrom(payload.lidar);
-  if (!velocity || !pose || !occupancyGrid) return null;
+  if (!occupancyGrid) return null;
   return {
     source: "ros2",
     receivedAt,
     mode: string(payload.mode),
-    state:
-      velocity && Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
+    state: !pose || !velocity
+      ? "fault/disconnected"
+      : Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
         ? "driving"
         : "ready",
-    fault: null,
+    fault: boolean(health.ros) === false ? "teleop-inputs-unavailable" : null,
     stopReason: null,
     driveCalibrationReady: null,
     odometryCalibrationReady: null,
@@ -293,6 +312,7 @@ export function normalizeRosSnapshot(
     rosHealth: {
       ros: boolean(health.ros),
       controller: boolean(health.controller),
+      odometry: boolean(health.odometry),
       lidar: boolean(health.lidar),
       localization: boolean(health.localization),
       amcl: boolean(health.amcl),

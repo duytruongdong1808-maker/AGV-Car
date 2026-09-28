@@ -576,6 +576,10 @@ function DiagnosticsRows({ telemetry }: { telemetry: RobotTelemetry }) {
           value={yesNo(telemetry.rosHealth.controller, "Active", "Inactive")}
         />
         <DiagnosticRow
+          label="Odometry"
+          value={yesNo(telemetry.rosHealth.odometry, "Live", "Stale")}
+        />
+        <DiagnosticRow
           label="LiDAR"
           value={yesNo(telemetry.rosHealth.lidar, "Live", "Stale")}
         />

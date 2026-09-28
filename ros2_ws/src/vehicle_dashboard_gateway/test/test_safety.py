@@ -1,5 +1,5 @@
 from vehicle_dashboard_gateway.safety import TeleopSafety, TeleopWatchdog
-from vehicle_dashboard_gateway.safety import TransformStampTracker
+from vehicle_dashboard_gateway.safety import RosFreshnessGate, TransformStampTracker
 
 
 def test_watchdog_publishes_until_timeout_then_exactly_one_zero():
@@ -53,3 +53,12 @@ def test_repeated_buffered_transform_does_not_refresh_localization():
     assert tracker.observe(12, 100)
     assert not tracker.observe(12, 100)
     assert tracker.observe(12, 101)
+
+
+def test_display_source_freshness_tracks_pose_and_odometry_independently():
+    gate = RosFreshnessGate()
+    last_seen = {'odom': 9.8, 'map_to_base': 9.4, 'controller': 9.8}
+
+    assert gate.is_fresh('odom', 10.0, last_seen)
+    assert not gate.is_fresh('map_to_base', 10.0, last_seen)
+    assert gate.missing(10.0, last_seen) == ('map_to_base',)

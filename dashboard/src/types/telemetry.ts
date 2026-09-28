@@ -56,6 +56,7 @@ export interface ActiveControlState {
 export interface RosHealth {
   ros: boolean | null;
   controller: boolean | null;
+  odometry: boolean | null;
   lidar: boolean | null;
   localization: boolean | null;
   amcl: boolean | null;
