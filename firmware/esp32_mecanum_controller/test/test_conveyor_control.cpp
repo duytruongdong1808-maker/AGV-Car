@@ -11,13 +11,13 @@ public:
     bool set_percent(int percent) override {
         ++set_calls;
         commanded_percent = percent;
-        return true;
+        return set_succeeds;
     }
 
     bool stop() override {
         ++stop_calls;
         commanded_percent = 0;
-        return true;
+        return stop_succeeds;
     }
 
     int get_commanded_percent() const override { return commanded_percent; }
@@ -25,6 +25,8 @@ public:
     int set_calls = 0;
     int stop_calls = 0;
     int commanded_percent = 0;
+    bool set_succeeds = true;
+    bool stop_succeeds = true;
 };
 
 ConveyorInterlocks live_interlocks() {
@@ -42,25 +44,36 @@ void expect_interlock_stops(const ConveyorInterlocks& interlocks) {
     Ps4Mapper mapper;
     ConveyorControl control(conveyor, mapper);
 
-    ASSERT_TRUE(control.update(100, live_interlocks()));
+    ASSERT_TRUE(control.update(0, 1023, live_interlocks()));
     ASSERT_EQ(conveyor.commanded_percent, 100);
-    ASSERT_TRUE(control.update(100, interlocks));
+    ASSERT_TRUE(control.update(0, 1023, interlocks));
     EXPECT_EQ(conveyor.commanded_percent, 0);
     EXPECT_EQ(conveyor.stop_calls, 1);
 }
 
-TEST(ConveyorControlTest, MapsRightYWithTwelvePercentDeadzoneAndSignedRange) {
+TEST(ConveyorControlTest, MapsTriggersWithTwelvePercentDeadzoneAndSignedRange) {
     Ps4Mapper mapper;
 
-    EXPECT_EQ(mapper.map_conveyor_percent(0), 0);
-    EXPECT_EQ(mapper.map_conveyor_percent(12), 0);
-    EXPECT_EQ(mapper.map_conveyor_percent(-12), 0);
-    EXPECT_EQ(mapper.map_conveyor_percent(13), 1);
-    EXPECT_EQ(mapper.map_conveyor_percent(-13), -1);
-    EXPECT_EQ(mapper.map_conveyor_percent(100), 100);
-    EXPECT_EQ(mapper.map_conveyor_percent(-100), -100);
-    EXPECT_EQ(mapper.map_conveyor_percent(150), 100);
-    EXPECT_EQ(mapper.map_conveyor_percent(-150), -100);
+    EXPECT_EQ(mapper.map_conveyor_percent(0, 0), 0);
+    EXPECT_EQ(mapper.map_conveyor_percent(122, 0), 0);
+    EXPECT_EQ(mapper.map_conveyor_percent(123, 0), 0);
+    EXPECT_EQ(mapper.map_conveyor_percent(128, 0), -1);
+    EXPECT_EQ(mapper.map_conveyor_percent(0, 128), 1);
+    EXPECT_EQ(mapper.map_conveyor_percent(0, 512), 43);
+    EXPECT_EQ(mapper.map_conveyor_percent(0, 1023), 100);
+    EXPECT_EQ(mapper.map_conveyor_percent(1023, 0), -100);
+    EXPECT_EQ(mapper.map_conveyor_percent(-100, 2048), 100);
+    EXPECT_EQ(mapper.map_conveyor_percent(1023, 1023), 0);
+    EXPECT_EQ(mapper.map_conveyor_percent(900, 400), 0);
+
+    FakeConveyor conveyor;
+    ConveyorControl control(conveyor, mapper);
+    const ConveyorInterlocks interlocks = live_interlocks();
+    ASSERT_TRUE(control.update(0, 1023, interlocks));
+    EXPECT_EQ(conveyor.commanded_percent, 100);
+    ASSERT_TRUE(control.update(123, 1023, interlocks));
+    EXPECT_EQ(conveyor.commanded_percent, 0);
+    EXPECT_EQ(conveyor.stop_calls, 1);
 }
 
 TEST(ConveyorControlTest, NeutralInputStopsM3) {
@@ -69,11 +82,24 @@ TEST(ConveyorControlTest, NeutralInputStopsM3) {
     ConveyorControl control(conveyor, mapper);
     const ConveyorInterlocks interlocks = live_interlocks();
 
-    ASSERT_TRUE(control.update(75, interlocks));
-    ASSERT_EQ(conveyor.commanded_percent, 72);
-    ASSERT_TRUE(control.update(0, interlocks));
+    ASSERT_TRUE(control.update(0, 900, interlocks));
+    ASSERT_EQ(conveyor.commanded_percent, 86);
+    ASSERT_TRUE(control.update(0, 0, interlocks));
     EXPECT_EQ(conveyor.commanded_percent, 0);
     EXPECT_EQ(conveyor.stop_calls, 1);
+}
+
+TEST(ConveyorControlTest, PropagatesConveyorWriteAndStopFailures) {
+    FakeConveyor conveyor;
+    Ps4Mapper mapper;
+    ConveyorControl control(conveyor, mapper);
+    const ConveyorInterlocks interlocks = live_interlocks();
+
+    conveyor.set_succeeds = false;
+    EXPECT_FALSE(control.update(0, 1023, interlocks));
+    conveyor.set_succeeds = true;
+    conveyor.stop_succeeds = false;
+    EXPECT_FALSE(control.update(0, 0, interlocks));
 }
 
 TEST(ConveyorControlTest, DisconnectStalePacketDriverFaultHeartbeatWatchdogAndDiagnosticStop) {
@@ -120,7 +146,7 @@ TEST(ConveyorControlTest, DriveCalibrationLockDoesNotDisableM3) {
     FakeConveyor conveyor;
     Ps4Mapper mapper;
     ConveyorControl conveyor_control(conveyor, mapper);
-    EXPECT_TRUE(conveyor_control.update(100, live_interlocks()));
+    EXPECT_TRUE(conveyor_control.update(0, 1023, live_interlocks()));
     EXPECT_EQ(conveyor.commanded_percent, 100);
 }
 

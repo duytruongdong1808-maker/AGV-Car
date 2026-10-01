@@ -55,11 +55,11 @@ describe("shared motion direction labels and indicators", () => {
     expect(motionDirectionState(null).available).toBe(false);
   });
 
-  it("suppresses ESP32 PS4 lateral command input without mutating telemetry", () => {
+  it("preserves ESP32 commanded lateral motion without mutating telemetry", () => {
     const command = { vx: 0.2, vy: 0.4, wz: -0.3 };
     expect(motionForDisplay(command, "esp32", "commanded")).toEqual({
       vx: 0.2,
-      vy: 0,
+      vy: 0.4,
       wz: -0.3,
     });
     expect(command.vy).toBe(0.4);
@@ -68,11 +68,11 @@ describe("shared motion direction labels and indicators", () => {
     ).toMatchObject({
       forward: true,
       reverse: false,
-      left: false,
+      left: true,
       right: false,
       turnLeft: false,
       turnRight: true,
-      label: "Forward · Turn right",
+      label: "Forward · Strafe left · Turn right",
       lateralLabel: "strafe",
     });
   });

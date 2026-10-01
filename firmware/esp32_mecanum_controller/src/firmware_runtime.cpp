@@ -127,7 +127,8 @@ void FirmwareRuntime::loop() {
     conveyor_interlocks.heartbeat_alive = heartbeat_was_alive;
     conveyor_interlocks.loop_watchdog_ready = loop_watchdog_ready_;
     conveyor_interlocks.diagnostic_mode = diagnostic_mode_;
-    conveyor_control_.update(last_sample_.gamepad.rightY,
+    conveyor_control_.update(last_sample_.gamepad.leftTriggerAnalog,
+                             last_sample_.gamepad.rightTriggerAnalog,
                              conveyor_interlocks);
 
     if (hardware_.motor_io_faulted()) {

@@ -19,6 +19,7 @@
 #include "control_loop/control_loop.h"
 #include "interfaces.h"
 #include "mecanum/mecanum.h"
+#include "teleop/ps4_mapper.h"
 
 // The failsafe is the reason this class exists, and every case below drives it
 // with an injected clock rather than a real one.  A test that has to sleep for
@@ -96,6 +97,40 @@ TEST_F(ControlLoopTest, FollowsFreshCommand) {
     for (int i = 0; i < 4; ++i) {
         EXPECT_GT(motors_.get_commanded_duty(i), 0.0f) << "wheel " << i;
     }
+}
+
+TEST_F(ControlLoopTest, FollowsCombinedPs4CommandWithinWheelDutyLimits) {
+    constexpr float kMaxLinear = 0.35f;
+    Ps4Mapper mapper;
+    const TwistCmd mapped = mapper.map(-100, 100, -100);
+    FakeMotors mapped_motors;
+    ControlLoop mapped_loop(mapped_motors, kinematics_, kMaxLinear,
+                            /*hardware_measured=*/true);
+    mapped_loop.set_agent_connected(true);
+    mapped_loop.on_command(mapped, 1000);
+    const WheelVelocities raw = kinematics_.inverse_kinematics(mapped);
+    const float peak = std::fmax(
+        std::fmax(std::fabs(raw.v0), std::fabs(raw.v1)),
+        std::fmax(std::fabs(raw.v2), std::fabs(raw.v3)));
+
+    EXPECT_EQ(mapped_loop.update(1000), StopReason::kNone);
+    for (int i = 0; i < 4; ++i) {
+        const float raw_wheel = i == 0 ? raw.v0 : i == 1 ? raw.v1 :
+                                i == 2 ? raw.v2 : raw.v3;
+        EXPECT_LE(std::fabs(mapped_motors.get_commanded_duty(i)), 1.0f);
+        EXPECT_NEAR(mapped_motors.get_commanded_duty(i), raw_wheel / peak,
+                    1e-6f);
+    }
+    const WheelVelocities commanded_wheels{
+        mapped_motors.get_commanded_duty(0) * kMaxLinear,
+        mapped_motors.get_commanded_duty(1) * kMaxLinear,
+        mapped_motors.get_commanded_duty(2) * kMaxLinear,
+        mapped_motors.get_commanded_duty(3) * kMaxLinear};
+    const TwistCmd recovered = kinematics_.forward_kinematics(commanded_wheels);
+    const float scale = kMaxLinear / peak;
+    EXPECT_NEAR(recovered.vx, mapped.vx * scale, 1e-6f);
+    EXPECT_NEAR(recovered.vy, mapped.vy * scale, 1e-6f);
+    EXPECT_NEAR(recovered.wz, mapped.wz * scale, 1e-6f);
 }
 
 TEST_F(ControlLoopTest, HoldsCommandJustInsideTheLease) {

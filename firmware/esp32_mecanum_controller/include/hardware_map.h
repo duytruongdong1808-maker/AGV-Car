@@ -23,14 +23,14 @@ constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};
 constexpr int8_t kWheelDirection[4] = {1, -1, -1, 1};
 constexpr uint8_t kConveyorPort = 0x04;
 // Flip to -1 only if bench testing confirms the installed conveyor wiring is
-// reversed relative to PS4 rightY (up = forward).
+// reversed relative to PS4 R2 (pressed = forward).
 constexpr int8_t kConveyorDirection = 1;
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
 constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
-// PS4 left-stick negative X is mapped to canonical ROS +wz (CCW/left).
+// PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
 constexpr int8_t kTeleopTurnDirection = -1;
 
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,

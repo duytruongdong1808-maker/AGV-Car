@@ -26,9 +26,10 @@ public:
     ConveyorControl(IConveyor& conveyor, const Ps4Mapper& mapper)
         : conveyor_(conveyor), mapper_(mapper) {}
 
-    bool update(int right_y, const ConveyorInterlocks& interlocks) {
+    bool update(int left_trigger, int right_trigger,
+                const ConveyorInterlocks& interlocks) {
         if (!interlocks.clear()) return conveyor_.stop();
-        const int percent = mapper_.map_conveyor_percent(right_y);
+        const int percent = mapper_.map_conveyor_percent(left_trigger, right_trigger);
         return percent == 0 ? conveyor_.stop()
                             : conveyor_.set_percent(percent);
     }

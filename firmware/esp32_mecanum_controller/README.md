@@ -9,7 +9,7 @@ simulation stack.
 The firmware currently owns:
 
 - physical PS4 teleoperation;
-- independent PS4 right-stick control of the M3 conveyor;
+- independent PS4 L2/R2 trigger control of the M3 conveyor;
 - OhStem Motor Driver V2 control over I2C;
 - encoder and IMU acquisition;
 - mecanum kinematics and local odometry support;
@@ -52,9 +52,17 @@ Important defaults include:
 Wheel ports and direction signs must be verified on the real chassis before
 normal driving.
 
-The conveyor uses Motor Driver V2 M3 (`0x04`) and PS4 rightY with a 12%
-deadzone. Verify its polarity on the bench and follow
+The conveyor uses Motor Driver V2 M3 (`0x04`) and PS4 L2/R2 triggers with a
+12% deadzone. L2 reverses; R2 feeds forward; pressing both stops the belt.
+Verify its polarity on the bench and follow
 `docs/hardware/orc-platformio-profile.md` before operating the conveyor.
+
+Drive mapping uses the left stick for translation: leftY maps to forward or
+reverse `vx`, and leftX maps to `vy = -leftX` (left strafe is positive).
+Translation axes have independent 12% deadzones and their combined vector is
+capped at 0.35 m/s, including diagonals. RightX maps to `wz = -rightX` with a
+1.20 rad/s limit; translation and yaw can be commanded together. RightY has
+no actuation mapping.
 
 ## Source layout
 

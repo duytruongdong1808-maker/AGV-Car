@@ -39,10 +39,13 @@ M4, S1, S2 and LiDAR are not used by this firmware.
 
 ## M3 conveyor bench verification
 
-M3 is controlled independently from the four wheels by PS4 rightY: stick up
-commands positive conveyor speed and stick down commands reverse. The mapper
-uses the configured 12% deadzone and scales the remaining stick travel
-proportionally to `-100..100%`. The default `kConveyorDirection` in
+M3 is controlled independently from the four wheels by PS4 triggers: R2
+commands positive conveyor speed and L2 commands reverse. Trigger readings
+are assumed to use raw `0..1023` values; confirm the range from receiver data
+before hardware operation. The mapper clamps them to that range, applies the
+configured 12% deadzone, and scales the remaining travel proportionally to
+`-100..100%`. Pressing both triggers beyond the deadzone stops the conveyor.
+The default `kConveyorDirection` in
 `include/hardware_map.h` is `+1`; change it to `-1` only if the verified motor
 direction is opposite to the intended conveyor feed direction.
 
@@ -50,12 +53,13 @@ Before running the check, remove material from the belt, keep hands clear of
 the rollers, and make sure the robot cannot move. Flash `s3_serial`, wait for
 the motor driver and PS4 status to be ready, then test:
 
-1. Center rightY; M3 must remain stopped.
-2. Move rightY up a little, then to full travel; the belt must move forward
-   with speed increasing with stick travel.
-3. Move rightY down; the belt must reverse, again with proportional speed.
-4. Release rightY; the belt must stop. Disconnect the PS4 receiver while the
-   belt is moving; loss of fresh packets must stop it.
+1. Release both triggers; M3 must remain stopped.
+2. Press R2 gradually, then fully; the belt must move forward with speed
+   increasing with trigger travel.
+3. Press L2; the belt must reverse, again with proportional speed.
+4. Press both triggers beyond the deadzone; the belt must stop. Release both
+   triggers and confirm stop, then run forward with R2 and disconnect the PS4
+   receiver; loss of fresh packets must stop the belt.
 5. Confirm wheel calibration can remain locked while M3 responds. M3 still
    stops for a motor-driver I/O fault, expired software heartbeat, unavailable
    loop watchdog, diagnostic firmware, or global hardware stop.

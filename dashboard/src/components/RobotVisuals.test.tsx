@@ -61,17 +61,17 @@ describe("AGV car 3D motion view", () => {
     expect(markup).not.toContain("Strafe");
   });
 
-  it("suppresses ESP32 PS4 lateral input while preserving translation and turn", () => {
+  it("shows ESP32 PS4 lateral input with translation and turn", () => {
     const markup = renderMotionCard("esp32", {
       command: { vx: 0, vy: 0.4, wz: 0.2 },
       velocity: null,
     });
 
     expect(markup).toContain("Commanded · PS4 input");
-    expect(markup).toContain("<strong>Turn left</strong>");
-    expect(markup).toContain('data-left="false"');
+    expect(markup).toContain("<strong>Strafe left · Turn left</strong>");
+    expect(markup).toContain('data-left="true"');
     expect(markup).toContain('data-lateral-label="strafe"');
-    expect(markup).not.toContain("Strafe");
+    expect(markup).toContain("Strafe left");
     expect(markup).not.toContain("Lateral drift");
   });
 

@@ -122,15 +122,15 @@ export interface MotionDisplayState extends MotionDirectionState {
   lateralLabel: "strafe" | "lateral drift";
 }
 
-/** Apply source-specific display rules before labeling or drawing motion. */
+/** Return motion telemetry unchanged before labeling or drawing motion. */
 export function motionForDisplay(
   motion: Velocity | null,
   source: DataSource,
   motionType: MotionType,
 ): Velocity | null {
-  return source === "esp32" && motionType === "commanded" && motion
-    ? { ...motion, vy: 0 }
-    : motion;
+  void source;
+  void motionType;
+  return motion;
 }
 
 /** Keep the direction mapping and its source-specific wording in one place. */
