@@ -39,6 +39,7 @@ FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loo
 void FirmwareRuntime::setup() {
     const uint32_t now_us = micros();
     hardware_.begin(now_us);
+    resource_monitor_.begin(millis());
     heartbeat_.feed(now_us);
     tick_scheduler_.reset(now_us);
     print_boot_status();
@@ -64,6 +65,7 @@ void FirmwareRuntime::update_odometry(uint32_t now_us,
 void FirmwareRuntime::loop() {
     const uint32_t now_us = micros();
     if (!tick_scheduler_.due_and_advance(now_us)) return;
+    resource_monitor_.update(millis());
 
     const bool heartbeat_was_alive = heartbeat_.alive(now_us);
     last_heartbeat_alive_ = heartbeat_was_alive;
@@ -187,6 +189,7 @@ TelemetrySnapshot FirmwareRuntime::make_snapshot(StopReason reason) const {
     }
     snapshot.conveyor_percent = hardware_.conveyor().get_commanded_percent();
     snapshot.odometry = odometry_.telemetry();
+    snapshot.resources = resource_monitor_.telemetry();
     return snapshot;
 }
 

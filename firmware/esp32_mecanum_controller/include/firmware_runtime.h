@@ -9,6 +9,7 @@
 #include "diagnostic_console.h"
 #include "odometry/odometry.h"
 #include "orc_hardware.h"
+#include "resource_monitor.h"
 #include "control_loop/runtime_state.h"
 #include "control_loop/runtime_policy.h"
 #include "telemetry.h"
@@ -55,6 +56,7 @@ private:
     ICalibrationStore& calibration_store_;
     Stream& serial_;
     DiagnosticConsole diagnostic_console_;
+    ResourceMonitor resource_monitor_;
 
     const bool drive_calibration_valid_;
     const bool diagnostic_mode_;

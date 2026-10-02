@@ -47,13 +47,17 @@ Important defaults include:
 - Motor Driver V2 address: `0x54`
 - PS4 receiver address: `0x55`
 - MPU6050 address: `0x68` or `0x69`
+- M3 PWM inputs: GPIO5 (D2) and GPIO4 (A3)
+- M4 PWM inputs: GPIO8 (A7) and GPIO7 (A6), initialized at zero speed
 - control loop: 50 Hz
 
 Wheel ports and direction signs must be verified on the real chassis before
 normal driving.
 
-The conveyor uses Motor Driver V2 M3 (`0x04`) and PS4 L2/R2 triggers with a
+The conveyor uses Motor Driver V2 M3 (`0x04`), local ESP32 PWM, and PS4 L2/R2 triggers with a
 12% deadzone. L2 reverses; R2 feeds forward; pressing both stops the belt.
+The vendored driver requires all four M3/M4 PWM pins in its constructor;
+an I2C acknowledgement alone does not confirm that M3 receives PWM.
 Verify its polarity on the bench and follow
 `docs/hardware/orc-platformio-profile.md` before operating the conveyor.
 
@@ -63,6 +67,12 @@ Translation axes have independent 12% deadzones and their combined vector is
 capped at 0.35 m/s, including diagonals. RightX maps to `wz = -rightX` with a
 1.20 rad/s limit; translation and yaw can be commanded together. RightY has
 no actuation mapping.
+
+The physical chassis mixer uses logical wheel signs `(+,-,-,+)` for left
+strafe, relative to the verified forward direction of each wheel. Forward
+remains `(+,+,+,+)` and left yaw remains `(-,+,-,+)`. This corrects mirrored
+horizontal and diagonal travel without changing the PS4 axis conventions;
+encoder odometry uses the matching lateral sign.
 
 ## Source layout
 
@@ -117,6 +127,20 @@ disabled. In the `s3_diagnostic` image, `WDT_STALL` blocks the loop task for
 6 seconds so the expected task-watchdog reset and next boot's reset reason can
 be checked with the chassis wheels lifted.
 
+## Runtime CPU and RAM telemetry
+
+The `s3_serial` image adds a `CPU` and two `RAM` lines to the one-second
+Serial Monitor status report. CPU percentages estimate busy time per ESP32-S3
+core from microsecond idle-time samples; they are not per-task profiles.
+Internal RAM usage combines linked `.data`/`.bss` with the
+byte-addressable internal heap. PSRAM usage reports the PSRAM heap; the current
+firmware has no statically placed PSRAM data.
+
+Each memory percentage uses the application-managed static data/BSS plus heap
+as its capacity. System-reserved and instruction-only memory are excluded.
+`GET /status` includes the same readings under `resources`; the dashboard shows
+them on Diagnostics when connected directly to ESP32 telemetry.
+
 ## Calibration and safety
 
 Real-vehicle geometry is generated from
@@ -129,9 +153,9 @@ let the PlatformIO pre-build generator refresh the header. Measured drivetrain
 and sensor values remain separate in `include/vehicle_measurements.h` and must
 only be updated from real calibration results.
 
-The real profile keeps `wheel_radius`, `wheel_base_x`, and `wheel_base_y` at
-`0.0` until measured and reviewed. The normal `s3_serial` image remains motor-
-locked while any of these sentinels remain. The separately gated
+The real profile uses the restored user-confirmed values: `wheel_radius = 0.030`,
+`wheel_base_x = 0.085`, and `wheel_base_y = 0.120` metres. The normal `s3_serial`
+image remains motor-locked if any of these values is reset to `0.0`. The separately gated
 `s3_wheel_test` image is still available for lifted-chassis port mapping.
 
 Do not treat nominal simulation geometry as measured real hardware data.
@@ -200,8 +224,10 @@ include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
 include/robot_config.h          generated geometry (do not edit by hand)
 include/telemetry.h             telemetry snapshot contract
+include/resource_monitor.h      CPU and RAM sampling interface
 include/wifi_telemetry.h        Wi-Fi status and mode-gated gesture service
 src/main.cpp                    normal firmware entry point
+src/resource_monitor.cpp        per-core CPU and heap resource sampling
 src/wheel_test.cpp              guarded wheel-port mapping utility
 lib/<module>/                    reusable project-owned modules
 test/                            host-side unit tests

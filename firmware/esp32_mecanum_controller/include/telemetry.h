@@ -3,6 +3,7 @@
 #include "control_loop/control_loop.h"
 #include "odometry/odometry.h"
 #include "control_loop/runtime_state.h"
+#include "diagnostic/resource_metrics.h"
 #include "teleop/ps4_mapper.h"
 
 struct TelemetrySnapshot {
@@ -31,6 +32,7 @@ struct TelemetrySnapshot {
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int conveyor_percent = 0;
     OdometryTelemetry odometry{};
+    ResourceTelemetry resources{};
 };
 
 #ifdef ARDUINO

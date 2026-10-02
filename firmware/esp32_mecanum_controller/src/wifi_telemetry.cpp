@@ -61,6 +61,56 @@ void append_json_int64(String& output, int64_t value) {
     output += text;
 }
 
+void append_json_uint32(String& output, uint32_t value) {
+    char text[16] = {};
+    snprintf(text, sizeof(text), "%lu", static_cast<unsigned long>(value));
+    output += text;
+}
+
+void append_memory_pool_json(String& output, const MemoryPoolUsage& memory) {
+    if (!memory.available) {
+        output += F("null");
+        return;
+    }
+
+    output += F("{\"static_bytes\":");
+    append_json_uint32(output, memory.static_bytes);
+    output += F(",\"heap_total_bytes\":");
+    append_json_uint32(output, memory.heap_total_bytes);
+    output += F(",\"heap_free_bytes\":");
+    append_json_uint32(output, memory.heap_free_bytes);
+    output += F(",\"min_free_bytes\":");
+    append_json_uint32(output, memory.min_free_bytes);
+    output += F(",\"largest_free_block_bytes\":");
+    append_json_uint32(output, memory.largest_free_block_bytes);
+    output += F(",\"used_bytes\":");
+    append_json_uint32(output, memory.used_bytes);
+    output += F(",\"capacity_bytes\":");
+    append_json_uint32(output, memory.capacity_bytes);
+    output += F(",\"used_pct\":");
+    append_json_uint32(output, memory.used_percent);
+    output += '}';
+}
+
+void append_resources_json(String& output, const ResourceTelemetry& resources) {
+    output += F("{\"cpu\":{\"window_ms\":");
+    append_json_uint32(output, resources.cpu_window_ms);
+    for (int core = 0; core < 2; ++core) {
+        output += core == 0 ? F(",\"core0_pct\":") : F(",\"core1_pct\":");
+        if (resources.cpu[core].valid) {
+            append_json_uint32(output, resources.cpu[core].busy_percent);
+        } else {
+            output += F("null");
+        }
+    }
+
+    output += F("},\"memory\":{\"internal\":");
+    append_memory_pool_json(output, resources.internal_memory);
+    output += F(",\"psram\":");
+    append_memory_pool_json(output, resources.psram_memory);
+    output += F("}}");
+}
+
 }  // namespace
 
 void WifiTelemetryServer::begin(Print& log) {
@@ -168,7 +218,7 @@ void WifiTelemetryServer::handle_status() {
     const TelemetrySnapshot snapshot_ = snapshot_copy();
     const OdometryTelemetry& odom = snapshot_.odometry;
     String body;
-    body.reserve(1300);
+    body.reserve(1900);
     body += F("{\"state\":");
     append_json_string(body, runtime_state_name(snapshot_.state));
     body += F(",\"fault\":");
@@ -273,7 +323,9 @@ void WifiTelemetryServer::handle_status() {
         append_json_string(body, "none");
         body += F(",\"vx\":0");
     }
-    body += F("}}");
+    body += F("},\"resources\":");
+    append_resources_json(body, snapshot_.resources);
+    body += '}';
 
     server_.sendHeader("Cache-Control", "no-store");
     server_.send(200, "application/json", body);

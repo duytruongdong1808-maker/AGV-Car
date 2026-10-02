@@ -30,6 +30,57 @@ void print_battery(Print& out, float voltage) {
     out.println(" V");
 }
 
+void print_memory_pool(Print& out, const char* label,
+                       const MemoryPoolUsage& memory) {
+    out.print(label);
+    out.print(" : ");
+    if (!memory.available) {
+        out.println("UNAVAILABLE");
+        return;
+    }
+
+    out.print("used=");
+    out.print(memory.used_bytes);
+    out.print("/");
+    out.print(memory.capacity_bytes);
+    out.print(" B (");
+    out.print(memory.used_percent);
+    out.print("%) | static=");
+    out.print(memory.static_bytes);
+    out.print(" B | heap free=");
+    out.print(memory.heap_free_bytes);
+    out.print(" B | low=");
+    out.print(memory.min_free_bytes);
+    out.print(" B | largest block=");
+    out.print(memory.largest_free_block_bytes);
+    out.println(" B");
+}
+
+void print_resources(Print& out, const ResourceTelemetry& resources) {
+    out.print("CPU       : ");
+    for (int core = 0; core < 2; ++core) {
+        if (core != 0) out.print(" | ");
+        out.print("core");
+        out.print(core);
+        out.print("=");
+        if (resources.cpu[core].valid) {
+            out.print(resources.cpu[core].busy_percent);
+            out.print("%");
+        } else {
+            out.print("N/A");
+        }
+    }
+    if (resources.cpu_window_ms > 0) {
+        out.print(" | window=");
+        out.print(resources.cpu_window_ms);
+        out.print(" ms");
+    }
+    out.println();
+
+    print_memory_pool(out, "RAM INTERNAL", resources.internal_memory);
+    print_memory_pool(out, "RAM PSRAM  ", resources.psram_memory);
+}
+
 }  // namespace
 
 void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
@@ -127,6 +178,8 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     } else {
         out_.println("ODOMETRY  : NOT READY (no valid pose)");
     }
+
+    print_resources(out_, snapshot.resources);
 
     out_.println("===================================");
 }
