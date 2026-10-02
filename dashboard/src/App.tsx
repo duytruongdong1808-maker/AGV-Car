@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import {
   DiagnosticsCard,
   EncoderCard,
+  HardwareResourcesCard,
   MapLocationCard,
   MotionCard,
   MotorDutyCard,
@@ -576,11 +577,14 @@ function PageContent({
       return <OdometryPage source={source} telemetry={telemetry} />;
     case "diagnostics":
       return (
-        <DiagnosticsCard
-          source={source}
-          telemetry={telemetry}
-          connection={connection}
-        />
+        <>
+          <DiagnosticsCard
+            source={source}
+            telemetry={telemetry}
+            connection={connection}
+          />
+          <HardwareResourcesCard source={source} telemetry={telemetry} />
+        </>
       );
     case "settings":
       return <SettingsPage source={source} />;

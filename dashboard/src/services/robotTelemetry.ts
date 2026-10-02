@@ -1,9 +1,11 @@
 import type {
-  Pose,
   ActiveControlState,
   GestureDriveState,
+  HardwareResources,
+  MemoryPoolResourceUsage,
   OccupancyGrid,
   Point2D,
+  Pose,
   RobotTelemetry,
   RosHealth,
   Velocity,
@@ -21,6 +23,18 @@ function record(value: unknown): JsonRecord | null {
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  const number = finite(value);
+  return number !== null && Number.isInteger(number) && number >= 0
+    ? number
+    : null;
+}
+
+function percentage(value: unknown): number | null {
+  const number = nonNegativeInteger(value);
+  return number !== null && number <= 100 ? number : null;
 }
 
 function boolean(value: unknown): boolean | null {
@@ -148,6 +162,41 @@ function activeControlFrom(value: unknown): ActiveControlState | null {
   };
 }
 
+function memoryPoolFrom(value: unknown): MemoryPoolResourceUsage | null {
+  const source = record(value);
+  if (!source) return null;
+  return {
+    staticBytes: nonNegativeInteger(source.static_bytes),
+    heapTotalBytes: nonNegativeInteger(source.heap_total_bytes),
+    heapFreeBytes: nonNegativeInteger(source.heap_free_bytes),
+    minFreeBytes: nonNegativeInteger(source.min_free_bytes),
+    largestFreeBlockBytes: nonNegativeInteger(
+      source.largest_free_block_bytes,
+    ),
+    usedBytes: nonNegativeInteger(source.used_bytes),
+    capacityBytes: nonNegativeInteger(source.capacity_bytes),
+    usedPct: percentage(source.used_pct),
+  };
+}
+
+function resourcesFrom(value: unknown): HardwareResources | null {
+  const source = record(value);
+  if (!source) return null;
+  const cpu = record(source.cpu) ?? {};
+  const memory = record(source.memory) ?? {};
+  return {
+    cpu: {
+      windowMs: nonNegativeInteger(cpu.window_ms),
+      core0Pct: percentage(cpu.core0_pct),
+      core1Pct: percentage(cpu.core1_pct),
+    },
+    memory: {
+      internal: memoryPoolFrom(memory.internal),
+      psram: memoryPoolFrom(memory.psram),
+    },
+  };
+}
+
 function emptyRosHealth(): RosHealth {
   return {
     ros: null,
@@ -200,6 +249,7 @@ export function normalizeFirmwareStatus(
     command,
     gesture: gestureFrom(gestureSource),
     activeControl: activeControlFrom(activeControlSource),
+    resources: resourcesFrom(payload.resources),
     pose,
     occupancyGrid: null,
     lidarPoints: null,
@@ -284,6 +334,7 @@ export function normalizeRosSnapshot(
     command: null,
     gesture: null,
     activeControl: null,
+    resources: null,
     pose,
     occupancyGrid,
     lidarPoints,

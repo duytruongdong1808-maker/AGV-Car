@@ -90,6 +90,68 @@ describe("firmware status normalization", () => {
     });
   });
 
+  it("normalizes CPU and split memory resources, preserving measured zeros", () => {
+    const telemetry = normalizeFirmwareStatus({
+      resources: {
+        cpu: { window_ms: 1000, core0_pct: 0, core1_pct: 63 },
+        memory: {
+          internal: {
+            static_bytes: 100,
+            heap_total_bytes: 900,
+            heap_free_bytes: 600,
+            min_free_bytes: 550,
+            largest_free_block_bytes: 400,
+            used_bytes: 400,
+            capacity_bytes: 1000,
+            used_pct: 40,
+          },
+          psram: null,
+        },
+      },
+    });
+
+    expect(telemetry.resources).toEqual({
+      cpu: { windowMs: 1000, core0Pct: 0, core1Pct: 63 },
+      memory: {
+        internal: {
+          staticBytes: 100,
+          heapTotalBytes: 900,
+          heapFreeBytes: 600,
+          minFreeBytes: 550,
+          largestFreeBlockBytes: 400,
+          usedBytes: 400,
+          capacityBytes: 1000,
+          usedPct: 40,
+        },
+        psram: null,
+      },
+    });
+  });
+
+  it("keeps missing and invalid resource readings unavailable", () => {
+    expect(normalizeFirmwareStatus({}).resources).toBeNull();
+    const telemetry = normalizeFirmwareStatus({
+      resources: {
+        cpu: { window_ms: -1, core0_pct: Number.NaN, core1_pct: 101 },
+        memory: {
+          internal: { used_pct: 101, heap_free_bytes: -4 },
+          psram: null,
+        },
+      },
+    });
+
+    expect(telemetry.resources?.cpu).toEqual({
+      windowMs: null,
+      core0Pct: null,
+      core1Pct: null,
+    });
+    expect(telemetry.resources?.memory.internal).toMatchObject({
+      usedPct: null,
+      heapFreeBytes: null,
+    });
+    expect(telemetry.resources?.memory.psram).toBeNull();
+  });
+
   it("masks initialized zeros when the related data is invalid or unavailable", () => {
     const telemetry = normalizeFirmwareStatus({
       state: "calibration-locked",
@@ -158,6 +220,7 @@ describe("ROS gateway normalization", () => {
     expect(telemetry?.lidarStatus).toBe("ready");
     expect(telemetry?.batteryV).toBeNull();
     expect(telemetry?.hardware.imuReady).toBeNull();
+    expect(telemetry?.resources).toBeNull();
     const firmware = normalizeFirmwareStatus({
       hardware: { motor_driver: true },
     });

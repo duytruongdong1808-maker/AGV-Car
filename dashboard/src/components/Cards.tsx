@@ -8,6 +8,7 @@ import {
 import type {
   ConnectionState,
   DataSource,
+  MemoryPoolResourceUsage,
   RobotTelemetry,
 } from "../types/telemetry";
 import { Icon, type IconName } from "./Icon";
@@ -723,6 +724,144 @@ export function DiagnosticsCard({
                 : "One or more checks are missing or need attention."}
           </span>
         </div>
+      </div>
+    </Panel>
+  );
+}
+
+function resourceBytes(value: number | null | undefined): string {
+  return value === null || value === undefined
+    ? "N/A"
+    : `${value.toLocaleString()} B`;
+}
+
+function MemoryUsageCard({
+  label,
+  memory,
+}: {
+  label: string;
+  memory: MemoryPoolResourceUsage | null;
+}) {
+  const percent = memory?.usedPct ?? null;
+  const percentLabel = percent === null ? "N/A" : `${percent}%`;
+  return (
+    <article className="resource-memory-card">
+      <div className="resource-meter-heading">
+        <strong>{label}</strong>
+        <strong>{percentLabel}</strong>
+      </div>
+      <div
+        className="resource-meter-track"
+        role="progressbar"
+        aria-label={`${label} memory used`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+        aria-valuetext={percentLabel}
+      >
+        <span
+          className={percent === null ? "is-unknown" : ""}
+          style={percent === null ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+      {memory ? (
+        <div className="resource-memory-details">
+          <div>
+            <span>Used / app capacity</span>
+            <strong>
+              {resourceBytes(memory.usedBytes)} /{" "}
+              {resourceBytes(memory.capacityBytes)}
+            </strong>
+          </div>
+          <div>
+            <span>Static data / BSS</span>
+            <strong>{resourceBytes(memory.staticBytes)}</strong>
+          </div>
+          <div>
+            <span>Runtime heap free / total</span>
+            <strong>
+              {resourceBytes(memory.heapFreeBytes)} /{" "}
+              {resourceBytes(memory.heapTotalBytes)}
+            </strong>
+          </div>
+          <div>
+            <span>Heap low-water mark</span>
+            <strong>{resourceBytes(memory.minFreeBytes)}</strong>
+          </div>
+          <div>
+            <span>Largest allocatable block</span>
+            <strong>{resourceBytes(memory.largestFreeBlockBytes)}</strong>
+          </div>
+        </div>
+      ) : (
+        <p className="resource-memory-unavailable">Memory pool unavailable</p>
+      )}
+    </article>
+  );
+}
+
+export function HardwareResourcesCard({
+  source,
+  telemetry,
+}: {
+  source: DataSource;
+  telemetry: RobotTelemetry | null;
+}) {
+  if (source !== "esp32") return null;
+  const resources = telemetry?.resources ?? null;
+  const cpuWindowLabel = !telemetry
+    ? "Waiting for telemetry"
+    : !resources
+      ? "Firmware resource fields unavailable"
+      : resources.cpu.windowMs
+        ? `${resources.cpu.windowMs} ms window`
+        : "Waiting for first CPU sample";
+  const cores = [
+    { label: "Core 0", value: resources?.cpu.core0Pct ?? null },
+    { label: "Core 1", value: resources?.cpu.core1Pct ?? null },
+  ];
+
+  return (
+    <Panel
+      title="Hardware Resources"
+      subtitle="ESP32-S3 per-core CPU load and application RAM"
+      icon="diagnostics"
+      className="hardware-resources-panel"
+    >
+      <div className="hardware-resources-content">
+        <section aria-label="CPU utilization">
+          <h3 className="resource-section-title">
+            CPU
+            <span>{cpuWindowLabel}</span>
+          </h3>
+          <div className="resource-cpu-grid">
+            {cores.map((core) => (
+              <div className="resource-cpu-card" key={core.label}>
+                <span>{core.label}</span>
+                <strong>{core.value === null ? "N/A" : `${core.value}%`}</strong>
+                <small>Busy estimate</small>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section aria-label="RAM utilization">
+          <h3 className="resource-section-title">RAM utilization</h3>
+          <div className="resource-memory-grid">
+            <MemoryUsageCard
+              label="Internal RAM"
+              memory={resources?.memory.internal ?? null}
+            />
+            <MemoryUsageCard
+              label="PSRAM"
+              memory={resources?.memory.psram ?? null}
+            />
+          </div>
+          <p className="resource-footnote">
+            Capacity includes linker static data/BSS and heap regions available
+            to the application. System-reserved and instruction-only memory are
+            excluded.
+          </p>
+        </section>
       </div>
     </Panel>
   );

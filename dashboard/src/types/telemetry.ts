@@ -62,6 +62,31 @@ export interface RosHealth {
   amcl: boolean | null;
 }
 
+export interface CpuResourceUsage {
+  windowMs: number | null;
+  core0Pct: number | null;
+  core1Pct: number | null;
+}
+
+export interface MemoryPoolResourceUsage {
+  staticBytes: number | null;
+  heapTotalBytes: number | null;
+  heapFreeBytes: number | null;
+  minFreeBytes: number | null;
+  largestFreeBlockBytes: number | null;
+  usedBytes: number | null;
+  capacityBytes: number | null;
+  usedPct: number | null;
+}
+
+export interface HardwareResources {
+  cpu: CpuResourceUsage;
+  memory: {
+    internal: MemoryPoolResourceUsage | null;
+    psram: MemoryPoolResourceUsage | null;
+  };
+}
+
 export interface RobotTelemetry {
   source: DataSource;
   receivedAt: number;
@@ -83,6 +108,7 @@ export interface RobotTelemetry {
   hardware: HardwareState;
   gesture: GestureDriveState | null;
   activeControl: ActiveControlState | null;
+  resources: HardwareResources | null;
   motorDuty: Array<number | null>;
   encoders: {
     e1Raw: number | null;

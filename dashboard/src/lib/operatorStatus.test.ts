@@ -39,6 +39,7 @@ function makeTelemetry(
     },
     gesture: null,
     activeControl: null,
+    resources: null,
     motorDuty: [null, null, null, null],
     encoders: { e1Raw: null, e1Delta: null, e2Raw: null, e2Delta: null },
     gyro: { rawRadps: null, calibratedRadps: null },

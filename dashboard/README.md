@@ -52,6 +52,11 @@ the robot's 115200 baud serial console as the base URL.
 - Trend history stores at most 90 valid odometry samples and is not persisted.
 - Battery voltage is shown when the motor driver reports a positive reading;
   firmware uses zero for unavailable voltage. No battery percentage is estimated.
+- Diagnostics shows the ESP32-S3's per-core CPU busy estimate and separate
+  Internal RAM/PSRAM use from the firmware `resources` status object. RAM use
+  includes linked static data/BSS and application heap; system-reserved and
+  instruction-only memory are excluded. The resource card is hidden for ROS 2
+  gateway telemetry.
 - Firmware does not expose Wi-Fi RSSI or uptime. The header shows the active
   connection and configured endpoint.
 - Manual Control previews the laptop camera and detected finger count. One
