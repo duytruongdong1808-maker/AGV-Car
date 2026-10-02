@@ -32,7 +32,7 @@
 # Chênh lệch thường 5-15% tùy vào chất liệu con lăn và tải trọng.
 # Phase 3: Đặt bánh lên mặt phẳng, quay tay đúng 10 vòng, đo quãng đường đi được.
 #          Chia cho 10 → chu vi hiệu dụng → bán kính = chu vi / (2π).
-wheel_radius: 0.0  # [m] CẦN ĐO; nominal 0.030 m must not unlock drive.
+wheel_radius: 0.030  # [m] Restored user-confirmed profile; refine with a 10-turn ground roll.
 
 wheel_width: 0.040  # [m] nominal from OhStem kit
 
@@ -48,8 +48,8 @@ chassis_length: 0.170  # [m] Initial centre-to-centre front/rear wheel distance.
 chassis_width: 0.240   # [m] Initial centre-to-centre left/right wheel distance.
 chassis_height: 0.14  # [m] Conservative estimate (wheel diameter ~0.06 + motor height ~0.08)
 
-wheel_base_x: 0.0  # [m] CẦN ĐO; estimated half axle spacing must not unlock drive.
-wheel_base_y: 0.0  # [m] CẦN ĐO; estimated half track width must not unlock drive.
+wheel_base_x: 0.085  # [m] Restored user-confirmed profile; = chassis_length / 2.
+wheel_base_y: 0.120  # [m] Restored user-confirmed profile; = chassis_width / 2.
 
 # Footprint: collision envelope for Nav2 planners. More conservative than chassis box.
 # Phase 3: after measuring chassis, set these to include wheel protrusion.

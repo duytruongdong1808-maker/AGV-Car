@@ -12,7 +12,9 @@ constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
 
 OrcHardware::OrcHardware(TwoWire& wire)
     : wire_(&wire),
-      driver_(wire, orc_profile::kMotorDriverAddress),
+      driver_(wire, orc_profile::kMotorDriverAddress,
+              orc_profile::kM3In1Pin, orc_profile::kM3In2Pin,
+              orc_profile::kM4In1Pin, orc_profile::kM4In2Pin),
       motors_(driver_),
       ps4_receiver_(wire, orc_profile::kPs4ReceiverAddress),
       gamepad_(&ps4_receiver_),

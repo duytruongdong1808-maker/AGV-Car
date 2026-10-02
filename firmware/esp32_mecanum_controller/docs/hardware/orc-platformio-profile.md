@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | Front-left wheel | M1 | Motor Driver V2 `0x54`, reversed |
 | Front-right wheel | M2 | Motor Driver V2 `0x54`, reversed |
-| Conveyor | M3 | Motor Driver V2 `0x54`, polarity pending bench verification |
+| Conveyor | M3 | Logical mask `0x04`; local PWM GPIO5/4 (D2/A3), polarity pending bench verification |
 | Rear-left wheel | E1 | Motor Driver V2 `0x54`, reversed, encoder 1 |
 | Rear-right wheel | E2 | Motor Driver V2 `0x54`, reversed, encoder 2 |
 | PS4 receiver | I2C3 | `0x55` |
@@ -30,8 +30,13 @@ Python program that has already run correctly on this vehicle. The addresses
 and pin map come from the matching OhStem C++ runtime and are pending the
 diagnostic read above.
 
-M1/M2/M3/E1/E2 are Motor Driver V2 ports. Do not probe them as ESP32 PWM or
-PCNT GPIOs. The only direct ESP32 transport is the I2C bus.
+M1/M2/M3/E1/E2 are logical Motor Driver V2 ports. M1/M2/E1/E2 use I2C;
+M3 requires local ESP32 PWM on GPIO5 (D2) and GPIO4 (A3), as defined by
+[OhStem mdv2.py](https://github.com/AITT-VN/yolouno_extension_robotics/blob/main/mdv2.py).
+M4's GPIO8 (A7) and GPIO7 (A6) are initialized at zero speed because the
+vendored C++ driver enables local PWM only when all four M3/M4 pins are supplied.
+Keep these four GPIOs reserved for the motor driver. Encoder counters remain
+on I2C; do not treat E1/E2 as ESP32 PCNT pins.
 
 ## Deliberately excluded
 

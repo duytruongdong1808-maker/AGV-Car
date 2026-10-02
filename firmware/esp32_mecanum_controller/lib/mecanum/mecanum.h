@@ -74,10 +74,12 @@ public:
     // Output: 4 wheel velocities (meters/sec or whatever unit input was in)
     //
     // Formula for this chassis (REP-103 +wz is CCW/left):
-    //   v0 =  vx - vy - kinematic_scale * wz   (front-left)
-    //   v1 =  vx + vy + kinematic_scale * wz   (front-right)
-    //   v2 =  vx + vy - kinematic_scale * wz   (rear-left)
-    //   v3 =  vx - vy + kinematic_scale * wz   (rear-right)
+    //   v0 =  vx + vy - kinematic_scale * wz   (front-left)
+    //   v1 =  vx - vy + kinematic_scale * wz   (front-right)
+    //   v2 =  vx - vy - kinematic_scale * wz   (rear-left)
+    //   v3 =  vx + vy + kinematic_scale * wz   (rear-right)
+    // Bench feedback: forward/reverse and yaw were correct, while lateral
+    // travel was mirrored. Reverse only the vy coefficients for this chassis.
     //
     // Where kinematic_scale = Lx + Ly = half-chassis-length + half-chassis-width
     //
@@ -94,10 +96,10 @@ public:
         const float vy = twist.vy;
         const float wz = twist.wz;
 
-        w.v0 = vx - vy - scale * wz;
-        w.v1 = vx + vy + scale * wz;
-        w.v2 = vx + vy - scale * wz;
-        w.v3 = vx - vy + scale * wz;
+        w.v0 = vx + vy - scale * wz;
+        w.v1 = vx - vy + scale * wz;
+        w.v2 = vx - vy - scale * wz;
+        w.v3 = vx + vy + scale * wz;
 
         return w;
     }
@@ -110,7 +112,7 @@ public:
     //
     // Inverse of the IK formula above:
     //   vx = (v0 + v1 + v2 + v3) / 4
-    //   vy = (-v0 + v1 + v2 - v3) / 4
+    //   vy = (v0 - v1 - v2 + v3) / 4
     //   wz = (-v0 + v1 - v2 + v3) / (4 * kinematic_scale)
     //
     // The IK wz-coefficients are, in wheel order (v0,v1,v2,v3): -s,+s,-s,+s.
@@ -127,7 +129,7 @@ public:
         const float v3 = wheels.v3;
 
         twist.vx = (v0 + v1 + v2 + v3) / 4.0f;
-        twist.vy = (-v0 + v1 + v2 - v3) / 4.0f;
+        twist.vy = (v0 - v1 - v2 + v3) / 4.0f;
 
         // Avoid division by zero (should not happen if Lx + Ly > 0)
         if (scale > 1e-6f) {

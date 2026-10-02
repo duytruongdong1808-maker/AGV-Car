@@ -99,6 +99,40 @@ TEST_F(ControlLoopTest, FollowsFreshCommand) {
     }
 }
 
+TEST_F(ControlLoopTest, Ps4DirectionsMatchBenchFeedbackRelativeToForward) {
+    struct DirectionCase {
+        const char* name;
+        int left_x;
+        int left_y;
+        int right_x;
+        float duties[4];  // Logical FL, FR, RL, RR; positive is verified forward.
+    };
+    const DirectionCase cases[] = {
+        {"forward", 0, 100, 0, {1, 1, 1, 1}},
+        {"reverse", 0, -100, 0, {-1, -1, -1, -1}},
+        {"left", -100, 0, 0, {1, -1, -1, 1}},
+        {"right", 100, 0, 0, {-1, 1, 1, -1}},
+        {"forward-left", -100, 100, 0, {1, 0, 0, 1}},
+        {"forward-right", 100, 100, 0, {0, 1, 1, 0}},
+        {"reverse-left", -100, -100, 0, {0, -1, -1, 0}},
+        {"reverse-right", 100, -100, 0, {-1, 0, 0, -1}},
+        {"yaw-left", 0, 0, -100, {-1, 1, -1, 1}},
+        {"yaw-right", 0, 0, 100, {1, -1, 1, -1}},
+    };
+    Ps4Mapper mapper;
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics_, 0.35f, /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+    for (const DirectionCase& input : cases) {
+        SCOPED_TRACE(input.name);
+        loop.on_command(mapper.map(input.left_x, input.left_y, input.right_x), 1000);
+        ASSERT_EQ(loop.update(1000), StopReason::kNone);
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_NEAR(motors.get_commanded_duty(i), input.duties[i], 1e-6f);
+        }
+    }
+}
+
 TEST_F(ControlLoopTest, FollowsCombinedPs4CommandWithinWheelDutyLimits) {
     constexpr float kMaxLinear = 0.35f;
     Ps4Mapper mapper;
