@@ -42,10 +42,9 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from readiness_policy import ScanFreshness
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
-
-from readiness_policy import ScanFreshness
 
 
 class ReadinessGate(Node):

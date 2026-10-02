@@ -44,7 +44,7 @@ Visualization Manager:
       Description Topic:
         Value: /robot_description
         Depth: 5
-        Durability Policy: Volatile
+        Durability Policy: Transient Local
         Reliability Policy: Reliable
       Alpha: 1
     - Class: rviz_default_plugins/TF
@@ -61,6 +61,7 @@ Visualization Manager:
         Durability Policy: Volatile
         Reliability Policy: Best Effort
       Size (m): 0.03
+      Size (Pixels): 3
       Style: Points
       Color: 255; 90; 60
       Color Transformer: FlatColor

@@ -21,6 +21,7 @@ find_package(ament_cmake REQUIRED)
 set_property(
   DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../config/robot/robot_params.yaml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../config/robot/mecanum_wheels.yaml"
 )
 install(
   DIRECTORY urdf
@@ -29,6 +30,7 @@ install(
 install(
   FILES
     ../../../config/robot/robot_params.yaml
+    ../../../config/robot/mecanum_wheels.yaml
   DESTINATION share/${PROJECT_NAME}/config/robot
 )
 

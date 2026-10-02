@@ -45,6 +45,10 @@ if(BUILD_TESTING)
     test_twist_to_stamped
     test/test_twist_to_stamped.py
   )
+  ament_add_pytest_test(
+    test_validate_twist_mux
+    test/test_validate_twist_mux.py
+  )
 endif()
 
 ament_package()

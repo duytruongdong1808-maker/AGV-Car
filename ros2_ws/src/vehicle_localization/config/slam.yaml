@@ -14,10 +14,8 @@
 
 # slam_toolbox, online asynchronous mapping.
 #
-# Scan matching is not optional on this robot: the mecanum wheels reach the
-# floor through an anisotropic friction approximation and slip noticeably
-# sideways, so /odom over-reports diagonal travel by roughly 1.4x. Matching
-# consecutive scans is what keeps the map from smearing.
+# Scan matching corrects wheel odometry drift from passive-roller contacts.
+# Matching consecutive scans keeps lateral motion from smearing the map.
 slam_toolbox:
   ros__parameters:
     solver_plugin: solver_plugins::CeresSolver
@@ -36,12 +34,16 @@ slam_toolbox:
     debug_logging: false
     throttle_scans: 1
     transform_publish_period: 0.02
+    # Stamp TF from the ROS clock instead of the last received scan.
+    restamp_tf: true
     map_update_interval: 1.0
     resolution: 0.05
     # the lidar reaches 12.0 m; stay under it so edge returns are not trusted
     max_laser_range: 11.5
     minimum_time_interval: 0.2
-    transform_timeout: 0.2
+    # Use the upstream 0.5 s margin for the measured 0.35 s TF publication
+    # pauses during WSL host-clock corrections; this does not fix the timer.
+    transform_timeout: 0.5
     tf_buffer_duration: 30.0
     stack_size_to_use: 40000000
     enable_interactive_mode: true

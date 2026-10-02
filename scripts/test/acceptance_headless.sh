@@ -40,7 +40,7 @@ signal_process_tree() {
   for child in $(pgrep -P "${pid}" 2>/dev/null); do
     signal_process_tree "${child}" "${signal}"
   done
-  kill -s "${signal}" "${pid}" 2>/dev/null
+  kill -s "${signal}" "${pid}" 2>/dev/null || true
 }
 
 launch_is_running() {
@@ -54,7 +54,7 @@ launch_is_running() {
 signal_launch() {
   local signal="$1"
   if has_safe_launch_group; then
-    kill -s "${signal}" -- "-${launch_pgid}" 2>/dev/null
+    kill -s "${signal}" -- "-${launch_pgid}" 2>/dev/null || true
   else
     # setsid can leave the launch in this runner's group; only signal its tree.
     signal_process_tree "${launch_pid}" "${signal}"
@@ -64,7 +64,7 @@ signal_launch() {
 signal_launch_group_members() {
   local signal="$1"
   local pid
-  [[ -n "${launch_pgid}" ]] || return 0
+  has_safe_launch_group || return 0
   # A launcher may exit before Gazebo has reaped every descendant. Target only
   # members of this run's dedicated setsid PGID; never sweep other ROS/Gazebo
   # sessions on the host.
@@ -74,7 +74,6 @@ signal_launch_group_members() {
 }
 
 stop_stack() {
-  set +e
   if [[ -n "${launch_pid}" ]] && launch_is_running; then
     signal_launch INT
     for _ in $(seq 1 30); do
@@ -91,13 +90,16 @@ stop_stack() {
     # ros2 launch normally remains in that group, but kill the tracked leader
     # explicitly as a final guard if it detached while reaping a child.
     if kill -0 "${launch_pid}" 2>/dev/null; then
-      kill -KILL "${launch_pid}" 2>/dev/null
+      kill -KILL "${launch_pid}" 2>/dev/null || true
     fi
-    wait "${launch_pid}" 2>/dev/null
+  fi
+  # A signaled launch may return nonzero, or exit before shutdown starts.
+  # Reap it without changing the caller's errexit setting.
+  if [[ -n "${launch_pid}" ]]; then
+    wait "${launch_pid}" 2>/dev/null || true
   fi
   launch_pid=""
   launch_pgid=""
-  set -e
 }
 
 cleanup() {
@@ -114,6 +116,7 @@ trap 'cleanup; exit 143' TERM
 
 start_stack() {
   local label="$1"
+  local pgid
   shift
   launch_log="${LOG_DIR}/${label}.log"
   echo "=== starting ${label} ==="
@@ -121,7 +124,20 @@ start_stack() {
   # case cannot leave a simulator publishing a second /clock into the next one.
   setsid ros2 launch "$@" >"${launch_log}" 2>&1 &
   launch_pid=$!
-  launch_pgid="$(ps -o pgid= -p "${launch_pid}" | tr -d ' ')"
+  launch_pgid=""
+  # The background child initially inherits our PGID, before setsid runs.
+  # Recording it immediately can make shutdown kill the acceptance runner.
+  for _ in $(seq 1 40); do
+    pgid="$(ps -o pgid= -p "${launch_pid}" | tr -d ' ')" || true
+    if [[ "${pgid}" == "${launch_pid}" && "${pgid}" != "${runner_pgid}" ]]; then
+      launch_pgid="${pgid}"
+      return 0
+    fi
+    kill -0 "${launch_pid}" 2>/dev/null || break
+    sleep 0.05
+  done
+  echo "launch did not establish a dedicated process group for ${label}" >&2
+  return 1
 }
 
 wait_for_topic() {

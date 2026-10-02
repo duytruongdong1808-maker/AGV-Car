@@ -8,6 +8,19 @@ package share directory.
 The description contains the simulated `gz_ros2_control` hardware plugin; it
 is not a ROS-to-ESP32 hardware bridge.
 
+Each mecanum wheel has a driven hub and sixteen passive capsule-shaped rubber
+rollers on continuous joints inclined 45 degrees to the wheel axle. Opposite
+diagonals share handedness. Only the rollers contact the floor; the hub collision
+is smaller than the tire envelope. Roller friction is isotropic, with sideways
+motion produced by the passive joints instead of an anisotropic tire contact.
+The hub and rollers together retain the configured mass of each wheel.
+Roller count and radius are simulation estimates in
+`config/robot/mecanum_wheels.yaml`, installed beside `robot_params.yaml`.
+
+`gz_ros2_control` exports roller position and velocity as state-only interfaces
+so the joint-state broadcaster and RViz show their physical motion. Nav2's
+`Omni` motion model remains appropriate for this mecanum drivetrain.
+
 ## Build and test
 
 ```bash

@@ -183,7 +183,7 @@ run_case "1 forward vx=+0.30"  0.30  0.00 0.00 4 \
 
 run_case "2 strafe  vy=+0.30"  0.00  0.30 0.00 4 \
   "vy,ge,0.195;vy,le,0.375;avx,le,0.040;avyaw,le,0.060" \
-  "left strafe: the axis anisotropic friction unlocks"
+  "left strafe: passive inclined rollers allow lateral motion"
 
 run_case "3 strafe  vy=-0.30"  0.00 -0.30 0.00 4 \
   "vy,le,-0.195;vy,ge,-0.375;avx,le,0.040;avyaw,le,0.060" \
