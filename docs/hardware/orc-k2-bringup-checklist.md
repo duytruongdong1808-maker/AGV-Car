@@ -28,6 +28,7 @@ ESP32-S3 -- I2C GPIO11 (SDA), GPIO12 (SCL), 100 kHz --> Motor Driver V2 @ 0x54
 2. Nâng chassis, dùng `s3_wheel_test`, nhập `ARM` rồi chỉ một port `1`–`4` để
    xác nhận chiều quay và encoder polarity. Bất kỳ input nào là kill switch.
 3. Đo 10 vòng lăn thực tế để lấy bán kính hiệu dụng; đo hai nửa wheelbase.
+   Giữ ba giá trị drive geometry ở `0.0` đến khi kết quả được review và cập nhật.
 4. Chỉ sau bench review mới đo encoder scale, polarity E1/E2 và gyro bias.
 
 ## Nơi ghi calibration
@@ -40,6 +41,8 @@ Geometry thực chỉ ghi trong
 PlatformIO generate
 `firmware/esp32_mecanum_controller/include/robot_config.h` từ YAML trong mọi
 build. Giá trị `0.0` là safety sentinel; YAML geometry chưa đo sẽ khóa motor.
+Ảnh `s3_serial` không cho phép drive cho đến khi cả ba geometry này đã đo và
+được ghi lại; `s3_wheel_test` vẫn dùng được riêng để map port khi nâng chassis.
 
 Các calibration đặc thù firmware còn lại ghi trong
 [`vehicle_measurements.h`](../../firmware/esp32_mecanum_controller/include/vehicle_measurements.h):

@@ -15,6 +15,7 @@ public:
     virtual void diagnostic_accept_baseline(Print& out) = 0;
     virtual void diagnostic_sample_gyro_bias(Print& out) = 0;
     virtual void diagnostic_save_calibration(Print& out) = 0;
+    virtual void diagnostic_stall_loop_for_watchdog(Print& out) = 0;
 };
 
 class DiagnosticConsole {

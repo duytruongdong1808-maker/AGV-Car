@@ -8,6 +8,7 @@ import pytest
 
 
 dispatched = []
+snapshot_revision = 1
 
 
 def _dispatch(command):
@@ -18,10 +19,23 @@ def _dispatch(command):
 
 
 def _snapshot():
-    return {'mode': 'simulation', 'stamp': 1}
+    return {
+        'mode': 'simulation',
+        'valid': True,
+        'stamp': 1,
+        'map_revision': snapshot_revision,
+        'map': {
+            'width': 1,
+            'height': 1,
+            'resolution': 0.1,
+            'origin': {'x': 0.0, 'y': 0.0, 'yaw': 0.0},
+            'data': (0,),
+        },
+    }
 
 
 async def _exercise_server(aiohttp):
+    global snapshot_revision
     base_url = 'http://127.0.0.1:8765'
     async with aiohttp.ClientSession() as session:
         response = await session.get(
@@ -58,23 +72,47 @@ async def _exercise_server(aiohttp):
             'ok': True,
         }
         assert snapshot['type'] == 'snapshot'
+        assert snapshot['payload']['map']['data'] == [0]
+
+        repeated = await asyncio.wait_for(socket.receive_json(), timeout=1.0)
+        assert repeated['type'] == 'snapshot'
+        assert 'map' not in repeated['payload']
+
+        snapshot_revision += 1
+        changed = await asyncio.wait_for(socket.receive_json(), timeout=1.0)
+        assert changed['type'] == 'snapshot'
+        assert changed['payload']['map']['data'] == [0]
+
         await socket.send_json({'type': 'soft_stop', 'requestId': 'stop-1'})
-        assert await socket.receive_json() == {
-            'type': 'ack',
-            'requestId': 'stop-1',
-            'ok': True,
-        }
+        async with asyncio.timeout(2.0):
+            while True:
+                message = await socket.receive_json()
+                if message.get('requestId') == 'stop-1':
+                    assert message == {
+                        'type': 'ack',
+                        'requestId': 'stop-1',
+                        'ok': True,
+                    }
+                    break
         await socket.close()
 
 
-def test_server_enforces_host_origin_first_frame_auth_and_request_ack():
+def test_server_enforces_host_origin_first_frame_auth_and_request_ack(monkeypatch):
     try:
         import aiohttp
     except ImportError:
         if os.name == 'nt':
             raise
         pytest.skip('python3-aiohttp must be installed by rosdep')
+    from aiohttp import web as aiohttp_web
     from vehicle_dashboard_gateway.web_server import DashboardWebServer
+
+    send_json = aiohttp_web.WebSocketResponse.send_json
+
+    async def delayed_auth_ack(self, data, *args, **kwargs):
+        if data.get('type') == 'ack' and data.get('requestId') == 'authenticate':
+            await asyncio.sleep(0.3)
+        return await send_json(self, data, *args, **kwargs)
 
     dispatched.clear()
     server = DashboardWebServer(
@@ -82,6 +120,11 @@ def test_server_enforces_host_origin_first_frame_auth_and_request_ack():
         static_directory='',
         dispatch=_dispatch,
         snapshot=_snapshot,
+    )
+    monkeypatch.setattr(
+        aiohttp_web.WebSocketResponse,
+        'send_json',
+        delayed_auth_ack,
     )
     server.start()
     try:

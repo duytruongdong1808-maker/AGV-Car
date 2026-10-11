@@ -56,6 +56,7 @@ enum class StopReason : uint8_t {
     kAgentDisconnected, // local command source or heartbeat lost
     kHardwareNotMeasured, // hardware_map.h still contains sentinel values
     kDiagnosticMode,    // outputs are intentionally disabled in diagnostics
+    kMotorIoFailure,    // a wheel command or stop was not accepted by hardware
 };
 
 class ControlLoop {
@@ -96,9 +97,9 @@ public:
     StopReason update(uint32_t now_us) {
         const StopReason reason = evaluate(now_us);
         if (reason != StopReason::kNone) {
-            motors_.stop_all();
-            last_stop_reason_ = reason;
-            return reason;
+            const StopReason stop_result = stop_all(reason);
+            last_stop_reason_ = stop_result;
+            return stop_result;
         }
 
         const WheelVelocities wheels = desaturate_wheel_velocities(
@@ -108,10 +109,14 @@ public:
         // Normalise into the [-1, 1] duty the IMotors contract expects. The
         // mapping from duty to actual wheel speed is not linear on a real
         // gearmotor; closing that gap is Phase 3's PID, not this layer's job.
-        motors_.set_velocity(0, wheels.v0 / max_wheel_velocity_);
-        motors_.set_velocity(1, wheels.v1 / max_wheel_velocity_);
-        motors_.set_velocity(2, wheels.v2 / max_wheel_velocity_);
-        motors_.set_velocity(3, wheels.v3 / max_wheel_velocity_);
+        if (!motors_.set_velocity(0, wheels.v0 / max_wheel_velocity_) ||
+            !motors_.set_velocity(1, wheels.v1 / max_wheel_velocity_) ||
+            !motors_.set_velocity(2, wheels.v2 / max_wheel_velocity_) ||
+            !motors_.set_velocity(3, wheels.v3 / max_wheel_velocity_)) {
+            motors_.stop_all();
+            last_stop_reason_ = StopReason::kMotorIoFailure;
+            return last_stop_reason_;
+        }
 
         last_stop_reason_ = StopReason::kNone;
         return StopReason::kNone;
@@ -121,6 +126,11 @@ public:
     bool agent_connected() const { return agent_connected_; }
 
 private:
+    StopReason stop_all(StopReason requested_reason) {
+        return motors_.stop_all() ? requested_reason
+                                  : StopReason::kMotorIoFailure;
+    }
+
     StopReason evaluate(uint32_t now_us) const {
         // Ordered most-fundamental first, so the reported reason names the
         // root cause rather than a symptom of it.

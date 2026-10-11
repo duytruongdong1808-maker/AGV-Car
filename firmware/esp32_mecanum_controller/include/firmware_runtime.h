@@ -9,9 +9,11 @@
 #include "diagnostic_console.h"
 #include "odometry/odometry.h"
 #include "orc_hardware.h"
+#include "resource_monitor.h"
 #include "control_loop/runtime_state.h"
 #include "control_loop/runtime_policy.h"
 #include "telemetry.h"
+#include "teleop/conveyor_control.h"
 #include "teleop/gesture_lease.h"
 #include "teleop/ps4_mapper.h"
 
@@ -27,6 +29,7 @@ public:
 
     void setup();
     void loop();
+    void set_loop_watchdog_ready(bool ready) { loop_watchdog_ready_ = ready; }
     const TelemetrySnapshot& latest_snapshot() const { return latest_snapshot_; }
 
     // IDiagnosticActions
@@ -36,6 +39,7 @@ public:
     void diagnostic_accept_baseline(Print& out) override;
     void diagnostic_sample_gyro_bias(Print& out) override;
     void diagnostic_save_calibration(Print& out) override;
+    void diagnostic_stall_loop_for_watchdog(Print& out) override;
 
 private:
     void update_odometry(uint32_t now_us, const OrcHardwareSample& sample);
@@ -46,15 +50,17 @@ private:
     ControlLoop& control_loop_;
     Odometry& odometry_;
     Ps4Mapper& mapper_;
+    ConveyorControl conveyor_control_;
     GestureLease& gesture_lease_;
     TelemetryReporter& telemetry_;
     ICalibrationStore& calibration_store_;
     Stream& serial_;
     DiagnosticConsole diagnostic_console_;
+    ResourceMonitor resource_monitor_;
 
     const bool drive_calibration_valid_;
     const bool diagnostic_mode_;
-    const uint32_t tick_period_us_;
+    ControlTickScheduler tick_scheduler_;
 
     RuntimeStateMachine state_machine_;
     RuntimeState state_ = RuntimeState::kCalibrationLocked;
@@ -62,10 +68,10 @@ private:
     RuntimeHeartbeat heartbeat_{250000};
     Ps4MapResult last_teleop_{};
     OrcHardwareSample last_sample_{};
-    uint32_t next_tick_us_ = 0;
     uint32_t last_sensor_us_ = 0;
     uint32_t last_status_us_ = 0;
     bool last_heartbeat_alive_ = true;
+    bool loop_watchdog_ready_ = false;
     TelemetrySnapshot latest_snapshot_{};
 };
 

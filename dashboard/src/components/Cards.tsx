@@ -1,8 +1,20 @@
 import type { CSSProperties, ReactNode } from "react";
-import { describeMotion, formatInteger, formatValue } from "../lib/format";
-import type { ConnectionState, RobotTelemetry } from "../types/telemetry";
+import {
+  describeMotionForSource as motionDescriptionForSource,
+  formatInteger,
+  formatValue,
+  motionDisplayState,
+} from "../lib/format";
+import type {
+  ConnectionState,
+  DataSource,
+  MemoryPoolResourceUsage,
+  RobotTelemetry,
+} from "../types/telemetry";
 import { Icon, type IconName } from "./Icon";
-import { PosePlot, RobotTopView, SpeedTrend } from "./RobotVisuals";
+import { RobotModel3D } from "./RobotModel3D";
+import { PosePlot, SpeedTrend } from "./RobotVisuals";
+import { RosMapCanvas } from "./RosMapCanvas";
 
 interface PanelProps {
   title: string;
@@ -89,10 +101,12 @@ function stateTone(telemetry: RobotTelemetry | null): StatusCardProps["tone"] {
 }
 
 export function StatusCards({
+  source,
   telemetry,
   connection,
   endpoint,
 }: {
+  source: DataSource;
   telemetry: RobotTelemetry | null;
   connection: ConnectionState;
   endpoint: string;
@@ -100,7 +114,7 @@ export function StatusCards({
   const connected = connection === "connected";
   const hardware = telemetry?.hardware;
   const controllerValue =
-    telemetry?.source === "esp32"
+    source === "esp32"
       ? hardware?.ps4Connected === true
         ? "Connected"
         : hardware?.ps4ReceiverReady === true
@@ -110,13 +124,13 @@ export function StatusCards({
             : "-"
       : "-";
   const controllerDetail =
-    telemetry?.source === "esp32"
+    source === "esp32"
       ? hardware?.ps4ReceiverReady === true
         ? "Receiver ready"
         : hardware?.ps4ReceiverReady === false
           ? "Receiver unavailable"
           : "-"
-      : telemetry?.source === "ros2"
+      : source === "ros2"
         ? "Not in ROS telemetry"
         : "-";
   const imuValue =
@@ -145,17 +159,21 @@ export function StatusCards({
         : driverValue === "Online"
           ? "Driver ready"
           : "-";
-  const motion = telemetry?.velocity ?? telemetry?.command ?? null;
+  const motion = telemetry?.command ?? telemetry?.velocity ?? null;
+  const motionType = telemetry?.command ? "commanded" : "measured";
+  const motionLabel = motionDescriptionForSource(motion, source, motionType);
   const robotDetail =
-    telemetry?.source === "ros2"
-      ? telemetry.mode
+    source === "ros2"
+      ? telemetry?.mode
         ? `ROS 2 · ${pretty(telemetry.mode)}`
         : "ROS 2 telemetry"
       : telemetry?.command
-        ? describeMotion(telemetry.command)
-        : telemetry?.stopReason
-          ? pretty(telemetry.stopReason)
-          : "-";
+        ? `PS4 command · ${motionDescriptionForSource(telemetry.command, source, "commanded")}`
+        : telemetry?.velocity
+          ? `Measured · ${motionDescriptionForSource(telemetry.velocity, source, "measured")}`
+          : telemetry?.stopReason
+            ? pretty(telemetry.stopReason)
+            : "-";
 
   return (
     <div className="status-grid">
@@ -188,7 +206,7 @@ export function StatusCards({
         }
       />
       <StatusCard
-        title={telemetry?.source === "ros2" ? "ROS gateway" : "Wi-Fi link"}
+        title={source === "ros2" ? "ROS gateway" : "Wi-Fi link"}
         value={
           connected
             ? "Connected"
@@ -196,8 +214,8 @@ export function StatusCards({
               ? "Connecting"
               : "Disconnected"
         }
-        detail={telemetry?.source === "ros2" ? "Loopback session" : endpoint}
-        icon={telemetry?.source === "ros2" ? "server" : "wifi"}
+        detail={source === "ros2" ? "Loopback session" : endpoint}
+        icon={source === "ros2" ? "server" : "wifi"}
         tint="blue"
         tone={connected ? "good" : connection === "connecting" ? "warn" : "bad"}
       />
@@ -243,11 +261,7 @@ export function StatusCards({
               : "neutral"
         }
       />
-      {motion && (
-        <span className="sr-only">
-          Current motion: {describeMotion(motion)}
-        </span>
-      )}
+      {motion && <span className="sr-only">Current motion: {motionLabel}</span>}
     </div>
   );
 }
@@ -273,28 +287,34 @@ function ValueMetric({
 }
 
 export function MotionCard({
+  source,
   telemetry,
 }: {
+  source: DataSource;
   telemetry: RobotTelemetry | null;
 }) {
   const motion = telemetry?.command ?? telemetry?.velocity ?? null;
-  const label = describeMotion(motion);
-  const source = telemetry?.command
-    ? "PS4 command"
-    : telemetry?.source === "ros2"
-      ? "ROS odometry"
-      : telemetry?.velocity
-        ? "Measured odometry"
+  const motionType = telemetry?.command ? "commanded" : "measured";
+  const motionState = motionDisplayState(motion, source, motionType);
+  const label = motionState.label;
+  const motionSource = telemetry?.command
+    ? "Commanded · PS4 input"
+    : telemetry?.velocity
+      ? source === "ros2"
+        ? "Measured · ROS odometry"
+        : "Measured · ESP32 odometry"
+      : source === "ros2"
+        ? "Waiting for valid ROS motion data"
         : "Waiting for valid motion data";
 
   return (
     <Panel
-      title="Robot Motion"
-      subtitle="Top view · mecanum wheel layout"
+      title="Motion direction"
+      subtitle="Robot-frame axes · 0.01 display threshold"
       icon="robot"
       className="motion-panel"
     >
-      <RobotTopView motion={motion} />
+      <RobotModel3D motionState={motionState} motionSource={motionSource} />
       <div className="motion-summary">
         <span className="motion-summary-icon">
           <Icon name="activity" size={21} />
@@ -302,16 +322,71 @@ export function MotionCard({
         <div>
           <span className="motion-summary-label">Current motion</span>
           <strong>{label}</strong>
-          <span className="motion-summary-source">{source}</span>
+          <span className="motion-summary-source">{motionSource}</span>
         </div>
       </div>
     </Panel>
   );
 }
 
+export function MapLocationCard({
+  source,
+  telemetry,
+  connection,
+  theme,
+}: {
+  source: DataSource;
+  telemetry: RobotTelemetry | null;
+  connection: ConnectionState;
+  theme: string;
+}) {
+  const live = connection === "connected";
+  const pose = live ? (telemetry?.pose ?? null) : null;
+  const ros = source === "ros2";
+  return (
+    <Panel
+      title={ros ? "ROS occupancy map" : "Odometry position"}
+      subtitle={
+        ros
+          ? "Occupied cells, map-frame LiDAR and robot pose"
+          : "ESP32 odometry only · no ROS occupancy map is available"
+      }
+      icon={ros ? "sensors" : "odometry"}
+      className="map-panel"
+      action={
+        <span className={`map-source-tag ${ros ? "is-ros" : "is-esp32"}`}>
+          {ros ? "ROS 2 · MAP FRAME" : "ESP32 · ODOMETRY"}
+        </span>
+      }
+    >
+      {ros ? (
+        <RosMapCanvas
+          map={live ? (telemetry?.occupancyGrid ?? null) : null}
+          pose={pose}
+          lidarPoints={live ? (telemetry?.lidarPoints ?? null) : null}
+          lidarStatus={live ? (telemetry?.lidarStatus ?? "missing") : "stale"}
+          stale={!live}
+          theme={theme}
+        />
+      ) : (
+        <div className="odom-map-viewer">
+          <PosePlot pose={pose} large />
+          <p>
+            {pose
+              ? "Odometry position · X right, Y up · zero yaw points along +X"
+              : "Live odometry position appears after a valid sample arrives."}
+          </p>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 export function TelemetryCard({
+  source,
   telemetry,
 }: {
+  source: DataSource;
   telemetry: RobotTelemetry | null;
 }) {
   const velocity = telemetry?.velocity ?? null;
@@ -319,7 +394,7 @@ export function TelemetryCard({
     <Panel
       title="Telemetry"
       subtitle={
-        telemetry?.source === "ros2"
+        source === "ros2"
           ? "ROS odometry · body velocity"
           : "Measured body velocity"
       }
@@ -346,15 +421,21 @@ export function TelemetryCard({
 }
 
 export function OdometryCard({
+  source,
   telemetry,
 }: {
+  source: DataSource;
   telemetry: RobotTelemetry | null;
 }) {
   const pose = telemetry?.pose ?? null;
   return (
     <Panel
-      title="Odometry"
-      subtitle="Estimated pose · world frame"
+      title="Odometry position"
+      subtitle={
+        source === "ros2"
+          ? "Estimated pose · ROS map frame"
+          : "Estimated pose · ESP32 odometry frame"
+      }
       icon="odometry"
       className="odometry-panel"
     >
@@ -379,9 +460,9 @@ export function OdometryCard({
             </strong>
             <small>°</small>
           </div>
-          {telemetry?.source === "esp32" && (
+          {source === "esp32" && (
             <span className="pose-validity">
-              {pose ? "Valid" : pretty(telemetry.odometryStatus)}
+              {pose ? "Valid" : pretty(telemetry?.odometryStatus ?? null)}
             </span>
           )}
         </div>
@@ -496,6 +577,10 @@ function DiagnosticsRows({ telemetry }: { telemetry: RobotTelemetry }) {
           value={yesNo(telemetry.rosHealth.controller, "Active", "Inactive")}
         />
         <DiagnosticRow
+          label="Odometry"
+          value={yesNo(telemetry.rosHealth.odometry, "Live", "Stale")}
+        />
+        <DiagnosticRow
           label="LiDAR"
           value={yesNo(telemetry.rosHealth.lidar, "Live", "Stale")}
         />
@@ -579,9 +664,11 @@ function isNominal(telemetry: RobotTelemetry): boolean {
 }
 
 export function DiagnosticsCard({
+  source,
   telemetry,
   connection,
 }: {
+  source: DataSource;
   telemetry: RobotTelemetry | null;
   connection: ConnectionState;
 }) {
@@ -591,7 +678,7 @@ export function DiagnosticsCard({
     <Panel
       title="Diagnostics / Alerts"
       subtitle={
-        telemetry?.source === "ros2"
+        source === "ros2"
           ? "ROS gateway health"
           : "Robot safety and hardware state"
       }
@@ -642,12 +729,150 @@ export function DiagnosticsCard({
   );
 }
 
-export function SpeedTrendCard({
+function resourceBytes(value: number | null | undefined): string {
+  return value === null || value === undefined
+    ? "N/A"
+    : `${value.toLocaleString()} B`;
+}
+
+function MemoryUsageCard({
+  label,
+  memory,
+}: {
+  label: string;
+  memory: MemoryPoolResourceUsage | null;
+}) {
+  const percent = memory?.usedPct ?? null;
+  const percentLabel = percent === null ? "N/A" : `${percent}%`;
+  return (
+    <article className="resource-memory-card">
+      <div className="resource-meter-heading">
+        <strong>{label}</strong>
+        <strong>{percentLabel}</strong>
+      </div>
+      <div
+        className="resource-meter-track"
+        role="progressbar"
+        aria-label={`${label} memory used`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+        aria-valuetext={percentLabel}
+      >
+        <span
+          className={percent === null ? "is-unknown" : ""}
+          style={percent === null ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+      {memory ? (
+        <div className="resource-memory-details">
+          <div>
+            <span>Used / app capacity</span>
+            <strong>
+              {resourceBytes(memory.usedBytes)} /{" "}
+              {resourceBytes(memory.capacityBytes)}
+            </strong>
+          </div>
+          <div>
+            <span>Static data / BSS</span>
+            <strong>{resourceBytes(memory.staticBytes)}</strong>
+          </div>
+          <div>
+            <span>Runtime heap free / total</span>
+            <strong>
+              {resourceBytes(memory.heapFreeBytes)} /{" "}
+              {resourceBytes(memory.heapTotalBytes)}
+            </strong>
+          </div>
+          <div>
+            <span>Heap low-water mark</span>
+            <strong>{resourceBytes(memory.minFreeBytes)}</strong>
+          </div>
+          <div>
+            <span>Largest allocatable block</span>
+            <strong>{resourceBytes(memory.largestFreeBlockBytes)}</strong>
+          </div>
+        </div>
+      ) : (
+        <p className="resource-memory-unavailable">Memory pool unavailable</p>
+      )}
+    </article>
+  );
+}
+
+export function HardwareResourcesCard({
+  source,
   telemetry,
+}: {
+  source: DataSource;
+  telemetry: RobotTelemetry | null;
+}) {
+  if (source !== "esp32") return null;
+  const resources = telemetry?.resources ?? null;
+  const cpuWindowLabel = !telemetry
+    ? "Waiting for telemetry"
+    : !resources
+      ? "Firmware resource fields unavailable"
+      : resources.cpu.windowMs
+        ? `${resources.cpu.windowMs} ms window`
+        : "Waiting for first CPU sample";
+  const cores = [
+    { label: "Core 0", value: resources?.cpu.core0Pct ?? null },
+    { label: "Core 1", value: resources?.cpu.core1Pct ?? null },
+  ];
+
+  return (
+    <Panel
+      title="Hardware Resources"
+      subtitle="ESP32-S3 per-core CPU load and application RAM"
+      icon="diagnostics"
+      className="hardware-resources-panel"
+    >
+      <div className="hardware-resources-content">
+        <section aria-label="CPU utilization">
+          <h3 className="resource-section-title">
+            CPU
+            <span>{cpuWindowLabel}</span>
+          </h3>
+          <div className="resource-cpu-grid">
+            {cores.map((core) => (
+              <div className="resource-cpu-card" key={core.label}>
+                <span>{core.label}</span>
+                <strong>{core.value === null ? "N/A" : `${core.value}%`}</strong>
+                <small>Busy estimate</small>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section aria-label="RAM utilization">
+          <h3 className="resource-section-title">RAM utilization</h3>
+          <div className="resource-memory-grid">
+            <MemoryUsageCard
+              label="Internal RAM"
+              memory={resources?.memory.internal ?? null}
+            />
+            <MemoryUsageCard
+              label="PSRAM"
+              memory={resources?.memory.psram ?? null}
+            />
+          </div>
+          <p className="resource-footnote">
+            Capacity includes linker static data/BSS and heap regions available
+            to the application. System-reserved and instruction-only memory are
+            excluded.
+          </p>
+        </section>
+      </div>
+    </Panel>
+  );
+}
+
+export function SpeedTrendCard({
+  source,
   history,
   stale,
 }: {
-  telemetry: RobotTelemetry | null;
+  source: DataSource;
   history: import("../types/telemetry").TrendSample[];
   stale: boolean;
 }) {
@@ -655,7 +880,7 @@ export function SpeedTrendCard({
     <Panel
       title="Speed Trend"
       subtitle={
-        telemetry?.source === "ros2"
+        source === "ros2"
           ? "Recent ROS odometry samples"
           : "Recent valid odometry samples"
       }
@@ -706,11 +931,13 @@ export function PageHeading({
 }
 
 export function OverviewContent({
+  source,
   telemetry,
   connection,
   endpoint,
   history,
 }: {
+  source: DataSource;
   telemetry: RobotTelemetry | null;
   connection: ConnectionState;
   endpoint: string;
@@ -720,18 +947,23 @@ export function OverviewContent({
   return (
     <>
       <StatusCards
+        source={source}
         telemetry={telemetry}
         connection={connection}
         endpoint={endpoint}
       />
       <div className="overview-grid">
-        <MotionCard telemetry={telemetry} />
-        <TelemetryCard telemetry={telemetry} />
-        <OdometryCard telemetry={telemetry} />
+        <MotionCard source={source} telemetry={telemetry} />
+        <TelemetryCard source={source} telemetry={telemetry} />
+        <OdometryCard source={source} telemetry={telemetry} />
         <MotorDutyCard telemetry={telemetry} />
         <EncoderCard telemetry={telemetry} />
-        <SpeedTrendCard telemetry={telemetry} history={history} stale={stale} />
-        <DiagnosticsCard telemetry={telemetry} connection={connection} />
+        <SpeedTrendCard source={source} history={history} stale={stale} />
+        <DiagnosticsCard
+          source={source}
+          telemetry={telemetry}
+          connection={connection}
+        />
       </div>
     </>
   );

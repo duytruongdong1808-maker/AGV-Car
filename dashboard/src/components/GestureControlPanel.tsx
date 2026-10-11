@@ -19,6 +19,7 @@ import {
 } from "../services/gestureControl";
 import { Icon } from "./Icon";
 import { Panel } from "./Cards";
+import { describeControlSelection } from "../lib/operatorStatus";
 
 type ResourceState = "starting" | "ready" | "error";
 
@@ -180,6 +181,38 @@ export function GestureControlPanel({
   );
   const canSelectCamera =
     robotReady && cameraState === "ready" && modelState === "ready";
+  const cameraModeDisabled =
+    !localControl || modeBusy || controlMode === "camera" || !canSelectCamera;
+  const cameraDisabledReason = !localControl
+    ? armMessage
+    : modeBusy
+      ? "Wait for the current control mode switch to finish."
+      : controlMode === "camera"
+        ? "Camera mode is already selected. Return to PS4 before selecting it again."
+        : !canSelectCamera
+          ? armMessage
+          : null;
+  const readinessChecks = [
+    localControl,
+    cameraState === "ready",
+    modelState === "ready",
+    fresh,
+    telemetry?.gesture?.available === true,
+    telemetry?.driveCalibrationReady === true,
+    telemetry?.hardware.motorDriver === true,
+    telemetry?.hardware.motorDriverIoOk === true,
+    telemetry?.hardware.heartbeatAlive === true,
+    telemetry?.hardware.ps4Connected === false,
+  ];
+  const readyCheckCount = readinessChecks.filter(Boolean).length;
+  const controlSelectionLabel = describeControlSelection({
+    localControl,
+    controlMode,
+    fresh,
+    ps4Connected: telemetry?.hardware.ps4Connected,
+    armed,
+    firmwareConfirmed,
+  });
   readyRef.current = robotReady;
 
   const disarm = useCallback((message?: string) => {
@@ -555,10 +588,210 @@ export function GestureControlPanel({
                 : controlMode === "camera"
                   ? "Camera mode · disarmed"
                   : "PS4 mode · camera off";
-  const canArmMessage = controlMode === "ps4" ? armMessage : null;
-
   return (
     <div className="gesture-layout">
+      <ol className="control-sequence" aria-label="Manual control sequence">
+        <li className={canSelectCamera ? "is-ready" : "needs-attention"}>
+          <span>1</span>
+          <div>
+            <strong>Check readiness</strong>
+            <small>
+              {localControl
+                ? `${readyCheckCount} of ${readinessChecks.length} checks ready`
+                : "Local Vite session required"}
+            </small>
+          </div>
+        </li>
+        <li className={controlMode === "camera" ? "is-active" : ""}>
+          <span>2</span>
+          <div>
+            <strong>Select Camera</strong>
+            <small>
+              {controlMode === "camera"
+                ? "Camera mode selected"
+                : canSelectCamera
+                  ? "Ready when you select it"
+                  : "Blocked until checks pass"}
+            </small>
+          </div>
+        </li>
+        <li className={armed && firmwareConfirmed ? "is-active" : ""}>
+          <span>3</span>
+          <div>
+            <strong>Monitor or return</strong>
+            <small>{controlSelectionLabel}</small>
+          </div>
+        </li>
+      </ol>
+      <div className="gesture-rail">
+        <Panel
+          title="Drive interlock"
+          subtitle="PS4 is default. Select Camera to arm after interlocks are ready."
+          icon="server"
+          className="gesture-interlock-panel"
+        >
+          <div className="gesture-checks">
+            <div
+              className={
+                cameraState === "ready"
+                  ? "is-ready"
+                  : localControl && cameraState === "error"
+                    ? "is-error"
+                    : ""
+              }
+            >
+              <i /> <span>Laptop camera</span>
+              <strong>
+                {cameraState === "ready"
+                  ? "READY"
+                  : !localControl
+                    ? "N/A"
+                    : cameraState === "error"
+                      ? "ERROR"
+                      : "WAIT"}
+              </strong>
+            </div>
+            <div
+              className={
+                modelState === "ready"
+                  ? "is-ready"
+                  : localControl && modelState === "error"
+                    ? "is-error"
+                    : ""
+              }
+            >
+              <i /> <span>Hand model</span>
+              <strong>
+                {modelState === "ready"
+                  ? "LOCAL"
+                  : !localControl
+                    ? "N/A"
+                    : modelState === "error"
+                      ? "ERROR"
+                      : "WAIT"}
+              </strong>
+            </div>
+            <div
+              className={
+                fresh
+                  ? "is-ready"
+                  : connection === "disconnected"
+                    ? "is-error"
+                    : connection === "stale"
+                      ? "is-warning"
+                      : ""
+              }
+            >
+              <i /> <span>Robot telemetry</span>
+              <strong>
+                {fresh
+                  ? "FRESH"
+                  : connection === "stale"
+                    ? "STALE"
+                    : connection === "disconnected"
+                      ? "OFFLINE"
+                      : "WAIT"}
+              </strong>
+            </div>
+            <div
+              className={
+                telemetry?.hardware.motorDriverIoOk === true
+                  ? "is-ready"
+                  : telemetry?.hardware.motorDriverIoOk === false
+                    ? "is-error"
+                    : ""
+              }
+            >
+              <i /> <span>Motor driver I/O</span>
+              <strong>
+                {telemetry?.hardware.motorDriverIoOk === true
+                  ? "READY"
+                  : telemetry?.hardware.motorDriverIoOk === false
+                    ? "FAULT"
+                    : "WAIT"}
+              </strong>
+            </div>
+            <div
+              className={
+                telemetry?.hardware.ps4Connected === false
+                  ? "is-ready"
+                  : telemetry?.hardware.ps4Connected === true
+                    ? "is-warning"
+                    : ""
+              }
+            >
+              <i /> <span>PS4 priority</span>
+              <strong>
+                {telemetry?.hardware.ps4Connected === true
+                  ? "ACTIVE"
+                  : telemetry?.hardware.ps4Connected === false
+                    ? "CLEAR"
+                    : "WAIT"}
+              </strong>
+            </div>
+          </div>
+
+          <span className="gesture-mode-label">Control mode</span>
+          <div
+            className="gesture-mode-switch"
+            role="group"
+            aria-label="Robot control mode"
+          >
+            <button
+              type="button"
+              className={controlMode === "ps4" ? "is-selected" : ""}
+              aria-pressed={controlMode === "ps4"}
+              disabled={!localControl || (controlMode === "ps4" && !modeBusy)}
+              onClick={() => void selectMode("ps4")}
+            >
+              <strong>PS4</strong>
+              <small>
+                {controlMode === "camera" ? "SAFE RETURN" : "DEFAULT"}
+              </small>
+            </button>
+            <button
+              type="button"
+              className={controlMode === "camera" ? "is-selected" : ""}
+              aria-pressed={controlMode === "camera"}
+              disabled={cameraModeDisabled}
+              aria-describedby="camera-mode-reason"
+              onClick={() => void selectMode("camera")}
+            >
+              <strong>CAMERA</strong>
+              <small>{modeBusy ? "SWITCHING" : "1 / 2 FINGERS"}</small>
+            </button>
+          </div>
+          <p
+            className={`gesture-hint ${cameraDisabledReason ? "is-blocked" : "is-ready"}`}
+            id="camera-mode-reason"
+          >
+            {cameraDisabledReason ??
+              "All safety checks are ready. Select Camera to send the explicit arm request."}
+          </p>
+          <p className="gesture-return-note">
+            Selecting PS4 stops gesture commands and releases the camera control
+            lease.
+          </p>
+          {controlMode === "camera" && !armed && !modeBusy && (
+            <p className="gesture-hint">
+              Camera mode is selected. Hold one or two fingers in view to drive.
+            </p>
+          )}
+          {sessionNotice && (
+            <p
+              className={`gesture-session-note ${networkError !== null || cameraState === "error" || modelState === "error" ? "is-warning" : ""}`}
+              role="status"
+            >
+              {sessionNotice}
+            </p>
+          )}
+          {networkError && (
+            <p className="gesture-error" role="alert">
+              {networkError}
+            </p>
+          )}
+        </Panel>
+      </div>
       <Panel
         title="Gesture camera"
         subtitle="Local hand detection · frames stay on this laptop"
@@ -599,12 +832,16 @@ export function GestureControlPanel({
               </span>
               <strong>
                 {cameraState === "error"
-                  ? "Camera unavailable"
+                  ? localControl
+                    ? "Camera unavailable"
+                    : "Local control unavailable"
                   : "Starting camera preview"}
               </strong>
               <small>
                 {cameraState === "error"
-                  ? "Allow camera access, then reload Manual Control."
+                  ? localControl
+                    ? "Allow camera access, then reload Manual Control."
+                    : "ROS gateway sessions are read-only. Use the local dashboard for gesture control."
                   : "Allow browser access to the laptop camera."}
               </small>
             </div>
@@ -635,136 +872,37 @@ export function GestureControlPanel({
         </div>
       </Panel>
 
-      <div className="gesture-rail">
-        <Panel
-          title="Drive interlock"
-          subtitle="PS4 is default. Select Camera to arm after interlocks are ready."
-          icon="server"
-          className="gesture-interlock-panel"
-        >
-          <div className="gesture-checks">
-            <div className={cameraState === "ready" ? "is-ready" : ""}>
-              <i /> <span>Laptop camera</span>
-              <strong>{cameraState === "ready" ? "READY" : "WAIT"}</strong>
-            </div>
-            <div className={modelState === "ready" ? "is-ready" : ""}>
-              <i /> <span>Hand model</span>
-              <strong>{modelState === "ready" ? "LOCAL" : "WAIT"}</strong>
-            </div>
-            <div className={fresh ? "is-ready" : ""}>
-              <i /> <span>Robot telemetry</span>
-              <strong>{fresh ? "FRESH" : "STALE"}</strong>
-            </div>
-            <div
-              className={
-                telemetry?.hardware.motorDriverIoOk === true ? "is-ready" : ""
-              }
-            >
-              <i /> <span>Motor driver I/O</span>
-              <strong>
-                {telemetry?.hardware.motorDriverIoOk === true
-                  ? "READY"
-                  : "WAIT"}
-              </strong>
-            </div>
-            <div
-              className={
-                telemetry?.hardware.ps4Connected === false ? "is-ready" : ""
-              }
-            >
-              <i /> <span>PS4 priority</span>
-              <strong>
-                {telemetry?.hardware.ps4Connected === true
-                  ? "ACTIVE"
-                  : telemetry?.hardware.ps4Connected === false
-                    ? "CLEAR"
-                    : "WAIT"}
-              </strong>
-            </div>
-          </div>
-
-          <span className="gesture-mode-label">Control mode</span>
-          <div
-            className="gesture-mode-switch"
-            role="group"
-            aria-label="Robot control mode"
-          >
-            <button
-              type="button"
-              className={controlMode === "ps4" ? "is-selected" : ""}
-              aria-pressed={controlMode === "ps4"}
-              disabled={!localControl || (controlMode === "ps4" && !modeBusy)}
-              onClick={() => void selectMode("ps4")}
-            >
-              <strong>PS4</strong>
-              <small>DEFAULT</small>
-            </button>
-            <button
-              type="button"
-              className={controlMode === "camera" ? "is-selected" : ""}
-              aria-pressed={controlMode === "camera"}
-              disabled={
-                !localControl ||
-                modeBusy ||
-                controlMode === "camera" ||
-                !canSelectCamera
-              }
-              onClick={() => void selectMode("camera")}
-            >
-              <strong>CAMERA</strong>
-              <small>{modeBusy ? "SWITCHING" : "1 / 2 FINGERS"}</small>
-            </button>
-          </div>
-          {canArmMessage && <p className="gesture-hint">{armMessage}</p>}
-          {controlMode === "camera" && !armed && !modeBusy && (
-            <p className="gesture-hint">
-              Camera mode is selected. Hold one or two fingers in view to drive.
-            </p>
-          )}
-          {sessionNotice && (
-            <p className="gesture-session-note" role="status">
-              {sessionNotice}
-            </p>
-          )}
-          {networkError && (
-            <p className="gesture-error" role="alert">
-              {networkError}
-            </p>
-          )}
-        </Panel>
-
-        <Panel
-          title="Gesture map"
-          subtitle="Motion starts after two stable frames. Stop is immediate."
-          icon="activity"
-          className="gesture-map-panel"
-        >
-          <div className="gesture-map-row">
-            <span className="gesture-count-badge">1</span>
-            <span>One raised finger</span>
-            <strong>FORWARD</strong>
-          </div>
-          <div className="gesture-map-row">
-            <span className="gesture-count-badge">2</span>
-            <span>Two raised fingers</span>
-            <strong>REVERSE</strong>
-          </div>
-          <div className="gesture-map-row is-stop">
-            <span className="gesture-count-badge">0</span>
-            <span>No hand or other count</span>
-            <strong>STOP</strong>
-          </div>
-          <div className="gesture-speed-limit">
-            <span>Firmware speed cap</span>
-            <strong>
-              {telemetry?.gesture?.speedLimitMps !== null &&
-              telemetry?.gesture?.speedLimitMps !== undefined
-                ? telemetry.gesture.speedLimitMps.toFixed(3) + " m/s"
-                : "50% PS4 max"}
-            </strong>
-          </div>
-        </Panel>
-      </div>
+      <Panel
+        title="Gesture map"
+        subtitle="Motion starts after two stable frames. Stop is immediate."
+        icon="activity"
+        className="gesture-map-panel"
+      >
+        <div className="gesture-map-row">
+          <span className="gesture-count-badge">1</span>
+          <span>One raised finger</span>
+          <strong>FORWARD</strong>
+        </div>
+        <div className="gesture-map-row">
+          <span className="gesture-count-badge">2</span>
+          <span>Two raised fingers</span>
+          <strong>REVERSE</strong>
+        </div>
+        <div className="gesture-map-row is-stop">
+          <span className="gesture-count-badge">0</span>
+          <span>No hand or other count</span>
+          <strong>STOP</strong>
+        </div>
+        <div className="gesture-speed-limit">
+          <span>Firmware speed cap</span>
+          <strong>
+            {telemetry?.gesture?.speedLimitMps !== null &&
+            telemetry?.gesture?.speedLimitMps !== undefined
+              ? telemetry.gesture.speedLimitMps.toFixed(3) + " m/s"
+              : "50% PS4 max"}
+          </strong>
+        </div>
+      </Panel>
     </div>
   );
 }

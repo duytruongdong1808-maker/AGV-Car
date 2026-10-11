@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  DiagnosticsCard,
+  MotionCard,
+  OdometryCard,
+  StatusCards,
+  TelemetryCard,
+} from "../components/Cards";
+import { markRosTelemetryStale } from "./useRobotTelemetry";
+import { normalizeRosSnapshot } from "../services/robotTelemetry";
+import type { TelemetryState } from "../types/telemetry";
+
+describe("ROS stale-data transition", () => {
+  it("clears a previously live pose and map when the next message is malformed", () => {
+    const telemetry = normalizeRosSnapshot({
+      valid: true,
+      pose: { x: 1.25, y: -0.4, yaw: 0.2 },
+      velocity: { vx: 0.3, vy: 0.1, wz: 0.05 },
+      map: {
+        width: 2,
+        height: 2,
+        resolution: 0.1,
+        origin: { x: -1, y: -1, yaw: 0 },
+        data: [0, 100, -1, 50],
+      },
+      lidar: [{ x: 1.5, y: -0.25 }],
+      health: { ros: true, controller: true, lidar: true, localization: true },
+    });
+    expect(telemetry).not.toBeNull();
+
+    const live: TelemetryState = {
+      source: "ros2",
+      connection: "connected",
+      telemetry,
+      history: [{ time: 1, vx: 0.3, vy: 0.1, wz: 0.05 }],
+      lastPacketAt: 1234,
+      error: null,
+    };
+
+    const stale = markRosTelemetryStale(
+      live,
+      "Invalid message from ROS gateway",
+    );
+
+    expect(stale).toMatchObject({
+      source: "ros2",
+      connection: "stale",
+      telemetry: null,
+      lastPacketAt: null,
+      error: "Invalid message from ROS gateway",
+    });
+    expect(stale.history).toBe(live.history);
+
+    const cards = [
+      renderToStaticMarkup(
+        createElement(StatusCards, {
+          source: stale.source,
+          telemetry: stale.telemetry,
+          connection: stale.connection,
+          endpoint: "orc-k2.local",
+        }),
+      ),
+      renderToStaticMarkup(
+        createElement(MotionCard, {
+          source: stale.source,
+          telemetry: stale.telemetry,
+        }),
+      ),
+      renderToStaticMarkup(
+        createElement(TelemetryCard, {
+          source: stale.source,
+          telemetry: stale.telemetry,
+        }),
+      ),
+      renderToStaticMarkup(
+        createElement(OdometryCard, {
+          source: stale.source,
+          telemetry: stale.telemetry,
+        }),
+      ),
+      renderToStaticMarkup(
+        createElement(DiagnosticsCard, {
+          source: stale.source,
+          telemetry: stale.telemetry,
+          connection: stale.connection,
+        }),
+      ),
+    ].join(" ");
+
+    expect(cards).toContain("ROS gateway");
+    expect(cards).toContain("Waiting for valid ROS motion data");
+    expect(cards).toContain("Current motion · Waiting for motion data");
+    expect(cards).toContain('src="/models/orc-k2-poster.png"');
+    expect(cards).toContain("ROS odometry · body velocity");
+    expect(cards).toContain("ROS map frame");
+    expect(cards).not.toContain("Wi-Fi link");
+    expect(cards).not.toContain("ESP32 odometry frame");
+  });
+});

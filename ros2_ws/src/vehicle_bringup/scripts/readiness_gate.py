@@ -42,6 +42,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
+from readiness_policy import ScanFreshness
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
@@ -66,7 +67,7 @@ class ReadinessGate(Node):
             initial_pose_yaw,
         )
         self.exit_code: int | None = None
-        self.scan_received = False
+        self.scan_freshness = ScanFreshness()
         self.map_received = False
         self.controllers_active = False
         self.amcl_active = False
@@ -110,8 +111,16 @@ class ReadinessGate(Node):
             f'Readiness gate started: mode={mode}, timeout={timeout:.1f}s'
         )
 
-    def _scan_callback(self, _message: LaserScan) -> None:
-        self.scan_received = True
+    def _scan_callback(self, message: LaserScan) -> None:
+        self.scan_freshness.observe(
+            time.monotonic(),
+            message.ranges,
+            message.angle_min,
+            message.angle_max,
+            message.angle_increment,
+            message.range_min,
+            message.range_max,
+        )
 
     def _map_callback(self, _message: OccupancyGrid) -> None:
         self.map_received = True
@@ -187,8 +196,8 @@ class ReadinessGate(Node):
         missing: list[str] = []
         if not self.controllers_active:
             missing.append('active controllers')
-        if not self.scan_received:
-            missing.append('/scan data')
+        if not self.scan_freshness.is_fresh(time.monotonic()):
+            missing.append('/scan data (missing, stale, or unusable)')
         if not self._can_transform('base_footprint', 'base_link'):
             missing.append('TF base_footprint -> base_link')
         if not self._can_transform('base_footprint', 'lidar_link'):

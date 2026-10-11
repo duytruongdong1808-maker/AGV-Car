@@ -24,6 +24,10 @@ install(
     scripts/validate_twist_mux.py
   DESTINATION lib/${PROJECT_NAME}
 )
+install(
+  FILES scripts/readiness_policy.py
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
@@ -34,8 +38,16 @@ if(BUILD_TESTING)
     test/test_bringup_validation.py
   )
   ament_add_pytest_test(
+    test_readiness_policy
+    test/test_readiness_policy.py
+  )
+  ament_add_pytest_test(
     test_twist_to_stamped
     test/test_twist_to_stamped.py
+  )
+  ament_add_pytest_test(
+    test_validate_twist_mux
+    test/test_validate_twist_mux.py
   )
 endif()
 

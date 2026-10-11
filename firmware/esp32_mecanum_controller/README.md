@@ -9,11 +9,26 @@ simulation stack.
 The firmware currently owns:
 
 - physical PS4 teleoperation;
+- independent PS4 L2/R2 trigger control of the M3 conveyor;
 - OhStem Motor Driver V2 control over I2C;
 - encoder and IMU acquisition;
 - mecanum kinematics and local odometry support;
 - serial diagnostics and telemetry;
 - optional Wi-Fi status and mode-gated, low-speed gesture control.
+
+## Hub status LED
+
+The Yolo Uno's onboard RGB NeoPixel uses GPIO45; GPIO48 is the separate D13
+LED. The firmware updates the RGB LED only when its status color changes.
+
+| Color | Status |
+| --- | --- |
+| Green | Ready |
+| Cyan | Driving |
+| Purple | Camera control mode |
+| Yellow | Calibration locked, no controller, or degraded IMU/odometry |
+| Red | Motor driver fault, expired heartbeat, or unavailable loop watchdog |
+| Blue | Read-only diagnostic mode |
 
 The Wi-Fi service exposes read-only status plus low-speed hand gesture commands
 for the dashboard demo. PS4 is the default mode and remains the higher-priority
@@ -32,10 +47,32 @@ Important defaults include:
 - Motor Driver V2 address: `0x54`
 - PS4 receiver address: `0x55`
 - MPU6050 address: `0x68` or `0x69`
+- M3 PWM inputs: GPIO5 (D2) and GPIO4 (A3)
+- M4 PWM inputs: GPIO8 (A7) and GPIO7 (A6), initialized at zero speed
 - control loop: 50 Hz
 
 Wheel ports and direction signs must be verified on the real chassis before
 normal driving.
+
+The conveyor uses Motor Driver V2 M3 (`0x04`), local ESP32 PWM, and PS4 L2/R2 triggers with a
+12% deadzone. L2 reverses; R2 feeds forward; pressing both stops the belt.
+The vendored driver requires all four M3/M4 PWM pins in its constructor;
+an I2C acknowledgement alone does not confirm that M3 receives PWM.
+Verify its polarity on the bench and follow
+`docs/hardware/orc-platformio-profile.md` before operating the conveyor.
+
+Drive mapping uses the left stick for translation: leftY maps to forward or
+reverse `vx`, and leftX maps to `vy = -leftX` (left strafe is positive).
+Translation axes have independent 12% deadzones and their combined vector is
+capped at 0.35 m/s, including diagonals. RightX maps to `wz = -rightX` with a
+1.20 rad/s limit; translation and yaw can be commanded together. RightY has
+no actuation mapping.
+
+The physical chassis mixer uses logical wheel signs `(+,-,-,+)` for left
+strafe, relative to the verified forward direction of each wheel. Forward
+remains `(+,+,+,+)` and left yaw remains `(-,+,-,+)`. This corrects mirrored
+horizontal and diagonal travel without changing the PS4 axis conventions;
+encoder odometry uses the matching lateral sign.
 
 ## Source layout
 
@@ -83,6 +120,27 @@ pio device monitor
 
 The serial monitor runs at 115200 baud.
 
+Boot output includes the ESP reset reason and loop task watchdog registration.
+The firmware requires the existing 5-second ESP32 task watchdog with panic
+enabled; if loop-task registration or feeding fails, motor commands stay
+disabled. In the `s3_diagnostic` image, `WDT_STALL` blocks the loop task for
+6 seconds so the expected task-watchdog reset and next boot's reset reason can
+be checked with the chassis wheels lifted.
+
+## Runtime CPU and RAM telemetry
+
+The `s3_serial` image adds a `CPU` and two `RAM` lines to the one-second
+Serial Monitor status report. CPU percentages estimate busy time per ESP32-S3
+core from microsecond idle-time samples; they are not per-task profiles.
+Internal RAM usage combines linked `.data`/`.bss` with the
+byte-addressable internal heap. PSRAM usage reports the PSRAM heap; the current
+firmware has no statically placed PSRAM data.
+
+Each memory percentage uses the application-managed static data/BSS plus heap
+as its capacity. System-reserved and instruction-only memory are excluded.
+`GET /status` includes the same readings under `resources`; the dashboard shows
+them on Diagnostics when connected directly to ESP32 telemetry.
+
 ## Calibration and safety
 
 Real-vehicle geometry is generated from
@@ -94,6 +152,11 @@ The YAML under `config/robot/` is the source of truth; change that file and
 let the PlatformIO pre-build generator refresh the header. Measured drivetrain
 and sensor values remain separate in `include/vehicle_measurements.h` and must
 only be updated from real calibration results.
+
+The real profile uses the restored user-confirmed values: `wheel_radius = 0.030`,
+`wheel_base_x = 0.085`, and `wheel_base_y = 0.120` metres. The normal `s3_serial`
+image remains motor-locked if any of these values is reset to `0.0`. The separately gated
+`s3_wheel_test` image is still available for lifted-chassis port mapping.
 
 Do not treat nominal simulation geometry as measured real hardware data.
 Calibration gates are deliberately used to prevent incomplete measurements from
@@ -117,21 +180,25 @@ cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
 Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
-may be empty for temporary bench testing. Gesture routes have no application
-token, so every host on the same network can request Camera mode and send finger
-counts after the explicit mode and arm flow. For this test setup, use an
-isolated network and keep the robot stationary or lift its wheels.
+may be empty for temporary bench testing. Generate a private token with
+`openssl rand -hex 32` and set it as `ORC_GESTURE_API_TOKEN` in that ignored
+header. Gesture mode, arm, and command routes stay disabled if the token is
+missing or shorter than 32 characters. `/gesture/stop` remains unauthenticated.
+Set the same token as `ROBOT_GESTURE_API_TOKEN` in `dashboard/.env.local`; the
+Vite server proxy adds it to upstream requests, so it is not compiled into the
+browser bundle. Use secured or isolated Wi-Fi because the bearer token travels
+over plain HTTP; keep the robot stationary or lift its wheels during testing.
 
 The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
 `orc-k2.local` does not resolve on the PC, then restart the dashboard.
 
-The dashboard's Manual Control camera view can send finger counts to the
-physical ESP32:
+The local Vite dashboard's Manual Control camera view can send authenticated
+finger counts to the physical ESP32:
 
 | Request | Body | Effect |
 | --- | --- | --- |
-| `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
+| `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, loop watchdog, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
 | `POST /gesture/arm` | empty | Arms at zero speed while Camera mode is selected and all firmware interlocks are clear. |
 | `POST /gesture/cmd` | `0`–`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
 | `POST /gesture/stop` | empty | Immediately stops and disarms while leaving the selected mode unchanged. |
@@ -145,8 +212,10 @@ Any live PS4 connection has priority and disarms gesture control. The existing
 armed gesture state, selected mode, and active command source.
 HTTP parsing runs on a separate FreeRTOS task; validated gesture events enter a
 bounded queue and the 50 Hz motor loop rechecks calibration, driver I/O,
-heartbeat, PS4 priority, and event age before applying them. Queue overflow
-requests a stop.
+heartbeat, loop watchdog, PS4 priority, and event age before applying them.
+Queue overflow requests a stop. If HTTP task creation fails, the firmware
+retries once per second; gesture availability is reported only after the task
+and event queue are ready.
 
 ## Key source files
 
@@ -155,8 +224,10 @@ include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
 include/robot_config.h          generated geometry (do not edit by hand)
 include/telemetry.h             telemetry snapshot contract
+include/resource_monitor.h      CPU and RAM sampling interface
 include/wifi_telemetry.h        Wi-Fi status and mode-gated gesture service
 src/main.cpp                    normal firmware entry point
+src/resource_monitor.cpp        per-core CPU and heap resource sampling
 src/wheel_test.cpp              guarded wheel-port mapping utility
 lib/<module>/                    reusable project-owned modules
 test/                            host-side unit tests

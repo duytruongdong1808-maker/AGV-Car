@@ -41,13 +41,27 @@ public:
     // Set velocity for motor i (0-3).
     // duty: [-1.0, 1.0] where 1.0 = full forward, -1.0 = full reverse, 0 = stop.
     // Implementation may apply deadband, saturation, and update PWM immediately.
-    virtual void set_velocity(int motor_id, float duty) = 0;
+    // Returns false when the hardware command was not acknowledged.
+    virtual bool set_velocity(int motor_id, float duty) = 0;
 
     // Read back most recent commanded duty (for diagnostics).
     virtual float get_commanded_duty(int motor_id) const = 0;
 
-    // Stop all motors immediately (failsafe).
-    virtual void stop_all() = 0;
+    // Stop the four wheel motors immediately (failsafe).
+    // Returns false when the hardware did not acknowledge the stop command.
+    virtual bool stop_all() = 0;
+};
+
+// Independent M3 conveyor output. It deliberately does not share the wheel
+// command contract so a drivetrain calibration lock cannot disable it.
+class IConveyor {
+public:
+    virtual ~IConveyor() = default;
+
+    // Set signed speed in percent, clamped to [-100, 100].
+    virtual bool set_percent(int percent) = 0;
+    virtual bool stop() = 0;
+    virtual int get_commanded_percent() const = 0;
 };
 
 // ============================================================================
@@ -139,10 +153,11 @@ public:
 
 class FakeMotors : public IMotors {
 public:
-    void set_velocity(int motor_id, float duty) override {
+    bool set_velocity(int motor_id, float duty) override {
         if (motor_id >= 0 && motor_id < 4) {
             commanded_duty_[motor_id] = duty;
         }
+        return true;
     }
 
     float get_commanded_duty(int motor_id) const override {
@@ -152,10 +167,11 @@ public:
         return 0.0f;
     }
 
-    void stop_all() override {
+    bool stop_all() override {
         for (int i = 0; i < 4; i++) {
             commanded_duty_[i] = 0.0f;
         }
+        return true;
     }
 
 private:

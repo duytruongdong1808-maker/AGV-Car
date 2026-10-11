@@ -43,18 +43,18 @@ TEST_F(OdometryTest, StartsAtOriginAndNeedsABaseline) {
 
 TEST_F(OdometryTest, RearWheelEquationsRecoverForwardLateralAndYaw) {
     // Choose wheel velocities for vx=1.0, vy=0.2, wz=0.5.  With Lx+Ly=.5:
-    // E1 = .95 m/s, E2 = 1.05 m/s.  One tick is exactly .01 m here.
+    // E1 = .55 m/s, E2 = 1.45 m/s. One tick is exactly .01 m here.
     ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
-    ASSERT_TRUE(odometry_.update_from_ticks(95, 105, 0.5f, 1.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(55, 145, 0.5f, 1.0f));
 
     const OdometryTelemetry& telemetry = odometry_.telemetry();
-    EXPECT_NEAR(telemetry.rear_left_velocity_mps, 0.95f, 1e-6f);
-    EXPECT_NEAR(telemetry.rear_right_velocity_mps, 1.05f, 1e-6f);
+    EXPECT_NEAR(telemetry.rear_left_velocity_mps, 0.55f, 1e-6f);
+    EXPECT_NEAR(telemetry.rear_right_velocity_mps, 1.45f, 1e-6f);
     EXPECT_NEAR(telemetry.body_velocity.vx, 1.0f, 1e-6f);
     EXPECT_NEAR(telemetry.body_velocity.vy, 0.2f, 1e-6f);
     EXPECT_NEAR(telemetry.body_velocity.wz, 0.5f, 1e-6f);
-    EXPECT_EQ(telemetry.delta_e1_ticks, 95);
-    EXPECT_EQ(telemetry.delta_e2_ticks, 105);
+    EXPECT_EQ(telemetry.delta_e1_ticks, 55);
+    EXPECT_EQ(telemetry.delta_e2_ticks, 145);
 }
 
 TEST_F(OdometryTest, DirectForwardIntegration) {
@@ -68,7 +68,7 @@ TEST_F(OdometryTest, DirectForwardIntegration) {
 }
 
 TEST_F(OdometryTest, DirectLateralIntegrationUsesRearWheelDifference) {
-    ASSERT_TRUE(odometry_.update(1.0f, -1.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(odometry_.update(-1.0f, 1.0f, 0.0f, 1.0f));
 
     EXPECT_NEAR(odometry_.get_velocity().vx, 0.0f, 1e-6f);
     EXPECT_NEAR(odometry_.get_velocity().vy, 1.0f, 1e-6f);
@@ -98,7 +98,7 @@ TEST_F(OdometryTest, EncoderPolarityIsAppliedBeforeKinematics) {
     EXPECT_EQ(odometry.telemetry().delta_e1_ticks, -100);
     EXPECT_EQ(odometry.telemetry().delta_e2_ticks, 100);
     EXPECT_NEAR(odometry.get_velocity().vx, 0.0f, 1e-6f);
-    EXPECT_NEAR(odometry.get_velocity().vy, -1.0f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().vy, 1.0f, 1e-6f);
 }
 
 TEST_F(OdometryTest, GyroBiasAndPolarityAreApplied) {
@@ -108,7 +108,7 @@ TEST_F(OdometryTest, GyroBiasAndPolarityAreApplied) {
 
     EXPECT_NEAR(odometry.telemetry().gyro_z_radps, -0.2f, 1e-6f);
     EXPECT_NEAR(odometry.get_velocity().wz, -0.2f, 1e-6f);
-    EXPECT_NEAR(odometry.get_velocity().vy, -0.1f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().vy, 0.1f, 1e-6f);
 }
 
 TEST_F(OdometryTest, CumulativeTicksHandleOneSignedWrap) {
@@ -159,6 +159,37 @@ TEST_F(OdometryTest, InvalidGyroSampleDoesNotAdvancePoseAsValid) {
     EXPECT_FALSE(odometry_.update_from_ticks(10, 10, 0.0f, 1.0f, false));
     EXPECT_EQ(odometry_.status(), OdometryStatus::kInvalidSample);
     EXPECT_FALSE(odometry_.telemetry().valid);
+}
+
+TEST_F(OdometryTest, MissingEncoderSampleInvalidatesPreviouslyValidOdometry) {
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(1, 1, 0.0f, 1.0f));
+    ASSERT_TRUE(odometry_.is_ready());
+
+    odometry_.invalidate_sample();
+
+    EXPECT_FALSE(odometry_.is_ready());
+    EXPECT_FALSE(odometry_.telemetry().valid);
+    EXPECT_EQ(odometry_.status(), OdometryStatus::kInvalidSample);
+}
+
+TEST_F(OdometryTest, MissingEncoderSampleRequiresANewTickBaseline) {
+    ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(1, 1, 0.0f, 1.0f));
+    const float pose_before_gap = odometry_.get_pose().x;
+
+    odometry_.invalidate_sample();
+
+    EXPECT_FALSE(odometry_.update_from_ticks(1000, -1000, 0.0f, 1.0f));
+    EXPECT_FALSE(odometry_.is_ready());
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 0);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 0);
+    EXPECT_NEAR(odometry_.get_pose().x, pose_before_gap, 1e-6f);
+
+    ASSERT_TRUE(odometry_.update_from_ticks(1001, -999, 0.0f, 1.0f));
+    EXPECT_EQ(odometry_.telemetry().delta_e1_ticks, 1);
+    EXPECT_EQ(odometry_.telemetry().delta_e2_ticks, 1);
+    EXPECT_NEAR(odometry_.get_pose().x, pose_before_gap + 0.01f, 1e-6f);
 }
 
 TEST_F(OdometryTest, ImplausibleEncoderDeltaResetsBaselineWithoutPoseJump) {

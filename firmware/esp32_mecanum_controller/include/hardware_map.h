@@ -4,8 +4,8 @@
 
 #include "vehicle_measurements.h"
 
-// M1/M2/E1/E2 are logical Motor Driver V2 ports, not ESP32 PWM or encoder
-// GPIOs. The controller talks to the driver over the Yolo Uno I2C bus.
+// Motor Driver V2 ports are logical bitmasks. M1/M2/E1/E2 use I2C;
+// the ORC hub's M3/M4 H-bridges also require local ESP32 PWM inputs.
 
 namespace orc_profile {
 
@@ -18,15 +18,27 @@ constexpr uint8_t kPs4ReceiverAddress = 0x55;
 constexpr uint8_t kMpu6050Address0 = 0x68;
 constexpr uint8_t kMpu6050Address1 = 0x69;
 
-// OhStem Motor Driver V2 port bitmasks: M1, M2, E1, E2.
+// OhStem mdv2.py: M3 uses D2/A3; M4 uses A7/A6. These are ESP32
+// GPIO numbers, not Arduino digital pin labels. The vendored driver requires
+// all four inputs to be configured before it enables either local motor.
+constexpr int kM3In1Pin = 5;  // Yolo Uno D2
+constexpr int kM3In2Pin = 4;  // Yolo Uno A3
+constexpr int kM4In1Pin = 8;  // Yolo Uno A7
+constexpr int kM4In2Pin = 7;  // Yolo Uno A6
+
+// OhStem Motor Driver V2 port bitmasks: M1, M2, M3, E1, E2.
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};
 constexpr int8_t kWheelDirection[4] = {1, -1, -1, 1};
+constexpr uint8_t kConveyorPort = 0x04;
+// Flip to -1 only if bench testing confirms the installed conveyor wiring is
+// reversed relative to PS4 R2 (pressed = forward).
+constexpr int8_t kConveyorDirection = 1;
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
 constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
-// PS4 left-stick negative X is mapped to canonical ROS +wz (CCW/left).
+// PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
 constexpr int8_t kTeleopTurnDirection = -1;
 
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,

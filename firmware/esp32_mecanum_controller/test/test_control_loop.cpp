@@ -19,6 +19,7 @@
 #include "control_loop/control_loop.h"
 #include "interfaces.h"
 #include "mecanum/mecanum.h"
+#include "teleop/ps4_mapper.h"
 
 // The failsafe is the reason this class exists, and every case below drives it
 // with an injected clock rather than a real one.  A test that has to sleep for
@@ -54,6 +55,35 @@ protected:
     ControlLoop loop_;
 };
 
+class FaultInjectingMotors final : public IMotors {
+public:
+    bool set_velocity(int motor_id, float duty) override {
+        ++set_calls;
+        if (set_calls == fail_on_set_call) return false;
+        duty_[motor_id] = duty;
+        return true;
+    }
+
+    float get_commanded_duty(int motor_id) const override {
+        return duty_[motor_id];
+    }
+
+    bool stop_all() override {
+        ++stop_calls;
+        if (fail_stop) return false;
+        for (float& duty : duty_) duty = 0.0f;
+        return true;
+    }
+
+    int fail_on_set_call = -1;
+    int set_calls = 0;
+    int stop_calls = 0;
+    bool fail_stop = false;
+
+private:
+    float duty_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
 TEST_F(ControlLoopTest, RefusesToDriveBeforeAnyCommand) {
     EXPECT_EQ(loop_.update(0), StopReason::kNeverCommanded);
     EXPECT_TRUE(wheels_stopped());
@@ -67,6 +97,74 @@ TEST_F(ControlLoopTest, FollowsFreshCommand) {
     for (int i = 0; i < 4; ++i) {
         EXPECT_GT(motors_.get_commanded_duty(i), 0.0f) << "wheel " << i;
     }
+}
+
+TEST_F(ControlLoopTest, Ps4DirectionsMatchBenchFeedbackRelativeToForward) {
+    struct DirectionCase {
+        const char* name;
+        int left_x;
+        int left_y;
+        int right_x;
+        float duties[4];  // Logical FL, FR, RL, RR; positive is verified forward.
+    };
+    const DirectionCase cases[] = {
+        {"forward", 0, 100, 0, {1, 1, 1, 1}},
+        {"reverse", 0, -100, 0, {-1, -1, -1, -1}},
+        {"left", -100, 0, 0, {1, -1, -1, 1}},
+        {"right", 100, 0, 0, {-1, 1, 1, -1}},
+        {"forward-left", -100, 100, 0, {1, 0, 0, 1}},
+        {"forward-right", 100, 100, 0, {0, 1, 1, 0}},
+        {"reverse-left", -100, -100, 0, {0, -1, -1, 0}},
+        {"reverse-right", 100, -100, 0, {-1, 0, 0, -1}},
+        {"yaw-left", 0, 0, -100, {-1, 1, -1, 1}},
+        {"yaw-right", 0, 0, 100, {1, -1, 1, -1}},
+    };
+    Ps4Mapper mapper;
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics_, 0.35f, /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+    for (const DirectionCase& input : cases) {
+        SCOPED_TRACE(input.name);
+        loop.on_command(mapper.map(input.left_x, input.left_y, input.right_x), 1000);
+        ASSERT_EQ(loop.update(1000), StopReason::kNone);
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_NEAR(motors.get_commanded_duty(i), input.duties[i], 1e-6f);
+        }
+    }
+}
+
+TEST_F(ControlLoopTest, FollowsCombinedPs4CommandWithinWheelDutyLimits) {
+    constexpr float kMaxLinear = 0.35f;
+    Ps4Mapper mapper;
+    const TwistCmd mapped = mapper.map(-100, 100, -100);
+    FakeMotors mapped_motors;
+    ControlLoop mapped_loop(mapped_motors, kinematics_, kMaxLinear,
+                            /*hardware_measured=*/true);
+    mapped_loop.set_agent_connected(true);
+    mapped_loop.on_command(mapped, 1000);
+    const WheelVelocities raw = kinematics_.inverse_kinematics(mapped);
+    const float peak = std::fmax(
+        std::fmax(std::fabs(raw.v0), std::fabs(raw.v1)),
+        std::fmax(std::fabs(raw.v2), std::fabs(raw.v3)));
+
+    EXPECT_EQ(mapped_loop.update(1000), StopReason::kNone);
+    for (int i = 0; i < 4; ++i) {
+        const float raw_wheel = i == 0 ? raw.v0 : i == 1 ? raw.v1 :
+                                i == 2 ? raw.v2 : raw.v3;
+        EXPECT_LE(std::fabs(mapped_motors.get_commanded_duty(i)), 1.0f);
+        EXPECT_NEAR(mapped_motors.get_commanded_duty(i), raw_wheel / peak,
+                    1e-6f);
+    }
+    const WheelVelocities commanded_wheels{
+        mapped_motors.get_commanded_duty(0) * kMaxLinear,
+        mapped_motors.get_commanded_duty(1) * kMaxLinear,
+        mapped_motors.get_commanded_duty(2) * kMaxLinear,
+        mapped_motors.get_commanded_duty(3) * kMaxLinear};
+    const TwistCmd recovered = kinematics_.forward_kinematics(commanded_wheels);
+    const float scale = kMaxLinear / peak;
+    EXPECT_NEAR(recovered.vx, mapped.vx * scale, 1e-6f);
+    EXPECT_NEAR(recovered.vy, mapped.vy * scale, 1e-6f);
+    EXPECT_NEAR(recovered.wz, mapped.wz * scale, 1e-6f);
 }
 
 TEST_F(ControlLoopTest, HoldsCommandJustInsideTheLease) {
@@ -177,6 +275,33 @@ TEST_F(ControlLoopTest, CanonicalPositiveYawUsesObservedLeftTurnMixer) {
     EXPECT_GT(motors_.get_commanded_duty(1), 0.0f);
     EXPECT_LT(motors_.get_commanded_duty(2), 0.0f);
     EXPECT_GT(motors_.get_commanded_duty(3), 0.0f);
+}
+
+TEST(ControlLoopIoFailureTest, StopsInTheSameCycleAndDoesNotWriteLaterWheels) {
+    FaultInjectingMotors motors;
+    motors.fail_on_set_call = 3;
+    MecanumKinematics kinematics(kLx, kLy);
+    ControlLoop loop(motors, kinematics, kMaxWheel, true);
+    loop.set_agent_connected(true);
+    loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+
+    EXPECT_EQ(loop.update(1000), StopReason::kMotorIoFailure);
+    EXPECT_EQ(motors.set_calls, 3);
+    EXPECT_EQ(motors.stop_calls, 1);
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+    }
+}
+
+TEST(ControlLoopIoFailureTest, FailedFailsafeStopBecomesMotorIoFailure) {
+    FaultInjectingMotors motors;
+    MecanumKinematics kinematics(kLx, kLy);
+    ControlLoop loop(motors, kinematics, kMaxWheel, true);
+    loop.set_agent_connected(false);
+    motors.fail_stop = true;
+
+    EXPECT_EQ(loop.update(1000), StopReason::kMotorIoFailure);
+    EXPECT_EQ(motors.stop_calls, 1);
 }
 
 }  // namespace

@@ -12,6 +12,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kAgentDisconnected: return "command source disconnected";
         case StopReason::kHardwareNotMeasured: return "calibration required";
         case StopReason::kDiagnosticMode: return "diagnostic mode";
+        case StopReason::kMotorIoFailure: return "motor driver I/O failure";
     }
     return "unknown";
 }
@@ -27,6 +28,57 @@ void print_battery(Print& out, float voltage) {
 
     out.print(voltage, 1);
     out.println(" V");
+}
+
+void print_memory_pool(Print& out, const char* label,
+                       const MemoryPoolUsage& memory) {
+    out.print(label);
+    out.print(" : ");
+    if (!memory.available) {
+        out.println("UNAVAILABLE");
+        return;
+    }
+
+    out.print("used=");
+    out.print(memory.used_bytes);
+    out.print("/");
+    out.print(memory.capacity_bytes);
+    out.print(" B (");
+    out.print(memory.used_percent);
+    out.print("%) | static=");
+    out.print(memory.static_bytes);
+    out.print(" B | heap free=");
+    out.print(memory.heap_free_bytes);
+    out.print(" B | low=");
+    out.print(memory.min_free_bytes);
+    out.print(" B | largest block=");
+    out.print(memory.largest_free_block_bytes);
+    out.println(" B");
+}
+
+void print_resources(Print& out, const ResourceTelemetry& resources) {
+    out.print("CPU       : ");
+    for (int core = 0; core < 2; ++core) {
+        if (core != 0) out.print(" | ");
+        out.print("core");
+        out.print(core);
+        out.print("=");
+        if (resources.cpu[core].valid) {
+            out.print(resources.cpu[core].busy_percent);
+            out.print("%");
+        } else {
+            out.print("N/A");
+        }
+    }
+    if (resources.cpu_window_ms > 0) {
+        out.print(" | window=");
+        out.print(resources.cpu_window_ms);
+        out.print(" ms");
+    }
+    out.println();
+
+    print_memory_pool(out, "RAM INTERNAL", resources.internal_memory);
+    print_memory_pool(out, "RAM PSRAM  ", resources.psram_memory);
 }
 
 }  // namespace
@@ -65,7 +117,9 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     if (snapshot.ps4_status_byte < 0x10) out_.print("0");
     out_.print(snapshot.ps4_status_byte, HEX);
     out_.print(" | HEARTBEAT=");
-    out_.println(status_name(snapshot.heartbeat_alive));
+    out_.print(status_name(snapshot.heartbeat_alive));
+    out_.print(" | LOOP_WDT=");
+    out_.println(status_name(snapshot.loop_watchdog_ready));
     print_battery(out_, snapshot.battery_v);
 
     out_.print("COMMAND   : ");
@@ -83,7 +137,9 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
         if (i != 0) out_.print(",");
         out_.print(snapshot.motor_duty[i], 3);
     }
-    out_.println(")");
+    out_.print(") | M3 conveyor=");
+    out_.print(snapshot.conveyor_percent);
+    out_.println("%");
 
     out_.print("ENCODERS  : E1 raw=");
     out_.print(odom.raw_e1_ticks);
@@ -122,6 +178,8 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     } else {
         out_.println("ODOMETRY  : NOT READY (no valid pose)");
     }
+
+    print_resources(out_, snapshot.resources);
 
     out_.println("===================================");
 }

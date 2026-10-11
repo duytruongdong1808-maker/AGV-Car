@@ -33,7 +33,7 @@ from .frames import transform_to_pose_2d
 from .navigation import NavigationLifecycle
 from .safety import DASHBOARD_CMD_TOPIC, TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
-from .transforms import laser_scan_to_points
+from .transforms import try_laser_scan_to_points
 from .web_server import DashboardWebServer
 
 
@@ -67,6 +67,7 @@ class DashboardGateway(Node):
             'origin': {'x': 0.0, 'y': 0.0, 'yaw': 0.0},
             'data': [],
         }
+        self._map_revision = 0
         self._lidar: list[dict[str, float]] = []
         self._controller_active = False
         self._localization_active = False
@@ -145,12 +146,19 @@ class DashboardGateway(Node):
         except (TypeError, ValueError):
             self.get_logger().warning('Discarding map with invalid origin transform')
             return
+        payload['data'] = tuple(payload['data'])
         with self._lock:
-            self._map = payload
+            current_map = self._map
             self._last_seen['map'] = time.monotonic()
+        if payload == current_map:
+            return
+        with self._lock:
+            if payload != self._map:
+                self._map = payload
+                self._map_revision += 1
 
     def _on_scan(self, message: LaserScan) -> None:
-        points = laser_scan_to_points(
+        points = try_laser_scan_to_points(
             message.ranges,
             message.angle_min,
             message.angle_increment,
@@ -158,6 +166,8 @@ class DashboardGateway(Node):
             message.range_max,
             max_points=self._max_lidar_points,
         )
+        if points is None:
+            return
         try:
             transform = self._tf_buffer.lookup_transform(
                 'map',
@@ -220,22 +230,30 @@ class DashboardGateway(Node):
                 and len(self._map['data'])
                 == self._map['width'] * self._map['height']
             )
-            valid = self._teleop.gate.ready(now, freshness) and map_valid
+            teleop_ready = self._teleop.gate.ready(now, freshness)
+            pose_fresh = self._teleop.gate.is_fresh(
+                'map_to_base', now, freshness
+            )
+            odometry_fresh = self._teleop.gate.is_fresh(
+                'odom', now, freshness
+            )
             payload = {
                 'mode': self._mode,
-                'valid': valid,
+                # Display validity depends on a usable map. Teleop readiness
+                # remains a separate, stricter command gate below.
+                'valid': map_valid,
                 'stamp': int(time.time() * 1000),
-                'pose': dict(self._pose),
-                'velocity': dict(self._velocity),
-                'map': copy.deepcopy(self._map),
+                'pose': dict(self._pose) if pose_fresh else None,
+                'velocity': dict(self._velocity) if odometry_fresh else None,
+                'map': dict(self._map),
+                'map_revision': self._map_revision,
                 'lidar': copy.deepcopy(self._lidar),
                 'health': {
-                    'ros': self._teleop.gate.ready(now, freshness),
+                    'ros': teleop_ready,
                     'controller': self._controller_active,
+                    'odometry': odometry_fresh,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
-                    'localization': (
-                        now - freshness.get('map_to_base', -math.inf) < 0.45
-                    ),
+                    'localization': pose_fresh,
                     'amcl': self._localization_active,
                 },
                 'navigation': self._navigation.snapshot(),

@@ -15,6 +15,19 @@ const REQUEST_TIMEOUT_MS = 1_200;
 const STALE_AFTER_MS = 1_600;
 const MAX_SAMPLES = 90;
 
+export function markRosTelemetryStale(
+  previous: TelemetryState,
+  error: string,
+): TelemetryState {
+  return {
+    ...previous,
+    connection: "stale",
+    telemetry: null,
+    lastPacketAt: null,
+    error,
+  };
+}
+
 function readGatewayToken(): string | null {
   if (window.location.port !== "8765") return null;
   return new URLSearchParams(window.location.hash.slice(1)).get("token");
@@ -70,6 +83,12 @@ export function useRobotTelemetry(): TelemetryState {
         );
       });
       socket.addEventListener("message", (event) => {
+        const markInvalid = (error: string) => {
+          lastSnapshotAt = 0;
+          authenticatedAt = 0;
+          if (!active) return;
+          setState((previous) => markRosTelemetryStale(previous, error));
+        };
         try {
           const message = JSON.parse(String(event.data)) as {
             type?: string;
@@ -101,13 +120,14 @@ export function useRobotTelemetry(): TelemetryState {
             if (snapshot) {
               lastSnapshotAt = Date.now();
               acceptSnapshot(snapshot);
+            } else {
+              markInvalid(
+                "Invalid ROS snapshot. Waiting for valid pose, velocity, and occupancy map data.",
+              );
             }
           }
         } catch {
-          setState((previous) => ({
-            ...previous,
-            error: "Invalid message from ROS gateway",
-          }));
+          markInvalid("Invalid message from ROS gateway");
         }
       });
       socket.addEventListener("error", () => {

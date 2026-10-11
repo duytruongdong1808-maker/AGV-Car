@@ -18,6 +18,7 @@
 | --- | --- | --- |
 | Front-left wheel | M1 | Motor Driver V2 `0x54`, reversed |
 | Front-right wheel | M2 | Motor Driver V2 `0x54`, reversed |
+| Conveyor | M3 | Logical mask `0x04`; local PWM GPIO5/4 (D2/A3), polarity pending bench verification |
 | Rear-left wheel | E1 | Motor Driver V2 `0x54`, reversed, encoder 1 |
 | Rear-right wheel | E2 | Motor Driver V2 `0x54`, reversed, encoder 2 |
 | PS4 receiver | I2C3 | `0x55` |
@@ -29,13 +30,48 @@ Python program that has already run correctly on this vehicle. The addresses
 and pin map come from the matching OhStem C++ runtime and are pending the
 diagnostic read above.
 
-M1/M2/E1/E2 are Motor Driver V2 ports. Do not probe them as ESP32 PWM or PCNT
-GPIOs. The only direct ESP32 transport is the I2C bus.
+M1/M2/M3/E1/E2 are logical Motor Driver V2 ports. M1/M2/E1/E2 use I2C;
+M3 requires local ESP32 PWM on GPIO5 (D2) and GPIO4 (A3), as defined by
+[OhStem mdv2.py](https://github.com/AITT-VN/yolouno_extension_robotics/blob/main/mdv2.py).
+M4's GPIO8 (A7) and GPIO7 (A6) are initialized at zero speed because the
+vendored C++ driver enables local PWM only when all four M3/M4 pins are supplied.
+Keep these four GPIOs reserved for the motor driver. Encoder counters remain
+on I2C; do not treat E1/E2 as ESP32 PCNT pins.
 
 ## Deliberately excluded
 
-M3, M4, S1, S2 and LiDAR are not installed. The firmware must not initialize
-or command them.
+M4, S1, S2 and LiDAR are not used by this firmware.
+
+## M3 conveyor bench verification
+
+M3 is controlled independently from the four wheels by PS4 triggers: R2
+commands positive conveyor speed and L2 commands reverse. Trigger readings
+are assumed to use raw `0..1023` values; confirm the range from receiver data
+before hardware operation. The mapper clamps them to that range, applies the
+configured 12% deadzone, and scales the remaining travel proportionally to
+`-100..100%`. Pressing both triggers beyond the deadzone stops the conveyor.
+The default `kConveyorDirection` in
+`include/hardware_map.h` is `+1`; change it to `-1` only if the verified motor
+direction is opposite to the intended conveyor feed direction.
+
+Before running the check, remove material from the belt, keep hands clear of
+the rollers, and make sure the robot cannot move. Flash `s3_serial`, wait for
+the motor driver and PS4 status to be ready, then test:
+
+1. Release both triggers; M3 must remain stopped.
+2. Press R2 gradually, then fully; the belt must move forward with speed
+   increasing with trigger travel.
+3. Press L2; the belt must reverse, again with proportional speed.
+4. Press both triggers beyond the deadzone; the belt must stop. Release both
+   triggers and confirm stop, then run forward with R2 and disconnect the PS4
+   receiver; loss of fresh packets must stop the belt.
+5. Confirm wheel calibration can remain locked while M3 responds. M3 still
+   stops for a motor-driver I/O fault, expired software heartbeat, unavailable
+   loop watchdog, diagnostic firmware, or global hardware stop.
+
+If direction is wrong, stop the test and power down before changing the
+conveyor wiring or setting `kConveyorDirection = -1`. Rebuild and repeat the
+forward, reverse, neutral, and disconnect checks before normal operation.
 
 ## Calibration record
 
@@ -69,8 +105,11 @@ Motor Driver V2 or PS4 receiver forces the motor stop path; a missing MPU6050
 keeps drive separate from odometry and marks odometry degraded. Encoder
 velocity outliers are rejected and become a fresh tick baseline so a counter
 reset cannot jump the pose. The software heartbeat is an additional liveness
-guard; an ESP32 hardware watchdog backend is still a separate board/toolchain
-bring-up item.
+guard. The Arduino loop task is also subscribed to the ESP32 task watchdog,
+using the framework's existing 5-second panic timeout. A watchdog registration
+or feed failure locks motor commands. `WDT_STALL` in the diagnostic build
+provides a controlled way to check watchdog reset reporting; an external
+watchdog remains a separate hardware bring-up item.
 
 ## Commands
 

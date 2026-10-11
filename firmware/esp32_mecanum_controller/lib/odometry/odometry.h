@@ -12,14 +12,14 @@
 // The only encoder-equipped wheels on the ORC vehicle are E1 (rear-left) and
 // E2 (rear-right).  With the mecanum convention used by mecanum.h:
 //
-//   v_E1 = vx + vy - (Lx + Ly) * wz
-//   v_E2 = vx - vy + (Lx + Ly) * wz
+//   v_E1 = vx - vy - (Lx + Ly) * wz
+//   v_E2 = vx + vy + (Lx + Ly) * wz
 //
 // Therefore the two measured rear wheels and the gyro provide both translation
 // components:
 //
 //   vx = (v_E1 + v_E2) / 2
-//   vy = (v_E1 - v_E2) / 2 + (Lx + Ly) * wz
+//   vy = (v_E2 - v_E1) / 2 - (Lx + Ly) * wz
 //
 // No Arduino or hardware-driver header is used here.  The native tests and the
 // firmware use the same cumulative-tick, polarity, calibration and integration
@@ -148,6 +148,18 @@ public:
     OdometryStatus status() const { return status_; }
     const OdometryCalibration& calibration() const { return calibration_; }
 
+    void invalidate_sample() {
+        telemetry_.valid = false;
+        telemetry_.outlier = false;
+        telemetry_.raw_delta_e1_ticks = 0;
+        telemetry_.raw_delta_e2_ticks = 0;
+        telemetry_.delta_e1_ticks = 0;
+        telemetry_.delta_e2_ticks = 0;
+        has_tick_baseline_ = false;
+        set_status(calibration_.is_valid() ? OdometryStatus::kInvalidSample
+                                           : OdometryStatus::kCalibrationMissing);
+    }
+
     // Consume raw cumulative E1/E2 ticks.  The first sample establishes a
     // baseline and intentionally produces no motion estimate. Raw deltas are
     // still tracked while calibration is missing so diagnostic mode can
@@ -232,7 +244,7 @@ public:
         const float half_sum = calibration_.wheel_base_x_m +
                                calibration_.wheel_base_y_m;
         const float vx = (rear_left_velocity + rear_right_velocity) / 2.0f;
-        const float vy = (rear_left_velocity - rear_right_velocity) / 2.0f +
+        const float vy = (rear_right_velocity - rear_left_velocity) / 2.0f -
                          half_sum * corrected_gyro;
         integrate(vx, vy, corrected_gyro, dt);
         telemetry_.body_velocity = {vx, vy, corrected_gyro};
@@ -273,7 +285,7 @@ public:
         const float half_sum = calibration_.wheel_base_x_m +
                                calibration_.wheel_base_y_m;
         const float vx = (rear_left_velocity_mps + rear_right_velocity_mps) / 2.0f;
-        const float vy = (rear_left_velocity_mps - rear_right_velocity_mps) / 2.0f +
+        const float vy = (rear_right_velocity_mps - rear_left_velocity_mps) / 2.0f -
                          half_sum * gyro_z_radps;
         if (std::fabs(rear_left_velocity_mps) > calibration_.max_wheel_velocity_mps ||
             std::fabs(rear_right_velocity_mps) > calibration_.max_wheel_velocity_mps ||

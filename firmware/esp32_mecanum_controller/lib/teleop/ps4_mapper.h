@@ -23,14 +23,9 @@
 // PS4 teleoperation mapping
 // ============================================================================
 //
-// The OhStem Gamepad library presents sticks as integer percentages:
-//   leftX  < 0 = turn left,  leftX  > 0 = turn right
-//   leftY  < 0 = reverse,    leftY  > 0 = forward
-//
-// This vehicle intentionally uses arcade steering: it never commands lateral
-// mecanum motion or diagonal motion. Left/right has priority and commands an
-// in-place turn; only a centred leftX permits straight forward/reverse motion.
-// rightX is retained in the interface for receiver compatibility but ignored.
+// Stick axes are percentages. leftY commands vx, leftX commands vy, and
+// rightX commands yaw. Translation is scaled as a vector to preserve the
+// configured speed limit during diagonal motion.
 //
 // This header deliberately has no Arduino dependency.  It is used by the
 // firmware and by the native unit tests with exactly the same arithmetic.
@@ -41,13 +36,20 @@ enum class Ps4Direction : uint8_t {
     kRear,
     kTurnLeft,
     kTurnRight,
+    kStrafeLeft,
+    kStrafeRight,
+    kForwardLeft,
+    kForwardRight,
+    kRearLeft,
+    kRearRight,
+    kMixed,
 };
 
 struct Ps4MapperConfig {
     float deadzone_percent = 12.0f;
     float max_linear_mps = 0.35f;
     float max_yaw_radps = 1.20f;
-    // Convert the PS4 left-stick axis to canonical ROS yaw: left/CCW is +wz.
+    // Convert the PS4 right-stick axis to canonical ROS yaw: left/CCW is +wz.
     // The stick reports left as a negative X value, so the canonical default
     // is -1. Hardware-specific actuator inversion belongs in ControlLoop.
     int8_t turn_direction = -1;
@@ -68,38 +70,64 @@ public:
           max_yaw_radps_(std::fmax(0.0f, config.max_yaw_radps)),
           turn_direction_(config.turn_direction < 0 ? -1.0f : 1.0f) {}
 
-    // Map the PS4 axes to straight-only arcade steering. right_x is ignored so
-    // the left stick is the sole, unambiguous motion control. The returned
-    // twist uses ROS REP-103 yaw signs (left/CCW = positive wz).
+    // The returned twist uses ROS REP-103 signs (left/CCW = positive wz).
     TwistCmd map(int left_x, int left_y, int right_x) const {
         return map_with_details(left_x, left_y, right_x).twist;
+    }
+
+    // Triggers are raw 0..1023 values. L2 reverses, R2 feeds forward; pressing
+    // both beyond the deadzone is an explicit stop.
+    int map_conveyor_percent(int left_trigger, int right_trigger) const {
+        const float left = trigger_after_deadzone(left_trigger);
+        const float right = trigger_after_deadzone(right_trigger);
+        if (left > 0.0f && right > 0.0f) return 0;
+        return static_cast<int>(std::lround((right - left) * 100.0f));
     }
 
     // Same mapping with read-only information used by the periodic serial
     // status line.  The command returned here is identical to map(...).
     Ps4MapResult map_with_details(int left_x, int left_y, int right_x) const {
-        (void)right_x;
         Ps4MapResult result;
-        const float turn = axis_after_deadzone(left_x);
-        if (turn < 0.0f) {
-            result.direction = Ps4Direction::kTurnLeft;
-            result.yaw_radps = turn_direction_ * turn * max_yaw_radps_;
-            result.twist.wz = result.yaw_radps;
-            return result;
+        float vx = axis_after_deadzone(left_y);
+        float vy = -axis_after_deadzone(left_x);
+        const float magnitude = std::hypot(vx, vy);
+        if (magnitude > 1.0f) {
+            vx /= magnitude;
+            vy /= magnitude;
         }
-        if (turn > 0.0f) {
-            result.direction = Ps4Direction::kTurnRight;
-            result.yaw_radps = turn_direction_ * turn * max_yaw_radps_;
-            result.twist.wz = result.yaw_radps;
-            return result;
+        result.twist.vx = vx * max_linear_mps_;
+        result.twist.vy = vy * max_linear_mps_;
+        result.translation_speed_mps = std::hypot(result.twist.vx, result.twist.vy);
+        const float turn = axis_after_deadzone(right_x);
+        result.yaw_radps = turn_direction_ * turn * max_yaw_radps_;
+        result.twist.wz = result.yaw_radps;
+        const bool moving = result.translation_speed_mps > 0.0f;
+        const bool turning = result.twist.wz != 0.0f;
+        if (moving && turning) {
+            result.direction = Ps4Direction::kMixed;
+        } else if (turning) {
+            result.direction = result.twist.wz > 0.0f
+                                   ? Ps4Direction::kTurnLeft
+                                   : Ps4Direction::kTurnRight;
+        } else if (!moving) {
+            result.direction = Ps4Direction::kStopped;
+        } else if (result.twist.vx > 0 && result.twist.vy > 0) {
+            result.direction = Ps4Direction::kForwardLeft;
+        } else if (result.twist.vx > 0 && result.twist.vy < 0) {
+            result.direction = Ps4Direction::kForwardRight;
+        } else if (result.twist.vx < 0 && result.twist.vy > 0) {
+            result.direction = Ps4Direction::kRearLeft;
+        } else if (result.twist.vx < 0 && result.twist.vy < 0) {
+            result.direction = Ps4Direction::kRearRight;
+        } else if (result.twist.vx > 0) {
+            result.direction = Ps4Direction::kForward;
+        } else if (result.twist.vx < 0) {
+            result.direction = Ps4Direction::kRear;
+        } else if (result.twist.vy > 0) {
+            result.direction = Ps4Direction::kStrafeLeft;
+        } else {
+            result.direction = Ps4Direction::kStrafeRight;
         }
-
-        const float linear = axis_after_deadzone(left_y);
-        result.twist.vx = linear * max_linear_mps_;
-        result.translation_speed_mps = std::fabs(result.twist.vx);
-        result.direction = linear > 0.0f ? Ps4Direction::kForward
-                                         : linear < 0.0f ? Ps4Direction::kRear
-                                                        : Ps4Direction::kStopped;
         return result;
     }
 
@@ -110,6 +138,13 @@ public:
             case Ps4Direction::kRear: return "rear";
             case Ps4Direction::kTurnLeft: return "turn-left";
             case Ps4Direction::kTurnRight: return "turn-right";
+            case Ps4Direction::kStrafeLeft: return "strafe-left";
+            case Ps4Direction::kStrafeRight: return "strafe-right";
+            case Ps4Direction::kForwardLeft: return "forward-left";
+            case Ps4Direction::kForwardRight: return "forward-right";
+            case Ps4Direction::kRearLeft: return "rear-left";
+            case Ps4Direction::kRearRight: return "rear-right";
+            case Ps4Direction::kMixed: return "mixed";
         }
         return "unknown";
     }
@@ -132,6 +167,13 @@ private:
         const float remapped =
             clamp((magnitude - deadzone_) / (1.0f - deadzone_), 0.0f, 1.0f);
         return axis < 0.0f ? -remapped : remapped;
+    }
+
+    float trigger_after_deadzone(int value) const {
+        const float trigger =
+            clamp(static_cast<float>(value), 0.0f, 1023.0f) / 1023.0f;
+        if (trigger <= deadzone_) return 0.0f;
+        return clamp((trigger - deadzone_) / (1.0f - deadzone_), 0.0f, 1.0f);
     }
 
     float deadzone_;

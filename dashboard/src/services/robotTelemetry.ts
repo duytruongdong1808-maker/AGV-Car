@@ -1,13 +1,19 @@
 import type {
-  Pose,
   ActiveControlState,
   GestureDriveState,
+  HardwareResources,
+  MemoryPoolResourceUsage,
+  OccupancyGrid,
+  Point2D,
+  Pose,
   RobotTelemetry,
   RosHealth,
   Velocity,
 } from "../types/telemetry";
 
 type JsonRecord = Record<string, unknown>;
+let cachedOccupancyGrid: OccupancyGrid | null = null;
+let cachedOccupancyMapRevision: number | null = null;
 
 function record(value: unknown): JsonRecord | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -17,6 +23,18 @@ function record(value: unknown): JsonRecord | null {
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  const number = finite(value);
+  return number !== null && Number.isInteger(number) && number >= 0
+    ? number
+    : null;
+}
+
+function percentage(value: unknown): number | null {
+  const number = nonNegativeInteger(value);
+  return number !== null && number <= 100 ? number : null;
 }
 
 function boolean(value: unknown): boolean | null {
@@ -45,6 +63,79 @@ function poseFrom(value: unknown): Pose | null {
   return x === null || y === null || yaw === null ? null : { x, y, yaw };
 }
 
+function occupancyGridFrom(value: unknown): OccupancyGrid | null {
+  const source = record(value);
+  if (!source) return null;
+  const width = finite(source.width);
+  const height = finite(source.height);
+  const resolution = finite(source.resolution);
+  const origin = poseFrom(source.origin);
+  const cells = source.data;
+  if (
+    width === null ||
+    height === null ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width > 2048 ||
+    height > 2048 ||
+    width * height > 4_194_304 ||
+    resolution === null ||
+    resolution <= 0 ||
+    !origin ||
+    !Array.isArray(cells) ||
+    cells.length !== width * height
+  ) {
+    return null;
+  }
+
+  let unchanged =
+    cachedOccupancyGrid !== null &&
+    cachedOccupancyGrid.width === width &&
+    cachedOccupancyGrid.height === height &&
+    cachedOccupancyGrid.resolution === resolution &&
+    cachedOccupancyGrid.origin.x === origin.x &&
+    cachedOccupancyGrid.origin.y === origin.y &&
+    cachedOccupancyGrid.origin.yaw === origin.yaw;
+  for (let index = 0; index < cells.length; index += 1) {
+    const cell: unknown = cells[index];
+    if (
+      typeof cell !== "number" ||
+      !Number.isInteger(cell) ||
+      cell < -1 ||
+      cell > 100
+    ) {
+      return null;
+    }
+    if (unchanged && cachedOccupancyGrid?.data[index] !== cell)
+      unchanged = false;
+  }
+  if (unchanged && cachedOccupancyGrid) return cachedOccupancyGrid;
+  const grid: OccupancyGrid = {
+    width,
+    height,
+    resolution,
+    origin,
+    data: cells as number[],
+  };
+  cachedOccupancyGrid = grid;
+  return grid;
+}
+
+function lidarFrom(value: unknown): Point2D[] | null {
+  if (!Array.isArray(value) || value.length > 2000) return null;
+  const points: Point2D[] = [];
+  for (const item of value) {
+    const point = record(item);
+    const x = point ? finite(point.x) : null;
+    const y = point ? finite(point.y) : null;
+    if (x === null || y === null) return null;
+    points.push({ x, y });
+  }
+  return points;
+}
+
 function gestureFrom(value: unknown): GestureDriveState | null {
   const source = record(value);
   if (!source) return null;
@@ -71,10 +162,46 @@ function activeControlFrom(value: unknown): ActiveControlState | null {
   };
 }
 
+function memoryPoolFrom(value: unknown): MemoryPoolResourceUsage | null {
+  const source = record(value);
+  if (!source) return null;
+  return {
+    staticBytes: nonNegativeInteger(source.static_bytes),
+    heapTotalBytes: nonNegativeInteger(source.heap_total_bytes),
+    heapFreeBytes: nonNegativeInteger(source.heap_free_bytes),
+    minFreeBytes: nonNegativeInteger(source.min_free_bytes),
+    largestFreeBlockBytes: nonNegativeInteger(
+      source.largest_free_block_bytes,
+    ),
+    usedBytes: nonNegativeInteger(source.used_bytes),
+    capacityBytes: nonNegativeInteger(source.capacity_bytes),
+    usedPct: percentage(source.used_pct),
+  };
+}
+
+function resourcesFrom(value: unknown): HardwareResources | null {
+  const source = record(value);
+  if (!source) return null;
+  const cpu = record(source.cpu) ?? {};
+  const memory = record(source.memory) ?? {};
+  return {
+    cpu: {
+      windowMs: nonNegativeInteger(cpu.window_ms),
+      core0Pct: percentage(cpu.core0_pct),
+      core1Pct: percentage(cpu.core1_pct),
+    },
+    memory: {
+      internal: memoryPoolFrom(memory.internal),
+      psram: memoryPoolFrom(memory.psram),
+    },
+  };
+}
+
 function emptyRosHealth(): RosHealth {
   return {
     ros: null,
     controller: null,
+    odometry: null,
     lidar: null,
     localization: null,
     amcl: null,
@@ -122,7 +249,12 @@ export function normalizeFirmwareStatus(
     command,
     gesture: gestureFrom(gestureSource),
     activeControl: activeControlFrom(activeControlSource),
+    resources: resourcesFrom(payload.resources),
     pose,
+    occupancyGrid: null,
+    lidarPoints: null,
+    mapStatus: "unsupported",
+    lidarStatus: "unsupported",
     odometryStatus: string(odometry.status),
     hardware: {
       motorDriver: driverReady,
@@ -165,24 +297,56 @@ export function normalizeRosSnapshot(
   const navigation = record(payload.navigation) ?? {};
   const velocity = velocityFrom(payload.velocity);
   const pose = poseFrom(payload.pose);
+  const mapIncluded = Object.prototype.hasOwnProperty.call(payload, "map");
+  const mapRevision = finite(payload.map_revision);
+  const occupancyGrid = mapIncluded
+    ? occupancyGridFrom(payload.map)
+    : Number.isInteger(mapRevision) &&
+        mapRevision === cachedOccupancyMapRevision
+      ? cachedOccupancyGrid
+      : null;
+  if (mapIncluded) {
+    cachedOccupancyMapRevision =
+      occupancyGrid &&
+      mapRevision !== null &&
+      Number.isInteger(mapRevision) &&
+      mapRevision >= 0
+        ? mapRevision
+        : null;
+  }
+  const lidarPoints = lidarFrom(payload.lidar);
+  if (!occupancyGrid) return null;
   return {
     source: "ros2",
     receivedAt,
     mode: string(payload.mode),
-    state:
-      velocity && Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
+    state: !pose || !velocity
+      ? "fault/disconnected"
+      : Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
         ? "driving"
         : "ready",
-    fault: null,
+    fault: boolean(health.ros) === false ? "teleop-inputs-unavailable" : null,
     stopReason: null,
     driveCalibrationReady: null,
     odometryCalibrationReady: null,
     batteryV: null,
     velocity,
-    command: velocity,
+    command: null,
     gesture: null,
     activeControl: null,
+    resources: null,
     pose,
+    occupancyGrid,
+    lidarPoints,
+    mapStatus: "ready",
+    lidarStatus:
+      boolean(health.lidar) === false
+        ? "stale"
+        : lidarPoints === null
+          ? payload.lidar === undefined
+            ? "missing"
+            : "invalid"
+          : "ready",
     odometryStatus: null,
     hardware: {
       motorDriver: null,
@@ -199,6 +363,7 @@ export function normalizeRosSnapshot(
     rosHealth: {
       ros: boolean(health.ros),
       controller: boolean(health.controller),
+      odometry: boolean(health.odometry),
       lidar: boolean(health.lidar),
       localization: boolean(health.localization),
       amcl: boolean(health.amcl),

@@ -137,10 +137,10 @@ void set_mode_led() {
     static_assert(openbot_config::kHubRgbLedPin == PIN_NEOPIXEL,
                   "ORC hub RGB pin differs from the board variant");
     if (drive_mode == DriveMode::kOpenBot) {
-        neopixelWrite(RGB_BUILTIN,
+        neopixelWrite(PIN_NEOPIXEL,
                       openbot_config::kModeLedBrightness, 0, 0);
     } else {
-        neopixelWrite(RGB_BUILTIN, 0,
+        neopixelWrite(PIN_NEOPIXEL, 0,
                       openbot_config::kModeLedBrightness, 0);
     }
     last_mode_led_ms = millis();

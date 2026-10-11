@@ -24,6 +24,7 @@ TEST(DiagnosticParserTest, ParsesCommandsCaseInsensitively) {
     EXPECT_EQ(parse("STATUS\n"), DiagnosticCommand::kStatus);
     EXPECT_EQ(parse("reset_encoders\n"), DiagnosticCommand::kResetEncoders);
     EXPECT_EQ(parse("gyro_bias\n"), DiagnosticCommand::kGyroBias);
+    EXPECT_EQ(parse("wdt_stall\n"), DiagnosticCommand::kWatchdogStall);
 }
 
 TEST(DiagnosticParserTest, SaveRequiresExplicitConfirmationToken) {

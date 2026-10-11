@@ -9,6 +9,11 @@
 #include <cstring>
 
 #include "wifi_secrets.h"
+#include "security/bearer_token.h"
+
+#ifndef ORC_GESTURE_API_TOKEN
+#define ORC_GESTURE_API_TOKEN ""
+#endif
 
 namespace {
 
@@ -31,6 +36,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kAgentDisconnected: return "command-source-disconnected";
         case StopReason::kHardwareNotMeasured: return "calibration-required";
         case StopReason::kDiagnosticMode: return "diagnostic-mode";
+        case StopReason::kMotorIoFailure: return "motor-driver-io-failure";
     }
     return "unknown";
 }
@@ -55,18 +61,72 @@ void append_json_int64(String& output, int64_t value) {
     output += text;
 }
 
+void append_json_uint32(String& output, uint32_t value) {
+    char text[16] = {};
+    snprintf(text, sizeof(text), "%lu", static_cast<unsigned long>(value));
+    output += text;
+}
+
+void append_memory_pool_json(String& output, const MemoryPoolUsage& memory) {
+    if (!memory.available) {
+        output += F("null");
+        return;
+    }
+
+    output += F("{\"static_bytes\":");
+    append_json_uint32(output, memory.static_bytes);
+    output += F(",\"heap_total_bytes\":");
+    append_json_uint32(output, memory.heap_total_bytes);
+    output += F(",\"heap_free_bytes\":");
+    append_json_uint32(output, memory.heap_free_bytes);
+    output += F(",\"min_free_bytes\":");
+    append_json_uint32(output, memory.min_free_bytes);
+    output += F(",\"largest_free_block_bytes\":");
+    append_json_uint32(output, memory.largest_free_block_bytes);
+    output += F(",\"used_bytes\":");
+    append_json_uint32(output, memory.used_bytes);
+    output += F(",\"capacity_bytes\":");
+    append_json_uint32(output, memory.capacity_bytes);
+    output += F(",\"used_pct\":");
+    append_json_uint32(output, memory.used_percent);
+    output += '}';
+}
+
+void append_resources_json(String& output, const ResourceTelemetry& resources) {
+    output += F("{\"cpu\":{\"window_ms\":");
+    append_json_uint32(output, resources.cpu_window_ms);
+    for (int core = 0; core < 2; ++core) {
+        output += core == 0 ? F(",\"core0_pct\":") : F(",\"core1_pct\":");
+        if (resources.cpu[core].valid) {
+            append_json_uint32(output, resources.cpu[core].busy_percent);
+        } else {
+            output += F("null");
+        }
+    }
+
+    output += F("},\"memory\":{\"internal\":");
+    append_memory_pool_json(output, resources.internal_memory);
+    output += F(",\"psram\":");
+    append_memory_pool_json(output, resources.psram_memory);
+    output += F("}}");
+}
+
 }  // namespace
 
 void WifiTelemetryServer::begin(Print& log) {
     log_ = &log;
     next_link_report_ms_ = millis() + kLinkReportPeriodMs;
     configured_ = has_credentials();
-    gesture_configured_ = configured_;
     gesture_events_ = xQueueCreate(8, sizeof(GestureEvent));
-    if (gesture_events_ == nullptr) gesture_configured_ = false;
+    gesture_queue_ready_ = gesture_events_ != nullptr;
+    gesture_configured_.store(false, std::memory_order_release);
     if (!configured_) {
         log_->println("Wi-Fi service disabled: set wifi_secrets.h before upload.");
         return;
+    }
+    if (!bearer_token::configured(ORC_GESTURE_API_TOKEN)) {
+        log_->println(
+            "Wi-Fi gesture control disabled: configure a 32+ character API token.");
     }
 
     WiFi.persistent(false);
@@ -80,8 +140,10 @@ void WifiTelemetryServer::begin(Print& log) {
     server_.on("/gesture/cmd", HTTP_POST, [this] { handle_gesture_command(); });
     server_.on("/gesture/stop", HTTP_POST, [this] { handle_gesture_stop(); });
     server_.onNotFound([this] { handle_not_found(); });
+    const char* header_keys[] = {"Authorization"};
+    server_.collectHeaders(header_keys, 1);
 
-    if (!gesture_configured_) {
+    if (!gesture_queue_ready_) {
         log_->println(
             "Gesture control disabled: unable to allocate the command queue.");
     }
@@ -110,6 +172,7 @@ void WifiTelemetryServer::update(const TelemetrySnapshot& snapshot) {
 
     if (WiFi.status() == WL_CONNECTED) {
         if (!connected_) announce_connection();
+        ensure_http_task(now_ms);
         return;
     }
 
@@ -134,29 +197,6 @@ void WifiTelemetryServer::start_connection(uint32_t now_ms) {
 
 void WifiTelemetryServer::announce_connection() {
     connected_ = true;
-    if (!server_started_) {
-        server_.begin();
-        server_started_ = true;
-    }
-    if (client_task_handle_ == nullptr) {
-        const BaseType_t created = xTaskCreatePinnedToCore(
-            &WifiTelemetryServer::client_task_entry,
-            "orc_wifi_http",
-            8192,
-            this,
-            1,
-            &client_task_handle_,
-            0);
-        if (created != pdPASS) {
-            server_.stop();
-            server_started_ = false;
-            client_task_handle_ = nullptr;
-            gesture_configured_ = false;
-            if (log_ != nullptr) {
-                log_->println("Wi-Fi HTTP task failed to start; command service disabled.");
-            }
-        }
-    }
     if (!mdns_started_) mdns_started_ = MDNS.begin(kHostname);
 
     if (log_ == nullptr) return;
@@ -178,7 +218,7 @@ void WifiTelemetryServer::handle_status() {
     const TelemetrySnapshot snapshot_ = snapshot_copy();
     const OdometryTelemetry& odom = snapshot_.odometry;
     String body;
-    body.reserve(1300);
+    body.reserve(1900);
     body += F("{\"state\":");
     append_json_string(body, runtime_state_name(snapshot_.state));
     body += F(",\"fault\":");
@@ -205,6 +245,8 @@ void WifiTelemetryServer::handle_status() {
     body += (snapshot_.imu_ready ? F("true") : F("false"));
     body += F(",\"heartbeat\":");
     body += (snapshot_.heartbeat_alive ? F("true") : F("false"));
+    body += F(",\"loop_task_watchdog\":");
+    body += (snapshot_.loop_watchdog_ready ? F("true") : F("false"));
     body += F("},\"battery_v\":");
     append_json_float(body, snapshot_.battery_v, 2);
     body += F(",\"command\":{\"direction\":");
@@ -253,7 +295,9 @@ void WifiTelemetryServer::handle_status() {
     body += F(",\"yaw\":");
     append_json_float(body, odom.pose.theta, 4);
     body += F("},\"gesture\":{\"available\":");
-    body += (gesture_configured_ ? F("true") : F("false"));
+    body += (gesture_configured_.load(std::memory_order_acquire)
+                 ? F("true")
+                 : F("false"));
     body += F(",\"mode\":");
     append_json_string(body, snapshot_.gesture_camera_mode ? "camera" : "ps4");
     body += F(",\"armed\":");
@@ -279,7 +323,9 @@ void WifiTelemetryServer::handle_status() {
         append_json_string(body, "none");
         body += F(",\"vx\":0");
     }
-    body += F("}}");
+    body += F("},\"resources\":");
+    append_resources_json(body, snapshot_.resources);
+    body += '}';
 
     server_.sendHeader("Cache-Control", "no-store");
     server_.send(200, "application/json", body);
@@ -293,6 +339,41 @@ void WifiTelemetryServer::client_task() {
     while (true) {
         server_.handleClient();
         vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+
+void WifiTelemetryServer::ensure_http_task(uint32_t now_ms) {
+    if (client_task_handle_ != nullptr || !http_task_retry_.due(now_ms)) return;
+
+    server_.begin();
+    TaskHandle_t task_handle = nullptr;
+    const BaseType_t created = xTaskCreatePinnedToCore(
+        &WifiTelemetryServer::client_task_entry,
+        "orc_wifi_http",
+        8192,
+        this,
+        1,
+        &task_handle,
+        0);
+    if (created == pdPASS && task_handle != nullptr) {
+        client_task_handle_ = task_handle;
+        http_task_retry_.succeeded();
+        const bool gesture_available = configured_ && gesture_queue_ready_ &&
+                                       bearer_token::configured(
+                                           ORC_GESTURE_API_TOKEN);
+        gesture_configured_.store(gesture_available, std::memory_order_release);
+        if (!gesture_queue_ready_ && log_ != nullptr) {
+            log_->println("Wi-Fi gesture control unavailable: event queue allocation failed.");
+        }
+        return;
+    }
+
+    server_.stop();
+    client_task_handle_ = nullptr;
+    gesture_configured_.store(false, std::memory_order_release);
+    http_task_retry_.failed(now_ms);
+    if (log_ != nullptr) {
+        log_->println("Wi-Fi HTTP task failed to start; retrying in 1 second.");
     }
 }
 
@@ -370,7 +451,8 @@ void WifiTelemetryServer::process_pending_gesture_commands() {
         }
         if (!snapshot.drive_calibration_ready ||
             !snapshot.motor_driver_ready || !snapshot.motor_driver_io_ok ||
-            !snapshot.heartbeat_alive || snapshot.ps4_connected ||
+            !snapshot.heartbeat_alive || !snapshot.loop_watchdog_ready ||
+            snapshot.ps4_connected ||
             snapshot.state == RuntimeState::kDiagnostic) {
             gesture_lease_.select_mode(GestureLease::ControlMode::kPs4, false);
             continue;
@@ -409,7 +491,21 @@ void WifiTelemetryServer::send_gesture_error(int status, const char* message) {
     server_.send(status, "application/json", body);
 }
 
+bool WifiTelemetryServer::authorize_gesture_request() {
+    if (!bearer_token::configured(ORC_GESTURE_API_TOKEN)) {
+        send_gesture_error(503, "gesture API token is not configured");
+        return false;
+    }
+    if (!bearer_token::matches(server_.header("Authorization").c_str(),
+                               ORC_GESTURE_API_TOKEN)) {
+        send_gesture_error(401, "valid bearer token required");
+        return false;
+    }
+    return true;
+}
+
 void WifiTelemetryServer::handle_gesture_mode() {
+    if (!authorize_gesture_request()) return;
     const String body = server_.arg("plain");
     if (body == "ps4") {
         if (!queue_gesture_event(kGesturePs4ModeEvent)) {
@@ -425,7 +521,7 @@ void WifiTelemetryServer::handle_gesture_mode() {
         send_gesture_error(400, "mode body must be ps4 or camera");
         return;
     }
-    if (!gesture_configured_) {
+    if (!gesture_configured_.load(std::memory_order_acquire)) {
         send_gesture_error(503, "gesture control is not available on this network");
         return;
     }
@@ -444,6 +540,10 @@ void WifiTelemetryServer::handle_gesture_mode() {
         send_gesture_error(503, "firmware heartbeat is unavailable");
         return;
     }
+    if (!snapshot.loop_watchdog_ready) {
+        send_gesture_error(503, "loop task watchdog is unavailable");
+        return;
+    }
     if (snapshot.ps4_connected) {
         send_gesture_error(409, "PS4 control has priority");
         return;
@@ -457,7 +557,8 @@ void WifiTelemetryServer::handle_gesture_mode() {
 }
 
 void WifiTelemetryServer::handle_gesture_arm() {
-    if (!gesture_configured_) {
+    if (!authorize_gesture_request()) return;
+    if (!gesture_configured_.load(std::memory_order_acquire)) {
         send_gesture_error(503, "gesture control is not available on this network");
         return;
     }
@@ -485,6 +586,10 @@ void WifiTelemetryServer::handle_gesture_arm() {
         send_gesture_error(503, "firmware heartbeat is unavailable");
         return;
     }
+    if (!snapshot.loop_watchdog_ready) {
+        send_gesture_error(503, "loop task watchdog is unavailable");
+        return;
+    }
     if (snapshot.ps4_connected) {
         send_gesture_error(409, "PS4 control has priority");
         return;
@@ -498,7 +603,8 @@ void WifiTelemetryServer::handle_gesture_arm() {
 }
 
 void WifiTelemetryServer::handle_gesture_command() {
-    if (!gesture_configured_) {
+    if (!authorize_gesture_request()) return;
+    if (!gesture_configured_.load(std::memory_order_acquire)) {
         send_gesture_error(503, "gesture control is not available on this network");
         return;
     }
@@ -514,9 +620,9 @@ void WifiTelemetryServer::handle_gesture_command() {
         return;
     }
     if (!snapshot.motor_driver_ready || !snapshot.motor_driver_io_ok ||
-        !snapshot.heartbeat_alive) {
+        !snapshot.heartbeat_alive || !snapshot.loop_watchdog_ready) {
         queue_gesture_event(kGestureStopEvent);
-        send_gesture_error(503, "motor driver or firmware heartbeat unavailable");
+        send_gesture_error(503, "motor driver, heartbeat, or watchdog unavailable");
         return;
     }
     if (snapshot.ps4_connected) {

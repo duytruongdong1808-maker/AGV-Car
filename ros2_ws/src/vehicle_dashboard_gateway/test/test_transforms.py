@@ -34,6 +34,7 @@ from vehicle_dashboard_gateway.transforms import (  # noqa: E402
     downsample_points,
     grid_cell_to_world,
     laser_scan_to_points,
+    try_laser_scan_to_points,
     pixel_to_world,
     quaternion_to_yaw,
     world_to_grid_cell,
@@ -163,6 +164,16 @@ def test_laser_scan_downsampling_is_even_and_preserves_scan_order() -> None:
 def test_scan_rejects_invalid_limits(ranges, kwargs) -> None:
     with pytest.raises((TypeError, ValueError)):
         laser_scan_to_points(ranges, 0.0, 0.1, **kwargs)
+
+
+def test_callback_scan_conversion_drops_invalid_metadata() -> None:
+    assert try_laser_scan_to_points(
+        [1.0],
+        angle_min=math.nan,
+        angle_increment=0.1,
+        range_min=0.1,
+        range_max=5.0,
+    ) is None
 
 
 def test_clamp_and_teleop_limits_cover_edges_and_reject_nonfinite() -> None:

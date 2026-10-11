@@ -2,8 +2,6 @@
 
 #include "orc_hardware.h"
 
-#include <cmath>
-
 using namespace ohstem::robotics;
 
 namespace {
@@ -12,28 +10,11 @@ constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
 
 }  // namespace
 
-void OrcHardware::MotorAdapter::set_velocity(int motor_id, float duty) {
-    if (motor_id < 0 || motor_id >= 4) return;
-    duty = std::fmax(-1.0f, std::fmin(1.0f, duty));
-    duty_[motor_id] = duty;
-    const int percent = static_cast<int>(std::lround(
-        duty * 100.0f * orc_profile::kWheelDirection[motor_id]));
-    driver_.setMotors(orc_profile::kWheelPorts[motor_id], percent);
-}
-
-float OrcHardware::MotorAdapter::get_commanded_duty(int motor_id) const {
-    return motor_id >= 0 && motor_id < 4 ? duty_[motor_id] : 0.0f;
-}
-
-void OrcHardware::MotorAdapter::stop_all() {
-    driver_.stop(orc_profile::kWheelPorts[0] | orc_profile::kWheelPorts[1] |
-                 orc_profile::kWheelPorts[2] | orc_profile::kWheelPorts[3]);
-    for (float& duty : duty_) duty = 0.0f;
-}
-
 OrcHardware::OrcHardware(TwoWire& wire)
     : wire_(&wire),
-      driver_(wire, orc_profile::kMotorDriverAddress),
+      driver_(wire, orc_profile::kMotorDriverAddress,
+              orc_profile::kM3In1Pin, orc_profile::kM3In2Pin,
+              orc_profile::kM4In1Pin, orc_profile::kM4In2Pin),
       motors_(driver_),
       ps4_receiver_(wire, orc_profile::kPs4ReceiverAddress),
       gamepad_(&ps4_receiver_),
@@ -61,14 +42,17 @@ void OrcHardware::service_reconnects(uint32_t now_us) {
 void OrcHardware::try_motor_driver(uint32_t now_us) {
     if (!motor_retry_.due(now_us)) return;
     motors_.stop_all();
+    motors_.stop();
     status_.motor_driver_ready = driver_.begin();
     status_.motor_driver_io_ok = status_.motor_driver_ready &&
                                  driver_.communicationOk();
     if (status_.motor_driver_ready && status_.motor_driver_io_ok) {
+        motors_.clear_io_fault();
         motor_retry_.reset();
     } else {
         status_.motor_driver_ready = false;
         status_.motor_driver_io_ok = false;
+        motors_.latch_io_fault();
         motor_retry_.schedule(now_us);
     }
 }
@@ -101,11 +85,16 @@ void OrcHardware::try_imu(uint32_t now_us) {
     }
 }
 
-void OrcHardware::mark_motor_driver_lost(uint32_t now_us) {
+void OrcHardware::mark_motor_driver_lost(uint32_t now_us, bool attempt_stop) {
+    const bool was_ready = status_.motor_driver_ready || status_.motor_driver_io_ok;
     status_.motor_driver_ready = false;
     status_.motor_driver_io_ok = false;
-    motors_.stop_all();
-    motor_retry_.schedule(now_us);
+    motors_.latch_io_fault();
+    if (attempt_stop) {
+        motors_.stop_all();
+        motors_.stop();
+    }
+    if (was_ready) motor_retry_.schedule(now_us);
 }
 
 void OrcHardware::mark_ps4_lost(uint32_t now_us) {
@@ -133,7 +122,7 @@ OrcHardwareSample OrcHardware::poll(uint32_t now_us) {
         sample.encoder_sample_valid = read_encoder_pair(
             sample.raw_e1_ticks, sample.raw_e2_ticks);
         if (!sample.encoder_sample_valid) {
-            mark_motor_driver_lost(now_us);
+            mark_motor_driver_lost(now_us, true);
         }
     }
 
@@ -165,7 +154,17 @@ OrcHardwareSample OrcHardware::poll(uint32_t now_us) {
     return sample;
 }
 
-void OrcHardware::stop_all() { motors_.stop_all(); }
+bool OrcHardware::stop_all() {
+    const bool wheels_stopped = motors_.stop_all();
+    const bool conveyor_stopped = motors_.stop();
+    const bool stopped = wheels_stopped && conveyor_stopped;
+    if (!stopped) mark_motor_driver_lost(micros(), false);
+    return stopped;
+}
+
+void OrcHardware::report_motor_io_failure(uint32_t now_us) {
+    mark_motor_driver_lost(now_us, false);
+}
 
 bool OrcHardware::reset_encoders() {
     if (!status_.motor_driver_ready) return false;

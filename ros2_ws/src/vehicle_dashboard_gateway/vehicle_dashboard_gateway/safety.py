@@ -24,11 +24,17 @@ class RosFreshnessGate:
         default_factory=lambda: dict(REQUIRED_ROS_MAX_AGE)
     )
 
+    def is_fresh(self, source: str, now: float, last_seen: dict[str, float]) -> bool:
+        maximum_age = self.max_age.get(source)
+        return maximum_age is not None and (
+            now - last_seen.get(source, float('-inf')) < maximum_age
+        )
+
     def missing(self, now: float, last_seen: dict[str, float]) -> tuple[str, ...]:
         return tuple(
             source
-            for source, maximum_age in self.max_age.items()
-            if now - last_seen.get(source, float('-inf')) >= maximum_age
+            for source in self.max_age
+            if not self.is_fresh(source, now, last_seen)
         )
 
     def ready(self, now: float, last_seen: dict[str, float]) -> bool:

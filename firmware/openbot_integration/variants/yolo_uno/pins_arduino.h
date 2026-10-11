@@ -7,11 +7,11 @@
 #define USB_VID 0x303a
 #define USB_PID 0x1001
 
-#define PIN_NEOPIXEL 48
-static const uint8_t LED_BUILTIN = SOC_GPIO_PIN_COUNT + PIN_NEOPIXEL;
+#define PIN_NEOPIXEL 45
+static const uint8_t LED_BUILTIN = 48;
 #define BUILTIN_LED LED_BUILTIN
 #define LED_BUILTIN LED_BUILTIN
-#define RGB_BUILTIN LED_BUILTIN
+#define RGB_BUILTIN (SOC_GPIO_PIN_COUNT + PIN_NEOPIXEL)
 #define RGB_BRIGHTNESS 64
 
 static const uint8_t TX = 43;

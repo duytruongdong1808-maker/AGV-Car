@@ -90,6 +90,68 @@ describe("firmware status normalization", () => {
     });
   });
 
+  it("normalizes CPU and split memory resources, preserving measured zeros", () => {
+    const telemetry = normalizeFirmwareStatus({
+      resources: {
+        cpu: { window_ms: 1000, core0_pct: 0, core1_pct: 63 },
+        memory: {
+          internal: {
+            static_bytes: 100,
+            heap_total_bytes: 900,
+            heap_free_bytes: 600,
+            min_free_bytes: 550,
+            largest_free_block_bytes: 400,
+            used_bytes: 400,
+            capacity_bytes: 1000,
+            used_pct: 40,
+          },
+          psram: null,
+        },
+      },
+    });
+
+    expect(telemetry.resources).toEqual({
+      cpu: { windowMs: 1000, core0Pct: 0, core1Pct: 63 },
+      memory: {
+        internal: {
+          staticBytes: 100,
+          heapTotalBytes: 900,
+          heapFreeBytes: 600,
+          minFreeBytes: 550,
+          largestFreeBlockBytes: 400,
+          usedBytes: 400,
+          capacityBytes: 1000,
+          usedPct: 40,
+        },
+        psram: null,
+      },
+    });
+  });
+
+  it("keeps missing and invalid resource readings unavailable", () => {
+    expect(normalizeFirmwareStatus({}).resources).toBeNull();
+    const telemetry = normalizeFirmwareStatus({
+      resources: {
+        cpu: { window_ms: -1, core0_pct: Number.NaN, core1_pct: 101 },
+        memory: {
+          internal: { used_pct: 101, heap_free_bytes: -4 },
+          psram: null,
+        },
+      },
+    });
+
+    expect(telemetry.resources?.cpu).toEqual({
+      windowMs: null,
+      core0Pct: null,
+      core1Pct: null,
+    });
+    expect(telemetry.resources?.memory.internal).toMatchObject({
+      usedPct: null,
+      heapFreeBytes: null,
+    });
+    expect(telemetry.resources?.memory.psram).toBeNull();
+  });
+
   it("masks initialized zeros when the related data is invalid or unavailable", () => {
     const telemetry = normalizeFirmwareStatus({
       state: "calibration-locked",
@@ -129,7 +191,7 @@ describe("firmware status normalization", () => {
 });
 
 describe("ROS gateway normalization", () => {
-  it("uses only valid, finite gateway snapshots", () => {
+  it("keeps the map visible when ROS telemetry is valid", () => {
     expect(
       normalizeRosSnapshot({ valid: false, pose: { x: 0, y: 0, yaw: 0 } }),
     ).toBeNull();
@@ -138,12 +200,159 @@ describe("ROS gateway normalization", () => {
       mode: "simulation",
       pose: { x: 0, y: 0, yaw: 0 },
       velocity: { vx: 0, vy: 0, wz: 0 },
+      map: {
+        width: 2,
+        height: 2,
+        resolution: 0.1,
+        origin: { x: -1, y: -1, yaw: 0 },
+        data: [0, 100, -1, 50],
+      },
+      lidar: [{ x: 1.2, y: -0.4 }],
       health: { ros: true, controller: true, lidar: true, localization: true },
       navigation: { state: "idle" },
     });
     expect(telemetry?.pose).toEqual({ x: 0, y: 0, yaw: 0 });
     expect(telemetry?.velocity).toEqual({ vx: 0, vy: 0, wz: 0 });
+    expect(telemetry?.command).toBeNull();
+    expect(telemetry?.occupancyGrid?.data).toEqual([0, 100, -1, 50]);
+    expect(telemetry?.lidarPoints).toEqual([{ x: 1.2, y: -0.4 }]);
+    expect(telemetry?.mapStatus).toBe("ready");
+    expect(telemetry?.lidarStatus).toBe("ready");
     expect(telemetry?.batteryV).toBeNull();
     expect(telemetry?.hardware.imuReady).toBeNull();
+    expect(telemetry?.resources).toBeNull();
+    const firmware = normalizeFirmwareStatus({
+      hardware: { motor_driver: true },
+    });
+    expect(firmware.source).toBe("esp32");
+    expect(firmware.mapStatus).toBe("unsupported");
+    expect(firmware.occupancyGrid).toBeNull();
+  });
+
+  it("keeps the map visible and hides pose when localization TF is stale", () => {
+    const telemetry = normalizeRosSnapshot({
+      valid: true,
+      mode: "simulation",
+      pose: null,
+      velocity: { vx: 0, vy: 0, wz: 0 },
+      map: {
+        width: 1,
+        height: 1,
+        resolution: 0.1,
+        origin: { x: 0, y: 0, yaw: 0 },
+        data: [100],
+      },
+      lidar: [],
+      health: {
+        ros: false,
+        controller: false,
+        odometry: true,
+        lidar: false,
+        localization: false,
+        amcl: false,
+      },
+    });
+
+    expect(telemetry?.occupancyGrid?.data).toEqual([100]);
+    expect(telemetry?.mapStatus).toBe("ready");
+    expect(telemetry?.pose).toBeNull();
+    expect(telemetry?.velocity).toEqual({ vx: 0, vy: 0, wz: 0 });
+    expect(telemetry?.state).toBe("fault/disconnected");
+    expect(telemetry?.fault).toBe("teleop-inputs-unavailable");
+    expect(telemetry?.rosHealth).toEqual({
+      ros: false,
+      controller: false,
+      odometry: true,
+      lidar: false,
+      localization: false,
+      amcl: false,
+    });
+  });
+
+  it("reuses the prior map when unchanged snapshots omit its cells", () => {
+    const map = {
+      width: 1,
+      height: 1,
+      resolution: 0.1,
+      origin: { x: 0, y: 0, yaw: 0 },
+      data: [0],
+    };
+    const first = normalizeRosSnapshot({
+      valid: true,
+      map_revision: 9001,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+      map,
+    });
+    const next = normalizeRosSnapshot({
+      valid: true,
+      map_revision: 9001,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+    });
+
+    expect(next?.occupancyGrid).toBe(first?.occupancyGrid);
+  });
+
+  it("rejects snapshots with missing or malformed occupancy grids", () => {
+    const base = {
+      valid: true,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+    };
+    expect(normalizeRosSnapshot(base)).toBeNull();
+    expect(
+      normalizeRosSnapshot({
+        ...base,
+        map: {
+          width: 2,
+          height: 2,
+          resolution: 0.1,
+          origin: { x: 0, y: 0, yaw: 0 },
+          data: [0, 1, 2],
+        },
+      }),
+    ).toBeNull();
+    expect(
+      normalizeRosSnapshot({
+        ...base,
+        map: {
+          width: 2,
+          height: 2,
+          resolution: Number.NaN,
+          origin: { x: 0, y: 0, yaw: 0 },
+          data: [0, 0, 0, 0],
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps malformed or stale lidar out of the rendered overlay", () => {
+    const map = {
+      width: 1,
+      height: 1,
+      resolution: 0.1,
+      origin: { x: 0, y: 0, yaw: 0 },
+      data: [0],
+    };
+    const base = {
+      valid: true,
+      pose: { x: 0, y: 0, yaw: 0 },
+      velocity: { vx: 0, vy: 0, wz: 0 },
+      map,
+      health: { lidar: false },
+    };
+    const stale = normalizeRosSnapshot({
+      ...base,
+      lidar: [{ x: 0.5, y: 0.5 }],
+    });
+    expect(stale?.lidarStatus).toBe("stale");
+    const malformed = normalizeRosSnapshot({
+      ...base,
+      health: { lidar: true },
+      lidar: [{ x: Number.POSITIVE_INFINITY, y: 0 }],
+    });
+    expect(malformed?.lidarPoints).toBeNull();
+    expect(malformed?.lidarStatus).toBe("invalid");
   });
 });

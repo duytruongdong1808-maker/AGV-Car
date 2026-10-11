@@ -19,6 +19,14 @@ ros2 launch vehicle_localization localization.launch.py \
 For the complete supported stack, use `vehicle_bringup`; it selects exactly
 one of SLAM and AMCL so only one node publishes `map -> odom`.
 
+Live mapping stamps `map -> odom` from the ROS clock (`restamp_tf: true`) with
+the upstream 0.5 s transform margin. This covers the measured 0.35 s simulation
+pause in TF publication when WSL adjusts its host clock backwards. It is a
+workaround for the distro SLAM publisher's system-clock timer; sensor timestamps
+and wheel odometry still use the simulation clock. Larger host-clock jumps can
+still interrupt mapping navigation; map-based AMCL localization is the tested
+preview mode on this WSL machine.
+
 ## Build
 
 ```bash
