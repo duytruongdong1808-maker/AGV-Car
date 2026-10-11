@@ -33,6 +33,11 @@ TEST(OpenBotProtocol, ParsesFeatureAndRates) {
     const auto wheel = parse_line("w500\n");
     EXPECT_EQ(wheel.type, openbot_protocol::CommandType::kWheelRate);
     EXPECT_EQ(wheel.first, 500);
+
+    EXPECT_EQ(parse_line("?\n").type,
+              openbot_protocol::CommandType::kDiagnostics);
+    EXPECT_EQ(parse_line("?extra\n").type,
+              openbot_protocol::CommandType::kInvalid);
 }
 
 TEST(OpenBotProtocol, RejectsMalformedOrOverflowingCommands) {
@@ -63,4 +68,3 @@ TEST(OpenBotProtocol, ResynchronizesAfterInvalidMessage) {
 }
 
 }  // namespace
-

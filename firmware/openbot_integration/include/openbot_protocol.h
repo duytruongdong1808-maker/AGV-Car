@@ -15,6 +15,7 @@ enum class CommandType {
     kHeartbeat,
     kVoltageRate,
     kWheelRate,
+    kDiagnostics,
     kUnsupported,
     kInvalid,
 };
@@ -103,6 +104,10 @@ class Parser {
                 return parse_single_integer(CommandType::kVoltageRate);
             case 'w':
                 return parse_single_integer(CommandType::kWheelRate);
+            case '?':
+                return body_length_ == 0
+                           ? Command{CommandType::kDiagnostics, 0, 0}
+                           : Command{CommandType::kInvalid, 0, 0};
             case 'b':
             case 'i':
             case 'l':
@@ -129,4 +134,3 @@ class Parser {
 };
 
 }  // namespace openbot_protocol
-
