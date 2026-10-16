@@ -22,6 +22,7 @@ public:
         return has_packet_ &&
                static_cast<uint32_t>(now_us - last_packet_us_) <= kGraceUs;
     }
+    uint32_t last_packet_us() const { return last_packet_us_; }
 
 private:
     bool has_packet_ = false;

@@ -16,6 +16,7 @@ import { PosePlot } from "./components/RobotVisuals";
 import { formatValue } from "./lib/format";
 import { useRobotTelemetry } from "./hooks/useRobotTelemetry";
 import { GestureControlPanel } from "./components/GestureControlPanel";
+import { LidarPage } from "./components/LidarPage";
 import { OperatorStatusStrip } from "./components/OperatorStatusStrip";
 import { buildOperatorStatus } from "./lib/operatorStatus";
 import type { ConnectionState, DataSource } from "./types/telemetry";
@@ -25,6 +26,7 @@ type PageKey =
   | "control"
   | "telemetry"
   | "sensors"
+  | "lidar"
   | "odometry"
   | "diagnostics"
   | "settings";
@@ -34,6 +36,7 @@ const NAV_ITEMS: Array<{ key: PageKey; label: string; icon: IconName }> = [
   { key: "control", label: "Manual Control", icon: "control" },
   { key: "telemetry", label: "Telemetry", icon: "telemetry" },
   { key: "sensors", label: "Sensors", icon: "sensors" },
+  { key: "lidar", label: "LiDAR", icon: "lidar" },
   { key: "odometry", label: "Odometry", icon: "odometry" },
   { key: "diagnostics", label: "Diagnostics", icon: "diagnostics" },
   { key: "settings", label: "Settings", icon: "settings" },
@@ -57,6 +60,10 @@ const PAGE_COPY: Record<PageKey, { title: string; description: string }> = {
   sensors: {
     title: "Sensors",
     description: "Hardware readiness and the latest valid sensor readings.",
+  },
+  lidar: {
+    title: "LiDAR",
+    description: "Radar LDS02RR · USB riêng · Motor M4, TX vào A1 / GPIO2.",
   },
   odometry: {
     title: "Odometry",
@@ -184,11 +191,13 @@ function Sidebar({
           </div>
           <p className="sidebar-privacy">
             <span className="privacy-dot" />
-            {source === "ros2"
-              ? "ROS session · Read-only"
-              : active === "control"
-                ? "Local session · Gesture control"
-                : "Local session · Telemetry"}
+            {active === "lidar"
+              ? "Local session · LiDAR USB"
+              : source === "ros2"
+                ? "ROS session · Read-only"
+                : active === "control"
+                  ? "Local session · Gesture control"
+                  : "Local session · Telemetry"}
           </p>
         </div>
       </aside>
@@ -575,6 +584,8 @@ function PageContent({
       );
     case "odometry":
       return <OdometryPage source={source} telemetry={telemetry} />;
+    case "lidar":
+      return null;
     case "diagnostics":
       return (
         <>
@@ -594,6 +605,7 @@ function PageContent({
 export default function App() {
   const telemetryState = useRobotTelemetry();
   const [page, setPage] = useState<PageKey>("overview");
+  const [lidarVisited, setLidarVisited] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<ThemePreference>(storedTheme);
   const [systemPrefersDark, setSystemPrefersDark] = useState(
@@ -636,6 +648,11 @@ export default function App() {
     );
   };
 
+  const selectPage = (next: PageKey) => {
+    if (next === "lidar") setLidarVisited(true);
+    setPage(next);
+  };
+
   return (
     <div className="app-shell" data-theme={effectiveTheme}>
       <a className="skip-link" href="#page-content">
@@ -644,7 +661,7 @@ export default function App() {
       <Sidebar
         active={page}
         source={telemetryState.source}
-        onSelect={setPage}
+        onSelect={selectPage}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
       />
@@ -663,25 +680,30 @@ export default function App() {
             <div>
               <span className="page-eyebrow">
                 MECANUM AGV ·{" "}
-                {telemetryState.source === "ros2"
-                  ? "ROS 2 SESSION"
-                  : "LOCAL TELEMETRY"}
+                {page === "lidar"
+                  ? "LOCAL LIDAR USB"
+                  : telemetryState.source === "ros2"
+                    ? "ROS 2 SESSION"
+                    : "LOCAL TELEMETRY"}
               </span>
               <h2>{copy.title}</h2>
               <p>{copy.description}</p>
             </div>
-            <div
-              className={`snapshot-badge ${operatorStatus.freshness.tone === "good" ? "is-live" : ""}`}
-            >
-              <span className="snapshot-light" />
-              <span>
-                {operatorStatus.freshness.tone === "good"
-                  ? "Live snapshot"
-                  : operatorStatus.freshness.label}
-              </span>
-            </div>
+            {page !== "lidar" && (
+              <div
+                className={`snapshot-badge ${operatorStatus.freshness.tone === "good" ? "is-live" : ""}`}
+              >
+                <span className="snapshot-light" />
+                <span>
+                  {operatorStatus.freshness.tone === "good"
+                    ? "Live snapshot"
+                    : operatorStatus.freshness.label}
+                </span>
+              </div>
+            )}
           </div>
-          {telemetryState.error &&
+          {page !== "lidar" &&
+            telemetryState.error &&
             telemetryState.connection !== "connecting" && (
               <div
                 className={`connection-notice ${telemetryState.connection === "disconnected" ? "is-error" : ""}`}
@@ -700,6 +722,16 @@ export default function App() {
                 </span>
               </div>
             )}
+          {lidarVisited && page !== "lidar" && (
+            <div className="lidar-background-notice" role="status">
+              <Icon name="lidar" size={18} />
+              <span>Phiên LiDAR vẫn mở khi chuyển tab.</span>
+              <button type="button" onClick={() => selectPage("lidar")}>
+                Trở về radar / Dừng motor
+              </button>
+            </div>
+          )}
+          <LidarPage active={page === "lidar"} visited={lidarVisited} />
           <PageContent
             page={page}
             source={telemetryState.source}
@@ -714,9 +746,11 @@ export default function App() {
             <span>AGV car · Mecanum mobile platform</span>
             <span>
               <i />
-              {page === "control" && telemetryState.source === "esp32"
-                ? "Gesture lease · PS4 priority"
-                : "Read-only telemetry · Local connection"}
+              {page === "lidar"
+                ? "LiDAR USB · Start / Stop trong radar"
+                : page === "control" && telemetryState.source === "esp32"
+                  ? "Gesture lease · PS4 priority"
+                  : "Read-only telemetry · Local connection"}
             </span>
           </footer>
         </div>

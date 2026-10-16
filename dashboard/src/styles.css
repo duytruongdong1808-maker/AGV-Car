@@ -5506,3 +5506,196 @@ a:focus-visible,
 .gesture-checks > div.is-warning > i {
   background: var(--status-warn);
 }
+
+.lidar-page {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lidar-page[hidden] {
+  display: none;
+}
+
+.lidar-toolbar,
+.lidar-background-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.lidar-toolbar strong {
+  font-size: 15px;
+}
+
+.lidar-toolbar p,
+.lidar-session-note,
+.lidar-help {
+  margin: 6px 0 0;
+  color: var(--muted-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.lidar-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.lidar-actions button,
+.lidar-actions a,
+.lidar-background-notice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.lidar-actions a:hover,
+.lidar-actions button:hover,
+.lidar-background-notice button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.lidar-help {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.lidar-help summary {
+  color: var(--text);
+  cursor: pointer;
+}
+
+.lidar-help p {
+  margin: 10px 0 0;
+}
+
+.lidar-help code {
+  color: var(--text);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.lidar-help a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.lidar-session-note {
+  margin: 0 2px;
+}
+
+.lidar-radar-frame {
+  width: 100%;
+  height: max(820px, calc(100vh - 230px));
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0c171c;
+}
+
+.lidar-radar-shell {
+  position: relative;
+  min-width: 0;
+}
+
+.lidar-radar-shell.is-pending .lidar-radar-frame {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.lidar-radar-placeholder {
+  display: flex;
+  min-height: 280px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted-text);
+  background: var(--surface);
+}
+
+.lidar-radar-placeholder > svg {
+  color: var(--accent);
+}
+
+.lidar-radar-placeholder.is-unavailable > svg {
+  color: var(--status-warn);
+}
+
+.lidar-radar-placeholder h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.lidar-radar-placeholder p {
+  max-width: 760px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.lidar-radar-placeholder a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.lidar-radar-placeholder code {
+  color: var(--text);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.lidar-background-notice {
+  justify-content: flex-start;
+  margin-bottom: 14px;
+  color: var(--muted-text);
+  font-size: 13px;
+}
+
+.lidar-background-notice button {
+  margin-left: auto;
+}
+
+@media (max-width: 700px) {
+  .lidar-toolbar,
+  .lidar-background-notice {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .lidar-radar-frame {
+    height: 1150px;
+  }
+
+  .lidar-background-notice button {
+    margin-left: 0;
+  }
+}

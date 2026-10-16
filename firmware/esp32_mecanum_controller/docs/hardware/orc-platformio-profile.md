@@ -33,14 +33,23 @@ diagnostic read above.
 M1/M2/M3/E1/E2 are logical Motor Driver V2 ports. M1/M2/E1/E2 use I2C;
 M3 requires local ESP32 PWM on GPIO5 (D2) and GPIO4 (A3), as defined by
 [OhStem mdv2.py](https://github.com/AITT-VN/yolouno_extension_robotics/blob/main/mdv2.py).
-M4's GPIO8 (A7) and GPIO7 (A6) are initialized at zero speed because the
+M4's GPIO14 (A7) and GPIO13 (A6) are initialized at zero speed because the
 vendored C++ driver enables local PWM only when all four M3/M4 pins are supplied.
 Keep these four GPIOs reserved for the motor driver. Encoder counters remain
 on I2C; do not treat E1/E2 as ESP32 PCNT pins.
 
 ## Deliberately excluded
 
-M4, S1, S2 and LiDAR are not used by this firmware.
+S1 and S2 are not used by this firmware. LDS02RR now uses A1/GPIO2 UART RX in the A0/A1 Grove port
+and M4 GPIO14/13. Electrical calibration remains unverified; the operator-requested
+bench override in `orc-lds02rr-7` permits manual START using PID at 7 Hz under a
+100% duty ceiling (`motor_control=pid`). Boot/reconnect and watchdog stops
+remain active. Firmware v6 restored fixed output with packet diagnostics; v7
+selects PID targeting 7 Hz by user request. Invalid-index packets and their points are rejected
+together. Deadline readiness uses current health, while cumulative misses remain
+diagnostic; a new explicit START is required after recovery.
+See [LDS02RR M4/A1](lidar-m4-a0.md). M3/M4 use separate, explicitly allocated
+LEDC timers via the hub PWM backend, rather than automatic analogWrite channels.
 
 ## M3 conveyor bench verification
 

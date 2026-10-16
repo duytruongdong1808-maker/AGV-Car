@@ -23,8 +23,13 @@ constexpr uint8_t kMpu6050Address1 = 0x69;
 // all four inputs to be configured before it enables either local motor.
 constexpr int kM3In1Pin = 5;  // Yolo Uno D2
 constexpr int kM3In2Pin = 4;  // Yolo Uno A3
-constexpr int kM4In1Pin = 8;  // Yolo Uno A7
-constexpr int kM4In2Pin = 7;  // Yolo Uno A6
+constexpr int kM4In1Pin = 14;  // Yolo Uno A7
+constexpr int kM4In2Pin = 13;  // Yolo Uno A6
+
+constexpr int kLidarRxPin = 2;  // Grove A1, UART1 RX
+constexpr int kLidarAltRxPin = 1;  // Grove A0, passive UART2 diagnostics only
+constexpr uint32_t kLidarBaud = 115200;
+constexpr uint8_t kLidarMotorPort = 0x08;  // M4, not a GPIO number
 
 // OhStem Motor Driver V2 port bitmasks: M1, M2, M3, E1, E2.
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};

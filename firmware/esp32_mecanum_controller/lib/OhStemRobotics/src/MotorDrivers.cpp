@@ -1,6 +1,7 @@
 #include "MotorDrivers.h"
 
 #include <math.h>
+#include "lidar/motor_bus.h"
 
 namespace ohstem {
 namespace robotics {
@@ -107,10 +108,12 @@ bool MotorDriverV2::begin() {
   wire_->begin();
 
   if (m3In1Pin_ >= 0 && m3In2Pin_ >= 0 && m4In1Pin_ >= 0 && m4In2Pin_ >= 0) {
-    pinMode(m3In1Pin_, OUTPUT);
-    pinMode(m3In2Pin_, OUTPUT);
-    pinMode(m4In1Pin_, OUTPUT);
-    pinMode(m4In2Pin_, OUTPUT);
+    if (localWriter_ == nullptr) {
+      pinMode(m3In1Pin_, OUTPUT);
+      pinMode(m3In2Pin_, OUTPUT);
+      pinMode(m4In1Pin_, OUTPUT);
+      pinMode(m4In2Pin_, OUTPUT);
+    }
     localMotorsReady_ = true;
   }
 
@@ -188,6 +191,10 @@ bool MotorDriverV2::readBytes(uint8_t reg, uint8_t* buffer, size_t len) {
 }
 
 void MotorDriverV2::setLocalMotor(uint8_t index, int speed) {
+  if (localWriter_ != nullptr) {
+    if (!localWriter_(localContext_, index, speed, false)) lastIoOk_ = false;
+    return;
+  }
   if (!localMotorsReady_) {
     return;
   }
@@ -222,6 +229,10 @@ void MotorDriverV2::setLocalMotor(uint8_t index, int speed) {
 }
 
 void MotorDriverV2::brakeLocalMotor(uint8_t index) {
+  if (localWriter_ != nullptr) {
+    if (!localWriter_(localContext_, index, 0, true)) lastIoOk_ = false;
+    return;
+  }
   if (!localMotorsReady_) {
     return;
   }
@@ -242,6 +253,16 @@ void MotorDriverV2::brakeLocalMotor(uint8_t index) {
 
   digitalWrite(in1, HIGH);
   digitalWrite(in2, HIGH);
+}
+
+bool MotorDriverV2::setM4BusActive(bool active) {
+  uint8_t payload[4]{};
+  lidar::m4_bus_payload(active, payload);
+  wire_->beginTransmission(address_);
+  const bool register_ok = wire_->write(kRegMotorIndex) == 1;
+  const bool payload_ok = wire_->write(payload, sizeof(payload)) == sizeof(payload);
+  lastIoOk_ = wire_->endTransmission() == 0 && register_ok && payload_ok;
+  return lastIoOk_;
 }
 
 void MotorDriverV2::setMotors(uint8_t motors, int speed) {

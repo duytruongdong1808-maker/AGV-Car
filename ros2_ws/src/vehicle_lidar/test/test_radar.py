@@ -1,0 +1,524 @@
+import json
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+from queue import Queue, Empty
+from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
+from http.server import ThreadingHTTPServer
+
+import pytest
+from vehicle_lidar.protocol import JsonLineBuffer
+from vehicle_lidar.radar import RadarBridge, make_handler, motor_status_message
+from vehicle_lidar.usb_bridge import ClientHub
+from test_orc_profile import identity
+from test_reference_host import make_scan
+
+
+class FragmentedHub:
+    """USB protocol fixture; deliberately never touches an OS serial device."""
+    def __init__(self, lost_hellos=0):
+        self.is_open = False
+        self.writes = []
+        self.incoming = Queue()
+        self.lost_hellos = lost_hellos
+
+    def open(self):
+        self.is_open = True
+
+    def close(self):
+        self.is_open = False
+
+    def write(self, data):
+        command = data.decode().strip()
+        self.writes.append(command)
+        if command == "hello" and self.lost_hellos:
+            self.lost_hellos -= 1
+            return len(data)
+        hello, status = identity()
+        record = hello if command == "hello" else status if command == "status" else None
+        if record:
+            payload = (json.dumps(record) + "\n").encode()
+            for chunk in (payload[:17], payload[17:59], payload[59:]):
+                self.incoming.put(chunk)
+        return len(data)
+
+    def readline(self, _limit):
+        try:
+            return self.incoming.get(timeout=0.01)
+        except Empty:
+            return b""
+
+
+def test_fragmented_v7_usb_handshake_allows_explicit_pid_7hz_bench_start(monkeypatch):
+    from vehicle_lidar import radar
+    device = FragmentedHub()
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    bridge.last_scan_quality = {"valid_points": 1}
+    try:
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        assert bridge.snapshot()["last_scan_quality"] is None
+        assert bridge.snapshot()["motor_locked"] is False
+        assert bridge.snapshot()["target_hz"] == 5.0
+        bridge.command("start")
+        assert "start" in device.writes
+        assert "stop" in device.writes
+    finally:
+        bridge.disconnect()
+    assert not device.is_open
+
+
+def test_discovery_retries_hello_after_priority_stop_flush(monkeypatch):
+    from vehicle_lidar import radar
+    device = FragmentedHub(lost_hellos=2)
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    try:
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 4
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        assert device.writes.count("hello") >= 3
+        assert "start" not in device.writes
+    finally:
+        bridge.disconnect()
+
+
+@pytest.mark.parametrize(
+    ("control_source", "legacy_status", "expected_stop_count"),
+    [("ps4", False, 1), ("usb", False, 2), ("none", False, 2),
+     ("unknown", False, 2), (None, True, 2)],
+)
+def test_reader_idle_timeout_preserves_ps4_owner_but_stops_usb_or_legacy(
+        monkeypatch, control_source, legacy_status, expected_stop_count):
+    from vehicle_lidar import radar
+
+    class NoopHeartbeat:
+        def __init__(self, _bridge):
+            pass
+
+        def start(self):
+            pass
+
+        def check(self):
+            pass
+
+        def stop(self):
+            pass
+
+    class IdleSerial:
+        def __init__(self):
+            self.is_open = True
+            self.writes = []
+
+        def write(self, data):
+            self.writes.append(data.decode("ascii").strip())
+
+        def readline(self, _limit):
+            bridge.exit.set()
+            return b""
+
+        def close(self):
+            self.is_open = False
+
+    bridge = RadarBridge()
+    hello, status = identity()
+    status.update(motor="RUN")
+    if not legacy_status:
+        status["control_source"] = control_source
+    bridge.hello = hello
+    bridge.status = status
+    bridge.validated = bridge.connected = True
+    bridge.last_client = 0
+    device = IdleSerial()
+    bridge.serial = device
+    clock = iter((0, 5))
+    monkeypatch.setattr(radar, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(radar, "Heartbeat", NoopHeartbeat)
+
+    bridge._reader()
+
+    # _reader always sends the existing final STOP; only USB/legacy gets the
+    # additional idle-timeout STOP.
+    assert device.writes.count("stop") == expected_stop_count
+    assert not device.is_open
+
+
+@pytest.mark.parametrize("control_source", ["ps4", "usb"])
+def test_snapshot_forwards_control_source(control_source):
+    bridge = RadarBridge()
+    bridge.status = {"control_source": control_source}
+
+    assert bridge.snapshot()["control_source"] == control_source
+
+
+def test_snapshot_defaults_control_source_to_none():
+    assert RadarBridge().snapshot()["control_source"] == "none"
+
+
+def test_explicit_stop_command_remains_global_when_ps4_owns_motor():
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.status.update(motor="RUN", control_source="ps4")
+    bridge.connected = bridge.validated = True
+    writes = []
+    bridge._write = writes.append
+
+    bridge.command("stop")
+
+    assert writes == ["stop", "status"]
+
+
+@pytest.mark.parametrize("reason", ["ps4_toggle_off", "ps4_disconnected"])
+def test_ps4_stop_reasons_have_specific_status_messages(reason):
+    assert "PS4" in motor_status_message(dict(motor="STOP", stop_reason=reason))
+
+
+def test_discovery_discards_malformed_usb_tail_before_validating(monkeypatch):
+    from vehicle_lidar import radar
+    device = FragmentedHub(lost_hellos=2)
+    device.incoming.put(b'{"type":"ack","target_board":"ORC_K2"garbled\n')
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    try:
+        bridge.connect("fixture-only")
+        assert not bridge.validated
+        with pytest.raises(ValueError, match="Kết nối"):
+            bridge.command("start")
+        deadline = time.monotonic() + 4
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        assert device.writes.count("hello") >= 3
+        assert "start" not in device.writes
+    finally:
+        bridge.disconnect()
+
+
+@pytest.mark.parametrize("payload", [b'{"bad":invalid}\n', b"legacy telemetry\n"])
+def test_discovery_deadline_applies_even_when_usb_never_goes_idle(monkeypatch, payload):
+    from vehicle_lidar import radar
+    clock = iter(i / 4 for i in range(100))
+    monkeypatch.setattr(radar, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    bridge = RadarBridge()
+    device = FragmentedHub()
+    device.open()
+    device.readline = lambda _limit: payload
+    bridge.serial = device
+    bridge.connected = bridge.connecting = True
+    bridge._reader()
+    assert not bridge.connected and not bridge.validated
+    assert "hello/status" in bridge.error
+    assert "start" not in device.writes
+    assert not device.is_open
+
+
+def test_malformed_json_after_validation_still_disconnects(monkeypatch):
+    from vehicle_lidar import radar
+    device = FragmentedHub()
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    try:
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        device.incoming.put(b'{"type":"status"corrupt}\n')
+        deadline = time.monotonic() + 2
+        while bridge.connected and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not bridge.connected and not bridge.validated
+        assert bridge.error
+        assert "start" not in device.writes
+    finally:
+        bridge.disconnect()
+
+
+@pytest.mark.parametrize("wrong_profile", [True, False])
+def test_discovery_rejects_valid_json_with_wrong_profile_or_schema(wrong_profile):
+    bridge = RadarBridge()
+    device = FragmentedHub()
+    device.open()
+    hello, _ = identity()
+    if wrong_profile:
+        hello["target_board"] = "S3_N16R8"
+    else:
+        del hello["uart_baud"]
+    device.incoming.put((json.dumps(hello) + "\n").encode())
+    bridge.serial = device
+    bridge.connected = bridge.connecting = True
+    bridge._reader()
+    assert not bridge.connected and not bridge.validated
+    assert bridge.error
+    assert "start" not in device.writes
+    assert not device.is_open
+
+
+@pytest.mark.parametrize("bad_record", ["hello", "status"])
+@pytest.mark.parametrize(
+    ("firmware", "rx_gpio", "pwm_gpio", "dir_gpio", "motor_control"),
+    [("orc-lds02rr-1", 1, 8, 7, "pid"), ("orc-lds02rr-2", 1, 8, 7, "pid"),
+     ("orc-lds02rr-3", 1, 14, 13, "pid"),
+     ("orc-lds02rr-4", 2, 14, 13, "fixed_full"),
+     ("orc-lds02rr-5", 2, 14, 13, "pid")],
+)
+def test_discovery_rejects_old_orc_profiles_without_motor_command(
+        bad_record, firmware, rx_gpio, pwm_gpio, dir_gpio, motor_control):
+    bridge = RadarBridge()
+    device = FragmentedHub()
+    device.open()
+    hello, status = identity()
+    old_record = hello if bad_record == "hello" else status
+    old_record.update(firmware=firmware, rx_gpio=rx_gpio,
+                      pwm_gpio=pwm_gpio, dir_gpio=dir_gpio, motor_control=motor_control)
+    device.incoming.put((json.dumps(hello) + "\n").encode())
+    device.incoming.put((json.dumps(status) + "\n").encode())
+    bridge.serial = device
+    bridge.connected = bridge.connecting = True
+
+    bridge._reader()
+
+    assert not bridge.connected and not bridge.validated
+    assert bridge.error
+    assert "start" not in device.writes
+    assert not device.is_open
+
+
+def test_overlapping_connections_leave_only_one_device_and_reader(monkeypatch):
+    from vehicle_lidar import radar
+    devices = []
+    def make_device():
+        device = FragmentedHub()
+        devices.append(device)
+        return device
+    monkeypatch.setattr(radar.serial, "Serial", make_device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device=p, description="fixture", hwid="303A:1001")
+        for p in ("fixture-a", "fixture-b")])
+    bridge = RadarBridge()
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(bridge.connect, port) for port in ("fixture-a", "fixture-b")]
+            for job in jobs:
+                job.result(timeout=4)
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        assert len(devices) == 2
+        assert sum(device.is_open for device in devices) == 1
+        assert bridge.serial is devices[-1]
+        assert bridge.thread.is_alive()
+        assert all("start" not in device.writes for device in devices)
+    finally:
+        bridge.disconnect()
+    assert all(not device.is_open for device in devices)
+
+
+def test_radar_refuses_locked_start_without_writing_to_usb():
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.status["motor_control"] = "pid"
+    bridge.connected = bridge.validated = True
+    writes = []
+    bridge._write = writes.append
+    with pytest.raises(ValueError, match="locked"):
+        bridge.command("start")
+    assert writes == []
+    bridge.command("stop")
+    assert writes == ["stop", "status"]
+    assert bridge.snapshot()["motor_locked"] is True
+
+
+def test_bus_diagnostics_do_not_claim_motor_voltage_or_rotation():
+    bridge = RadarBridge()
+    assert bridge.snapshot()["motor_bus_ok"] is None
+    bridge.status = dict(motor_bus_active=True, motor_bus_ok=True,
+                         motor="RUN", scan_hz=0, rx_bytes=0, ros_dropped=7)
+    snapshot = bridge.snapshot()
+    assert snapshot["motor_bus_active"] is True
+    assert snapshot["motor_bus_ok"] is True
+    assert snapshot["ros_dropped"] == 7
+    assert snapshot["scan_hz"] == 0 and snapshot["rx_bytes"] == 0
+    for reason in ("motor_bus_start_failed", "motor_bus_stop_failed"):
+        assert "I2C" in motor_status_message(dict(motor="STOP", stop_reason=reason))
+
+
+def test_passive_alternate_rx_diagnostics_do_not_become_scan_data():
+    bridge = RadarBridge()
+    bridge.status = dict(rx_bytes=0, rx_alt_gpio=2, rx_alt_bytes=120,
+                         rx_gpio_level=1, rx_alt_gpio_level=0,
+                         packet_usable_readings=12, packet_invalid_data_readings=2,
+                         packet_strength_warnings=1, packet_zero_distances=3,
+                         index_transitions=8, index_invalid=0, index_duplicates=0,
+                         index_backwards=0)
+    snapshot = bridge.snapshot()
+    assert snapshot["rx_alt_bytes"] == 120 and snapshot["rx_alt_gpio"] == 2
+    assert snapshot["rx_gpio_level"] == 1 and snapshot["rx_alt_gpio_level"] == 0
+    assert snapshot["rx_bytes"] == 0 and snapshot["frames"] == 0
+    assert snapshot["last_scan_quality"] is None
+    assert snapshot["points"] == []
+    assert snapshot["packet_usable_readings"] == 12
+    assert snapshot["packet_invalid_data_readings"] == 2
+    assert snapshot["packet_strength_warnings"] == 1
+    assert snapshot["packet_zero_distances"] == 3
+    assert snapshot["index_transitions"] == snapshot["index_valid_transitions"] == 8
+
+
+def test_measurement_packet_counter_is_forwarded_only_when_firmware_provides_it():
+    bridge = RadarBridge()
+    assert bridge.snapshot()["measurement_packets"] is None
+    bridge.status["measurement_packets"] = 27
+    assert bridge.snapshot()["measurement_packets"] == 27
+
+
+def test_radar_bench_start_requires_explicit_action_and_preserves_warning():
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    writes = []
+    bridge._write = writes.append
+    assert bridge.snapshot()["motor_locked"] is False
+    assert bridge.snapshot()["motor_bench_override"] is True
+    assert bridge.snapshot()["target_hz"] == 5.0
+    assert writes == []
+    bridge.command("start")
+    assert writes == ["start", "status"]
+
+
+def test_pid_snapshot_exposes_target_and_retained_diagnostics():
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.status.update(duty_raw=0, pwm_hz=0, rx_bytes=0,
+                         last_run_duty_raw=2048, last_run_pwm_hz=0,
+                         stop_reason="startup_timeout")
+    bridge.connected = bridge.validated = True
+    snapshot = bridge.snapshot()
+    assert snapshot["motor_control"] == "pid"
+    assert snapshot["max_duty"] == 1
+    assert snapshot["target_hz"] == 5.0
+    assert snapshot["duty_raw"] == 0
+    assert snapshot["last_run_duty_raw"] == 2048
+    assert "7 giây" in motor_status_message(bridge.status)
+    message = motor_status_message(dict(bridge.status, motor="RUN", stop_reason="none"))
+    assert "PID 5 Hz" in message
+    assert "trần 100%" in message
+
+
+def test_last_scan_packet_completeness_is_separate_from_distance_returns():
+    bridge = RadarBridge()
+    complete_no_returns = make_scan(valid_points=0, invalid_points=360)
+    complete_no_returns["target_board"] = "ORC_K2"
+    bridge._accept_scan(complete_no_returns, "live")
+    quality = bridge.snapshot()["last_scan_quality"]
+    assert quality["packet_count"] == 90 and quality["missing_packets"] == 0
+    assert quality["checksum_errors"] == quality["duplicate_packets"] == 0
+    assert quality["valid_points"] == 0 and quality["invalid_points"] == 360
+    assert bridge.snapshot()["last_scan_packets_complete"] is True
+
+    missing_packet_scan = make_scan(valid_points=356, missing_packets=1)
+    missing_packet_scan.update(target_board="ORC_K2", seq=6)
+    bridge._accept_scan(missing_packet_scan, "live")
+    quality = bridge.snapshot()["last_scan_quality"]
+    assert quality["packet_count"] == 89 and quality["missing_packets"] == 1
+    assert quality["valid_points"] == 356 and quality["missing_points"] == 4
+    assert bridge.snapshot()["last_scan_packets_complete"] is False
+
+    checksum_error_scan = make_scan()
+    checksum_error_scan.update(target_board="ORC_K2", seq=7, checksum_errors=1)
+    bridge._accept_scan(checksum_error_scan, "live")
+    assert bridge.snapshot()["last_scan_packets_complete"] is False
+
+
+def test_replay_dashboard_and_ros_share_same_fanout_without_usb(tmp_path):
+    scan = make_scan(valid_points=359, invalid_points=1)
+    path = tmp_path / "replay.jsonl"
+    path.write_text(json.dumps(dict(capture_source="synthetic", frame=scan)) + "\n")
+    hub = ClientHub(0)
+    port = hub.server.getsockname()[1]
+    bridge = RadarBridge(hub)
+    client = socket.create_connection(("127.0.0.1", port), timeout=2)
+    client.settimeout(2)
+    try:
+        bridge.replay(str(path))
+        parser = JsonLineBuffer()
+        messages = []
+        while len(messages) < 3:
+            messages.extend(json.loads(line) for line in parser.feed(client.recv(8192)))
+        assert [m["seq"] for m in messages[:3]] == sorted({m["seq"] for m in messages[:3]})
+        assert all(m["capture_source"] == "replay" for m in messages)
+        assert all(len(m["ranges_mm"]) == 360 for m in messages)
+        snapshot = bridge.snapshot()
+        assert snapshot["capture_source"] == "replay"
+        assert snapshot["motor_locked"] and snapshot["frames"] >= 3
+        assert len(snapshot["points"]) == 359
+        assert snapshot["last_scan_quality"] == {
+            "packet_count": 90, "missing_packets": 0, "checksum_errors": 0,
+            "duplicate_packets": 0,
+            "out_of_order_packets": 0, "valid_points": 359, "invalid_points": 1,
+            "missing_points": 0, "coverage": 359 / 360, "dropped_scans": 0,
+        }
+        with pytest.raises(ValueError, match="Replay"):
+            bridge.command("start")
+        assert bridge.serial is None
+    finally:
+        bridge.disconnect()
+        client.close()
+        hub.close()
+
+
+def test_http_token_and_same_origin_are_required_for_control():
+    bridge = RadarBridge()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge, "test-token"))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = "http://127.0.0.1:" + str(server.server_port)
+    try:
+        with urllib.request.urlopen(url) as response:
+            html = response.read().decode()
+            assert "test-token" in html and "motor_locked" in html
+            assert "LiDAR Radar · ORC M4/A1" in html
+            assert "ORC K2 · M4/A1" in html
+            assert "ORC M4/A0" not in html
+            assert "Bắt đầu quét · 100% cố định" in html
+            assert "Packet qua checksum" in html
+            assert "Packet checksum hợp lệ" not in html
+            assert "Packet đo đúng index" in html
+            assert "Nhận đủ 90 packet" in html and "Thiếu/lỗi packet" in html
+            assert "điểm có khoảng cách" in html and "last_scan_packets_complete" in html
+            assert "packet_usable_readings" in html and "Bộ đếm parser/index" in html
+            assert "last_scan_quality" in html and "Chưa có frame scan hợp lệ" in html
+        request = urllib.request.Request(url + "/api/command", data=b'{"action":"start"}')
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request)
+        assert error.value.code == 403
+        request.add_header("X-Radar-Token", "test-token")
+        request.add_header("Origin", "https://untrusted.example")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request)
+        assert error.value.code == 403
+        request = urllib.request.Request(url + "/api/state", headers={"Host": "untrusted.example"})
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request)
+        assert error.value.code == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

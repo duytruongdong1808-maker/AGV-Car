@@ -18,8 +18,12 @@ ESP32-S3 -- I2C GPIO11 (SDA), GPIO12 (SCL), 100 kHz --> Motor Driver V2 @ 0x54
 - MPU6050 onboard dùng cùng bus, địa chỉ `0x68` hoặc `0x69`.
 - Không probe M1/M2/E1/E2 như PWM GPIO. E1/E2 encoder được đọc qua Motor
   Driver V2 trên I2C.
-- Không thêm UART/GPIO LiDAR đoán trước. LiDAR chưa thuộc runtime ORC K2 hiện
-  tại; ghi chú lịch sử được lưu trong `docs/archive/hardware/`.
+- LDS02RR dùng UART1 RX A1/GPIO2 trong giắc A0–A1 và motor M4 (GPIO14/13). Nguồn M4 dùng chung
+  pin 7,4 V chưa được xác minh phù hợp; firmware `orc-lds02rr-7` dùng PID mục
+  tiêu 7 Hz, với trần duty 100% theo yêu cầu. Boot/reconnect vẫn STOP. V6 đã
+  quay được motor nhưng chỉ tạo frame thiếu packet; chất lượng scan sau đổi
+  7 Hz cần được quan sát bằng log live.
+  Xem [mapping và bài thử LiDAR](../../firmware/esp32_mecanum_controller/docs/hardware/lidar-m4-a0.md).
 
 ## Quy trình an toàn
 

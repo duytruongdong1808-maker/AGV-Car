@@ -4,9 +4,12 @@
 #include <stdint.h>
 #include "soc/soc_caps.h"
 
+#ifndef __cplusplus
+#define constexpr const
+#endif
+
 #define USB_VID 0x303a
 #define USB_PID 0x1001
-
 #define PIN_NEOPIXEL 45
 static const uint8_t LED_BUILTIN = 48;
 #define BUILTIN_LED LED_BUILTIN
@@ -14,52 +17,50 @@ static const uint8_t LED_BUILTIN = 48;
 #define RGB_BUILTIN (SOC_GPIO_PIN_COUNT + PIN_NEOPIXEL)
 #define RGB_BRIGHTNESS 64
 
-static const uint8_t TX = 43;
-static const uint8_t RX = 44;
+static constexpr uint8_t D0 = 44; // also RX
+static constexpr uint8_t D1 = 43; // also TX
+static constexpr uint8_t D2 = 5;
+static constexpr uint8_t D3 = 6;  // also CTS
+static constexpr uint8_t D4 = 7;  // also DSR
+static constexpr uint8_t D5 = 8;
+static constexpr uint8_t D6 = 9;
+static constexpr uint8_t D7 = 10;
+static constexpr uint8_t D8 = 17;
+static constexpr uint8_t D9 = 18;
+static constexpr uint8_t D10 = 21;
+static constexpr uint8_t D11 = 38;
+static constexpr uint8_t D12 = 47;
+static constexpr uint8_t D13 = 48; // built-in LED
+static constexpr uint8_t RGB_LED = PIN_NEOPIXEL;
 
-// Yolo Uno default I2C pins so beginners can just call Wire.begin().
-static const uint8_t SDA = 11;
-static const uint8_t SCL = 12;
+static constexpr uint8_t A0 = 1;   // also DTR
+static constexpr uint8_t A1 = 2;
+static constexpr uint8_t A2 = 3;
+static constexpr uint8_t A3 = 4;
+static constexpr uint8_t A4 = 11;  // also SDA
+static constexpr uint8_t A5 = 12;  // also SCL
+static constexpr uint8_t A6 = 13;
+static constexpr uint8_t A7 = 14;
 
-static const uint8_t SS = 10;
-static const uint8_t MOSI = 11;
-static const uint8_t MISO = 13;
-static const uint8_t SCK = 12;
+static constexpr uint8_t TX = D1;
+static constexpr uint8_t RX = D0;
+static constexpr uint8_t RTS = RGB_LED;
+static constexpr uint8_t CTS = D3;
+static constexpr uint8_t DTR = A0;
+static constexpr uint8_t DSR = D4;
+static constexpr uint8_t SS = D10;
+static constexpr uint8_t MOSI = D11;
+static constexpr uint8_t MISO = D12;
+static constexpr uint8_t SCK = D13;
+static constexpr uint8_t SDA = A4;
+static constexpr uint8_t SCL = A5;
 
-static const uint8_t A0 = 1;
-static const uint8_t A1 = 2;
-static const uint8_t A2 = 3;
-static const uint8_t A3 = 4;
-static const uint8_t A4 = 5;
-static const uint8_t A5 = 6;
-static const uint8_t A6 = 7;
-static const uint8_t A7 = 8;
-static const uint8_t A8 = 9;
-static const uint8_t A9 = 10;
-static const uint8_t A10 = 11;
-static const uint8_t A11 = 12;
-static const uint8_t A12 = 13;
-static const uint8_t A13 = 14;
-static const uint8_t A14 = 15;
-static const uint8_t A15 = 16;
-static const uint8_t A16 = 17;
-static const uint8_t A17 = 18;
-static const uint8_t A18 = 19;
-static const uint8_t A19 = 20;
-
-static const uint8_t T1 = 1;
-static const uint8_t T2 = 2;
-static const uint8_t T3 = 3;
-static const uint8_t T4 = 4;
-static const uint8_t T5 = 5;
-static const uint8_t T6 = 6;
-static const uint8_t T7 = 7;
-static const uint8_t T8 = 8;
-static const uint8_t T9 = 9;
-static const uint8_t T10 = 10;
-static const uint8_t T11 = 11;
-static const uint8_t T12 = 12;
-static const uint8_t T13 = 13;
-static const uint8_t T14 = 14;
-
+#ifdef __cplusplus
+static_assert(D2 == 5 && A3 == 4 && A6 == 13 && A7 == 14 && A0 == 1 &&
+              A4 == 11 && A5 == 12,
+              "Yolo Uno analog/digital aliases must match the hardware pin map");
+#else
+#undef constexpr
 #endif
+
+#endif /* Pins_Arduino_h */

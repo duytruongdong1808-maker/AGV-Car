@@ -42,6 +42,57 @@ plain HTTP and can be observed on an open or untrusted network.
 If the `.local` name does not resolve, use the `WiFi telemetry IP` printed on
 the robot's 115200 baud serial console as the base URL.
 
+## LiDAR tab
+
+The LiDAR navigation tab embeds the original LDS02RR radar interface, including
+USB selection and Start/Stop controls. It works independently of the robot's
+Wi-Fi telemetry and in both ESP32 and ROS gateway dashboard sessions. Header
+connection status continues to describe robot telemetry; the radar reports its
+own USB and motor state. This displays scans, not a SLAM map.
+
+During `npm run dev`, Vite now starts the local radar backend automatically if
+its configured port is free. It uses Python + pyserial and never opens a COM
+device or starts a motor on its own. An already compatible radar is reused;
+an occupied port or older service is reported instead of being replaced.
+The child started by Vite is shut down when its owning dev server closes.
+Set the shell environment variable `LIDAR_PYTHON` to select a Python environment.
+
+For static/preview dashboards, or to run the backend separately:
+
+```powershell
+# Windows, from the repository root (requires Python and pyserial)
+& '.\Start Radar.ps1'
+```
+
+```bash
+# Ubuntu/WSL, after building and sourcing the vehicle_lidar workspace
+ros2 run vehicle_lidar radar
+```
+
+The default embedded URL is `http://127.0.0.1:8768/`: the backend must run on the same
+machine as the browser. For a different local radar port, set
+`VITE_LIDAR_RADAR_URL=http://127.0.0.1:18768/` in `.env.local` and start the
+backend with `--http-port 18768` when running separately. Restart Vite or rebuild static files after changing
+it. Only HTTP URLs on `localhost` or `127.0.0.1` are accepted; credentials,
+non-root paths, query strings and fragments are rejected at build/server startup.
+Use **Tải lại radar** after starting/restarting the backend;
+the expandable help remains available if the frame cannot load. If the child
+does not confirm readiness, the tab hides the broken browser frame and shows
+the endpoint, startup instructions and explicit retry. **Mở riêng**
+opens the same original radar in a separate tab. The iframe talks directly to its
+own origin and keeps the backend's token/Host/Origin protections; the main
+dashboard never proxies USB commands or receives its session token.
+
+The radar is loaded only on the first LiDAR visit, then remains mounted when
+switching dashboard pages to preserve its USB session and UI heartbeat. A notice
+on other pages links back to its Stop control. Switching dashboard pages does
+not stop the motor. Stop it in the radar before reloading, closing the browser,
+or disconnecting wires. Browser suspension/closure can interrupt the heartbeat;
+the backend's timeout then requests STOP. Reconnecting never auto-starts M4.
+Do not run another serial monitor or USB bridge while the radar owns USB.
+When using ROS alongside the radar, run both backends in the same Ubuntu/WSL
+environment; see `ros2_ws/src/vehicle_lidar/README.md` for USB forwarding and RViz.
+
 ## Data handling
 
 - Polling runs every 400 ms. Requests time out after 1,200 ms and never overlap.

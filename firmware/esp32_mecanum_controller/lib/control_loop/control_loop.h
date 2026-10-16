@@ -57,6 +57,7 @@ enum class StopReason : uint8_t {
     kHardwareNotMeasured, // hardware_map.h still contains sentinel values
     kDiagnosticMode,    // outputs are intentionally disabled in diagnostics
     kMotorIoFailure,    // a wheel command or stop was not accepted by hardware
+    kControlDeadlineMissed,
 };
 
 class ControlLoop {
@@ -95,6 +96,7 @@ public:
     // the period.  Returns the reason the wheels are stopped, or kNone when a
     // live command is being followed.
     StopReason update(uint32_t now_us) {
+        stop_attempted_ = false;
         const StopReason reason = evaluate(now_us);
         if (reason != StopReason::kNone) {
             const StopReason stop_result = stop_all(reason);
@@ -113,7 +115,7 @@ public:
             !motors_.set_velocity(1, wheels.v1 / max_wheel_velocity_) ||
             !motors_.set_velocity(2, wheels.v2 / max_wheel_velocity_) ||
             !motors_.set_velocity(3, wheels.v3 / max_wheel_velocity_)) {
-            motors_.stop_all();
+            stop_all(StopReason::kMotorIoFailure);
             last_stop_reason_ = StopReason::kMotorIoFailure;
             return last_stop_reason_;
         }
@@ -124,9 +126,11 @@ public:
 
     StopReason last_stop_reason() const { return last_stop_reason_; }
     bool agent_connected() const { return agent_connected_; }
+    bool stop_attempted() const { return stop_attempted_; }
 
 private:
     StopReason stop_all(StopReason requested_reason) {
+        stop_attempted_ = true;
         return motors_.stop_all() ? requested_reason
                                   : StopReason::kMotorIoFailure;
     }
@@ -162,4 +166,5 @@ private:
     bool has_command_ = false;
     bool agent_connected_ = false;
     StopReason last_stop_reason_ = StopReason::kNeverCommanded;
+    bool stop_attempted_ = false;
 };

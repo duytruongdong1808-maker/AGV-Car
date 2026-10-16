@@ -7,6 +7,13 @@
 #include "teleop/ps4_mapper.h"
 
 struct TelemetrySnapshot {
+    uint32_t captured_at_us = 0;
+    uint32_t control_cycle_us = 0;
+    uint32_t control_max_cycle_us = 0;
+    uint32_t control_deadline_misses = 0;
+    bool stale = true;
+    // Current-cycle interlock, separate from the cumulative diagnostic count.
+    bool control_deadline_ok = false;
     RuntimeState state = RuntimeState::kCalibrationLocked;
     RuntimeFault fault = RuntimeFault::kCalibration;
     StopReason stop_reason = StopReason::kNeverCommanded;
@@ -21,7 +28,7 @@ struct TelemetrySnapshot {
     uint8_t ps4_status_byte = 0;
     bool imu_ready = false;
     bool heartbeat_alive = false;
-    bool loop_watchdog_ready = false;
+    bool control_watchdog_ready = false;
     bool gesture_armed = false;
     bool gesture_camera_mode = false;
     uint8_t gesture_finger_count = 0;
@@ -34,6 +41,29 @@ struct TelemetrySnapshot {
     OdometryTelemetry odometry{};
     ResourceTelemetry resources{};
 };
+
+class ITelemetrySource {
+public:
+    virtual ~ITelemetrySource() = default;
+    virtual TelemetrySnapshot read_snapshot(uint32_t now_us) const = 0;
+};
+
+// Consumers must not advertise a live control task from an old snapshot.
+// Keep commanded duties as history: stale telemetry cannot prove a stop.
+inline TelemetrySnapshot telemetry_snapshot_for_read(TelemetrySnapshot snapshot,
+                                                      uint32_t now_us) {
+    snapshot.stale = now_us - snapshot.captured_at_us >= 250000u;
+    if (snapshot.stale) {
+        snapshot.heartbeat_alive = false;
+        snapshot.control_deadline_ok = false;
+        if (snapshot.state != RuntimeState::kDiagnostic &&
+            snapshot.state != RuntimeState::kCalibrationLocked) {
+            snapshot.state = RuntimeState::kFaultDisconnected;
+            snapshot.fault = RuntimeFault::kHeartbeatExpired;
+        }
+    }
+    return snapshot;
+}
 
 #ifdef ARDUINO
 

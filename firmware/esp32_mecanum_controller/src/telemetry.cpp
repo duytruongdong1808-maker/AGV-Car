@@ -13,6 +13,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kHardwareNotMeasured: return "calibration required";
         case StopReason::kDiagnosticMode: return "diagnostic mode";
         case StopReason::kMotorIoFailure: return "motor driver I/O failure";
+        case StopReason::kControlDeadlineMissed: return "control deadline missed";
     }
     return "unknown";
 }
@@ -97,6 +98,15 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(stop_reason_name(snapshot.stop_reason));
     out_.println();
 
+    out_.print("CONTROL   : cycle=");
+    out_.print(snapshot.control_cycle_us);
+    out_.print(" us | max=");
+    out_.print(snapshot.control_max_cycle_us);
+    out_.print(" us | deadline misses=");
+    out_.print(snapshot.control_deadline_misses);
+    out_.print(" | snapshot=");
+    out_.println(snapshot.stale ? "STALE" : "FRESH");
+
     out_.print("CALIBRATION: drive=");
     out_.print(snapshot.drive_calibration_ready ? "READY" : "REQUIRED");
     out_.print(" | odometry=");
@@ -118,8 +128,8 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(snapshot.ps4_status_byte, HEX);
     out_.print(" | HEARTBEAT=");
     out_.print(status_name(snapshot.heartbeat_alive));
-    out_.print(" | LOOP_WDT=");
-    out_.println(status_name(snapshot.loop_watchdog_ready));
+    out_.print(" | CONTROL_WDT=");
+    out_.println(status_name(snapshot.control_watchdog_ready));
     print_battery(out_, snapshot.battery_v);
 
     out_.print("COMMAND   : ");

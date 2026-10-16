@@ -1,0 +1,174 @@
+#ifdef ARDUINO
+#include "lidar_runtime.h"
+#include <cstdarg>
+#include <cstdio>
+#include <esp_system.h>
+
+namespace {
+constexpr const char* kProtocol = "lds02rr-usb.v1";
+const char* command_name(bench::CommandType type) {
+    switch (type) {
+        case bench::CommandType::Hello: return "hello";
+        case bench::CommandType::Status: return "status";
+        case bench::CommandType::Start: return "start";
+        case bench::CommandType::Stop: return "stop";
+        case bench::CommandType::SetTarget: return "target";
+        case bench::CommandType::StreamRos: return "stream_ros";
+        case bench::CommandType::StreamOff: return "stream_off";
+        case bench::CommandType::Help: return "help";
+        default: return "invalid";
+    }
+}
+class JsonWriter {
+public:
+    JsonWriter(char* data, size_t capacity) : data_(data), capacity_(capacity) {}
+    void append(const char* format, ...) {
+        if (!ok_) return;
+        va_list args; va_start(args, format);
+        const int count = vsnprintf(data_ + size_, capacity_ - size_, format, args);
+        va_end(args);
+        if (count < 0 || static_cast<size_t>(count) >= capacity_ - size_) ok_ = false;
+        else size_ += count;
+    }
+    size_t size() const { return ok_ ? size_ : 0; }
+private:
+    char* data_;
+    size_t capacity_, size_ = 0;
+    bool ok_ = true;
+};
+}
+
+bool LidarConsole::send(size_t length) {
+    if (length == 0 || !Serial || Serial.availableForWrite() < static_cast<int>(length + 256)) {
+        ++tx_dropped_;
+        return false;
+    }
+    return Serial.write(reinterpret_cast<const uint8_t*>(output_), length) == length;
+}
+void LidarConsole::emit(const LidarReply& reply) {
+    const auto& s = reply.status;
+    const bool hello = reply.type == bench::CommandType::Hello;
+    const bool status = reply.type == bench::CommandType::Status;
+    JsonWriter out(output_, sizeof(output_));
+    out.append("{\"type\":\"%s\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-7\","
+               "\"target_board\":\"ORC_K2\",\"lidar_model\":\"LDS02RR\","
+               "\"boot_id\":%lu,\"motor\":\"%s\",\"command\":\"%s\",\"ok\":%s,"
+               "\"rx_gpio\":%d,\"rx_alt_gpio\":%d,\"rx_gpio_level\":%s,\"rx_alt_gpio_level\":%s,"
+               "\"pwm_gpio\":%d,\"dir_gpio\":%d,\"motor_port\":\"M4\","
+               "\"uart_baud\":%lu,\"scan_slots\":360,\"range_unit\":\"mm\","
+               "\"angle_mapping\":\"driver_callback_degrees\",\"invalid_range_mm\":0,"
+               "\"motor_power_validated\":%s,\"motor_bench_override\":%s,"
+               "\"control_source\":\"%s\","
+               "\"max_duty\":%.6f,\"motor_control\":\"%s\",\"stop_reason\":\"%s\"",
+               hello ? "hello" : status ? "status" : "ack", kProtocol,
+               static_cast<unsigned long>(s.boot_id), s.active ? "RUN" : "STOP",
+               command_name(reply.type), reply.ok ? "true" : "false",
+                orc_profile::kLidarRxPin, static_cast<int>(s.rx_alt_gpio),
+                s.rx_gpio_level ? "true" : "false", s.rx_alt_gpio_level ? "true" : "false",
+                orc_profile::kM4In1Pin, orc_profile::kM4In2Pin,
+               static_cast<unsigned long>(orc_profile::kLidarBaud),
+               lidar::power_validated(orc_profile::kMeasuredLidarMaxDuty) ? "true" : "false",
+               lidar::bench_override(orc_profile::kMeasuredLidarMaxDuty,
+                                     orc_profile::kLidarMotorBenchOverride) ? "true" : "false",
+               s.control_source,
+               lidar::effective_max_duty(orc_profile::kMeasuredLidarMaxDuty,
+                                         orc_profile::kLidarMotorBenchOverride),
+               orc_profile::kLidarFixedFullDuty ? "fixed_full" : "pid",
+               s.reason);
+    if (hello) {
+        uint8_t mac[6]{};
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        out.append(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\"",
+                   mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    }
+    out.append(",\"motor_bus_active\":%s,\"motor_bus_ok\":%s,"
+               "\"pwm_ready\":%s,\"pwm_fault\":%s,\"duty_raw\":%lu,"
+               "\"target_hz\":%.3f,\"scan_hz\":%.3f,\"rpm\":%.1f,\"rx_bytes\":%lu,\"rx_alt_bytes\":%lu,"
+               "\"valid_packets\":%lu,\"measurement_packets\":%lu,"
+               "\"valid_packet_bytes\":%lu,\"checksum_errors\":%lu,"
+               "\"packet_invalid_data_readings\":%lu,\"packet_strength_warnings\":%lu,"
+               "\"packet_zero_distances\":%lu,\"packet_usable_readings\":%lu,"
+               "\"index_transitions\":%lu,"
+               "\"index_invalid\":%lu,\"index_duplicates\":%lu,\"index_backwards\":%lu,"
+               "\"scans\":%lu,\"ros_dropped\":%lu,\"pwm_hz\":%.1f,"
+               "\"last_run_duty_raw\":%lu,\"last_run_pwm_hz\":%.1f}\n",
+               s.motor_bus_active ? "true" : "false", s.motor_bus_ok ? "true" : "false",
+               s.pwm_ready ? "true" : "false", s.pwm_fault ? "true" : "false",
+               static_cast<unsigned long>(s.duty_raw), s.target, s.hz, s.hz * 60,
+                static_cast<unsigned long>(s.rx_bytes), static_cast<unsigned long>(s.rx_alt_bytes),
+                static_cast<unsigned long>(s.valid_packets),
+               static_cast<unsigned long>(s.measurement_packets),
+               static_cast<unsigned long>(s.valid_packets * 22),
+               static_cast<unsigned long>(s.checksum_errors),
+               static_cast<unsigned long>(s.packet_invalid_data_readings),
+               static_cast<unsigned long>(s.packet_strength_warnings),
+               static_cast<unsigned long>(s.packet_zero_distances),
+               static_cast<unsigned long>(s.packet_usable_readings),
+               static_cast<unsigned long>(s.index_transitions),
+               static_cast<unsigned long>(s.index_invalid),
+               static_cast<unsigned long>(s.index_duplicates),
+               static_cast<unsigned long>(s.index_backwards),
+               static_cast<unsigned long>(s.scans),
+               static_cast<unsigned long>(s.dropped + tx_dropped_), s.pwm_hz,
+               static_cast<unsigned long>(s.last_run_duty_raw), s.last_run_pwm_hz);
+    send(out.size());
+}
+void LidarConsole::emit_frame(const LidarFrame& frame) {
+    const auto& f = frame.scan;
+    JsonWriter out(output_, sizeof(output_));
+    out.append("{\"type\":\"scan\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-7\","
+               "\"target_board\":\"ORC_K2\",\"lidar_model\":\"LDS02RR\","
+               "\"boot_id\":%lu,\"seq\":%lu,\"start_us\":%lu,\"end_us\":%lu,"
+               "\"scan_time_us\":%lu,\"scan_hz\":%.3f,\"n\":360,\"range_unit\":\"mm\","
+               "\"angle_mapping\":\"driver_callback_degrees\",\"invalid_range_mm\":0,"
+               "\"packet_count\":%u,\"missing_packets\":%u,\"duplicate_packets\":%u,"
+               "\"out_of_order_packets\":%u,\"checksum_errors\":%lu,\"valid_points\":%u,"
+               "\"invalid_points\":%u,\"missing_points\":%u,\"coverage\":%.6f,"
+               "\"dropped_scans\":%lu,\"ranges_mm\":[",
+               kProtocol, static_cast<unsigned long>(frame.boot_id), static_cast<unsigned long>(f.seq),
+               static_cast<unsigned long>(f.start_us), static_cast<unsigned long>(f.end_us),
+               static_cast<unsigned long>(f.scan_time_us), f.scan_time_us ? 1e6 / f.scan_time_us : 0,
+               f.packet_count, f.missing_packets, f.duplicate_packets, f.out_of_order_packets,
+               static_cast<unsigned long>(f.checksum_errors), f.valid_points, f.invalid_points,
+               f.missing_points, f.valid_points / 360.0,
+               static_cast<unsigned long>(frame.dropped + tx_dropped_));
+    for (size_t i = 0; i < 360; ++i) out.append(i ? ",%u" : "%u", f.ranges_mm[i]);
+    out.append("],\"quality\":[");
+    for (size_t i = 0; i < 360; ++i) out.append(i ? ",%u" : "%u", f.quality[i]);
+    out.append("]}\n");
+    send(out.size());
+}
+void LidarConsole::poll() {
+    for (unsigned i = 0; i < 128 && Serial.available(); ++i) {
+        const char c = static_cast<char>(Serial.read());
+        if (c == '\r' || c == '\n') {
+            if (used_ || overflow_) {
+                input_[used_] = '\0';
+                bench::Command command;
+                if (!overflow_ && bench::parseCommand(input_, command) &&
+                    command.type != bench::CommandType::Probe &&
+                    command.type != bench::CommandType::StreamOn &&
+                    command.type != bench::CommandType::StreamRadar) {
+                    if (command.type == bench::CommandType::Help) {
+                        Serial.println("hello | status | ping | start | stop | target 3..6 | stream ros | stream off");
+                    } else if (!channels_.command(command)) {
+                        LidarReply rejected{}; rejected.type = command.type;
+                        channels_.status(rejected.status); emit(rejected);
+                    }
+                } else {
+                    LidarReply rejected{}; channels_.status(rejected.status); emit(rejected);
+                }
+            }
+            used_ = 0; overflow_ = false;
+        } else if (c >= 32 && c <= 126) {
+            if (used_ + 1 < sizeof(input_)) input_[used_++] = c;
+            else overflow_ = true;
+        }
+    }
+    for (unsigned i = 0; i < 4 && channels_.reply(reply_); ++i) emit(reply_);
+    if (channels_.frame(frame_)) {
+        LidarStatus status;
+        if (channels_.status(status) && status.active && status.streaming) emit_frame(frame_);
+    }
+}
+#endif
