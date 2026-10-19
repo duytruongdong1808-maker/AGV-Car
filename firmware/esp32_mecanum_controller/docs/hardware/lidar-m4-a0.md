@@ -26,8 +26,8 @@ gán sai GPIO8/7, nên feedback trước đây chỉ kiểm tra nhầm hai chân
 M4 dùng nguồn chung pin danh định 7,4 V; chưa có bằng chứng motor chịu được
 điện áp xung lớn nhất khi pin đầy. Calibration `kMeasuredLidarMaxDuty=0` vẫn
 chưa được xác minh. `kLidarMotorBenchOverride=true` cho phép START thủ công.
-Firmware `orc-lds02rr-7` dùng PID mục tiêu 5 Hz, trần
-duty 100%, `motor_control=pid`, `max_duty=1.0` và
+Firmware `orc-lds02rr-7` dùng PID mặc định 5 Hz, khuyến nghị vận hành 5–6 Hz,
+trần duty 100%, `motor_control=pid`, `max_duty=1.0` và
 `motor_power_validated=false`. Đo fixed-full trước đó làm motor quay nhưng
 không tạo đủ packet; lần thử PID 5 Hz trước đó không làm motor quay. V7 cần
 xác nhận tốc độ và dữ liệu thật.
@@ -90,12 +90,14 @@ bridge USB hiện có vẫn có thể gửi STOP khi kết nối/ngắt kết n�
    ORC_K2, RX2, PWM14, dir13, M4, `motor_power_validated=false`,
    `motor_bench_override=true`, `motor_control=pid`, `target_hz=5`, `max_duty=1.0`.
 3. Kiểm M4 đứng yên/đầu ra STOP sau boot (`duty_raw=0`). START hiện có thể
-   chạy PID tới 5 Hz; trần PWM 100%. Chỉ người dùng chủ động thử sau khi đấu đúng.
-   Đây không phải bảo đảm motor chịu được xung pin. Đối chiếu bằng đo điện thật.
-4. Chỉ đặt target từ 3 đến 5 Hz. Firmware tự dừng nếu ít nhất ba packet đo mới
-   báo trên 5,5 Hz trong 300 ms; 495 packet/giây ở 5,5 Hz đã dùng 10.890 byte/giây
-   trên UART 11.520 byte/giây. Kiểm đường dừng, polarity, dòng và tương thích
-   nguồn trước mọi thay đổi calibration.
+   chạy PID mặc định tới 5 Hz; có thể đặt target 5–6 Hz. Trần PWM 100%.
+   Chỉ người dùng chủ động thử sau khi đấu đúng. Đây không phải bảo đảm motor
+   chịu được xung pin. Đối chiếu bằng đo điện thật.
+4. Lưu ý UART 115200 baud 8N1 truyền tối đa khoảng 11.520 byte/giây. Scan đủ
+   cần 90 × 22 byte; 6 Hz cần 11.880 byte/giây nên có thể thiếu packet và không
+   bảo đảm đủ 360 điểm. Firmware tự dừng nếu ít nhất ba packet đo mới báo trên
+   6,5 Hz trong 300 ms; đây là ngưỡng bảo vệ phần mềm, không phải thông số motor.
+   Kiểm đường dừng, polarity, dòng và tương thích nguồn trước calibration.
 
 Firmware v3 sửa mapping M4 từ GPIO8/7 trước đây sang GPIO14/13 đúng chân vật lý.
 Firmware v4 dùng RX2/PWM14/DIR13; firmware v5 thử PID mục tiêu 5 Hz; firmware
@@ -140,11 +142,12 @@ artifact lịch sử; chúng không xác minh nguồn phần cứng hiện tại
 - Người dùng sau đó đề nghị thử PID 7 Hz vì 5 Hz không kéo motor. Yêu cầu này
   chưa được xác minh trên hardware; nguồn v7 ban đầu vẫn có mặc định 5 Hz.
 - Cập nhật phần mềm hiện tại giữ nguyên nhận diện tương thích `orc-lds02rr-7`,
-  đặt mặc định 5 Hz và khóa target lệnh/host trong khoảng 3–5 Hz do giới hạn
-  UART. PID chỉ nhận tốc độ từ packet CRC hợp lệ có index `0xA0..0xF9`; parser
-  giữ tối đa hậu tố 21 byte để đồng bộ lại sau packet lỗi. Tự dừng sau ba packet đo mới
-  báo trên 5,5 Hz trải qua ít nhất 300 ms. Các thay đổi này chưa được nạp hoặc thử
-  trên phần cứng; cấu hình trần duty bench và trạng thái calibration giữ nguyên.
+  đặt mặc định 5 Hz và khuyến nghị target 5–6 Hz. Giới hạn UART vẫn có thể làm
+  scan 6 Hz thiếu packet. PID chỉ nhận tốc độ từ packet CRC hợp lệ có index
+  `0xA0..0xF9`; parser giữ tối đa hậu tố 21 byte để đồng bộ lại sau packet lỗi.
+  Tự dừng sau ba packet đo mới báo trên 6,5 Hz trải qua ít nhất 300 ms. Đây là
+  ngưỡng phần mềm, không phải thông số motor. Các thay đổi này chưa được nạp
+  hoặc thử trên phần cứng; cấu hình trần duty bench và trạng thái calibration giữ nguyên.
 - Đây là cải thiện đường ghép dữ liệu, chưa chứng minh LiDAR lấy đủ dữ liệu.
   [Roborock](https://github.com/Roborock-OpenSource/Cullinan#lds-distance-measurement-system)
   mô tả subsystem LDS ở 5 Hz, 1.800 mẫu/giây, UART 115200 8N1. Thông số của
@@ -159,7 +162,8 @@ artifact lịch sử; chúng không xác minh nguồn phần cứng hiện tại
 Sau khi sạc pin và bật nguồn hub:
 
 1. Mở dashboard chính, tab LiDAR, chọn COM5 rồi Kết nối nếu chưa kết nối.
-   Kiểm tra firmware `orc-lds02rr-7` và PID mục tiêu 5 Hz.
+   Kiểm tra firmware `orc-lds02rr-7` và PID mục tiêu mặc định 5 Hz; khuyến nghị
+   vận hành 5–6 Hz khi motor phù hợp. Ở 6 Hz có thể nhận scan thiếu packet.
 2. Bấm START, quan sát khoảng 10 giây. Trong **Chi tiết kết nối**, RX,
    accepted measurement, usable reading và frame cho biết từng tầng dữ liệu.
    Kiểm tra tốc độ đo được và chất lượng frame; PID đặt mục tiêu 5 Hz.

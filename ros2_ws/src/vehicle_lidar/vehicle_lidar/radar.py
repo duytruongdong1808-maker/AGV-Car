@@ -22,7 +22,7 @@ STOP_MESSAGES = {
     "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → A1/GPIO2.",
     "packet_timeout": "Đã tự dừng: mất packet LiDAR quá 1,5 giây.",
     "target_speed_not_reached": "Đã tự dừng: tốc độ quét chưa đạt ngưỡng sau 10 giây.",
-    "overspeed": "Đã tự dừng: ít nhất 3 packet đo mới báo trên 5,5 Hz trong khoảng thời gian tối thiểu 300 ms; kiểm tra đường UART 115200 baud.",
+    "overspeed": "Đã tự dừng: ít nhất 3 packet đo mới báo trên 6,5 Hz trong khoảng thời gian tối thiểu 300 ms; kiểm tra tốc độ motor và đường UART 115200 baud.",
     "host_heartbeat_timeout": "Đã tự dừng: mất heartbeat từ máy tính.",
     "pwm_feedback_fault": "Đã tự dừng: phản hồi chân điều khiển M4 không đúng.",
     "hardware_interlock": "Đã dừng theo liên động phần cứng hoặc tác vụ điều khiển.",
@@ -42,7 +42,7 @@ def motor_status_message(status):
     if status.get("motor_bench_override") is True:
         percent = round(status["max_duty"] * 100)
         if status.get("motor_control") == "pid":
-            return f"CHẠY THỬ M4 · PID {status.get('target_hz', 5):g} Hz · trần {percent}% PWM; nguồn motor chưa xác minh."
+            return f"CHẠY THỬ M4 · PID {status.get('target_hz', 5):g} Hz (khuyến nghị 5–6 Hz) · trần {percent}% PWM; nguồn motor chưa xác minh."
         mode = "cố định" if status.get("motor_control") == "fixed_full" else "tối đa"
         return f"CHẠY THỬ M4 · {mode} {percent}% PWM; nguồn motor chưa xác minh."
     return "Đã kết nối ORC_K2. Bấm Bắt đầu quét."

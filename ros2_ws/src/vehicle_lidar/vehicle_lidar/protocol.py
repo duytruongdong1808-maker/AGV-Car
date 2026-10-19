@@ -10,8 +10,8 @@ from typing import Any
 PROTOCOL_VERSION = "lds02rr-usb.v1"
 SCAN_SLOTS = 360
 ORC_K2_FIRMWARE = "orc-lds02rr-7"
-ORC_K2_MIN_TARGET_HZ = 3.0
-ORC_K2_MAX_TARGET_HZ = 5.0
+ORC_K2_MIN_TARGET_HZ = 5.0
+ORC_K2_MAX_TARGET_HZ = 6.0
 ORC_K2_TARGET_HZ = 5.0
 ORC_K2_DIR_GPIO = 13
 BOARD_PINS = {"S3_N16R8": (16, 15), "ORC_K2": (2, 14)}
@@ -124,13 +124,11 @@ def _check_orc_power(record: dict[str, Any]) -> None:
         valid_target = (type(target_hz) in (int, float) and math.isfinite(target_hz) and
                         ORC_K2_MIN_TARGET_HZ <= target_hz <= ORC_K2_MAX_TARGET_HZ)
         bench_pid = (verified_raw is False and bench_raw is True and control == "pid" and
-                     numeric_maximum and maximum == 1.0 and
-                     type(target_hz) in (int, float) and math.isfinite(target_hz) and
-                     target_hz == ORC_K2_TARGET_HZ)
+                     numeric_maximum and maximum == 1.0 and valid_target)
         calibrated = (verified_raw is True and bench_raw is False and control == "pid" and
                       numeric_maximum and 0 < maximum <= 0.8 and valid_target)
         if not (bench_pid or calibrated):
-            raise ProtocolError("M4 locked: ORC_K2 v7 requires bench PID at 5 Hz or calibrated PID at 3-5 Hz")
+            raise ProtocolError("M4 locked: ORC_K2 v7 requires bench or calibrated PID at 5-6 Hz")
         return
 
     fixed_full = control == "fixed_full"

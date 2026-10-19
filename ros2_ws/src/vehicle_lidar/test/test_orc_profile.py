@@ -16,7 +16,7 @@ def identity():
     return dict(common, type="hello"), dict(common, type="status")
 
 
-def test_exact_v7_pid_5hz_bench_profile_allows_explicit_start_without_voltage_validation():
+def test_v7_pid_bench_profile_defaults_to_5hz_without_voltage_validation():
     hello, status = identity()
     check_start_safety(hello, status, "ORC_K2")
     assert status["motor_power_validated"] is False
@@ -33,11 +33,13 @@ def test_exact_v7_pid_5hz_bench_profile_allows_explicit_start_without_voltage_va
     ("firmware", "orc-lds02rr-6"),
     ("motor_power_validated", True), ("motor_power_validated", None),
     ("motor_bench_override", False), ("motor_bench_override", None),
-    ("motor_control", "fixed_full"), ("target_hz", 7.0),
+    ("motor_control", "fixed_full"), ("target_hz", 4.0),
+    ("target_hz", 6.01), ("target_hz", 7.0),
+    ("target_hz", math.nan), ("target_hz", math.inf), ("target_hz", True),
     ("max_duty", 0), ("max_duty", 0.8),
     ("max_duty", 1.01), ("max_duty", math.nan), ("max_duty", True),
 ])
-def test_start_requires_exact_pid_5hz_bench_profile_and_both_identities(field, value):
+def test_start_requires_v7_pid_range_and_both_matching_identities(field, value):
     hello, status = identity()
     check_start_safety(hello, status, "ORC_K2")
     for index in (0, 1):
@@ -56,7 +58,7 @@ def test_orc_scan_uses_same_geometry_and_rejects_unknown_board():
         validate_scan(scan)
 
 
-def test_explicit_pid_5hz_bench_override_allows_start_without_calibration():
+def test_explicit_pid_5hz_default_bench_override_allows_start_without_calibration():
     hello, status = identity()
     check_start_safety(hello, status, "ORC_K2")
     assert hello["motor_power_validated"] is False
@@ -78,7 +80,7 @@ def test_calibrated_v7_profile_keeps_pid_ceiling_at_eighty_percent():
     hello, status = identity()
     for record in (hello, status):
         record.update(motor_power_validated=True, motor_bench_override=False,
-                      motor_control="pid", max_duty=0.8, target_hz=4.0)
+                      motor_control="pid", max_duty=0.8, target_hz=5.0)
     check_start_safety(hello, status, "ORC_K2")
     assert orc_power_allowed(status)
     status["max_duty"] = 0.81
@@ -105,16 +107,24 @@ def test_v7_pid_bench_profile_requires_v7_mapping_and_is_not_generalized():
     assert not orc_power_allowed(other_board)
 
 
-@pytest.mark.parametrize("target_hz", [2.9, 3.0, 5.0, 6.0, 7.0, 7.1, math.nan])
-def test_calibrated_pid_must_stay_within_serial_capacity(target_hz):
+@pytest.mark.parametrize("target_hz", [4.99, 5.0, 5.5, 6.0, 6.01, math.inf, math.nan, True])
+def test_calibrated_pid_must_stay_within_recommended_range(target_hz):
     _, status = identity()
     status.update(motor_power_validated=True, motor_bench_override=False,
                   motor_control="pid", max_duty=0.8, target_hz=target_hz)
-    assert orc_power_allowed(status) is (3.0 <= target_hz <= 5.0)
+    assert orc_power_allowed(status) is (5.0 <= target_hz <= 6.0)
 
 
-@pytest.mark.parametrize("target_hz", [3.0, 4.0, 5.0])
-def test_calibrated_pid_accepts_supported_target_endpoints(target_hz):
+@pytest.mark.parametrize("target_hz", [5.0, 5.5, 6.0])
+def test_bench_pid_accepts_recommended_5_to_6_hz_targets(target_hz):
+    hello, status = identity()
+    hello["target_hz"] = status["target_hz"] = target_hz
+    check_start_safety(hello, status, "ORC_K2")
+    assert orc_power_allowed(status)
+
+
+@pytest.mark.parametrize("target_hz", [5.0, 5.5, 6.0])
+def test_calibrated_pid_accepts_recommended_5_to_6_hz_targets(target_hz):
     _, status = identity()
     status.update(motor_power_validated=True, motor_bench_override=False,
                   motor_control="pid", max_duty=0.8, target_hz=target_hz)

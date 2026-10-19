@@ -29,8 +29,8 @@ struct Command {
   float target_hz = 0.0f;
 };
 
-constexpr float kMinTargetHz = 3.0f;
-constexpr float kMaxTargetHz = 5.0f;
+constexpr float kMinTargetHz = 5.0f;
+constexpr float kMaxTargetHz = 6.0f;
 constexpr uint32_t kStartupGraceMs = 7000;
 constexpr uint32_t kFeedbackTimeoutMs = 1500;
 constexpr uint32_t kSpeedCheckAfterMs = 10000;

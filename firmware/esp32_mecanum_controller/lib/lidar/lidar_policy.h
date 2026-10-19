@@ -15,9 +15,9 @@ constexpr unsigned kM4Bits = 11;
 constexpr uint32_t kM4FullDutyRaw = 1u << kM4Bits;
 
 // 90 packets x 22 bytes x 10 UART bits at 115200 baud caps a complete stream
-// at about 5.82 scans/s. Require a 300 ms dwell and three fresh readings above
-// 5.5 Hz; only accepted measurement packets advance this check.
-constexpr float kLidarOverspeedHz = 5.5f;
+// at about 5.82 scans/s. Keep a 6.5 Hz software stop margin above the
+// recommended 5–6 Hz range. Require three fresh readings across a 300 ms dwell.
+constexpr float kLidarOverspeedHz = 6.5f;
 constexpr uint32_t kLidarOverspeedDwellMs = 300;
 constexpr uint8_t kLidarOverspeedMinimumSamples = 3;
 

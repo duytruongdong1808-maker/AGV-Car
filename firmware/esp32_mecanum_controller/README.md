@@ -6,12 +6,14 @@ with M4 GPIO14/13. The shared
 requested `kLidarMotorBenchOverride=true` permits manual START using PID at
 5 Hz under a 100% duty ceiling (`orc-lds02rr-7`, `motor_control=pid`); the
 measured electrical limit remains unverified. Boot/reconnect remain STOP.
-The serial command accepts targets from 3 to 5 Hz. The host accepts that range
-for calibrated profiles and requires exactly 5 Hz for the uncalibrated bench
-profile. At 115200 baud, 8N1 can carry at most about 5.82 Hz of complete
-90-packet scans; three fresh measurement packets above 5.5 Hz spanning 300 ms
-stop the run. Without new packets, status checks do not advance that dwell;
-the existing 1.5 s packet watchdog still applies.
+The recommended operating range is 5–6 Hz, with a 5 Hz default. Firmware and
+host accept targets in that range for calibrated and uncalibrated bench PID
+profiles; accepting a bench target does not validate the motor power source.
+At 115200 baud, 8N1 can carry at most about 5.82 Hz of complete 90-packet
+scans, so a 6 Hz target may produce partial scans and does not guarantee 360
+points. Three fresh measurement packets above the 6.5 Hz software guard,
+spanning 300 ms, stop the run. Without new packets, status checks do not advance
+that dwell; the existing 1.5 s packet watchdog still applies.
 Firmware v7 keeps the observed
 UART RX pin, M4 mapping, PS4 toggle, and motor-bus stop protections. Status adds
 raw packet flag, zero-distance, and index-sequence counters. Invalid-index
@@ -23,7 +25,7 @@ Earlier v6 fixed-full testing observed motor rotation and real scan frames, but
 complete scan capture was not verified. A later 10-second fixed-full trial
 received 19 partial frames, at most 22 valid points, and no complete 90-packet
 frame. The historical v7 target-7 Hz request has been superseded by the current
-5 Hz default and 3–5 Hz target range. Stable full scan capture and the updated
+5 Hz default and 5–6 Hz target range. Stable full scan capture and the updated
 firmware behavior have not been verified on hardware.
 See [wiring and bench checks](docs/hardware/lidar-m4-a0.md).
 The old DHT20/light sensor power-benchmark targets have been retired.

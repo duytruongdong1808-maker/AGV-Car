@@ -44,14 +44,14 @@ S1 and S2 are not used by this firmware. LDS02RR now uses A1/GPIO2 UART RX in
 the A0/A1 Grove port and M4 GPIO14/13. Electrical calibration remains
 unverified; the operator-requested bench override in `orc-lds02rr-7` permits
 manual START using PID at the 5 Hz default under a 100% duty ceiling
-(`motor_control=pid`). Targets are limited to 3–5 Hz to stay within the
-115200-baud packet stream capacity; the uncalibrated host start profile remains
-fixed at 5 Hz. Boot/reconnect and watchdog stops remain active. Firmware v6
-restored fixed output with packet diagnostics; a later
+(`motor_control=pid`). Firmware and host allow targets from 5 to 6 Hz for both
+bench and calibrated PID. Complete scans still cap near 5.82 Hz at 115200 baud,
+so 6 Hz may produce partial scans. Boot/reconnect and watchdog stops remain
+active. Firmware v6 restored fixed output with packet diagnostics; a later
 request discussed a 7 Hz target. The current compatible v7 source validates the
 packet index before changing PID feedback and rejects the associated points
 together. A sustained overspeed stop requires three new measurements above
-5.5 Hz spanning at least 300 ms. Deadline readiness uses current health, while cumulative
+the 6.5 Hz software guard spanning at least 300 ms. Deadline readiness uses current health, while cumulative
 misses remain diagnostic; a new explicit START is required after recovery. The
 updated software has not been verified on hardware.
 See [LDS02RR M4/A1](lidar-m4-a0.md). M3/M4 use separate, explicitly allocated

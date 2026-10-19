@@ -52,7 +52,7 @@ class FragmentedHub:
             return b""
 
 
-def test_fragmented_v7_usb_handshake_allows_explicit_pid_5hz_bench_start(monkeypatch):
+def test_fragmented_v7_usb_handshake_allows_explicit_pid_5_6hz_bench_start(monkeypatch):
     from vehicle_lidar import radar
     device = FragmentedHub()
     monkeypatch.setattr(radar.serial, "Serial", lambda: device)
@@ -190,6 +190,7 @@ def test_overspeed_stop_has_uart_diagnostic_message():
     message = motor_status_message(dict(motor="STOP", stop_reason="overspeed"))
     assert "3 packet" in message
     assert "300 ms" in message
+    assert "6,5 Hz" in message
     assert "UART 115200" in message
 
 
@@ -342,7 +343,7 @@ def test_overlapping_connections_leave_only_one_device_and_reader(monkeypatch):
 def test_radar_refuses_locked_start_without_writing_to_usb():
     bridge = RadarBridge()
     bridge.hello, bridge.status = identity()
-    bridge.status["target_hz"] = 4.0  # Bench override requires its exact 5 Hz profile.
+    bridge.status["target_hz"] = 4.0  # Bench override targets must be within 5–6 Hz.
     bridge.connected = bridge.validated = True
     writes = []
     bridge._write = writes.append
@@ -426,6 +427,7 @@ def test_pid_snapshot_exposes_target_and_retained_diagnostics():
     assert "7 giây" in motor_status_message(bridge.status)
     message = motor_status_message(dict(bridge.status, motor="RUN", stop_reason="none"))
     assert "PID 5 Hz" in message
+    assert "khuyến nghị 5–6 Hz" in message
     assert "trần 100%" in message
 
 
