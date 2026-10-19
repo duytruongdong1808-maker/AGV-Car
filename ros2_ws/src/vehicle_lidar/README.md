@@ -25,6 +25,14 @@ và mapping mới trước khi vận hành. Tên đầu nối A0-A1 vẫn giữ 
 chỉ chọn chân A1/GPIO2 cho TX. Xác nhận pin bật chưa chứng minh motor tương thích
 với nguồn M4.
 
+Tốc độ dữ liệu cũng bị giới hạn bởi UART: một scan đủ gồm 90 packet × 22 byte,
+UART 115200 baud 8N1 có thông lượng tối đa xấp xỉ 5,82 scan/giây. Firmware và
+host chỉ nhận target 3–5 Hz với profile đã hiệu chuẩn; profile bench chưa xác
+minh nguồn chỉ cho phép đúng 5 Hz. Nếu ba packet đo hợp lệ mới báo trên 5,5 Hz
+trải qua ít nhất 300 ms, firmware tự STOP. Packet cũ không làm tăng dwell; mất packet
+vẫn dùng watchdog 1,5 giây hiện có. Đây là bảo vệ phần mềm, chưa xác minh tốc độ
+hoặc độ ổn định trên thiết bị thật.
+
 Calibration thực
 `kMeasuredLidarMaxDuty` trong `include/vehicle_measurements.h` vẫn bằng **0**.
 Firmware v7 dùng `motor_control=pid`, mục tiêu mặc định 5 Hz,
@@ -39,12 +47,11 @@ Host chỉ chấp nhận metadata PID bench đúng v7/RX2/PWM14/DIR13/5 Hz. Host
 Boot/reconnect luôn STOP; chỉ chạy sau lệnh START rõ ràng. Muốn khóa lại, đặt
 `kLidarMotorBenchOverride=false` rồi build/nạp lại. Không có lệnh từ dashboard
 hoặc serial để nâng trần, sửa calibration hay bật override. Không áp mức 80%
-của bench nguồn 5 V sang M4. PID 7 Hz ở ngoài tốc độ khoảng5Hz nguồn tham khảo;
-scan đầy đủ cần được xác minh bằng dữ liệu thật.
-LiDAR tạo đủ packet hay điểm đo hợp lệ. Cần xác minh rating motor, điện áp pin
-đầy, cực tính và dòng trên thiết bị thật. Watchdog dừng nếu tốc độ không đạt
-75% mục tiêu sau 10 giây; đây không phải giới hạn tốc độ trên, nên theo dõi
-`scan_hz` đo được khi chạy.
+của bench nguồn 5 V sang M4. Mục tiêu hiện tại 5 Hz phù hợp tốc độ tham khảo
+của subsystem LDS, nhưng scan đầy đủ vẫn cần được xác minh bằng dữ liệu thật.
+Cần xác minh rating motor, điện áp pin đầy, cực tính và dòng trên thiết bị thật.
+Watchdog dừng nếu tốc độ không đạt 75% mục tiêu sau 10 giây; giới hạn trên
+riêng dừng lượt chạy sau ba packet đo mới báo trên 5,5 Hz trong 300 ms.
 
 Không nối VCC LiDAR vào điện áp pin hoặc đầu ra M4. Xác định nhãn/thứ tự chân
 giắc A0 thực tế trước khi cắm; bảng trên là mapping tín hiệu, không chỉ hướng giắc.
@@ -137,7 +144,7 @@ Radar live cũng nhận `--record-jsonl` và `--record-csv`. Capture/replay ghi 
 nguồn. Replay đổi session/sequence để lặp bản ghi mà không bị coi là scan cũ;
 giao diện hiển thị REPLAY, không gán nó là dữ liệu USB live. RViz nhận cùng TCP.
 
-Các lệnh firmware: `hello`, `status`, `ping`, `start`, `stop`, `target 3..6`,
+Các lệnh firmware: `hello`, `status`, `ping`, `start`, `stop`, `target 3..5`,
 `stream ros`, `stream off`. Không cung cấp lệnh probe motor hoặc mở khóa nguồn.
 `probe` của host chỉ đọc hello. Profile mặc định là `ORC_K2`; profile N16R8 cũ
 vẫn được nhận khi chọn rõ `--expected-board S3_N16R8`.

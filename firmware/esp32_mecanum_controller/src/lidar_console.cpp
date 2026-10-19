@@ -150,7 +150,7 @@ void LidarConsole::poll() {
                     command.type != bench::CommandType::StreamOn &&
                     command.type != bench::CommandType::StreamRadar) {
                     if (command.type == bench::CommandType::Help) {
-                        Serial.println("hello | status | ping | start | stop | target 3..6 | stream ros | stream off");
+                        Serial.println("hello | status | ping | start | stop | target 3..5 | stream ros | stream off");
                     } else if (!channels_.command(command)) {
                         LidarReply rejected{}; rejected.type = command.type;
                         channels_.status(rejected.status); emit(rejected);

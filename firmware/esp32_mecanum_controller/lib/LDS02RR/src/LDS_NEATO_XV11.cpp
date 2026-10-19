@@ -15,12 +15,14 @@
 // Based on https://github.com/getSurreal/XV_Lidar_Controller
 
 #include "LDS_NEATO_XV11.h"
+#include <cstring>
 
 void LDS_NEATO_XV11::init() {
   motor_enabled = false;
   clearVars();
   cw = false;
   pwm_val = 0.5;
+  pwm_last = pwm_val;
   scan_rpm = 0;
   scan_rpm_setpoint = DEFAULT_SCAN_RPM;  // desired RPM 1.8KHz/5FPS/360 = 1 deg resolution
 
@@ -88,6 +90,24 @@ void LDS_NEATO_XV11::clearVars() {
     Packet[ixPacket] = 0;
   ixPacket = 0;
   eState = eState_Find_COMMAND; // This packet is done -- loLDS::RESULT_OK for next COMMAND byte
+}
+
+void LDS_NEATO_XV11::discardPacketAndResync() {
+  // A failed candidate may have started before an inserted/dropped byte. Keep
+  // the earliest nested FA and its bounded suffix so a following frame can
+  // still complete without throwing away bytes already read from the UART.
+  for (uint16_t start = 1; start < PACKET_LENGTH; ++start) {
+    if (Packet[start] != COMMAND)
+      continue;
+
+    const uint16_t retained = PACKET_LENGTH - start;
+    std::memmove(Packet, Packet + start, retained);
+    std::memset(Packet + retained, 0, start);
+    ixPacket = retained;
+    eState = eState_Build_Packet;
+    return;
+  }
+  clearVars();
 }
 
 bool LDS_NEATO_XV11::isValidPacket() {
@@ -198,6 +218,16 @@ LDS::result_t LDS_NEATO_XV11::processByte(int inByte) {
       // we've got all the input bytes, so we're done building this packet
       
       if (isValidPacket()) {      // Check packet CRC
+        const byte index = Packet[OFFSET_TO_INDEX];
+        if (index < INDEX_LO || index > INDEX_HI) {
+          // Report checksum-valid malformed packets for diagnostics, but do
+          // not let their speed or readings reach the controller or scan.
+          postPacket(Packet, PACKET_LENGTH, false);
+          result = ERROR_INVALID_PACKET;
+          discardPacketAndResync();
+          return result;
+        }
+
         byte aryInvalidDataFlag[N_DATA_QUADS] = {0, 0, 0, 0}; // non-zero = INVALID_DATA_FLAG or STRENGTH_WARNING_FLAG is set
 
         // the first scan angle (of group of 4, based on 'index'), in degrees (0..359)
@@ -227,12 +257,12 @@ LDS::result_t LDS_NEATO_XV11::processByte(int inByte) {
           postScanPoint(angle, err ? 0 : aryDist[ix], aryQuality[ix], scan_completed);
         }
 
+        clearVars();
       } else {
         // Bad packet
         result = ERROR_CHECKSUM;
+        discardPacketAndResync();
       }
-
-      clearVars();   // initialize a bunch of stuff before we switch back to State 1
     }
   }
   return result;
@@ -249,10 +279,19 @@ float LDS_NEATO_XV11::getTargetScanFreqHz() {
 
 LDS::result_t LDS_NEATO_XV11::stop() {
   enableMotor(false);
+  scan_rpm = 0;
+  clearVars();
   return RESULT_OK;
 }
 
 LDS::result_t LDS_NEATO_XV11::start() {
+  // Do not carry scan-speed feedback or a partial UART packet across runs.
+  scan_rpm = 0;
+  clearVars();
+  pwm_val = 0.5f;
+  pwm_last = pwm_val;
+  scanFreqPID.SetMode(PID_v1::MANUAL);
+  scanFreqPID.SetMode(PID_v1::AUTOMATIC);
   enableMotor(true);
   postInfo(INFO_MODEL, getModelName());
   return RESULT_OK;

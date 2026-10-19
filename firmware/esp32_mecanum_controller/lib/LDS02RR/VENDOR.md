@@ -1,2 +1,2 @@
-Source: kaiaai/LDS, commit 6e17803760908b3898d3b7f3f912e8c4f8b7bafd, copied from D:/HCMUT/lidar-home-test/lidar-home-test/lib/LDS.
-Only LDS02RR, its Neato XV11 base, LDS and PID dependencies are vendored. Source files and license are unchanged.
+Source base: kaiaai/LDS, commit 6e17803760908b3898d3b7f3f912e8c4f8b7bafd, copied from D:/HCMUT/lidar-home-test/lidar-home-test/lib/LDS.
+Only LDS02RR, its Neato XV11 base, LDS and PID dependencies are vendored. The Neato XV11 parser has local stability changes: reject invalid indices before PID/point updates, resynchronize bounded packet suffixes after failed frames, and reset speed/PID feedback between runs. The upstream license is unchanged. Native driver tests use stubs from `firmware/esp32_mecanum_controller/test/native_stubs`; those stubs are not used by hardware builds.

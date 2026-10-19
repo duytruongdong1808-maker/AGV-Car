@@ -106,8 +106,16 @@ def test_v7_pid_bench_profile_requires_v7_mapping_and_is_not_generalized():
 
 
 @pytest.mark.parametrize("target_hz", [2.9, 3.0, 5.0, 6.0, 7.0, 7.1, math.nan])
-def test_calibrated_pid_must_keep_original_target_range(target_hz):
+def test_calibrated_pid_must_stay_within_serial_capacity(target_hz):
     _, status = identity()
     status.update(motor_power_validated=True, motor_bench_override=False,
                   motor_control="pid", max_duty=0.8, target_hz=target_hz)
-    assert orc_power_allowed(status) is (3.0 <= target_hz <= 7.0)
+    assert orc_power_allowed(status) is (3.0 <= target_hz <= 5.0)
+
+
+@pytest.mark.parametrize("target_hz", [3.0, 4.0, 5.0])
+def test_calibrated_pid_accepts_supported_target_endpoints(target_hz):
+    _, status = identity()
+    status.update(motor_power_validated=True, motor_bench_override=False,
+                  motor_control="pid", max_duty=0.8, target_hz=target_hz)
+    assert orc_power_allowed(status)

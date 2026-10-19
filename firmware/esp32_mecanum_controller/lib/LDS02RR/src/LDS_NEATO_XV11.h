@@ -61,6 +61,7 @@ class LDS_NEATO_XV11 : public LDS {
     uint8_t processDistance(int iQuad);
     void processSignalStrength(int iQuad);
     bool isValidPacket();
+    void discardPacketAndResync();
     void clearVars();
 
     float scan_rpm_setpoint; // desired scan RPM
@@ -99,7 +100,7 @@ class LDS_NEATO_XV11 : public LDS {
     static const byte eState_Build_Packet = eState_Find_COMMAND + 1;  // 2nd state: build the packet
     
     float pwm_val;
-    float pwm_last;
+    float pwm_last = 0.5f;
     float scan_rpm;
     PID_v1 scanFreqPID;
     

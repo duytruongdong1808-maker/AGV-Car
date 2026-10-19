@@ -11,7 +11,7 @@ PROTOCOL_VERSION = "lds02rr-usb.v1"
 SCAN_SLOTS = 360
 ORC_K2_FIRMWARE = "orc-lds02rr-7"
 ORC_K2_MIN_TARGET_HZ = 3.0
-ORC_K2_MAX_TARGET_HZ = 7.0
+ORC_K2_MAX_TARGET_HZ = 5.0
 ORC_K2_TARGET_HZ = 5.0
 ORC_K2_DIR_GPIO = 13
 BOARD_PINS = {"S3_N16R8": (16, 15), "ORC_K2": (2, 14)}
@@ -130,7 +130,7 @@ def _check_orc_power(record: dict[str, Any]) -> None:
         calibrated = (verified_raw is True and bench_raw is False and control == "pid" and
                       numeric_maximum and 0 < maximum <= 0.8 and valid_target)
         if not (bench_pid or calibrated):
-            raise ProtocolError("M4 locked: ORC_K2 v7 requires bench PID at 5 Hz or calibrated PID at 3-7 Hz")
+            raise ProtocolError("M4 locked: ORC_K2 v7 requires bench PID at 5 Hz or calibrated PID at 3-5 Hz")
         return
 
     fixed_full = control == "fixed_full"
@@ -174,7 +174,7 @@ def check_start_safety(
         raise ProtocolError("Refusing motor start for an unexpected LiDAR model")
     if expected_board == "ORC_K2" and any(
             record.get("firmware") != ORC_K2_FIRMWARE for record in (hello, status)):
-        raise ProtocolError("Refusing ORC_K2 motor start: firmware v6 is required")
+        raise ProtocolError("Refusing ORC_K2 motor start: firmware v7 is required")
     if hello["rx_gpio"] != expected_rx_gpio or hello["pwm_gpio"] != expected_pwm_gpio:
         raise ProtocolError("Refusing motor start: firmware pin identity does not match")
     if status.get("target_board") != expected_board:

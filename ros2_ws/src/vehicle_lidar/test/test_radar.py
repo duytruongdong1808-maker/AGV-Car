@@ -52,7 +52,7 @@ class FragmentedHub:
             return b""
 
 
-def test_fragmented_v7_usb_handshake_allows_explicit_pid_7hz_bench_start(monkeypatch):
+def test_fragmented_v7_usb_handshake_allows_explicit_pid_5hz_bench_start(monkeypatch):
     from vehicle_lidar import radar
     device = FragmentedHub()
     monkeypatch.setattr(radar.serial, "Serial", lambda: device)
@@ -184,6 +184,13 @@ def test_explicit_stop_command_remains_global_when_ps4_owns_motor():
 @pytest.mark.parametrize("reason", ["ps4_toggle_off", "ps4_disconnected"])
 def test_ps4_stop_reasons_have_specific_status_messages(reason):
     assert "PS4" in motor_status_message(dict(motor="STOP", stop_reason=reason))
+
+
+def test_overspeed_stop_has_uart_diagnostic_message():
+    message = motor_status_message(dict(motor="STOP", stop_reason="overspeed"))
+    assert "3 packet" in message
+    assert "300 ms" in message
+    assert "UART 115200" in message
 
 
 def test_discovery_discards_malformed_usb_tail_before_validating(monkeypatch):
@@ -335,7 +342,7 @@ def test_overlapping_connections_leave_only_one_device_and_reader(monkeypatch):
 def test_radar_refuses_locked_start_without_writing_to_usb():
     bridge = RadarBridge()
     bridge.hello, bridge.status = identity()
-    bridge.status["motor_control"] = "pid"
+    bridge.status["target_hz"] = 4.0  # Bench override requires its exact 5 Hz profile.
     bridge.connected = bridge.validated = True
     writes = []
     bridge._write = writes.append

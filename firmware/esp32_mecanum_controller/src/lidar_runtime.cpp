@@ -90,7 +90,7 @@ void LidarRuntime::packet(uint8_t* data, uint16_t length, bool) {
                                (static_cast<uint16_t>(data[3]) << 8);
     self.accepted_scan_hz_ = static_cast<float>(speed_raw) / 64.0f / 60.0f;
     self.status_.hz = self.accepted_scan_hz_;
-    self.policy_.packet(millis());
+    self.policy_.packet(millis(), self.accepted_scan_hz_);
     if (self.status_.streaming && self.policy_.active())
         self.scan_.packet(data[1] - 0xa0, micros());
 }

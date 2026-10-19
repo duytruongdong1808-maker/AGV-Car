@@ -14,6 +14,13 @@ constexpr unsigned kM3Bits = 8;
 constexpr unsigned kM4Bits = 11;
 constexpr uint32_t kM4FullDutyRaw = 1u << kM4Bits;
 
+// 90 packets x 22 bytes x 10 UART bits at 115200 baud caps a complete stream
+// at about 5.82 scans/s. Require a 300 ms dwell and three fresh readings above
+// 5.5 Hz; only accepted measurement packets advance this check.
+constexpr float kLidarOverspeedHz = 5.5f;
+constexpr uint32_t kLidarOverspeedDwellMs = 300;
+constexpr uint8_t kLidarOverspeedMinimumSamples = 3;
+
 inline bool duty_limit_valid(float maximum) {
     return std::isfinite(maximum) && maximum > 0.0f && maximum <= 1.0f;
 }
@@ -93,12 +100,32 @@ public:
         active_ = true;
         started_ = heartbeat_ = now;
         have_packet_ = false;
+        reset_overspeed();
         reason_ = "none";
         return true;
     }
     void heartbeat(uint32_t now) { heartbeat_ = now; }
     void packet(uint32_t now) { have_packet_ = true; last_packet_ = now; }
-    void stop(const char* reason) { active_ = false; reason_ = reason; }
+    void packet(uint32_t now, float scan_hz) {
+        packet(now);
+        if (!active_) return;
+        if (!std::isfinite(scan_hz) || scan_hz <= kLidarOverspeedHz) {
+            reset_overspeed();
+            return;
+        }
+        if (overspeed_samples_ == 0) overspeed_started_ = now;
+        if (overspeed_samples_ < kLidarOverspeedMinimumSamples)
+            ++overspeed_samples_;
+        if (overspeed_samples_ >= kLidarOverspeedMinimumSamples &&
+            now - overspeed_started_ >= kLidarOverspeedDwellMs) {
+            stop("overspeed");
+        }
+    }
+    void stop(const char* reason) {
+        active_ = false;
+        reset_overspeed();
+        reason_ = reason;
+    }
     void check(uint32_t now, bool healthy, float hz, float target) {
         if (!active_) return;
         if (!healthy) { stop("hardware_interlock"); return; }
@@ -113,10 +140,17 @@ public:
     bool active() const { return active_; }
     const char* reason() const { return reason_; }
 private:
+    void reset_overspeed() {
+        overspeed_samples_ = 0;
+        overspeed_started_ = 0;
+    }
+
     float maximum_;
     bool active_ = false;
     bool have_packet_ = false;
+    uint8_t overspeed_samples_ = 0;
     uint32_t started_ = 0, heartbeat_ = 0, last_packet_ = 0;
+    uint32_t overspeed_started_ = 0;
     const char* reason_ = "boot_stop";
 };
 }  // namespace lidar

@@ -4,7 +4,7 @@
 #include "hardware_map.h"
 #include "lidar/lidar_policy.h"
 
-TEST(LidarSafety, ProductionMappingUsesA1ForLidarAndM4MotorAndTargetsSevenHzWithUnverifiedCalibration) {
+TEST(LidarSafety, ProductionMappingUsesA1ForLidarAndM4MotorWithUnverifiedCalibration) {
     EXPECT_EQ(orc_profile::kM3In1Pin, 5);
     EXPECT_EQ(orc_profile::kM3In2Pin, 4);
     EXPECT_EQ(orc_profile::kI2cSdaPin, 11);
@@ -178,4 +178,71 @@ TEST(LidarSafety, WatchdogsSurviveClockWrap) {
     policy.heartbeat(start + 1499);
     policy.check(start + 1501, true, 5, 5);
     EXPECT_STREQ(policy.reason(), "packet_timeout");
+}
+
+TEST(LidarSafety, ConsoleTargetRangeMatches115200BaudCapacity) {
+    EXPECT_FLOAT_EQ(bench::kMinTargetHz, 3.0f);
+    EXPECT_FLOAT_EQ(bench::kMaxTargetHz, 5.0f);
+    bench::Command command;
+    EXPECT_TRUE(bench::parseCommand("target 3", command));
+    EXPECT_FLOAT_EQ(command.target_hz, 3.0f);
+    EXPECT_TRUE(bench::parseCommand("target 5", command));
+    EXPECT_FLOAT_EQ(command.target_hz, 5.0f);
+    for (const char* input : {"target 2.9", "target 5.01", "target 7"})
+        EXPECT_FALSE(bench::parseCommand(input, command));
+}
+
+TEST(LidarSafety, OverspeedNeedsFreshDwellAndResetsOnRecoveryOrRestart) {
+    lidar::Policy policy(0.3f);
+    ASSERT_TRUE(policy.start(0, true, false));
+
+    policy.packet(10, 5.6f); // One outlier must not stop the run.
+    for (uint32_t now = 11; now < 311; now += 2)
+        policy.check(now, true, 5.6f, 5.0f); // Stale status checks add no samples.
+    EXPECT_TRUE(policy.active());
+
+    policy.packet(320, 5.6f);
+    EXPECT_TRUE(policy.active()); // Two fresh high readings are insufficient.
+    policy.packet(600, 5.5f); // Normal speed clears the dwell.
+    policy.packet(601, 5.6f);
+    policy.packet(700, 5.6f);
+    policy.packet(900, 5.6f);
+    EXPECT_TRUE(policy.active()); // Three readings, but less than 300 ms after recovery.
+    policy.packet(901, 5.6f);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "overspeed");
+
+    ASSERT_TRUE(policy.start(2000, true, false)); // Explicit restart clears the stop.
+    EXPECT_STREQ(policy.reason(), "none");
+    policy.packet(2001, 5.6f);
+    policy.packet(2401, 5.6f);
+    EXPECT_TRUE(policy.active()); // A new run still needs a third fresh reading.
+    policy.packet(2402, 5.6f);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "overspeed");
+
+    ASSERT_TRUE(policy.start(3000, true, false));
+    policy.packet(3001, 5.6f);
+    policy.check(3301, true, 5.6f, 5.0f);
+    EXPECT_TRUE(policy.active()); // Repeated stale speed cannot satisfy the dwell.
+    policy.check(4501, true, 5.6f, 5.0f);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "packet_timeout");
+
+    ASSERT_TRUE(policy.start(5000, true, false));
+    policy.packet(5010, 5.6f);
+    policy.packet(5100, 5.0f);
+    policy.packet(5200, 5.6f);
+    policy.packet(5300, 5.6f);
+    policy.packet(5500, 5.6f);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "overspeed");
+
+    ASSERT_TRUE(policy.start(6000, true, false));
+    policy.packet(6001, 5.6f);
+    policy.stop("host_stop");
+    ASSERT_TRUE(policy.start(6100, true, false));
+    policy.packet(6101, 5.6f);
+    policy.packet(6401, 5.6f);
+    EXPECT_TRUE(policy.active());
 }

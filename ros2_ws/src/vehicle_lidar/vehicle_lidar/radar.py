@@ -22,6 +22,7 @@ STOP_MESSAGES = {
     "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → A1/GPIO2.",
     "packet_timeout": "Đã tự dừng: mất packet LiDAR quá 1,5 giây.",
     "target_speed_not_reached": "Đã tự dừng: tốc độ quét chưa đạt ngưỡng sau 10 giây.",
+    "overspeed": "Đã tự dừng: ít nhất 3 packet đo mới báo trên 5,5 Hz trong khoảng thời gian tối thiểu 300 ms; kiểm tra đường UART 115200 baud.",
     "host_heartbeat_timeout": "Đã tự dừng: mất heartbeat từ máy tính.",
     "pwm_feedback_fault": "Đã tự dừng: phản hồi chân điều khiển M4 không đúng.",
     "hardware_interlock": "Đã dừng theo liên động phần cứng hoặc tác vụ điều khiển.",

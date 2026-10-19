@@ -6,6 +6,12 @@ with M4 GPIO14/13. The shared
 requested `kLidarMotorBenchOverride=true` permits manual START using PID at
 5 Hz under a 100% duty ceiling (`orc-lds02rr-7`, `motor_control=pid`); the
 measured electrical limit remains unverified. Boot/reconnect remain STOP.
+The serial command accepts targets from 3 to 5 Hz. The host accepts that range
+for calibrated profiles and requires exactly 5 Hz for the uncalibrated bench
+profile. At 115200 baud, 8N1 can carry at most about 5.82 Hz of complete
+90-packet scans; three fresh measurement packets above 5.5 Hz spanning 300 ms
+stop the run. Without new packets, status checks do not advance that dwell;
+the existing 1.5 s packet watchdog still applies.
 Firmware v7 keeps the observed
 UART RX pin, M4 mapping, PS4 toggle, and motor-bus stop protections. Status adds
 raw packet flag, zero-distance, and index-sequence counters. Invalid-index
@@ -13,10 +19,12 @@ packets and their point callbacks are discarded together; CRC, valid packet
 ordering and distance validity checks remain enforced. A recovered deadline
 miss permits a new explicit START; the historical miss counter does not lock
 LiDAR forever. Each current overrun still stops outputs.
-V6 fixed-full rotation and real scan frames are verified, but complete scan
-capture was not. Firmware v7 targets7Hz by user request. The latest fixed100 10-second
-trial received 19 partial frames, at most 22 valid points, and no complete
-90-packet frame. Stable full scan capture is not yet verified.
+Earlier v6 fixed-full testing observed motor rotation and real scan frames, but
+complete scan capture was not verified. A later 10-second fixed-full trial
+received 19 partial frames, at most 22 valid points, and no complete 90-packet
+frame. The historical v7 target-7 Hz request has been superseded by the current
+5 Hz default and 3–5 Hz target range. Stable full scan capture and the updated
+firmware behavior have not been verified on hardware.
 See [wiring and bench checks](docs/hardware/lidar-m4-a0.md).
 The old DHT20/light sensor power-benchmark targets have been retired.
 The imported radar and ROS/RViz instructions are in

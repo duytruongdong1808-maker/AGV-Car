@@ -205,7 +205,7 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   if(obj.capture_source==='replay'){pill.textContent='REPLAY · dữ liệu từ bản ghi';el('freshness').textContent=frozen?'REPLAY · hình đang đóng băng':'REPLAY · không phải USB live';el('portHint').textContent='Bản ghi '+boardName+' · không mở USB';el('stopHint').textContent='Chế độ replay không điều khiển thiết bị.';}
   el('pointSource').textContent=obj.capture_source==='replay'?'Điểm từ bản ghi':'Điểm đo từ LiDAR';
   el('message').textContent=obj.error||obj.message;
-  var stoppedFault=ready&&obj.motor==='STOP'&&['startup_timeout','packet_timeout','pwm_feedback_fault','hardware_interlock','target_speed_not_reached','motor_bus_start_failed','motor_bus_stop_failed'].indexOf(obj.stop_reason)>=0;
+  var stoppedFault=ready&&obj.motor==='STOP'&&['startup_timeout','packet_timeout','pwm_feedback_fault','hardware_interlock','target_speed_not_reached','overspeed','motor_bus_start_failed','motor_bus_stop_failed'].indexOf(obj.stop_reason)>=0;
   el('message').className='message'+(obj.error||stoppedFault?' error':'');
   var raw=typeof obj.duty_raw==='number'?obj.duty_raw:'—';
   var feedback=obj.motor_control==='fixed_full'&&obj.duty_raw>=2048?'mức HIGH (100%)':typeof obj.pwm_hz==='number'?format(obj.pwm_hz,0)+' Hz':'—';

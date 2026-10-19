@@ -40,14 +40,20 @@ on I2C; do not treat E1/E2 as ESP32 PCNT pins.
 
 ## Deliberately excluded
 
-S1 and S2 are not used by this firmware. LDS02RR now uses A1/GPIO2 UART RX in the A0/A1 Grove port
-and M4 GPIO14/13. Electrical calibration remains unverified; the operator-requested
-bench override in `orc-lds02rr-7` permits manual START using PID at 7 Hz under a
-100% duty ceiling (`motor_control=pid`). Boot/reconnect and watchdog stops
-remain active. Firmware v6 restored fixed output with packet diagnostics; v7
-selects PID targeting 7 Hz by user request. Invalid-index packets and their points are rejected
-together. Deadline readiness uses current health, while cumulative misses remain
-diagnostic; a new explicit START is required after recovery.
+S1 and S2 are not used by this firmware. LDS02RR now uses A1/GPIO2 UART RX in
+the A0/A1 Grove port and M4 GPIO14/13. Electrical calibration remains
+unverified; the operator-requested bench override in `orc-lds02rr-7` permits
+manual START using PID at the 5 Hz default under a 100% duty ceiling
+(`motor_control=pid`). Targets are limited to 3–5 Hz to stay within the
+115200-baud packet stream capacity; the uncalibrated host start profile remains
+fixed at 5 Hz. Boot/reconnect and watchdog stops remain active. Firmware v6
+restored fixed output with packet diagnostics; a later
+request discussed a 7 Hz target. The current compatible v7 source validates the
+packet index before changing PID feedback and rejects the associated points
+together. A sustained overspeed stop requires three new measurements above
+5.5 Hz spanning at least 300 ms. Deadline readiness uses current health, while cumulative
+misses remain diagnostic; a new explicit START is required after recovery. The
+updated software has not been verified on hardware.
 See [LDS02RR M4/A1](lidar-m4-a0.md). M3/M4 use separate, explicitly allocated
 LEDC timers via the hub PWM backend, rather than automatic analogWrite channels.
 

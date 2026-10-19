@@ -18,8 +18,8 @@ gán sai GPIO8/7, nên feedback trước đây chỉ kiểm tra nhầm hai chân
   hoặc servo allocator trên các channel/timer đã dành riêng.
 - PCNT unit0/channel0 chỉ đếm xung pad GPIO14; đây không phải đo RPM cơ học.
   Ở duty cố định 100%, raw LEDC là 2048, GPIO14 luôn HIGH nên PCNT 0 Hz là
-  bình thường. Cấu hình hiện hành chạy fixed 100%, vì vậy feedback kiểm GPIO14
-  HIGH/GPIO13 LOW; nhánh PID vẫn được giữ dưới cờ build để thử riêng.
+  bình thường. Cấu hình hiện hành dùng PID, không ép fixed 100%; feedback PWM
+  partial kiểm tần số xung, còn mức full-duty vẫn kiểm GPIO14 HIGH/GPIO13 LOW.
 
 ## Nguồn chưa được xác minh
 
@@ -88,17 +88,19 @@ bridge USB hiện có vẫn có thể gửi STOP khi kết nối/ngắt kết n�
 1. Để motor LiDAR rời M4. Xác định đúng board/cổng và kiểm nguồn cảm biến.
 2. Kiểm `hello/status` của firmware `orc-lds02rr-7` báo
    ORC_K2, RX2, PWM14, dir13, M4, `motor_power_validated=false`,
-   `motor_bench_override=true`, `motor_control=pid`, `target_hz=7`, `max_duty=1.0`.
+   `motor_bench_override=true`, `motor_control=pid`, `target_hz=5`, `max_duty=1.0`.
 3. Kiểm M4 đứng yên/đầu ra STOP sau boot (`duty_raw=0`). START hiện có thể
-   chạy PID tới 7 Hz; trần PWM 100%. Chỉ người dùng chủ động thử sau khi đấu đúng.
+   chạy PID tới 5 Hz; trần PWM 100%. Chỉ người dùng chủ động thử sau khi đấu đúng.
    Đây không phải bảo đảm motor chịu được xung pin. Đối chiếu bằng đo điện thật.
-4. Kiểm đường dừng, polarity, dòng và tương thích nguồn trước mọi thay đổi calibration.
-   Motor đã quay ở v6; ở 100% tốc độ báo 12,6 Hz và dữ liệu vẫn thưa. Xem
-   kết quả v7 bên dưới để biết liệu mục tiêu 7 Hz có đạt không.
+4. Chỉ đặt target từ 3 đến 5 Hz. Firmware tự dừng nếu ít nhất ba packet đo mới
+   báo trên 5,5 Hz trong 300 ms; 495 packet/giây ở 5,5 Hz đã dùng 10.890 byte/giây
+   trên UART 11.520 byte/giây. Kiểm đường dừng, polarity, dòng và tương thích
+   nguồn trước mọi thay đổi calibration.
 
 Firmware v3 sửa mapping M4 từ GPIO8/7 trước đây sang GPIO14/13 đúng chân vật lý.
 Firmware v4 dùng RX2/PWM14/DIR13; firmware v5 thử PID mục tiêu 5 Hz; firmware
-v6 thử fixed100 và thêm packet diagnostics; v7 đặt PID mục tiêu 7 Hz. Firmware v1/v2 dùng sai
+v6 thử fixed100 và thêm packet diagnostics. Sau đó có yêu cầu thử mục tiêu 7 Hz;
+nguồn firmware v7 ban đầu vẫn đặt mặc định 5 Hz. Firmware v1/v2 dùng sai
 chân M4; v3 dùng RX1 không khớp dây TX hiện tại, nên đều cần nâng cấp.
 
 Các target đo nguồn/DHT20/ánh sáng cũ đã được bỏ theo yêu cầu. Giữ các log và
@@ -135,8 +137,14 @@ artifact lịch sử; chúng không xác minh nguồn phần cứng hiện tại
   3.588 packet qua checksum, 3.215 packet đo đúng index, 19 frame và tối đa
   22 điểm hợp lệ/frame. Frame chỉ có 30–51/90 packet, chưa có frame đầy đủ;
   tốc độ báo từ packet đo đúng index lên tới 12,587 Hz. Motor đã được dừng.
-- Người dùng sau đó đề nghị PID 7 Hz vì 5 Hz không kéo motor; firmware v7 đổi
-  từ fixed100 sang PID target7, trần 100%. Kết quả v7 còn chờ thử trực tiếp.
+- Người dùng sau đó đề nghị thử PID 7 Hz vì 5 Hz không kéo motor. Yêu cầu này
+  chưa được xác minh trên hardware; nguồn v7 ban đầu vẫn có mặc định 5 Hz.
+- Cập nhật phần mềm hiện tại giữ nguyên nhận diện tương thích `orc-lds02rr-7`,
+  đặt mặc định 5 Hz và khóa target lệnh/host trong khoảng 3–5 Hz do giới hạn
+  UART. PID chỉ nhận tốc độ từ packet CRC hợp lệ có index `0xA0..0xF9`; parser
+  giữ tối đa hậu tố 21 byte để đồng bộ lại sau packet lỗi. Tự dừng sau ba packet đo mới
+  báo trên 5,5 Hz trải qua ít nhất 300 ms. Các thay đổi này chưa được nạp hoặc thử
+  trên phần cứng; cấu hình trần duty bench và trạng thái calibration giữ nguyên.
 - Đây là cải thiện đường ghép dữ liệu, chưa chứng minh LiDAR lấy đủ dữ liệu.
   [Roborock](https://github.com/Roborock-OpenSource/Cullinan#lds-distance-measurement-system)
   mô tả subsystem LDS ở 5 Hz, 1.800 mẫu/giây, UART 115200 8N1. Thông số của
@@ -151,7 +159,7 @@ artifact lịch sử; chúng không xác minh nguồn phần cứng hiện tại
 Sau khi sạc pin và bật nguồn hub:
 
 1. Mở dashboard chính, tab LiDAR, chọn COM5 rồi Kết nối nếu chưa kết nối.
-   Kiểm tra firmware v7 và PID mục tiêu 5 Hz.
+   Kiểm tra firmware `orc-lds02rr-7` và PID mục tiêu 5 Hz.
 2. Bấm START, quan sát khoảng 10 giây. Trong **Chi tiết kết nối**, RX,
    accepted measurement, usable reading và frame cho biết từng tầng dữ liệu.
    Kiểm tra tốc độ đo được và chất lượng frame; PID đặt mục tiêu 5 Hz.
