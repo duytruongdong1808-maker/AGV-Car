@@ -289,6 +289,8 @@ def test_discovery_rejects_valid_json_with_wrong_profile_or_schema(wrong_profile
     bridge._reader()
     assert not bridge.connected and not bridge.validated
     assert bridge.error
+    if wrong_profile:
+        assert "ORC_K2 v7" in bridge.error
     assert "start" not in device.writes
     assert not device.is_open
 
@@ -299,7 +301,8 @@ def test_discovery_rejects_valid_json_with_wrong_profile_or_schema(wrong_profile
     [("orc-lds02rr-1", 1, 8, 7, "pid"), ("orc-lds02rr-2", 1, 8, 7, "pid"),
      ("orc-lds02rr-3", 1, 14, 13, "pid"),
      ("orc-lds02rr-4", 2, 14, 13, "fixed_full"),
-     ("orc-lds02rr-5", 2, 14, 13, "pid")],
+     ("orc-lds02rr-5", 2, 14, 13, "pid"),
+     ("orc-lds02rr-6", 2, 14, 13, "fixed_full")],
 )
 def test_discovery_rejects_old_orc_profiles_without_motor_command(
         bad_record, firmware, rx_gpio, pwm_gpio, dir_gpio, motor_control):
@@ -319,6 +322,7 @@ def test_discovery_rejects_old_orc_profiles_without_motor_command(
 
     assert not bridge.connected and not bridge.validated
     assert bridge.error
+    assert "ORC_K2 v7" in bridge.error
     assert "start" not in device.writes
     assert not device.is_open
 

@@ -16,7 +16,15 @@ from .protocol import (ProtocolError, ORC_K2_FIRMWARE, ORC_K2_CONTROL_REVISION,
                        ORC_K2_DIR_GPIO, BOARD_PINS,
                        validate_hello, validate_status, validate_scan, check_start_safety,
                        sequence_delta, orc_power_allowed)
-from .usb_bridge import ClientHub, CaptureWriter, Heartbeat, UsbError, load_replay, prepare_replay_frame
+from .usb_bridge import (
+    ClientHub,
+    CaptureWriter,
+    Heartbeat,
+    UsbError,
+    _report_capture_outcome,
+    load_replay,
+    prepare_replay_frame,
+)
 
 HERE = Path(__file__).resolve().parent
 
@@ -350,7 +358,7 @@ class RadarBridge:
                             hello["rx_gpio"] != rx_gpio or hello["pwm_gpio"] != pwm_gpio or
                             hello.get("dir_gpio") != ORC_K2_DIR_GPIO or
                             hello.get("motor_port") != "M4"):
-                        raise ValueError("Không đúng profile ORC_K2 v6, cổng A0-A1/A1-GPIO2 và M4/PWM14/DIR13.")
+                        raise ValueError("Không đúng profile ORC_K2 v7, cổng A0-A1/A1-GPIO2 và M4/PWM14/DIR13.")
                     with self.lock:
                         self.hello = hello
                 elif kind == "status":
@@ -361,7 +369,7 @@ class RadarBridge:
                             status.get("rx_gpio") != rx_gpio or status.get("pwm_gpio") != pwm_gpio or
                             status.get("dir_gpio") != ORC_K2_DIR_GPIO or
                             status.get("motor_port") != "M4"):
-                        raise ValueError("Status không khớp profile ORC_K2 v6, A1/GPIO2, M4/PWM14/DIR13.")
+                        raise ValueError("Status không khớp profile ORC_K2 v7, A1/GPIO2, M4/PWM14/DIR13.")
                     with self.lock:
                         self.status = status
                         if self.hello:
@@ -395,6 +403,9 @@ class RadarBridge:
 
     def snapshot(self):
         now = time.monotonic()
+        capture = self.writer.diagnostics if self.writer else {
+            "dropped_scans": 0, "error": None, "pending": 0,
+        }
         with self.lock:
             while self.rates and now - self.rates[0][0] > 1:
                 self.rates.popleft()
@@ -411,6 +422,9 @@ class RadarBridge:
             return dict(
                 app="lds02rr-radar", connected=self.connected,
                 capture_source="replay" if self.replay_mode else "live",
+                capture_dropped_scans=capture["dropped_scans"],
+                capture_error=capture["error"],
+                capture_pending=capture["pending"],
                 control_source=self.status.get("control_source", "none"),
                 motor_bench_override=self.status.get("motor_bench_override") is True,
                 motor_control=self.status.get("motor_control", "pid"),
@@ -557,45 +571,53 @@ def main():
     if args.replay and args.port:
         parser.error("--replay và --port không dùng cùng nhau")
     hub = ClientHub(args.tcp_port)
-    writer = CaptureWriter(args.record_jsonl, args.record_csv)
-    bridge = RadarBridge(hub, writer)
+    bridge = RadarBridge(hub)
     token = secrets.token_urlsafe(24)
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port),
                                 make_handler(bridge, token))
     server.daemon_threads = True
+    writer = CaptureWriter(args.record_jsonl, args.record_csv)
+    bridge.writer = writer
     url = "http://127.0.0.1:" + str(args.http_port)
     print("LiDAR Radar: " + url, flush=True)
-    if args.replay:
-        bridge.replay(args.replay)
-    if args.port:
-        try:
-            bridge.connect(args.port)
-        except ValueError as error:
-            bridge.error = str(error)
-            print(str(error), flush=True)
-    if args.open_browser:
-        import webbrowser
-        webbrowser.open(url)
-    if args.parent_stdin:
-        def watch_parent():
-            # The owning dashboard closes this pipe on shutdown. This only
-            # stops the service; stdin is never a motor command channel.
-            try:
-                while sys.stdin.buffer.read(1024):
-                    pass
-            finally:
-                server.shutdown()
-        threading.Thread(target=watch_parent, daemon=True).start()
     try:
+        if args.replay:
+            bridge.replay(args.replay)
+        if args.port:
+            try:
+                bridge.connect(args.port)
+            except ValueError as error:
+                bridge.error = str(error)
+                print(str(error), flush=True)
+        if args.open_browser:
+            import webbrowser
+            webbrowser.open(url)
+        if args.parent_stdin:
+            def watch_parent():
+                # The owning dashboard closes this pipe on shutdown. This only
+                # stops the service; stdin is never a motor command channel.
+                try:
+                    while sys.stdin.buffer.read(1024):
+                        pass
+                finally:
+                    server.shutdown()
+            threading.Thread(target=watch_parent, daemon=True).start()
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         pass
     finally:
-        bridge.disconnect()
-        server.server_close()
-        hub.close()
-        writer.__exit__(None, None, None)
+        try:
+            bridge.disconnect()
+        finally:
+            try:
+                server.server_close()
+            finally:
+                try:
+                    hub.close()
+                finally:
+                    writer.close()
+    return 3 if _report_capture_outcome(writer) else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

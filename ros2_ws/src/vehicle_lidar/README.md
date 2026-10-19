@@ -143,9 +143,16 @@ ros2 run vehicle_lidar usb_bridge --port /dev/ttyACM0 serve \
 ros2 run vehicle_lidar radar --replay capture.jsonl
 ```
 
-Radar live cũng nhận `--record-jsonl` và `--record-csv`. Capture/replay ghi rõ
-nguồn. Replay đổi session/sequence để lặp bản ghi mà không bị coi là scan cũ;
-giao diện hiển thị REPLAY, không gán nó là dữ liệu USB live. RViz nhận cùng TCP.
+Radar live cũng nhận `--record-jsonl` và `--record-csv`. Capture ghi file ở worker
+nền với hàng đợi tối đa 8 scan; khi đĩa chậm, scan cũ nhất trong hàng đợi bị bỏ
+để giữ dữ liệu mới. `capture_dropped_scans` chỉ đếm scan bị bỏ do hàng đợi đầy;
+`capture_error` và `capture_pending` báo lỗi ghi file và scan còn chờ. Các trường
+này hiển thị tình trạng capture trong `/api/state`; CLI báo capture chưa đầy đủ ra
+stderr và trả mã lỗi nếu có scan bị bỏ hoặc lỗi ghi file. Thời điểm capture là
+lúc scan vào hàng đợi, không phải lúc ghi xong xuống đĩa; thông tin này không
+đồng bộ đầy đủ đồng hồ USB của firmware với đồng hồ host. JSONL giữ nhãn nguồn để
+replay đổi session/sequence khi lặp bản ghi mà không bị coi là scan cũ; giao diện
+hiển thị REPLAY, không gán nó là dữ liệu USB live. RViz nhận cùng TCP.
 
 Các lệnh firmware: `hello`, `status`, `ping`, `start`, `stop`, `target 5..6`,
 `stream ros`, `stream off`. Không cung cấp lệnh probe motor hoặc mở khóa nguồn.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import collections
 import contextlib
+import copy
 import csv
 import ctypes as C
 import ctypes.util
@@ -40,6 +41,8 @@ USB_TIMEOUT = -7
 USB_NO_DEVICE = -4
 MAX_USB_CLIENTS = 4
 CLIENT_QUEUE_FRAMES = 2
+CAPTURE_QUEUE_FRAMES = 8
+CAPTURE_CLOSE_TIMEOUT_S = 2.0
 
 
 class UsbError(RuntimeError):
@@ -501,52 +504,202 @@ def request_termux_fd(args, original_argv: list[str]) -> int:
 
 
 class CaptureWriter:
-    def __init__(self, jsonl_path: str | None, csv_path: str | None):
-        self.jsonl = None
-        self.csv_file = None
-        self.csv_writer = None
-        if jsonl_path:
-            path = Path(jsonl_path).expanduser()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            self.jsonl = path.open("a", encoding="utf-8", buffering=1)
-        if csv_path:
-            path = Path(csv_path).expanduser()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            needs_header = not path.exists() or path.stat().st_size == 0
-            self.csv_file = path.open("a", encoding="utf-8", newline="")
-            self.csv_writer = csv.writer(self.csv_file)
-            if needs_header:
-                self.csv_writer.writerow([
-                    "capture_source", "received_utc", "boot_id", "seq",
-                    "angle_deg", "distance_mm", "valid", "quality",
-                    "scan_time_us", "coverage",
-                ])
+    CSV_HEADER = [
+        "capture_source", "received_utc", "boot_id", "seq",
+        "angle_deg", "distance_mm", "valid", "quality",
+        "scan_time_us", "coverage",
+    ]
+
+    def __init__(
+        self,
+        jsonl_path: str | None,
+        csv_path: str | None,
+        *,
+        queue_frames: int = CAPTURE_QUEUE_FRAMES,
+        close_timeout_s: float = CAPTURE_CLOSE_TIMEOUT_S,
+    ):
+        if type(queue_frames) is not int or queue_frames < 1:
+            raise ValueError("queue_frames must be positive")
+        if (isinstance(close_timeout_s, bool) or
+                not isinstance(close_timeout_s, (int, float)) or
+                not math.isfinite(close_timeout_s) or close_timeout_s < 0):
+            raise ValueError("close_timeout_s must be non-negative")
+        self.jsonl_path = Path(jsonl_path).expanduser() if jsonl_path else None
+        self.csv_path = Path(csv_path).expanduser() if csv_path else None
+        self.queue_frames = queue_frames
+        self.close_timeout_s = close_timeout_s
+        self._condition = threading.Condition()
+        self._queue: collections.deque[tuple[dict[str, Any], str, str, int]] = collections.deque()
+        self._dropped_scans = 0
+        self._errors: list[str] = []
+        self._active_write = False
+        self._close_requested = False
+        self._close_deadline: float | None = None
+        self._timed_out = False
+        self._jsonl = None
+        self._csv_file = None
+        self._csv_writer = None
+        self._thread: threading.Thread | None = None
+        if self.enabled:
+            self._thread = threading.Thread(
+                target=self._run, name="lidar-capture-writer", daemon=True
+            )
+            self._thread.start()
+
+    @property
+    def enabled(self) -> bool:
+        return self.jsonl_path is not None or self.csv_path is not None
+
+    @property
+    def diagnostics(self) -> dict[str, Any]:
+        with self._condition:
+            return {
+                "enabled": self.enabled,
+                "dropped_scans": self._dropped_scans,
+                "error": "; ".join(self._errors) or None,
+                "pending": len(self._queue) + int(self._active_write),
+                "timed_out": self._timed_out,
+            }
+
+    def _record_error(self, message: str) -> None:
+        clean = message[:300]
+        with self._condition:
+            if clean not in self._errors and len(self._errors) < 4:
+                self._errors.append(clean)
+            self._condition.notify_all()
 
     def write_scan(self, scan: dict[str, Any], source: str) -> None:
-        received = dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
-        if self.jsonl is not None:
-            record = {
-                "capture_source": source,
-                "received_utc": received,
-                "received_monotonic_ns": time.monotonic_ns(),
-                "frame": scan,
-            }
-            self.jsonl.write(json.dumps(record, separators=(",", ":"), allow_nan=False) + "\n")
-        if self.csv_writer is not None:
-            for angle, (distance, quality) in enumerate(zip(scan["ranges_mm"], scan["quality"])):
-                self.csv_writer.writerow([
-                    source, received, scan["boot_id"], scan["seq"], angle,
-                    distance, bool(distance), quality, scan["scan_time_us"],
-                    scan["coverage"],
-                ])
-            self.csv_file.flush()
-        if self.jsonl is not None:
-            self.jsonl.flush()
+        if not self.enabled:
+            return
+        with self._condition:
+            if self._close_requested:
+                self._dropped_scans += 1
+                return
+            try:
+                frame = copy.deepcopy(scan)
+                capture_source = str(source)
+                received_utc = dt.datetime.now(dt.timezone.utc).isoformat(
+                    timespec="milliseconds"
+                )
+                received_monotonic_ns = time.monotonic_ns()
+            except Exception as error:
+                message = f"Could not snapshot or timestamp scan for capture: {error}"[:300]
+                if message not in self._errors and len(self._errors) < 4:
+                    self._errors.append(message)
+                self._condition.notify_all()
+                return
+            if len(self._queue) >= self.queue_frames:
+                self._queue.popleft()
+                self._dropped_scans += 1
+            self._queue.append((frame, capture_source, received_utc, received_monotonic_ns))
+            self._condition.notify()
+
+    def _open_sinks(self) -> None:
+        if self.jsonl_path is not None:
+            try:
+                self.jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+                self._jsonl = self.jsonl_path.open("a", encoding="utf-8", buffering=1)
+            except Exception as error:
+                self._record_error(f"Cannot open JSONL capture {self.jsonl_path}: {error}")
+        if self.csv_path is not None:
+            try:
+                self.csv_path.parent.mkdir(parents=True, exist_ok=True)
+                needs_header = not self.csv_path.exists() or self.csv_path.stat().st_size == 0
+                self._csv_file = self.csv_path.open("a", encoding="utf-8", newline="")
+                self._csv_writer = csv.writer(self._csv_file)
+                if needs_header:
+                    self._csv_writer.writerow(self.CSV_HEADER)
+            except Exception as error:
+                self._record_error(f"Cannot open CSV capture {self.csv_path}: {error}")
+
+    def _write_frame(self, item: tuple[dict[str, Any], str, str, int]) -> None:
+        scan, source, received, received_monotonic_ns = item
+        if self._jsonl is not None:
+            try:
+                record = {
+                    "capture_source": source,
+                    "received_utc": received,
+                    "received_monotonic_ns": received_monotonic_ns,
+                    "frame": scan,
+                }
+                line = json.dumps(record, separators=(",", ":"), allow_nan=False) + "\n"
+                self._jsonl.write(line)
+                self._jsonl.flush()
+            except Exception as error:
+                self._record_error(f"JSONL capture write failed: {error}")
+        if self._csv_writer is not None:
+            try:
+                for angle, (distance, quality) in enumerate(
+                    zip(scan["ranges_mm"], scan["quality"])
+                ):
+                    self._csv_writer.writerow([
+                        source, received, scan["boot_id"], scan["seq"], angle,
+                        distance, bool(distance), quality, scan["scan_time_us"],
+                        scan["coverage"],
+                    ])
+                self._csv_file.flush()
+            except Exception as error:
+                self._record_error(f"CSV capture write failed: {error}")
+
+    def _close_sinks(self) -> None:
+        for name, stream in (("JSONL", self._jsonl), ("CSV", self._csv_file)):
+            if stream is None:
+                continue
+            try:
+                stream.close()
+            except Exception as error:
+                self._record_error(f"{name} capture close failed: {error}")
+
+    def _run(self) -> None:
+        try:
+            self._open_sinks()
+            while True:
+                with self._condition:
+                    while not self._queue and not self._close_requested:
+                        self._condition.wait()
+                    if not self._queue and self._close_requested:
+                        break
+                    item = self._queue.popleft()
+                    self._active_write = True
+                try:
+                    self._write_frame(item)
+                except Exception as error:
+                    self._record_error(f"Capture worker failed to write scan: {error}")
+                finally:
+                    with self._condition:
+                        self._active_write = False
+                        self._condition.notify_all()
+        except Exception as error:
+            self._record_error(f"Capture worker failed: {error}")
+        finally:
+            self._close_sinks()
 
     def close(self) -> None:
-        for stream in (self.jsonl, self.csv_file):
-            if stream is not None:
-                stream.close()
+        thread = self._thread
+        if thread is None:
+            return
+        with self._condition:
+            if not self._close_requested:
+                self._close_requested = True
+                self._close_deadline = time.monotonic() + self.close_timeout_s
+                self._condition.notify_all()
+            deadline = self._close_deadline
+        if thread is threading.current_thread():
+            return
+        remaining = max(
+            0.0,
+            (deadline if deadline is not None else time.monotonic()) - time.monotonic(),
+        )
+        thread.join(timeout=remaining)
+        if thread.is_alive():
+            with self._condition:
+                self._timed_out = True
+                if "Capture close timed out; capture may be incomplete" not in self._errors:
+                    if len(self._errors) >= 4:
+                        self._errors[-1] = "Capture close timed out; capture may be incomplete"
+                    else:
+                        self._errors.append("Capture close timed out; capture may be incomplete")
+                self._condition.notify_all()
 
     def __enter__(self):
         return self
@@ -724,6 +877,27 @@ def _scan_summary(scan: dict[str, Any], angles: list[int]) -> str:
     )
 
 
+def _report_capture_outcome(writer: CaptureWriter | None) -> bool:
+    if writer is None:
+        return False
+    diagnostic = writer.diagnostics
+    if not diagnostic["enabled"]:
+        return False
+    problems = []
+    if diagnostic["dropped_scans"]:
+        problems.append(
+            f"dropped {diagnostic['dropped_scans']} scan(s) from the oldest-first queue"
+        )
+    if diagnostic["error"]:
+        problems.append(diagnostic["error"])
+    if diagnostic["pending"]:
+        problems.append(f"{diagnostic['pending']} scan(s) still pending")
+    if problems:
+        print("Capture incomplete: " + "; ".join(problems), file=sys.stderr, flush=True)
+        return True
+    return False
+
+
 def _angles(value: str) -> list[int]:
     try:
         angles = [int(item.strip()) for item in value.split(",")]
@@ -735,117 +909,128 @@ def _angles(value: str) -> list[int]:
 
 
 def run_stream(args) -> int:
-    with contextlib.ExitStack() as stack:
-        port = stack.enter_context(open_port(args))
-        link = JsonLink(port)
-        hello, status = _prepare_live(link, args.start, args.expected_board)
-        stack.callback(_stop_and_disable_stream, link)
-        print(
-            f"Firmware {hello['firmware']} board={hello['target_board']} "
-            f"MAC={hello['mac']} model={hello['lidar_model']} motor={status['motor']}"
-        )
-        if args.start:
-            _start_motor(link)
-        heartbeat = Heartbeat(link)
-        heartbeat.start()
-        stack.callback(heartbeat.stop)
-        writer = stack.enter_context(CaptureWriter(args.record_jsonl, args.record_csv))
-        started = time.monotonic()
-        deadline = started + args.seconds if args.seconds > 0 else None
-        next_print = 0.0
-        frames = 0
-        last_scan: dict[str, Any] | None = None
-        try:
-            while deadline is None or time.monotonic() < deadline:
-                heartbeat.check()
-                now = time.monotonic()
-                message = link.read_message(0.1)
-                if not message or message.get("type") != "scan":
-                    continue
-                scan = validate_scan(message)
-                frames += 1
-                last_scan = scan
-                writer.write_scan(scan, "live")
-                if now >= next_print:
-                    if args.all_angles:
-                        print(f"SCAN {_scan_summary(scan, [0, 90, 180, 270])}")
-                        for angle, value in enumerate(scan["ranges_mm"]):
-                            print(f"{angle:03d}° {value if value else 'invalid'} mm")
-                    else:
-                        print("SCAN " + _scan_summary(scan, args.angles))
-                    next_print = now + 1.0 / args.max_print_hz
-        except KeyboardInterrupt:
-            print("Ctrl-C: stopping LiDAR and leaving motor STOP.")
-        elapsed = max(0.001, time.monotonic() - started)
-        if last_scan is None:
-            print("No complete valid scan received from the firmware.", file=sys.stderr)
-            return 2
-        print(f"Stream ended: scans_received={frames}, duration_s={elapsed:.2f}, final_seq={last_scan['seq']}")
-        return 0
-
-
-def run_serve(args) -> int:
-    with contextlib.ExitStack() as stack:
-        port = stack.enter_context(open_port(args))
-        link = JsonLink(port)
-        hello, status = link.hello_and_status()
-        if args.start:
-            check_start_safety(hello, status, args.expected_board)
-        elif status["motor"] != "STOP":
-            link.send("stop")
-            ack = link.wait_ack("stop", 2.0)
-            if ack.get("ok") is not True:
-                raise UsbError("Reconnect safety STOP was not confirmed")
-        hub = ClientHub(args.port_tcp, args.max_clients)
-        stack.callback(hub.close)
-        _wait_stream_ready(link)
-        stack.callback(_stop_and_disable_stream, link)
-        print(
-            f"Listening 127.0.0.1:{args.port_tcp}; board={hello['target_board']} "
-            f"firmware={hello['firmware']}; motor={'explicit start requested' if args.start else 'STOP'}"
-        )
-        if args.start:
-            _start_motor(link)
-        heartbeat = Heartbeat(link)
-        heartbeat.start()
-        stack.callback(heartbeat.stop)
-        writer = stack.enter_context(CaptureWriter(args.record_jsonl, args.record_csv))
-        deadline = time.monotonic() + args.seconds if args.seconds > 0 else None
-        next_report = time.monotonic() + 1.0
-        frames = 0
-        last_scan: dict[str, Any] | None = None
-        try:
-            while deadline is None or time.monotonic() < deadline:
-                heartbeat.check()
-                now = time.monotonic()
-                hub.accept_clients()
-                message = link.read_message(0.08)
-                if message and message.get("type") == "scan":
+    writer = None
+    result = 0
+    try:
+        with contextlib.ExitStack() as stack:
+            port = stack.enter_context(open_port(args))
+            link = JsonLink(port)
+            hello, status = _prepare_live(link, args.start, args.expected_board)
+            stack.callback(_stop_and_disable_stream, link)
+            print(
+                f"Firmware {hello['firmware']} board={hello['target_board']} "
+                f"MAC={hello['mac']} model={hello['lidar_model']} motor={status['motor']}"
+            )
+            if args.start:
+                _start_motor(link)
+            heartbeat = Heartbeat(link)
+            heartbeat.start()
+            stack.callback(heartbeat.stop)
+            writer = stack.enter_context(CaptureWriter(args.record_jsonl, args.record_csv))
+            started = time.monotonic()
+            deadline = started + args.seconds if args.seconds > 0 else None
+            next_print = 0.0
+            frames = 0
+            last_scan: dict[str, Any] | None = None
+            try:
+                while deadline is None or time.monotonic() < deadline:
+                    heartbeat.check()
+                    now = time.monotonic()
+                    message = link.read_message(0.1)
+                    if not message or message.get("type") != "scan":
+                        continue
                     scan = validate_scan(message)
                     frames += 1
                     last_scan = scan
                     writer.write_scan(scan, "live")
-                    outgoing = dict(scan)
-                    outgoing["capture_source"] = "live"
-                    outgoing["bridge_received_monotonic_ns"] = time.monotonic_ns()
-                    hub.broadcast(outgoing)
-                if now >= next_report:
-                    if last_scan is None:
-                        print(f"serve alive scans=0 clients={len(hub.clients)}", flush=True)
-                    else:
-                        print(
-                            f"serve scans={frames} latest_seq={last_scan['seq']} "
-                            f"valid={last_scan['valid_points']}/360 "
-                            f"rate={last_scan['scan_hz']:.2f}Hz clients={len(hub.clients)} "
-                            f"client_drops={hub.dropped}", flush=True
-                        )
-                    next_report = now + 1.0
-        except KeyboardInterrupt:
-            print("Ctrl-C: stopping bridge and leaving motor STOP.")
-        print(f"Bridge ended: scans_received={frames}; final_motor_state=STOP")
-        if frames == 0:
-            return 2
-        return 0
+                    if now >= next_print:
+                        if args.all_angles:
+                            print(f"SCAN {_scan_summary(scan, [0, 90, 180, 270])}")
+                            for angle, value in enumerate(scan["ranges_mm"]):
+                                print(f"{angle:03d}° {value if value else 'invalid'} mm")
+                        else:
+                            print("SCAN " + _scan_summary(scan, args.angles))
+                        next_print = now + 1.0 / args.max_print_hz
+            except KeyboardInterrupt:
+                print("Ctrl-C: stopping LiDAR and leaving motor STOP.")
+            elapsed = max(0.001, time.monotonic() - started)
+            if last_scan is None:
+                print("No complete valid scan received from the firmware.", file=sys.stderr)
+                result = 2
+            else:
+                print(f"Stream ended: scans_received={frames}, duration_s={elapsed:.2f}, final_seq={last_scan['seq']}")
+    finally:
+        capture_incomplete = _report_capture_outcome(writer)
+    return 3 if capture_incomplete and result == 0 else result
+
+
+def run_serve(args) -> int:
+    writer = None
+    result = 0
+    try:
+        with contextlib.ExitStack() as stack:
+            port = stack.enter_context(open_port(args))
+            link = JsonLink(port)
+            hello, status = link.hello_and_status()
+            if args.start:
+                check_start_safety(hello, status, args.expected_board)
+            elif status["motor"] != "STOP":
+                link.send("stop")
+                ack = link.wait_ack("stop", 2.0)
+                if ack.get("ok") is not True:
+                    raise UsbError("Reconnect safety STOP was not confirmed")
+            hub = ClientHub(args.port_tcp, args.max_clients)
+            stack.callback(hub.close)
+            _wait_stream_ready(link)
+            stack.callback(_stop_and_disable_stream, link)
+            print(
+                f"Listening 127.0.0.1:{args.port_tcp}; board={hello['target_board']} "
+                f"firmware={hello['firmware']}; motor={'explicit start requested' if args.start else 'STOP'}"
+            )
+            if args.start:
+                _start_motor(link)
+            heartbeat = Heartbeat(link)
+            heartbeat.start()
+            stack.callback(heartbeat.stop)
+            writer = stack.enter_context(CaptureWriter(args.record_jsonl, args.record_csv))
+            deadline = time.monotonic() + args.seconds if args.seconds > 0 else None
+            next_report = time.monotonic() + 1.0
+            frames = 0
+            last_scan: dict[str, Any] | None = None
+            try:
+                while deadline is None or time.monotonic() < deadline:
+                    heartbeat.check()
+                    now = time.monotonic()
+                    hub.accept_clients()
+                    message = link.read_message(0.08)
+                    if message and message.get("type") == "scan":
+                        scan = validate_scan(message)
+                        frames += 1
+                        last_scan = scan
+                        writer.write_scan(scan, "live")
+                        outgoing = dict(scan)
+                        outgoing["capture_source"] = "live"
+                        outgoing["bridge_received_monotonic_ns"] = time.monotonic_ns()
+                        hub.broadcast(outgoing)
+                    if now >= next_report:
+                        if last_scan is None:
+                            print(f"serve alive scans=0 clients={len(hub.clients)}", flush=True)
+                        else:
+                            print(
+                                f"serve scans={frames} latest_seq={last_scan['seq']} "
+                                f"valid={last_scan['valid_points']}/360 "
+                                f"rate={last_scan['scan_hz']:.2f}Hz clients={len(hub.clients)} "
+                                f"client_drops={hub.dropped}", flush=True
+                            )
+                        next_report = now + 1.0
+            except KeyboardInterrupt:
+                print("Ctrl-C: stopping bridge and leaving motor STOP.")
+            print(f"Bridge ended: scans_received={frames}; final_motor_state=STOP")
+            if frames == 0:
+                result = 2
+    finally:
+        capture_incomplete = _report_capture_outcome(writer)
+    return 3 if capture_incomplete and result == 0 else result
 
 
 def run_probe(args) -> int:
