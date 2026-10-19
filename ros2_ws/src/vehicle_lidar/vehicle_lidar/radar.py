@@ -423,6 +423,7 @@ class RadarBridge:
                 pwm_ready=self.status.get("pwm_ready"), pwm_fault=self.status.get("pwm_fault"),
                 rx_bytes=self.status.get("rx_bytes"),
                 measurement_packets=self.status.get("measurement_packets"),
+                zero_speed_packets=self.status.get("zero_speed_packets"),
                 rx_alt_gpio=self.status.get("rx_alt_gpio"),
                 rx_alt_bytes=self.status.get("rx_alt_bytes"),
                 rx_gpio_level=self.status.get("rx_gpio_level"),

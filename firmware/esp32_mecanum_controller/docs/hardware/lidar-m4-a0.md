@@ -155,14 +155,16 @@ artifact lịch sử; chúng không xác minh nguồn phần cứng hiện tại
   liên tục không bảo đảm tốc độ phù hợp; bước đề 100% rồi điều tốc hoặc nguồn
   motor phù hợp cần thử riêng khi người dùng chọn, không tự đổi chế độ.
 - `valid_packets` đếm callback qua CRC; `measurement_packets` chỉ đếm packet
-  đủ 22 byte có index và tiến trình được chấp nhận. Modulo-90 delta 1–44 là
-  tiến; delta45 bị coi là mơ hồ, delta46–89 là lùi. Packet invalid/malformed
-  không thay baseline index cuối được chấp nhận; baseline chỉ reset ở init/start/
-  stop. Bộ đếm raw invalid/strength/zero/usable tiếp tục tính trên packet CRC
-  hợp lệ có index trong miền, kể cả packet trùng/lùi. Packet trùng/lùi tăng bộ
-  đếm sequence riêng nhưng không cập nhật PID, gia hạn watchdog hoặc đưa điểm
-  vào scan. PID dùng mỗi speed sample mới tối đa một lần khi đủ sample period;
-  mất packet thì giữ duty khởi động đã giới hạn cho tới watchdog. CRC vẫn nghiêm
+  đủ 22 byte, có index tiến hợp lệ và tốc độ dương. `zero_speed_packets` đếm
+  packet CRC hợp lệ báo RPM 0; chúng không phải packet checksum lỗi và không
+  đổi PID, baseline index, watchdog hoặc điểm scan. Modulo-90 delta 1–44 là tiến;
+  delta45 bị coi là mơ hồ, delta46–89 là lùi. Packet invalid/malformed không
+  thay baseline index cuối được chấp nhận; baseline chỉ reset ở init/start/stop.
+  Bộ đếm raw invalid/strength/zero/usable tiếp tục tính trên packet CRC hợp lệ
+  có index trong miền, kể cả packet trùng/lùi. Packet trùng/lùi tăng bộ đếm
+  sequence riêng nhưng không cập nhật PID, gia hạn watchdog hoặc đưa điểm vào
+  scan. PID dùng mỗi speed sample mới tối đa một lần khi đủ sample period; mất
+  packet thì giữ duty khởi động đã giới hạn cho tới watchdog. CRC vẫn nghiêm
   ngặt; gap hợp lệ để unknown, không nội suy.
 
 Sau khi sạc pin và bật nguồn hub:

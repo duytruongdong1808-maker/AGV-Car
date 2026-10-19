@@ -8,11 +8,34 @@ void packet(uint8_t* out, uint8_t index) {
     for (size_t i = 0; i < 22; ++i) out[i] = 0;
     out[0] = 0xfa;
     out[1] = static_cast<uint8_t>(0xa0 + index);
+    out[2] = 0x00; // 5 Hz: raw speed is RPM/64 = 19,200.
+    out[3] = 0x4b;
     for (size_t quad = 0; quad < 4; ++quad) {
         out[4 + quad * 4] = 0xe8; // 1000 mm, little-endian.
         out[5 + quad * 4] = 0x03;
     }
 }
+}
+
+TEST(LidarPacketDiagnostics, ZeroSpeedDoesNotAdvanceSequenceOrBecomeMeasurement) {
+    uint8_t bytes[22]{};
+    lidar::PacketDiagnostics diagnostics;
+
+    packet(bytes, 0);
+    ASSERT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+
+    packet(bytes, 1);
+    bytes[2] = 0;
+    bytes[3] = 0;
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.zero_speed_packets, 1u);
+    EXPECT_EQ(diagnostics.index_transitions, 0u);
+
+    packet(bytes, 1); // The zero-speed packet did not consume index 1.
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.zero_speed_packets, 1u);
+    EXPECT_EQ(diagnostics.index_transitions, 1u);
+    EXPECT_EQ(diagnostics.usable_readings, 12u); // Raw CRC-valid readings remain diagnostic.
 }
 
 TEST(LidarPacketDiagnostics, SeparatesRawFlagsAndCountsZeroDistance) {

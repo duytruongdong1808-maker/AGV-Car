@@ -80,6 +80,7 @@ void LidarConsole::emit(const LidarReply& reply) {
                "\"pwm_ready\":%s,\"pwm_fault\":%s,\"duty_raw\":%lu,"
                "\"target_hz\":%.3f,\"scan_hz\":%.3f,\"rpm\":%.1f,\"rx_bytes\":%lu,\"rx_alt_bytes\":%lu,"
                "\"valid_packets\":%lu,\"measurement_packets\":%lu,"
+               "\"zero_speed_packets\":%lu,"
                "\"valid_packet_bytes\":%lu,\"checksum_errors\":%lu,"
                "\"packet_invalid_data_readings\":%lu,\"packet_strength_warnings\":%lu,"
                "\"packet_zero_distances\":%lu,\"packet_usable_readings\":%lu,"
@@ -93,6 +94,7 @@ void LidarConsole::emit(const LidarReply& reply) {
                 static_cast<unsigned long>(s.rx_bytes), static_cast<unsigned long>(s.rx_alt_bytes),
                 static_cast<unsigned long>(s.valid_packets),
                static_cast<unsigned long>(s.measurement_packets),
+               static_cast<unsigned long>(s.zero_speed_packets),
                static_cast<unsigned long>(s.valid_packets * 22),
                static_cast<unsigned long>(s.checksum_errors),
                static_cast<unsigned long>(s.packet_invalid_data_readings),

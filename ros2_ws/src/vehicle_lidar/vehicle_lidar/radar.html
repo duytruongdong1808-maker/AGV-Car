@@ -224,6 +224,7 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   if(obj.packet_invalid_data_readings!=null)decoderValues.push('invalid-data '+obj.packet_invalid_data_readings);
   if(obj.packet_strength_warnings!=null)decoderValues.push('strength-warning '+obj.packet_strength_warnings);
   if(obj.packet_zero_distances!=null)decoderValues.push('distance-zero '+obj.packet_zero_distances);
+  if(obj.zero_speed_packets!=null)decoderValues.push('zero-rpm '+obj.zero_speed_packets);
   var indexTransitions=obj.index_transitions!=null?obj.index_transitions:obj.index_valid_transitions;
   if(indexTransitions!=null)decoderValues.push('index-chuyển '+indexTransitions);
   if(obj.index_invalid!=null)decoderValues.push('index-invalid '+obj.index_invalid);

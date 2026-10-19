@@ -26,18 +26,24 @@ inline bool packet_index_accepted(PacketIndexResult result) {
 // deltas 45..89 are rejected and do not advance the accepted baseline.
 class PacketIndexSequence {
 public:
-    PacketIndexResult observe(uint8_t packet_index) {
+    PacketIndexResult observe(uint8_t packet_index, bool advance_baseline = true) {
+        const PacketIndexResult result = classify(packet_index);
+        if (advance_baseline && packet_index_accepted(result)) {
+            previous_ = packet_index - kLdsPacketIndexFirst;
+            have_previous_ = true;
+        }
+        return result;
+    }
+
+    PacketIndexResult classify(uint8_t packet_index) const {
         if (packet_index < kLdsPacketIndexFirst ||
             packet_index > kLdsPacketIndexLast) {
             return PacketIndexResult::Invalid;
         }
 
         const uint8_t index = packet_index - kLdsPacketIndexFirst;
-        if (!have_previous_) {
-            previous_ = index;
-            have_previous_ = true;
+        if (!have_previous_)
             return PacketIndexResult::First;
-        }
         const uint8_t delta = static_cast<uint8_t>(
             (index + kLdsPacketIndexCount - previous_) % kLdsPacketIndexCount);
         if (delta == 0)
@@ -45,7 +51,6 @@ public:
         if (delta >= kLdsPacketIndexCount / 2)
             return PacketIndexResult::Backward;
 
-        previous_ = index;
         return PacketIndexResult::Forward;
     }
 

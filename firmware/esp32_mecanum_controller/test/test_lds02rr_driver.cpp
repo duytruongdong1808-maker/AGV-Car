@@ -141,6 +141,59 @@ TEST_F(Lds02rrDriverTest, InvalidIndexCannotChangePidFeedbackOrEmitPoints) {
     EXPECT_EQ(checksum_errors, 0u);
 }
 
+TEST_F(Lds02rrDriverTest, ZeroRpmAtStartupCannotRaiseStartupDuty) {
+    feed(make_packet(0xa0, 0.0f)); // CRC-valid, but no rotation feedback.
+
+    EXPECT_NEAR(decoder_.rpm(), 0.0f, 0.001f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.5f);
+    EXPECT_FALSE(decoder_.speed_pending());
+    EXPECT_TRUE(point_angles.empty());
+    EXPECT_EQ(packet_callbacks, 1u); // Keep raw CRC-valid diagnostics.
+    EXPECT_EQ(invalid_packet_errors, 1u);
+    EXPECT_EQ(checksum_errors, 0u);
+
+    feed(make_packet(0xa0, 5.0f)); // The zero-speed first packet did not seed the index.
+    EXPECT_NEAR(decoder_.rpm(), 300.0f, 0.001f);
+    EXPECT_EQ(point_angles.size(), 4u);
+    EXPECT_FALSE(decoder_.speed_pending());
+}
+
+TEST_F(Lds02rrDriverTest, ForwardZeroRpmPacketsDoNotChangePidOrConsumeIndices) {
+    feed(make_packet(0xa0, 5.0f));
+    ASSERT_EQ(point_angles.size(), 4u);
+    const float accepted_rpm = decoder_.rpm();
+    const float accepted_pwm = decoder_.pwm();
+
+    fake_millis += 20;
+    feed(make_packet(0xa1, 0.0f));
+    feed(make_packet(0xa2, 0.0f));
+    EXPECT_NEAR(decoder_.rpm(), accepted_rpm, 0.001f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), accepted_pwm);
+    EXPECT_EQ(point_angles.size(), 4u);
+    EXPECT_FALSE(decoder_.speed_pending());
+    EXPECT_EQ(packet_callbacks, 3u);
+    EXPECT_EQ(invalid_packet_errors, 2u);
+    EXPECT_EQ(checksum_errors, 0u);
+
+    feed(make_packet(0xa1, 4.0f)); // Forward from A0; skipped zero-speed A1/A2 did not move baseline.
+    EXPECT_NEAR(decoder_.rpm(), 240.0f, 0.001f);
+    EXPECT_EQ(point_angles.size(), 8u);
+    EXPECT_GT(decoder_.pwm(), accepted_pwm);
+}
+
+TEST_F(Lds02rrDriverTest, PositiveHighSpeedFeedbackStillReducesPidDuty) {
+    feed(make_packet(0xa0, 5.0f));
+    ASSERT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+
+    fake_millis += 20;
+    feed(make_packet(0xa1, 7.0f)); // Above the runtime overspeed guard, but still valid PID feedback.
+    EXPECT_NEAR(decoder_.rpm(), 420.0f, 0.001f);
+    EXPECT_LT(decoder_.pwm(), 0.5f);
+    EXPECT_EQ(point_angles.size(), 8u);
+    EXPECT_EQ(invalid_packet_errors, 0u);
+}
+
 TEST_F(Lds02rrDriverTest, ChecksumFailureDoesNotChangeSpeedOrEmitPoints) {
     feed(make_packet(0xa0, 5.0f));
     fake_millis += 20;

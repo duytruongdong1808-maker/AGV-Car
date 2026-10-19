@@ -16,14 +16,16 @@ spanning 300 ms, stop the run. Without new packets, status checks do not advance
 that dwell; the existing 1.5 s packet watchdog still applies.
 Firmware v7 keeps the observed
 UART RX pin, M4 mapping, PS4 toggle, and motor-bus stop protections. Status adds
-raw packet flag, zero-distance, and index-sequence counters. Invalid-index
-packets, duplicates, and backwards indices cannot change PID feedback, refresh
-the packet watchdog, or contribute points. Only an accepted first/forward/wrap
-measurement can supply one PID sample. Without new samples, PID holds the
-bounded startup duty until an existing watchdog stops the run. CRC and distance
-validity checks remain strict. A recovered deadline miss permits a new explicit
-START; the historical miss counter does not lock LiDAR forever. Each current
-overrun still stops outputs.
+raw packet flag, zero-distance, index-sequence, and zero-speed counters. A
+CRC-valid zero-speed packet increments `zero_speed_packets`, but cannot advance
+the accepted index, change PID feedback, refresh the packet watchdog, or
+contribute points. Invalid-index packets, duplicates, and backwards indices
+have the same measurement restrictions. Only an accepted first/forward/wrap
+packet with positive speed can supply one PID sample. Without new samples, PID
+holds the bounded startup duty until an existing watchdog stops the run. CRC
+and distance validity checks remain strict. A recovered deadline miss permits
+a new explicit START; the historical miss counter does not lock LiDAR forever.
+Each current overrun still stops outputs.
 Earlier v6 fixed-full testing observed motor rotation and real scan frames, but
 complete scan capture was not verified. A later 10-second fixed-full trial
 received 19 partial frames, at most 22 valid points, and no complete 90-packet

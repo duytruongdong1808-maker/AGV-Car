@@ -15,6 +15,7 @@
 // Based on https://github.com/getSurreal/XV_Lidar_Controller
 
 #include "LDS_NEATO_XV11.h"
+#include "lidar/packet_speed.h"
 #include <cmath>
 #include <cstring>
 
@@ -209,9 +210,7 @@ uint8_t LDS_NEATO_XV11::processDistance(int iQuad) {
 
 void LDS_NEATO_XV11::processSpeed() {
   // Extract motor speed from packet - two bytes little-endian, equals RPM/64
-  uint8_t scan_rph_low_byte = Packet[OFFSET_TO_SPEED_LSB];
-  uint8_t scan_rph_high_byte = Packet[OFFSET_TO_SPEED_MSB];
-  scan_rpm = float((scan_rph_high_byte << 8) | scan_rph_low_byte) / 64.0;
+  scan_rpm = float(lidar::packet_scan_speed_raw(Packet, PACKET_LENGTH)) / 64.0f;
   speed_sample_pending = true;
 }
 
@@ -244,11 +243,13 @@ LDS::result_t LDS_NEATO_XV11::processByte(int inByte) {
       
       if (isValidPacket()) {      // Check packet CRC
         const byte index = Packet[OFFSET_TO_INDEX];
+        const bool speed_valid =
+            lidar::packet_has_positive_scan_speed(Packet, PACKET_LENGTH);
         const lidar::PacketIndexResult sequence_result =
-            packet_sequence_.observe(index);
-        if (!lidar::packet_index_accepted(sequence_result)) {
-          // Report checksum-valid malformed packets for diagnostics, but do
-          // not let their speed or readings reach the controller or scan.
+            packet_sequence_.observe(index, speed_valid);
+        if (!speed_valid || !lidar::packet_index_accepted(sequence_result)) {
+          // Keep CRC-valid zero-speed frames visible to diagnostics, but do
+          // not let them advance sequence, PID feedback, watchdog, or scan.
           postPacket(Packet, PACKET_LENGTH, false);
           result = ERROR_INVALID_PACKET;
           if (sequence_result == lidar::PacketIndexResult::Invalid)

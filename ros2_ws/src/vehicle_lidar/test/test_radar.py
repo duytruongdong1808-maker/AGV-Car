@@ -406,6 +406,7 @@ def test_passive_alternate_rx_diagnostics_do_not_become_scan_data():
                          rx_gpio_level=1, rx_alt_gpio_level=0,
                          packet_usable_readings=12, packet_invalid_data_readings=2,
                          packet_strength_warnings=1, packet_zero_distances=3,
+                         zero_speed_packets=4,
                          index_transitions=8, index_invalid=0, index_duplicates=0,
                          index_backwards=0)
     snapshot = bridge.snapshot()
@@ -418,6 +419,7 @@ def test_passive_alternate_rx_diagnostics_do_not_become_scan_data():
     assert snapshot["packet_invalid_data_readings"] == 2
     assert snapshot["packet_strength_warnings"] == 1
     assert snapshot["packet_zero_distances"] == 3
+    assert snapshot["zero_speed_packets"] == 4
     assert snapshot["index_transitions"] == snapshot["index_valid_transitions"] == 8
 
 

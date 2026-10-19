@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include "bench_logic.h"
+#include "packet_speed.h"
 
 namespace lidar {
 constexpr unsigned kM3Timer = 0;
@@ -107,9 +108,9 @@ public:
     void heartbeat(uint32_t now) { heartbeat_ = now; }
     void packet(uint32_t now) { have_packet_ = true; last_packet_ = now; }
     void packet(uint32_t now, float scan_hz) {
+        if (!active_ || !positive_scan_speed_hz(scan_hz)) return;
         packet(now);
-        if (!active_) return;
-        if (!std::isfinite(scan_hz) || scan_hz <= kLidarOverspeedHz) {
+        if (scan_hz <= kLidarOverspeedHz) {
             reset_overspeed();
             return;
         }

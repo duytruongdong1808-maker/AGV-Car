@@ -171,6 +171,57 @@ TEST(LidarSafety, PacketAndStartupWatchdogsAndSpeedLimit) {
     policy.packet(19999); policy.heartbeat(19999); policy.check(20000, true, 3, 5);
     EXPECT_STREQ(policy.reason(), "target_speed_not_reached");
 }
+
+TEST(LidarSafety, ZeroAndNonfiniteSpeedDoNotRefreshPacketOrStartupWatchdogs) {
+    lidar::Policy startup(lidar::effective_max_duty(0, true));
+    ASSERT_TRUE(startup.start(0, true, false));
+    startup.packet(1000, 0.0f);
+    startup.packet(6000, -1.0f);
+    startup.packet(6500, std::numeric_limits<float>::quiet_NaN());
+    startup.heartbeat(3000);
+    startup.heartbeat(6000);
+    startup.check(7000, true, 0.0f, 5.0f);
+    EXPECT_FALSE(startup.active());
+    EXPECT_STREQ(startup.reason(), "startup_timeout");
+
+    lidar::Policy feedback(lidar::effective_max_duty(0, true));
+    ASSERT_TRUE(feedback.start(0, true, false));
+    feedback.packet(10, 5.0f);
+    feedback.packet(500, 0.0f);
+    feedback.packet(800, std::numeric_limits<float>::infinity());
+    feedback.check(1509, true, 5.0f, 5.0f);
+    EXPECT_TRUE(feedback.active());
+    feedback.check(1510, true, 5.0f, 5.0f);
+    EXPECT_FALSE(feedback.active());
+    EXPECT_STREQ(feedback.reason(), "packet_timeout");
+}
+
+TEST(LidarSafety, ForwardZeroSpeedPacketsAfterFeedbackDoNotRefreshWatchdog) {
+    lidar::Policy policy(lidar::effective_max_duty(0, true));
+    lidar::PacketDiagnostics diagnostics;
+    uint8_t packet[22]{};
+    packet[0] = 0xfa;
+    packet[1] = 0xa0;
+    packet[3] = 0x4b; // 5 Hz positive-speed baseline.
+    ASSERT_TRUE(policy.start(0, true, false));
+    ASSERT_TRUE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));
+    policy.packet(10, 5.0f);
+
+    for (uint8_t offset = 1; offset <= 10; ++offset) {
+        packet[1] = static_cast<uint8_t>(0xa0 + offset);
+        packet[2] = packet[3] = 0;
+        EXPECT_FALSE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));
+    }
+    EXPECT_EQ(diagnostics.zero_speed_packets, 10u);
+    EXPECT_EQ(diagnostics.index_transitions, 0u);
+
+    policy.check(1509, true, 5.0f, 5.0f);
+    EXPECT_TRUE(policy.active());
+    policy.check(1510, true, 5.0f, 5.0f);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "packet_timeout");
+}
+
 TEST(LidarSafety, WatchdogsSurviveClockWrap) {
     lidar::Policy policy(0.3f);
     constexpr uint32_t start = 0xfffffff0u;
@@ -266,6 +317,8 @@ TEST(LidarSafety, DuplicateOnlyStreamDoesNotRefreshPacketWatchdog) {
     uint8_t packet[22]{};
     packet[0] = 0xfa;
     packet[1] = 0xa0;
+    packet[2] = 0x00;
+    packet[3] = 0x4b; // 5 Hz positive-speed measurement.
     ASSERT_TRUE(policy.start(0, true, false));
 
     ASSERT_TRUE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));

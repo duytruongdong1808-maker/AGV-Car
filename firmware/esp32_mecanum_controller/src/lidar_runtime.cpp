@@ -75,6 +75,7 @@ void LidarRuntime::packet(uint8_t* data, uint16_t length, bool) {
     ++self.status_.valid_packets;
     const bool measurement_valid =
         self.packet_diagnostics_.observe_checksum_valid(data, length);
+    const bool speed_valid = lidar::packet_has_positive_scan_speed(data, length);
     self.packet_gate_.begin_packet(measurement_valid);
     self.status_.packet_invalid_data_readings = self.packet_diagnostics_.invalid_data_readings;
     self.status_.packet_strength_warnings = self.packet_diagnostics_.strength_warnings;
@@ -84,11 +85,11 @@ void LidarRuntime::packet(uint8_t* data, uint16_t length, bool) {
     self.status_.index_invalid = self.packet_diagnostics_.invalid_indices;
     self.status_.index_duplicates = self.packet_diagnostics_.duplicate_indices;
     self.status_.index_backwards = self.packet_diagnostics_.backward_indices;
-    if (!measurement_valid) return;
+    self.status_.zero_speed_packets = self.packet_diagnostics_.zero_speed_packets;
+    if (!measurement_valid || !speed_valid) return;
 
     ++self.status_.measurement_packets;
-    const uint16_t speed_raw = static_cast<uint16_t>(data[2]) |
-                               (static_cast<uint16_t>(data[3]) << 8);
+    const uint16_t speed_raw = lidar::packet_scan_speed_raw(data, length);
     self.accepted_scan_hz_ = static_cast<float>(speed_raw) / 64.0f / 60.0f;
     self.status_.hz = self.accepted_scan_hz_;
     self.policy_.packet(millis(), self.accepted_scan_hz_);

@@ -16,6 +16,7 @@
 struct LidarStatus {
     uint32_t boot_id = 0, rx_bytes = 0, rx_alt_bytes = 0;
     uint32_t valid_packets = 0, measurement_packets = 0, checksum_errors = 0;
+    uint32_t zero_speed_packets = 0;
     uint32_t packet_invalid_data_readings = 0, packet_strength_warnings = 0;
     uint32_t packet_zero_distances = 0, packet_usable_readings = 0;
     uint32_t index_transitions = 0;

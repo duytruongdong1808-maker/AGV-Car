@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "packet_sequence.h"
+#include "packet_speed.h"
 
 namespace lidar {
 
@@ -15,20 +16,22 @@ struct PacketDiagnostics {
     uint32_t invalid_indices = 0;
     uint32_t duplicate_indices = 0;
     uint32_t backward_indices = 0;
+    uint32_t zero_speed_packets = 0;
 
     // The LDS driver calls this only after CRC passes. Return true only for a
-    // fresh first/forward packet with a valid XV11-family index.
+    // positive-speed first/forward packet with a valid XV11-family index.
     bool observe_checksum_valid(const uint8_t* packet, size_t length) {
-        constexpr size_t kPacketLength = 22;
         constexpr size_t kFirstReading = 4;
         constexpr size_t kReadingBytes = 4;
         constexpr size_t kQuadCount = 4;
-        if (!packet || length != kPacketLength || packet[0] != 0xfa) {
+        if (!packet || length != kLds02rrPacketLength || packet[0] != 0xfa) {
             ++invalid_indices;
             return false;
         }
 
-        const PacketIndexResult index_result = sequence_.observe(packet[1]);
+        const bool speed_valid = packet_has_positive_scan_speed(packet, length);
+        if (!speed_valid) ++zero_speed_packets;
+        const PacketIndexResult index_result = sequence_.observe(packet[1], speed_valid);
         switch (index_result) {
             case PacketIndexResult::Invalid:
                 ++invalid_indices;
@@ -43,7 +46,7 @@ struct PacketDiagnostics {
             case PacketIndexResult::First:
                 break;
             case PacketIndexResult::Forward:
-                ++index_transitions;
+                if (speed_valid) ++index_transitions;
                 break;
         }
 
@@ -60,7 +63,7 @@ struct PacketDiagnostics {
             if ((distance_high_flags & 0xc0) == 0 && distance != 0)
                 ++usable_readings;
         }
-        return packet_index_accepted(index_result);
+        return speed_valid && packet_index_accepted(index_result);
     }
 
     // Keep boot-lifetime diagnostics while establishing a fresh sequence for
