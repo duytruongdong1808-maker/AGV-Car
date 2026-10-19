@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <esp_system.h>
+#include "firmware_build.h"
 
 namespace {
 constexpr const char* kProtocol = "lds02rr-usb.v1";
@@ -50,7 +51,10 @@ void LidarConsole::emit(const LidarReply& reply) {
     const bool hello = reply.type == bench::CommandType::Hello;
     const bool status = reply.type == bench::CommandType::Status;
     JsonWriter out(output_, sizeof(output_));
-    out.append("{\"type\":\"%s\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-7\","
+    out.append("{\"type\":\"%s\",\"protocol\":\"%s\",\"firmware\":\"%s\","
+               "\"firmware_control_revision\":%d,\"source_revision\":\"%s\","
+               "\"source_dirty\":%s,\"source_dirty_known\":%s,"
+               "\"build_environment\":\"%s\",\"source_fingerprint\":\"%s\","
                "\"target_board\":\"ORC_K2\",\"lidar_model\":\"LDS02RR\","
                "\"boot_id\":%lu,\"motor\":\"%s\",\"command\":\"%s\",\"ok\":%s,"
                "\"rx_gpio\":%d,\"rx_alt_gpio\":%d,\"rx_gpio_level\":%s,\"rx_alt_gpio_level\":%s,"
@@ -61,6 +65,11 @@ void LidarConsole::emit(const LidarReply& reply) {
                "\"control_source\":\"%s\","
                "\"max_duty\":%.6f,\"motor_control\":\"%s\",\"stop_reason\":\"%s\"",
                hello ? "hello" : status ? "status" : "ack", kProtocol,
+               firmware_build::kFirmware, firmware_build::kControlRevision,
+               firmware_build::kSourceRevision,
+               firmware_build::kSourceDirty ? "true" : "false",
+               firmware_build::kSourceDirtyKnown ? "true" : "false",
+               firmware_build::kBuildEnvironment, firmware_build::kSourceFingerprint,
                static_cast<unsigned long>(s.boot_id), s.active ? "RUN" : "STOP",
                command_name(reply.type), reply.ok ? "true" : "false",
                 orc_profile::kLidarRxPin, static_cast<int>(s.rx_alt_gpio),
@@ -138,7 +147,7 @@ void LidarConsole::emit_frame(const LidarFrame& frame) {
     out.append("]}\n");
     send(out.size());
 }
-void LidarConsole::poll() {
+void LidarConsole::poll_rx() {
     for (unsigned i = 0; i < 128 && Serial.available(); ++i) {
         const char c = static_cast<char>(Serial.read());
         if (c == '\r' || c == '\n') {
@@ -150,13 +159,21 @@ void LidarConsole::poll() {
                     command.type != bench::CommandType::StreamOn &&
                     command.type != bench::CommandType::StreamRadar) {
                     if (command.type == bench::CommandType::Help) {
-                        Serial.println("hello | status | ping | start | stop | target 5..6 | stream ros | stream off");
+                        LidarReply help{};
+                        help.type = bench::CommandType::Help;
+                        help.ok = true;
+                        channels_.status(help.status);
+                        channels_.reply(static_cast<const LidarReply&>(help));
                     } else if (!channels_.command(command)) {
-                        LidarReply rejected{}; rejected.type = command.type;
-                        channels_.status(rejected.status); emit(rejected);
+                        LidarReply rejected{};
+                        rejected.type = command.type;
+                        channels_.status(rejected.status);
+                        channels_.reply(static_cast<const LidarReply&>(rejected));
                     }
                 } else {
-                    LidarReply rejected{}; channels_.status(rejected.status); emit(rejected);
+                    LidarReply rejected{};
+                    channels_.status(rejected.status);
+                    channels_.reply(static_cast<const LidarReply&>(rejected));
                 }
             }
             used_ = 0; overflow_ = false;
@@ -165,7 +182,17 @@ void LidarConsole::poll() {
             else overflow_ = true;
         }
     }
-    for (unsigned i = 0; i < 4 && channels_.reply(reply_); ++i) emit(reply_);
+}
+
+void LidarConsole::poll_tx() {
+    for (unsigned i = 0; i < 4 && channels_.reply(reply_); ++i) {
+        if (reply_.type == bench::CommandType::Help) {
+            human_output_.println(
+                "hello | status | ping | start | stop | target 5..6 | stream ros | stream off");
+        } else {
+            emit(reply_);
+        }
+    }
     if (channels_.frame(frame_)) {
         LidarStatus status;
         if (channels_.status(status) && status.active && status.streaming) emit_frame(frame_);

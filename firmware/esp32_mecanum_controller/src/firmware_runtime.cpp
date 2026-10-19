@@ -80,8 +80,8 @@ void FirmwareRuntime::diagnostic_help(Print& out) {
 }
 
 void FirmwareRuntime::diagnostic_status(Print& out) {
-    (void)out;
-    telemetry_.print(controller_.snapshot());
+    TelemetryReporter status(out);
+    status.print(controller_.snapshot());
 }
 
 void FirmwareRuntime::diagnostic_reset_encoders(Print& out) {

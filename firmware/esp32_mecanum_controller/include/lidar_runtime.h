@@ -40,7 +40,7 @@ struct LidarFrame {
     uint32_t boot_id = 0, dropped = 0;
 };
 
-// Only the control task owns UART/PWM/decoder. Communications owns Serial.
+// Only the control task owns UART/PWM/decoder. The USB task owns Serial TX.
 // Single-slot scan/status queues hold the latest whole value without heap use.
 class LidarChannels {
 public:
@@ -115,13 +115,18 @@ private:
 
 class LidarConsole {
 public:
-    explicit LidarConsole(LidarChannels& channels) : channels_(channels) {}
-    void poll();
+    explicit LidarConsole(LidarChannels& channels, Print& human_output)
+        : channels_(channels), human_output_(human_output) {}
+    // Keep receive work responsive even while a prior complete output line is
+    // being resumed; only poll_tx writes protocol JSON to Serial.
+    void poll_rx();
+    void poll_tx();
 private:
     void emit(const LidarReply& reply);
     void emit_frame(const LidarFrame& frame);
     bool send(size_t length);
     LidarChannels& channels_;
+    Print& human_output_;
     char input_[64]{}, output_[8192]{};
     size_t used_ = 0;
     bool overflow_ = false;

@@ -20,6 +20,7 @@
 #include "wifi_telemetry.h"
 #include "task_channels.h"
 #include "lidar_runtime.h"
+#include "bounded_line_output.h"
 
 namespace {
 
@@ -36,30 +37,44 @@ static_assert(CONFIG_ESP_TASK_WDT_TIMEOUT_S == 5,
 constexpr BaseType_t kControlCore = 1;
 constexpr UBaseType_t kControlPriority = 3;
 constexpr uint32_t kControlStackBytes = 8192;
-constexpr BaseType_t kCommunicationsCore = 0;
+constexpr BaseType_t kUsbCore = 0;
+constexpr BaseType_t kWifiCore = 0;
 // HWCDC allocates its USB interrupt in setup(). Runtime Serial writes must
 // share that core so FIFO flushes cannot interrupt a cross-core ISR copy.
-static_assert(ARDUINO_RUNNING_CORE == kCommunicationsCore,
-              "Arduino setup/USB initialization and communications must share a core.");
-constexpr UBaseType_t kCommunicationsPriority = 1;
-constexpr uint32_t kCommunicationsStackBytes = 8192;
+static_assert(ARDUINO_RUNNING_CORE == kUsbCore,
+              "Arduino setup/USB initialization and the USB writer must share a core.");
+constexpr UBaseType_t kUsbPriority = 2;
+constexpr UBaseType_t kWifiPriority = 1;
+constexpr uint32_t kUsbStackBytes = 8192;
+constexpr uint32_t kWifiStackBytes = 8192;
+constexpr UBaseType_t kOutputQueueDepth = 24;
 constexpr uint32_t kControlPeriodMs = 1000u / orc_profile::kControlLoopFrequencyHz;
+constexpr uint32_t kTelemetryHeadroomBytes = 8192;
+constexpr size_t kMaxQueuedLinesPerUsbPass = 4;
+constexpr size_t kLidarFrameReserveBytes = 8192 + 256;
+constexpr size_t kQueuedLogReserveBytes =
+    kMaxQueuedLinesPerUsbPass * (queued_output::kMaxLineBytes + 1);
+constexpr size_t kMinLogDrainHeadroomBytes =
+    kLidarFrameReserveBytes + kQueuedLogReserveBytes;
 static_assert(1000u % orc_profile::kControlLoopFrequencyHz == 0);
 static_assert(pdMS_TO_TICKS(kControlPeriodMs) > 0);
 static_assert(pdMS_TO_TICKS(kControlPeriodMs) * portTICK_PERIOD_MS == kControlPeriodMs);
 
 TaskHandle_t g_control_task = nullptr;
-TaskHandle_t g_communications_task = nullptr;
+TaskHandle_t g_usb_task = nullptr;
+TaskHandle_t g_wifi_task = nullptr;
 TaskStartRetry g_control_retry{1000};
-TaskStartRetry g_communications_retry{1000};
+TaskStartRetry g_usb_retry{1000};
+TaskStartRetry g_wifi_retry{1000};
 std::atomic<bool> g_control_initialized{false};
 StaticQueue_t g_gesture_queue_storage;
 uint8_t g_gesture_queue_bytes[IGestureEventSource::kCapacity * sizeof(GestureEvent)];
+StaticQueue_t g_output_queue_storage;
+uint8_t g_output_queue_bytes[kOutputQueueDepth * sizeof(queued_output::CompleteLine)];
 
 OrcHardware g_hardware(Wire);
 LidarChannels g_lidar_channels;
 LidarRuntime g_lidar(g_hardware, g_lidar_channels);
-LidarConsole g_lidar_console(g_lidar_channels);
 MecanumKinematics g_kinematics(orc_profile::kMeasuredWheelBaseXM,
                                 orc_profile::kMeasuredWheelBaseYM,
                                 orc_profile::kMeasuredEffectiveWheelRadiusM);
@@ -89,6 +104,15 @@ ControlLoop g_control_loop(g_hardware.motors(), g_kinematics,
                            orc_profile::hardware_map_is_valid());
 MemoryCalibrationStore g_calibration_store;
 TelemetryReporter g_telemetry(Serial);
+queued_output::FreeRtosLineQueue g_output_queue;
+queued_output::QueuePrint g_control_output(g_output_queue);
+queued_output::QueuePrint g_wifi_output(g_output_queue);
+queued_output::QueuePrint g_supervisor_output(g_output_queue);
+queued_output::QueuePrint g_lidar_help_output(g_output_queue);
+queued_output::QueuedSerialStream g_control_stream(Serial, g_control_output);
+queued_output::PrintByteWriter g_serial_line_writer(Serial);
+queued_output::BoundedLineDrainer g_output_drainer;
+LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output);
 FreeRtosGestureQueue g_gesture_queue_backend;
 GestureCommandQueue<FreeRtosGestureQueue> g_gesture_commands(g_gesture_queue_backend);
 TelemetryMailbox<TaskCriticalSection> g_telemetry_mailbox;
@@ -166,7 +190,7 @@ void update_status_led(const TelemetrySnapshot& snapshot) {
 FirmwareRuntime g_runtime(
     g_hardware, g_control_loop, g_odometry, g_mapper, g_gesture_lease,
     g_telemetry,
-    g_calibration_store, Serial, orc_profile::hardware_map_is_valid(),
+    g_calibration_store, g_control_stream, orc_profile::hardware_map_is_valid(),
     kDiagnosticMode);
 
 bool lidar_hardware_ready(const TelemetrySnapshot& snapshot) {
@@ -210,26 +234,74 @@ void control_task(void*) {
     }
 }
 
-void communications_task(void*) {
-    // Boot diagnostics finish before this task starts printing to Serial.
-    while (!g_control_initialized.load(std::memory_order_acquire)) {
-        vTaskDelay(pdMS_TO_TICKS(20));
-    }
+void usb_task(void*) {
+    // This is the sole runtime Serial writer. Slow HTTP parsing runs at lower
+    // priority in a separate task so a client cannot delay USB/LiDAR service.
     g_resource_monitor.begin(millis());
-    g_wifi_telemetry.begin(Serial);
     uint32_t last_status_ms = millis();
     while (true) {
         g_resource_monitor.update(millis());
         g_telemetry_mailbox.publish_resources(g_resource_monitor.telemetry());
-        g_wifi_telemetry.service();
-        if (!kDiagnosticMode) g_lidar_console.poll();
-        const TelemetrySnapshot snapshot = g_telemetry_mailbox.read_snapshot(micros());
-        update_status_led(snapshot);
-        const uint32_t now_ms = millis();
-        if (!kDiagnosticMode && now_ms - last_status_ms >= 1000u) {
-            last_status_ms = now_ms;
-            g_telemetry.print(snapshot);
+        const bool control_initialized =
+            g_control_initialized.load(std::memory_order_acquire);
+        bool lidar_streaming = false;
+        if (control_initialized && !kDiagnosticMode) {
+            // RX stays live when a prior human line needs another bounded TX
+            // pass. Protocol TX waits until that line's newline is complete.
+            g_lidar_console.poll_rx();
         }
+
+        size_t drained_lines = 0;
+        if (g_output_drainer.has_pending_line()) {
+            drained_lines = g_output_drainer.drain(
+                g_output_queue, g_serial_line_writer, 1);
+        }
+
+        if (control_initialized) {
+            if (!kDiagnosticMode) {
+                if (!g_output_drainer.has_pending_line())
+                    g_lidar_console.poll_tx();
+                LidarStatus lidar_status{};
+                lidar_streaming = g_lidar_channels.status(lidar_status) &&
+                                  lidar_status.active && lidar_status.streaming;
+            }
+            const TelemetrySnapshot snapshot =
+                g_telemetry_mailbox.read_snapshot(micros());
+            update_status_led(snapshot);
+            const uint32_t now_ms = millis();
+            if (!kDiagnosticMode && !lidar_streaming &&
+                !g_output_drainer.has_pending_line() &&
+                now_ms - last_status_ms >= 1000u &&
+                Serial.availableForWrite() >= static_cast<int>(kTelemetryHeadroomBytes)) {
+                last_status_ms = now_ms;
+                g_telemetry.print(snapshot);
+            }
+        }
+
+        // Reserve enough FIFO space for one maximum-size LiDAR scan plus the
+        // largest permitted four-line log batch. USB command polling and frame
+        // publication therefore retain priority even when the host is slow.
+        if (!g_output_drainer.has_pending_line() &&
+            drained_lines < kMaxQueuedLinesPerUsbPass &&
+            Serial.availableForWrite() >=
+            static_cast<int>(kMinLogDrainHeadroomBytes)) {
+            g_output_drainer.drain(g_output_queue, g_serial_line_writer,
+                                   kMaxQueuedLinesPerUsbPass - drained_lines);
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+
+void wifi_http_task(void*) {
+    // Wi-Fi logs use a private line builder and never write HWCDC directly.
+    while (!g_control_initialized.load(std::memory_order_acquire)) {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    g_wifi_telemetry.begin(g_wifi_output);
+    while (true) {
+        g_wifi_telemetry.service();
+        // Normal service yields to the higher-priority USB owner. handleClient
+        // can still wait on a peer, but no USB or control operation shares it.
         vTaskDelay(pdMS_TO_TICKS(5));
     }
 }
@@ -244,20 +316,32 @@ void start_tasks(uint32_t now_ms) {
         } else {
             g_control_task = nullptr;
             g_control_retry.failed(now_ms);
-            Serial.println("Control task failed to start; outputs disabled, retry in 1 s.");
+            g_supervisor_output.println(
+                "Control task failed to start; outputs disabled, retry in 1 s.");
         }
     }
-    if (g_communications_task == nullptr && g_communications_retry.due(now_ms)) {
+    if (g_usb_task == nullptr && g_usb_retry.due(now_ms)) {
         const BaseType_t created = xTaskCreatePinnedToCore(
-            communications_task, "orc_wifi_http", kCommunicationsStackBytes,
-            nullptr, kCommunicationsPriority, &g_communications_task,
-            kCommunicationsCore);
-        if (created == pdPASS && g_communications_task != nullptr) {
-            g_communications_retry.succeeded();
+            usb_task, "orc_usb_io", kUsbStackBytes, nullptr,
+            kUsbPriority, &g_usb_task, kUsbCore);
+        if (created == pdPASS && g_usb_task != nullptr) {
+            g_usb_retry.succeeded();
         } else {
-            g_communications_task = nullptr;
-            g_communications_retry.failed(now_ms);
-            Serial.println("Communications task failed to start; retry in 1 s.");
+            g_usb_task = nullptr;
+            g_usb_retry.failed(now_ms);
+            g_supervisor_output.println("USB task failed to start; retry in 1 s.");
+        }
+    }
+    if (g_wifi_task == nullptr && g_wifi_retry.due(now_ms)) {
+        const BaseType_t created = xTaskCreatePinnedToCore(
+            wifi_http_task, "orc_wifi_http", kWifiStackBytes, nullptr,
+            kWifiPriority, &g_wifi_task, kWifiCore);
+        if (created == pdPASS && g_wifi_task != nullptr) {
+            g_wifi_retry.succeeded();
+        } else {
+            g_wifi_task = nullptr;
+            g_wifi_retry.failed(now_ms);
+            g_supervisor_output.println("Wi-Fi task failed to start; retry in 1 s.");
         }
     }
 }
@@ -269,6 +353,7 @@ void setup() {
     g_lidar_channels.begin();
     Serial.setTxBufferSize(16384);
     Serial.begin(115200);
+    Serial.setTxTimeoutMs(5);
     delay(500);
     const esp_reset_reason_t reset_reason = esp_reset_reason();
     Serial.print("ESP reset reason: ");
@@ -282,6 +367,13 @@ void setup() {
         g_gesture_queue_bytes, &g_gesture_queue_storage);
     g_gesture_queue_backend.configure(queue);
     if (queue == nullptr) Serial.println("Gesture queue unavailable; gesture disabled.");
+
+    const QueueHandle_t output_queue = xQueueCreateStatic(
+        kOutputQueueDepth, sizeof(queued_output::CompleteLine),
+        g_output_queue_bytes, &g_output_queue_storage);
+    g_output_queue.configure(output_queue);
+    if (output_queue == nullptr)
+        Serial.println("Queued output unavailable; runtime logs will be dropped.");
     start_tasks(millis());
 }
 
