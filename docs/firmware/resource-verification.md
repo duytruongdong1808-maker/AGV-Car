@@ -49,6 +49,8 @@ $samples = for ($sample = 0; $sample -lt 600; $sample++) {
         revision = $state.source_revision
         fingerprint = $state.source_fingerprint
         motor = $state.motor
+        data_age_ms = $state.data_age_ms
+        scan_quality = $state.last_scan_quality
         resources = $state.resources
     }
     Start-Sleep -Seconds 1
