@@ -7,6 +7,7 @@
 #include <LDS_LDS02RR.h>
 #include "local_motor_pwm.h"
 #include "orc_hardware.h"
+#include "telemetry.h"
 #include "lidar/motor_bus.h"
 #include "lidar/packet_diagnostics.h"
 #include "lidar/ps4_control.h"
@@ -115,8 +116,9 @@ private:
 
 class LidarConsole {
 public:
-    explicit LidarConsole(LidarChannels& channels, Print& human_output)
-        : channels_(channels), human_output_(human_output) {}
+    explicit LidarConsole(LidarChannels& channels, Print& human_output,
+                          const ITelemetrySource& telemetry)
+        : channels_(channels), human_output_(human_output), telemetry_(telemetry) {}
     // Keep receive work responsive even while a prior complete output line is
     // being resumed; only poll_tx writes protocol JSON to Serial.
     void poll_rx();
@@ -127,6 +129,7 @@ private:
     bool send(size_t length);
     LidarChannels& channels_;
     Print& human_output_;
+    const ITelemetrySource& telemetry_;
     char input_[64]{}, output_[8192]{};
     size_t used_ = 0;
     bool overflow_ = false;

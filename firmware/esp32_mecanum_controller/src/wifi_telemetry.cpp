@@ -21,6 +21,8 @@
 #endif
 #include "firmware_build.h"
 #include "security/bearer_token.h"
+#include "diagnostic/json_writer.h"
+#include "diagnostic/resource_json.h"
 
 #ifndef ORC_GESTURE_API_TOKEN
 #define ORC_GESTURE_API_TOKEN ""
@@ -80,48 +82,11 @@ void append_json_uint32(String& output, uint32_t value) {
     output += text;
 }
 
-void append_memory_pool_json(String& output, const MemoryPoolUsage& memory) {
-    if (!memory.available) {
-        output += F("null");
-        return;
-    }
-
-    output += F("{\"static_bytes\":");
-    append_json_uint32(output, memory.static_bytes);
-    output += F(",\"heap_total_bytes\":");
-    append_json_uint32(output, memory.heap_total_bytes);
-    output += F(",\"heap_free_bytes\":");
-    append_json_uint32(output, memory.heap_free_bytes);
-    output += F(",\"min_free_bytes\":");
-    append_json_uint32(output, memory.min_free_bytes);
-    output += F(",\"largest_free_block_bytes\":");
-    append_json_uint32(output, memory.largest_free_block_bytes);
-    output += F(",\"used_bytes\":");
-    append_json_uint32(output, memory.used_bytes);
-    output += F(",\"capacity_bytes\":");
-    append_json_uint32(output, memory.capacity_bytes);
-    output += F(",\"used_pct\":");
-    append_json_uint32(output, memory.used_percent);
-    output += '}';
-}
-
 void append_resources_json(String& output, const ResourceTelemetry& resources) {
-    output += F("{\"cpu\":{\"window_ms\":");
-    append_json_uint32(output, resources.cpu_window_ms);
-    for (int core = 0; core < 2; ++core) {
-        output += core == 0 ? F(",\"core0_pct\":") : F(",\"core1_pct\":");
-        if (resources.cpu[core].valid) {
-            append_json_uint32(output, resources.cpu[core].busy_percent);
-        } else {
-            output += F("null");
-        }
-    }
-
-    output += F("},\"memory\":{\"internal\":");
-    append_memory_pool_json(output, resources.internal_memory);
-    output += F(",\"psram\":");
-    append_memory_pool_json(output, resources.psram_memory);
-    output += F("}}");
+    char encoded[2048]{};
+    diagnostic::BoundedJsonWriter writer(encoded, sizeof(encoded));
+    resource_metrics::append_resource_json(writer, resources);
+    output += writer.size() ? encoded : "null";
 }
 
 }  // namespace

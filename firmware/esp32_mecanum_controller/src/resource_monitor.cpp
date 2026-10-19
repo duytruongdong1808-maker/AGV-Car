@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <esp_err.h>
 #include <esp_freertos_hooks.h>
@@ -20,6 +21,7 @@ extern uint8_t _bss_end;
 namespace {
 
 constexpr uint32_t kSamplePeriodMs = 1000;
+constexpr uint32_t kStackSamplePeriodMs = 5000;
 // Consecutive idle calls are normally only a few microseconds apart. Longer
 // gaps can include time spent in another task, so exclude them from idle time.
 constexpr uint32_t kMaxContinuousIdleGapUs = 25;
@@ -97,8 +99,10 @@ void ResourceMonitor::begin(uint32_t now_ms) {
     }
 
     last_sample_ms_ = now_ms;
+    last_stack_sample_ms_ = now_ms;
     last_sample_us_ = static_cast<uint64_t>(esp_timer_get_time());
     sample_memory();
+    sample_task_stacks();
 }
 
 void ResourceMonitor::update(uint32_t now_ms) {
@@ -127,6 +131,24 @@ void ResourceMonitor::update(uint32_t now_ms) {
     last_sample_ms_ = now_ms;
     last_sample_us_ = now_us;
     sample_memory();
+    if (now_ms - last_stack_sample_ms_ >= kStackSamplePeriodMs) {
+        last_stack_sample_ms_ = now_ms;
+        sample_task_stacks();
+    }
+}
+
+void ResourceMonitor::sample_task_stacks() {
+    for (size_t index = 0; index < 3; ++index) {
+        telemetry_.task_stacks[index] = {};
+#if INCLUDE_xTaskGetHandle == 1 && INCLUDE_uxTaskGetStackHighWaterMark == 1
+        const TaskHandle_t task = xTaskGetHandle(resource_metrics::kTaskNames[index]);
+        if (task == nullptr) continue;  // NULL would measure the caller instead.
+        // ESP-IDF's uxTaskGetStackHighWaterMark returns bytes, unlike vanilla
+        // FreeRTOS. No multiplication by sizeof(StackType_t) is appropriate.
+        telemetry_.task_stacks[index] = {
+            true, static_cast<uint32_t>(uxTaskGetStackHighWaterMark(task))};
+#endif
+    }
 }
 
 void ResourceMonitor::sample_memory() {

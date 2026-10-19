@@ -1,5 +1,6 @@
 """Local USB LiDAR bridge. Uses Python stdlib + the installed pyserial."""
 import argparse
+import copy
 import os
 import sys
 from collections import deque
@@ -442,6 +443,13 @@ class RadarBridge:
                 last_run_pwm_hz=self.status.get("last_run_pwm_hz"),
                 connecting=self.connecting, ready=self.validated,
                 port=self.port, firmware=self.status.get("firmware", ""),
+                firmware_control_revision=self.status.get("firmware_control_revision"),
+                source_revision=self.status.get("source_revision"),
+                source_dirty=self.status.get("source_dirty"),
+                source_dirty_known=self.status.get("source_dirty_known"),
+                build_environment=self.status.get("build_environment"),
+                source_fingerprint=self.status.get("source_fingerprint"),
+                resources=copy.deepcopy(self.status.get("resources")),
                 board=self.status.get('target_board', ''),
                 pwm_gpio=self.status.get('pwm_gpio', ''),
                 rx_gpio=self.status.get('rx_gpio', ''),

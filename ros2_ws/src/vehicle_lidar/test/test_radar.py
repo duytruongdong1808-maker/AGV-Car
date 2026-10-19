@@ -369,6 +369,23 @@ def test_radar_refuses_locked_start_without_writing_to_usb():
     assert bridge.snapshot()["motor_locked"] is True
 
 
+def test_resource_snapshot_preserves_unknowns_and_isolates_mutable_metrics():
+    bridge = RadarBridge()
+    assert bridge.snapshot()["resources"] is None
+    bridge.status = dict(
+        firmware_control_revision=2, source_revision="abc123", source_dirty=False,
+        source_dirty_known=True, build_environment="s3_serial", source_fingerprint="sha256:test",
+        resources=dict(runtime=dict(stack_min_free_bytes=dict(orc_control=None, orc_usb_io=0))),
+    )
+    snapshot = bridge.snapshot()
+    assert snapshot["firmware_control_revision"] == 2
+    assert snapshot["source_dirty"] is False and snapshot["source_dirty_known"] is True
+    assert snapshot["resources"]["runtime"]["stack_min_free_bytes"] == dict(
+        orc_control=None, orc_usb_io=0)
+    snapshot["resources"]["runtime"]["stack_min_free_bytes"]["orc_usb_io"] = 99
+    assert bridge.status["resources"]["runtime"]["stack_min_free_bytes"]["orc_usb_io"] == 0
+
+
 def test_bus_diagnostics_do_not_claim_motor_voltage_or_rotation():
     bridge = RadarBridge()
     assert bridge.snapshot()["motor_bus_ok"] is None

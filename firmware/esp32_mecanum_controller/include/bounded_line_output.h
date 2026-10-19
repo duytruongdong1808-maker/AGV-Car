@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,19 +52,30 @@ public:
         return length;
     }
 
-    uint32_t queue_full_drops() const { return queue_full_drops_; }
-    uint32_t oversized_line_drops() const { return oversized_line_drops_; }
+    uint32_t queue_full_drops() const {
+        return queue_full_drops_.load(std::memory_order_relaxed);
+    }
+    uint32_t oversized_line_drops() const {
+        return oversized_line_drops_.load(std::memory_order_relaxed);
+    }
 
 private:
+    // Each builder has one producer; atomic publication permits telemetry
+    // reads from the USB task without sharing the producer's mutable buffer.
+    static void record_drop(std::atomic<uint32_t>& counter) {
+        const uint32_t value = counter.load(std::memory_order_relaxed);
+        if (value != UINT32_MAX) counter.store(value + 1, std::memory_order_relaxed);
+    }
+
     void publish_line() {
         if (discarding_oversized_line_) {
-            ++oversized_line_drops_;
+            record_drop(oversized_line_drops_);
         } else {
             CompleteLine line{};
             line.length = static_cast<uint16_t>(used_ + 1);
             for (size_t i = 0; i < used_; ++i) line.bytes[i] = pending_[i];
             line.bytes[used_] = '\n';
-            if (!queue_.try_push(line)) ++queue_full_drops_;
+            if (!queue_.try_push(line)) record_drop(queue_full_drops_);
         }
         used_ = 0;
         discarding_oversized_line_ = false;
@@ -73,8 +85,8 @@ private:
     char pending_[kMaxLineBytes]{};
     size_t used_ = 0;
     bool discarding_oversized_line_ = false;
-    uint32_t queue_full_drops_ = 0;
-    uint32_t oversized_line_drops_ = 0;
+    std::atomic<uint32_t> queue_full_drops_{0};
+    std::atomic<uint32_t> oversized_line_drops_{0};
 };
 
 class IByteWriter {

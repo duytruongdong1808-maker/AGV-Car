@@ -21,6 +21,7 @@
 #include "task_channels.h"
 #include "lidar_runtime.h"
 #include "bounded_line_output.h"
+#include "firmware_build.h"
 
 namespace {
 
@@ -112,12 +113,15 @@ queued_output::QueuePrint g_lidar_help_output(g_output_queue);
 queued_output::QueuedSerialStream g_control_stream(Serial, g_control_output);
 queued_output::PrintByteWriter g_serial_line_writer(Serial);
 queued_output::BoundedLineDrainer g_output_drainer;
-LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output);
 FreeRtosGestureQueue g_gesture_queue_backend;
 GestureCommandQueue<FreeRtosGestureQueue> g_gesture_commands(g_gesture_queue_backend);
 TelemetryMailbox<TaskCriticalSection> g_telemetry_mailbox;
+LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output,
+                            g_telemetry_mailbox);
 WifiTelemetryServer g_wifi_telemetry(g_gesture_commands, g_telemetry_mailbox);
 ResourceMonitor g_resource_monitor;
+resource_metrics::ServiceGapMaximum g_usb_service_gap;
+resource_metrics::ServiceGapMaximum g_wifi_service_gap;
 
 #if defined(ORC_DIAGNOSTIC_ONLY)
 constexpr bool kDiagnosticMode = true;
@@ -240,6 +244,15 @@ void usb_task(void*) {
     g_resource_monitor.begin(millis());
     uint32_t last_status_ms = millis();
     while (true) {
+        g_usb_service_gap.observe(micros());
+        g_resource_monitor.set_runtime_metrics(
+            g_usb_service_gap.snapshot(), g_wifi_service_gap.snapshot(),
+            resource_metrics::saturating_drop_sum(
+                g_control_output.queue_full_drops(), g_wifi_output.queue_full_drops(),
+                g_supervisor_output.queue_full_drops(), g_lidar_help_output.queue_full_drops()),
+            resource_metrics::saturating_drop_sum(
+                g_control_output.oversized_line_drops(), g_wifi_output.oversized_line_drops(),
+                g_supervisor_output.oversized_line_drops(), g_lidar_help_output.oversized_line_drops()));
         g_resource_monitor.update(millis());
         g_telemetry_mailbox.publish_resources(g_resource_monitor.telemetry());
         const bool control_initialized =
@@ -299,6 +312,7 @@ void wifi_http_task(void*) {
     }
     g_wifi_telemetry.begin(g_wifi_output);
     while (true) {
+        g_wifi_service_gap.observe(micros());
         g_wifi_telemetry.service();
         // Normal service yields to the higher-priority USB owner. handleClient
         // can still wait on a peer, but no USB or control operation shares it.
@@ -309,7 +323,7 @@ void wifi_http_task(void*) {
 void start_tasks(uint32_t now_ms) {
     if (g_control_task == nullptr && g_control_retry.due(now_ms)) {
         const BaseType_t created = xTaskCreatePinnedToCore(
-            control_task, "orc_control", kControlStackBytes, nullptr,
+            control_task, resource_metrics::kTaskNames[0], kControlStackBytes, nullptr,
             kControlPriority, &g_control_task, kControlCore);
         if (created == pdPASS && g_control_task != nullptr) {
             g_control_retry.succeeded();
@@ -322,7 +336,7 @@ void start_tasks(uint32_t now_ms) {
     }
     if (g_usb_task == nullptr && g_usb_retry.due(now_ms)) {
         const BaseType_t created = xTaskCreatePinnedToCore(
-            usb_task, "orc_usb_io", kUsbStackBytes, nullptr,
+            usb_task, resource_metrics::kTaskNames[1], kUsbStackBytes, nullptr,
             kUsbPriority, &g_usb_task, kUsbCore);
         if (created == pdPASS && g_usb_task != nullptr) {
             g_usb_retry.succeeded();
@@ -334,7 +348,7 @@ void start_tasks(uint32_t now_ms) {
     }
     if (g_wifi_task == nullptr && g_wifi_retry.due(now_ms)) {
         const BaseType_t created = xTaskCreatePinnedToCore(
-            wifi_http_task, "orc_wifi_http", kWifiStackBytes, nullptr,
+            wifi_http_task, resource_metrics::kTaskNames[2], kWifiStackBytes, nullptr,
             kWifiPriority, &g_wifi_task, kWifiCore);
         if (created == pdPASS && g_wifi_task != nullptr) {
             g_wifi_retry.succeeded();
@@ -354,6 +368,7 @@ void setup() {
     Serial.setTxBufferSize(16384);
     Serial.begin(115200);
     Serial.setTxTimeoutMs(5);
+    firmware_build::print_boot_identity(Serial);
     delay(500);
     const esp_reset_reason_t reset_reason = esp_reset_reason();
     Serial.print("ESP reset reason: ");

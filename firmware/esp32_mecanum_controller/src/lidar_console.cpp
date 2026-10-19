@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <esp_system.h>
 #include "firmware_build.h"
+#include "diagnostic/json_writer.h"
+#include "diagnostic/resource_json.h"
 
 namespace {
 constexpr const char* kProtocol = "lds02rr-usb.v1";
@@ -20,23 +22,7 @@ const char* command_name(bench::CommandType type) {
         default: return "invalid";
     }
 }
-class JsonWriter {
-public:
-    JsonWriter(char* data, size_t capacity) : data_(data), capacity_(capacity) {}
-    void append(const char* format, ...) {
-        if (!ok_) return;
-        va_list args; va_start(args, format);
-        const int count = vsnprintf(data_ + size_, capacity_ - size_, format, args);
-        va_end(args);
-        if (count < 0 || static_cast<size_t>(count) >= capacity_ - size_) ok_ = false;
-        else size_ += count;
-    }
-    size_t size() const { return ok_ ? size_ : 0; }
-private:
-    char* data_;
-    size_t capacity_, size_ = 0;
-    bool ok_ = true;
-};
+using JsonWriter = diagnostic::BoundedJsonWriter;
 }
 
 bool LidarConsole::send(size_t length) {
@@ -100,7 +86,7 @@ void LidarConsole::emit(const LidarReply& reply) {
                "\"index_transitions\":%lu,"
                "\"index_invalid\":%lu,\"index_duplicates\":%lu,\"index_backwards\":%lu,"
                "\"scans\":%lu,\"ros_dropped\":%lu,\"pwm_hz\":%.1f,"
-               "\"last_run_duty_raw\":%lu,\"last_run_pwm_hz\":%.1f}\n",
+               "\"last_run_duty_raw\":%lu,\"last_run_pwm_hz\":%.1f",
                s.motor_bus_active ? "true" : "false", s.motor_bus_ok ? "true" : "false",
                s.pwm_ready ? "true" : "false", s.pwm_fault ? "true" : "false",
                static_cast<unsigned long>(s.duty_raw), s.target, s.hz, s.hz * 60,
@@ -120,6 +106,17 @@ void LidarConsole::emit(const LidarReply& reply) {
                static_cast<unsigned long>(s.scans),
                static_cast<unsigned long>(s.dropped + tx_dropped_), s.pwm_hz,
                static_cast<unsigned long>(s.last_run_duty_raw), s.last_run_pwm_hz);
+    if (hello || status) {
+        const TelemetrySnapshot system = telemetry_.read_snapshot(micros());
+        out.append(",\"control_snapshot_stale\":%s,\"control_cycle_us\":%lu,"
+                   "\"control_max_cycle_us\":%lu,\"control_deadline_misses\":%lu,\"resources\":",
+                   system.stale ? "true" : "false",
+                   static_cast<unsigned long>(system.control_cycle_us),
+                   static_cast<unsigned long>(system.control_max_cycle_us),
+                   static_cast<unsigned long>(system.control_deadline_misses));
+        resource_metrics::append_resource_json(out, system.resources);
+    }
+    out.append("}\n");
     send(out.size());
 }
 void LidarConsole::emit_frame(const LidarFrame& frame) {

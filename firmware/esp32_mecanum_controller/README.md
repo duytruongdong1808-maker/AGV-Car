@@ -171,7 +171,8 @@ created in `src/main.cpp`. Failed task creation is retried once per second.
 | Task | Core | Priority | Stack | Ownership |
 | --- | --- | --- | --- | --- |
 | `orc_control` | 1 | 3 | 8192 bytes | 50 Hz control, all I2C, motor/conveyor writes, odometry and diagnostic actions |
-| `orc_wifi_http` | 0 | 1 | 8192 bytes | Wi-Fi lifecycle, HTTP, resource sampling, normal Serial telemetry and status LED |
+| `orc_usb_io` | 0 | 2 | 8192 bytes | USB RX/TX, resource sampling, normal Serial telemetry and status LED |
+| `orc_wifi_http` | 0 | 1 | 8192 bytes | Wi-Fi lifecycle and HTTP; complete log lines are queued to the USB owner |
 | Arduino `loopTask` | framework default | framework default | framework default | Startup retries only; no hardware I/O |
 
 The control task uses `vTaskDelayUntil()` with a 20 ms period. Missed periods
@@ -211,7 +212,7 @@ their original receive timestamp, so queue delays cannot extend the lease.
 owns snapshot synchronization and aging. Their FreeRTOS adapters are in
 `include/task_channels.h`, and main supplies the queue storage before task
 creation. HTTP depends only on a command sink and a telemetry source.
-The communications task samples resources separately. `/status` adds `control`
+The USB task samples resources separately. `/status` adds `control`
 with `cycle_us`, `max_cycle_us`, `deadline_misses`, and `snapshot_stale`. Serial
 reports the same timing counters. Internal watchdog names use
 `control_watchdog_ready` and `kControlWatchdogUnavailable`; the existing
@@ -255,8 +256,10 @@ tests above.
 
 ## Runtime CPU and RAM telemetry
 
-The `s3_serial` image adds a `CPU` and two `RAM` lines to the one-second
-Serial Monitor status report. CPU percentages estimate busy time per ESP32-S3
+The `s3_serial` image adds CPU, RAM, stack-margin, service-gap and dropped-log
+lines to the one-second Serial Monitor status report when scans are not streaming.
+USB `hello/status` also includes the resource JSON during scan streaming.
+CPU percentages estimate busy time per ESP32-S3
 core from microsecond idle-time samples; they are not per-task profiles.
 Internal RAM usage combines linked `.data`/`.bss` with the
 byte-addressable internal heap. PSRAM usage reports the PSRAM heap; the current
@@ -266,6 +269,11 @@ Each memory percentage uses the application-managed static data/BSS plus heap
 as its capacity. System-reserved and instruction-only memory are excluded.
 `GET /status` includes the same readings under `resources`; the dashboard shows
 them on Diagnostics when connected directly to ESP32 telemetry.
+`resources.runtime` reports minimum free stack bytes for the three application
+tasks, maximum USB/HTTP service gaps, and complete-line log drops. Unknown
+measurements are `null`. The local radar forwards these fields through
+`/api/state`; see [resource acceptance](../../../docs/firmware/resource-verification.md)
+for capture instructions and the remaining physical measurements.
 
 ## Calibration and safety
 
