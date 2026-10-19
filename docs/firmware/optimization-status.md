@@ -49,6 +49,18 @@ authorization. Keep verified changes local unless pushing is requested.
 
 This record is an acceptance audit, not a claim that firmware is fully optimized.
 
+## External blocker
+
+Three consecutive goal turns found no USB serial device. The current tree is
+clean, production code is unchanged from the verified `54d28d4` revision, and
+the three recorded firmware binary hashes still match their artifacts. The
+remaining acceptance evidence requires the actual kit: power/motor rating,
+device identity readback, RPM regulation, concurrent-load timing, stack/heap
+headroom, physical stop latency and an extended run. No additional host-only
+patch or test can establish those measurements. The full objective remains
+unachieved; connect the kit and provide the electrical measurements before
+resuming physical acceptance.
+
 ## Current goal run
 
 - `5ae9af1` introduced this acceptance record.
