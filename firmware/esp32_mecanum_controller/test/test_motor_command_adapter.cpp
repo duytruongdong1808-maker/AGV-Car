@@ -2,8 +2,11 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 
+#include "control_loop/control_loop.h"
 #include "hardware_map.h"
+#include "mecanum/mecanum.h"
 #include "motor_command_adapter.h"
 
 namespace {
@@ -148,4 +151,68 @@ TEST(MotorCommandAdapterTest, FailedStopLatchesFaultButRecoveredBusCanStop) {
     adapter.clear_io_fault();
     EXPECT_TRUE(adapter.stop_all());
     EXPECT_EQ(driver.stop_call_count, 3);
+}
+
+TEST(MotorCommandAdapterTest, RejectsNonFiniteDutyBeforeDriverWriteOrFaultLatch) {
+    const float invalid_duties[] = {
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity(),
+    };
+
+    for (float duty : invalid_duties) {
+        FakeMotorDriver driver;
+        MotorCommandAdapter<FakeMotorDriver> adapter(driver);
+        ASSERT_TRUE(adapter.set_velocity(0, 0.25f));
+
+        EXPECT_FALSE(adapter.set_velocity(0, duty));
+        EXPECT_EQ(driver.set_call_count, 1);
+        EXPECT_EQ(driver.last_percent, 25);
+        EXPECT_FLOAT_EQ(adapter.get_commanded_duty(0), 0.25f);
+        EXPECT_FALSE(adapter.io_faulted());
+    }
+}
+
+TEST(MotorCommandAdapterTest,
+     ControlLoopStopsOnNonFiniteTwistAndRecoversOnNewValidCommand) {
+    FakeMotorDriver driver;
+    MotorCommandAdapter<FakeMotorDriver> motors(driver);
+    MecanumKinematics kinematics(0.22f, 0.23f);
+    ControlLoop loop(motors, kinematics, 1.0f, /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+
+    loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop.update(1000), StopReason::kNone);
+    ASSERT_EQ(driver.set_call_count, 4);
+
+    const float invalid_values[] = {
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity(),
+    };
+    int stop_count = 0;
+    uint32_t now_us = 1001;
+    for (float value : invalid_values) {
+        const TwistCmd invalid_twists[] = {
+            {value, 0.0f, 0.0f},
+            {0.0f, value, 0.0f},
+            {0.0f, 0.0f, value},
+        };
+        for (const TwistCmd& invalid : invalid_twists) {
+            loop.on_command(invalid, now_us);
+            EXPECT_EQ(loop.update(now_us), StopReason::kInvalidCommand);
+            EXPECT_EQ(driver.set_call_count, 4);
+            EXPECT_EQ(driver.stop_call_count, ++stop_count);
+            EXPECT_FALSE(motors.io_faulted());
+            for (int wheel = 0; wheel < 4; ++wheel) {
+                EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+            }
+            ++now_us;
+        }
+    }
+
+    loop.on_command({0.30f, 0.0f, 0.0f}, now_us);
+    EXPECT_EQ(loop.update(now_us), StopReason::kNone);
+    EXPECT_EQ(driver.set_call_count, 8);
+    EXPECT_FALSE(motors.io_faulted());
 }

@@ -14,6 +14,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kDiagnosticMode: return "diagnostic mode";
         case StopReason::kMotorIoFailure: return "motor driver I/O failure";
         case StopReason::kControlDeadlineMissed: return "control deadline missed";
+        case StopReason::kInvalidCommand: return "invalid motor command";
     }
     return "unknown";
 }

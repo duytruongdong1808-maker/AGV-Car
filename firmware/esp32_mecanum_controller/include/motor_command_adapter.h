@@ -14,7 +14,13 @@ public:
     explicit MotorCommandAdapter(Driver& driver) : driver_(driver) {}
 
     bool set_velocity(int motor_id, float duty) override {
-        if (motor_id < 0 || motor_id >= 4 || io_faulted_) return false;
+        // fmin/fmax would turn NaN into a finite endpoint on some platforms,
+        // and converting any non-finite value to int is undefined. Reject it
+        // before clamping or touching the driver.
+        if (motor_id < 0 || motor_id >= 4 || io_faulted_ ||
+            !std::isfinite(duty)) {
+            return false;
+        }
         duty = std::fmax(-1.0f, std::fmin(1.0f, duty));
         const int percent = static_cast<int>(std::lround(
             duty * 100.0f * orc_profile::kWheelDirection[motor_id]));

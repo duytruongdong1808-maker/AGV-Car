@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 
 #include "interfaces.h"
@@ -58,6 +59,7 @@ enum class StopReason : uint8_t {
     kDiagnosticMode,    // outputs are intentionally disabled in diagnostics
     kMotorIoFailure,    // a wheel command or stop was not accepted by hardware
     kControlDeadlineMissed,
+    kInvalidCommand,    // command or derived wheel outputs are not finite
 };
 
 class ControlLoop {
@@ -104,17 +106,35 @@ public:
             return stop_result;
         }
 
-        const WheelVelocities wheels = desaturate_wheel_velocities(
-            kinematics_.inverse_kinematics(command_),
-            max_wheel_velocity_);
+        const WheelVelocities raw_wheels =
+            kinematics_.inverse_kinematics(command_);
+        if (!wheel_velocities_are_finite(raw_wheels)) {
+            last_stop_reason_ = stop_all(StopReason::kInvalidCommand);
+            return last_stop_reason_;
+        }
+
+        const WheelVelocities wheels =
+            desaturate_wheel_velocities(raw_wheels, max_wheel_velocity_);
+        const float duties[4] = {
+            wheels.v0 / max_wheel_velocity_,
+            wheels.v1 / max_wheel_velocity_,
+            wheels.v2 / max_wheel_velocity_,
+            wheels.v3 / max_wheel_velocity_,
+        };
+        if (!wheel_velocities_are_finite(wheels) ||
+            !std::isfinite(duties[0]) || !std::isfinite(duties[1]) ||
+            !std::isfinite(duties[2]) || !std::isfinite(duties[3])) {
+            last_stop_reason_ = stop_all(StopReason::kInvalidCommand);
+            return last_stop_reason_;
+        }
 
         // Normalise into the [-1, 1] duty the IMotors contract expects. The
         // mapping from duty to actual wheel speed is not linear on a real
         // gearmotor; closing that gap is Phase 3's PID, not this layer's job.
-        if (!motors_.set_velocity(0, wheels.v0 / max_wheel_velocity_) ||
-            !motors_.set_velocity(1, wheels.v1 / max_wheel_velocity_) ||
-            !motors_.set_velocity(2, wheels.v2 / max_wheel_velocity_) ||
-            !motors_.set_velocity(3, wheels.v3 / max_wheel_velocity_)) {
+        if (!motors_.set_velocity(0, duties[0]) ||
+            !motors_.set_velocity(1, duties[1]) ||
+            !motors_.set_velocity(2, duties[2]) ||
+            !motors_.set_velocity(3, duties[3])) {
             stop_all(StopReason::kMotorIoFailure);
             last_stop_reason_ = StopReason::kMotorIoFailure;
             return last_stop_reason_;
@@ -138,7 +158,7 @@ private:
     StopReason evaluate(uint32_t now_us) const {
         // Ordered most-fundamental first, so the reported reason names the
         // root cause rather than a symptom of it.
-        if (!hardware_measured_) {
+        if (!hardware_measured_ || !configuration_is_valid()) {
             return StopReason::kHardwareNotMeasured;
         }
         if (!agent_connected_) {
@@ -153,7 +173,15 @@ private:
         if (now_us - last_command_us_ >= kCommandTimeoutUs) {
             return StopReason::kCommandTimeout;
         }
+        if (!twist_is_finite(command_)) {
+            return StopReason::kInvalidCommand;
+        }
         return StopReason::kNone;
+    }
+
+    bool configuration_is_valid() const {
+        return std::isfinite(max_wheel_velocity_) && max_wheel_velocity_ > 0.0f &&
+               kinematics_.geometry_is_valid();
     }
 
     IMotors& motors_;

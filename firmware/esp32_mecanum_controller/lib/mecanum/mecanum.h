@@ -54,6 +54,16 @@ struct WheelVelocities {
     float v3;   // [m/s or rad/s] rear-right
 };
 
+inline bool twist_is_finite(const TwistCmd& twist) {
+    return std::isfinite(twist.vx) && std::isfinite(twist.vy) &&
+           std::isfinite(twist.wz);
+}
+
+inline bool wheel_velocities_are_finite(const WheelVelocities& wheels) {
+    return std::isfinite(wheels.v0) && std::isfinite(wheels.v1) &&
+           std::isfinite(wheels.v2) && std::isfinite(wheels.v3);
+}
+
 class MecanumKinematics {
 public:
     // Constructor: must provide geometry
@@ -149,6 +159,15 @@ public:
     float get_Ly() const { return Ly_; }
     float get_wheel_radius() const { return wheel_radius_; }
     float get_kinematic_scale() const { return kinematic_scale_; }
+
+    // Only Lx/Ly and their sum participate in the current inverse kinematics.
+    // Zero on either axis is allowed, but the sum must be finite and positive
+    // so forward kinematics never divides by zero.
+    bool geometry_is_valid() const {
+        return std::isfinite(Lx_) && Lx_ >= 0.0f && std::isfinite(Ly_) &&
+               Ly_ >= 0.0f && std::isfinite(kinematic_scale_) &&
+               kinematic_scale_ > 0.0f;
+    }
 
 private:
     float Lx_;                    // Half distance front-to-rear
