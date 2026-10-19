@@ -36,6 +36,8 @@ class LDS_NEATO_XV11 : public LDS {
     virtual result_t setScanTargetFreqHz(float freq) override;
     virtual result_t setScanPIDCoeffs(float Kp, float Ki, float Kd) override;
     virtual result_t setScanPIDSamplePeriodMs(uint32_t sample_period_ms) override;
+    // Set the internal PID ceiling before start; running changes are rejected.
+    result_t setMotorDutyLimit(float maximum);
 
   protected:
     static constexpr float DEFAULT_SCAN_RPM = 300.0f;
@@ -66,7 +68,9 @@ class LDS_NEATO_XV11 : public LDS {
     void clearVars();
 
     float scan_rpm_setpoint; // desired scan RPM
-    bool motor_enabled;
+    bool motor_enabled = false;
+    float motor_duty_limit_ = 1.0f;
+    bool pid_initialized_ = false;
     int eState;
 
     // 90 packets * 22 bytes = 1,980 bytes per scan at 5Hz

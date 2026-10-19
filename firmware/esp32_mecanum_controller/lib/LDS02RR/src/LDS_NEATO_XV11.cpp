@@ -15,13 +15,14 @@
 // Based on https://github.com/getSurreal/XV_Lidar_Controller
 
 #include "LDS_NEATO_XV11.h"
+#include <cmath>
 #include <cstring>
 
 void LDS_NEATO_XV11::init() {
   motor_enabled = false;
   clearVars();
   cw = false;
-  pwm_val = 0.5;
+  pwm_val = motor_duty_limit_ < 0.5f ? motor_duty_limit_ : 0.5f;
   pwm_last = pwm_val;
   scan_rpm = 0;
   speed_sample_pending = false;
@@ -29,7 +30,8 @@ void LDS_NEATO_XV11::init() {
   scan_rpm_setpoint = DEFAULT_SCAN_RPM;  // desired RPM 1.8KHz/5FPS/360 = 1 deg resolution
 
   scanFreqPID.init(&scan_rpm, &pwm_val, &scan_rpm_setpoint, 3.0e-3, 1.0e-3, 0.0, PID_v1::DIRECT);
-  scanFreqPID.SetOutputLimits(0, 1.0);
+  pid_initialized_ = true;
+  scanFreqPID.SetOutputLimits(0, motor_duty_limit_);
   scanFreqPID.SetSampleTime(20);
   scanFreqPID.SetMode(PID_v1::AUTOMATIC);
   enableMotor(false);
@@ -50,6 +52,22 @@ LDS::result_t LDS_NEATO_XV11::setScanPIDCoeffs(float Kp, float Ki, float Kd) {
 
 LDS::result_t LDS_NEATO_XV11::setScanPIDSamplePeriodMs(uint32_t sample_period_ms) {
   scanFreqPID.SetSampleTime(sample_period_ms);
+  return RESULT_OK;
+}
+
+LDS::result_t LDS_NEATO_XV11::setMotorDutyLimit(float maximum) {
+  if (!std::isfinite(maximum) || maximum <= 0.0f || maximum > 1.0f)
+    return ERROR_INVALID_VALUE;
+  if (motor_enabled)
+    return ERROR_NOT_READY;
+
+  motor_duty_limit_ = maximum;
+  if (pid_initialized_) {
+    scanFreqPID.SetOutputLimits(0.0f, motor_duty_limit_);
+    if (pwm_val > motor_duty_limit_) pwm_val = motor_duty_limit_;
+    if (pwm_val < 0.0f) pwm_val = 0.0f;
+    pwm_last = pwm_val;
+  }
   return RESULT_OK;
 }
 
@@ -304,7 +322,7 @@ LDS::result_t LDS_NEATO_XV11::start() {
   speed_sample_pending = false;
   packet_sequence_.reset();
   clearVars();
-  pwm_val = 0.5f;
+  pwm_val = motor_duty_limit_ < 0.5f ? motor_duty_limit_ : 0.5f;
   pwm_last = pwm_val;
   scanFreqPID.SetMode(PID_v1::MANUAL);
   scanFreqPID.SetMode(PID_v1::AUTOMATIC);

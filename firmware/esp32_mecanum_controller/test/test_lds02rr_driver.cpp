@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <new>
 #include <vector>
 
@@ -19,6 +20,7 @@ public:
     float rpm() const { return scan_rpm; }
     float pwm() const { return pwm_val; }
     float last_pwm() const { return pwm_last; }
+    float duty_limit() const { return motor_duty_limit_; }
     bool speed_pending() const { return speed_sample_pending; }
 };
 
@@ -231,6 +233,7 @@ TEST(Lds02rrPid, ConstructorInitializesModeLimitsAndPointersBeforeCalls) {
 }
 
 TEST_F(Lds02rrDriverTest, NoFeedbackStartupHoldsTheBoundedHalfDutyCommand) {
+    EXPECT_FLOAT_EQ(decoder_.duty_limit(), 1.0f);
     EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
     EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.5f);
     ASSERT_FALSE(motor_outputs.empty());
@@ -242,6 +245,66 @@ TEST_F(Lds02rrDriverTest, NoFeedbackStartupHoldsTheBoundedHalfDutyCommand) {
         EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
         EXPECT_NEAR(motor_outputs.back(), 0.5f, 0.001f);
     }
+}
+
+TEST_F(Lds02rrDriverTest, ConfiguredDutyLimitConstrainsStartupAndPidReversal) {
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorDutyLimit(0.3f), LDS::RESULT_OK);
+    decoder_.init();
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+
+    EXPECT_FLOAT_EQ(decoder_.duty_limit(), 0.3f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.3f);
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.3f);
+
+    feed(make_packet(0xa0, 4.0f));
+    ASSERT_FLOAT_EQ(decoder_.pwm(), 0.3f); // Underspeed saturates at the configured ceiling.
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.3f);
+
+    fake_millis += 20;
+    feed(make_packet(0xa1, 5.1f));
+    EXPECT_GT(decoder_.pwm(), 0.0f);
+    EXPECT_LT(decoder_.pwm(), 0.3f); // Reversal is not hidden by runtime-only clamping.
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), decoder_.pwm());
+}
+
+TEST_F(Lds02rrDriverTest, DutyLimitValidationAndLifecyclePreserveConfiguration) {
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorDutyLimit(0.3f), LDS::RESULT_OK);
+    const float invalid_limits[] = {
+        0.0f, -0.1f, 1.01f,
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity(),
+        std::numeric_limits<float>::quiet_NaN(),
+    };
+    for (float invalid : invalid_limits) {
+        EXPECT_EQ(decoder_.setMotorDutyLimit(invalid), LDS::ERROR_INVALID_VALUE);
+        EXPECT_FLOAT_EQ(decoder_.duty_limit(), 0.3f);
+    }
+
+    EXPECT_EQ(decoder_.setMotorDutyLimit(0.8f), LDS::RESULT_OK);
+    decoder_.init();
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+    EXPECT_FLOAT_EQ(decoder_.duty_limit(), 0.8f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.5f);
+
+    EXPECT_EQ(decoder_.setMotorDutyLimit(0.3f), LDS::ERROR_NOT_READY);
+    EXPECT_FLOAT_EQ(decoder_.duty_limit(), 0.8f);
+
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    decoder_.init();
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+    EXPECT_FLOAT_EQ(decoder_.duty_limit(), 0.8f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.5f);
+
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorDutyLimit(1.0f), LDS::RESULT_OK);
+    decoder_.init();
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+    EXPECT_FLOAT_EQ(decoder_.duty_limit(), 1.0f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
 }
 
 TEST_F(Lds02rrDriverTest, MissedFeedbackDoesNotIntegrateTheLastSpeedAgain) {
