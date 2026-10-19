@@ -23,11 +23,12 @@
  *    The parameters specified here are those for for which we can't set up 
  *    reliable defaults, so we need to have the user set them.
  ***************************************************************************/
-PID_v1::PID_v1() {
-  SetOutputLimits(0, 255);    //default output limit corresponds to 
-                              //the arduino pwm limits
-  SampleTime = 100;           //default Controller Sample Time is 0.1 seconds
-}
+PID_v1::PID_v1()
+    : dispKp(0), dispKi(0), dispKd(0),
+      kp(0), ki(0), kd(0), controllerDirection(0),
+      myInput(nullptr), myOutput(nullptr), mySetpoint(nullptr),
+      lastTime(0), ITerm(0), lastInput(0), SampleTime(100),
+      outMin(0), outMax(255), inAuto(false) {}
 
 void PID_v1::init(float* Input, float* Output, float* Setpoint,
         float Kp, float Ki, float Kd, int ControllerDirection)
@@ -37,6 +38,8 @@ void PID_v1::init(float* Input, float* Output, float* Setpoint,
   myInput = Input;
   mySetpoint = Setpoint;
   inAuto = false;
+  ITerm = 0;
+  lastInput = 0;
   
   SetControllerDirection(ControllerDirection);
   SetTunings(Kp, Ki, Kd);

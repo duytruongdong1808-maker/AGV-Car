@@ -35,30 +35,79 @@ TEST(LidarPacketDiagnostics, SeparatesRawFlagsAndCountsZeroDistance) {
 TEST(LidarPacketDiagnostics, CountsValidIndexTransitionsDuplicatesAndBackwards) {
     uint8_t bytes[22]{};
     lidar::PacketDiagnostics diagnostics;
-    for (uint8_t index : {0, 0, 1, 89, 0, 88, 87}) {
-        packet(bytes, index);
-        diagnostics.observe_checksum_valid(bytes, sizeof(bytes));
+    const uint8_t indices[] = {86, 89, 0, 4, 4, 3, 5};
+    const bool expected[] = {true, true, true, true, false, false, true};
+    for (size_t i = 0; i < sizeof(indices) / sizeof(indices[0]); ++i) {
+        packet(bytes, indices[i]);
+        EXPECT_EQ(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)), expected[i]);
     }
     EXPECT_EQ(diagnostics.index_transitions, 5u);
     EXPECT_EQ(diagnostics.duplicate_indices, 1u);
-    EXPECT_EQ(diagnostics.backward_indices, 1u); // only 88->87; 89->0 is a wrap
+    EXPECT_EQ(diagnostics.backward_indices, 1u); // 4->3; 89->0 is a forward wrap.
 
-    packet(bytes, 88);
-    diagnostics.observe_checksum_valid(bytes, sizeof(bytes));
-    EXPECT_EQ(diagnostics.backward_indices, 1u); // 87->88 is forward
-    packet(bytes, 20);
-    diagnostics.observe_checksum_valid(bytes, sizeof(bytes));
-    EXPECT_EQ(diagnostics.backward_indices, 2u); // 88->20 is reverse outside boundary
+    packet(bytes, 6);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 50); // A 44-index forward gap is accepted.
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 51);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 6); // Delta 45 is ambiguous and rejected without moving baseline 51.
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.backward_indices, 2u);
 
     bytes[1] = 0x9f; // checksum-valid callback with an invalid index byte
-    diagnostics.observe_checksum_valid(bytes, sizeof(bytes));
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
     EXPECT_EQ(diagnostics.invalid_indices, 1u);
-    packet(bytes, 89); // baseline is re-established after invalid input
-    diagnostics.observe_checksum_valid(bytes, sizeof(bytes));
+    packet(bytes, 89); // Valid forward progress is still measured from accepted index 51.
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
     EXPECT_EQ(diagnostics.backward_indices, 2u);
 }
 
-TEST(LidarPacketDiagnostics, MalformedCallbackIsBoundedAndResetsIndexBaseline) {
+TEST(LidarPacketDiagnostics, AcceptsLostStartOfRevolutionAcrossIndexZero) {
+    uint8_t bytes[22]{};
+    lidar::PacketDiagnostics diagnostics;
+    packet(bytes, 89);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 5); // 89->5 is a six-packet forward wrap after lost indices 0..4.
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.backward_indices, 0u);
+}
+
+TEST(LidarPacketDiagnostics, AcceptsForwardGap44AndRejectsAmbiguousHalfTurn) {
+    uint8_t bytes[22]{};
+    lidar::PacketDiagnostics diagnostics;
+    packet(bytes, 0);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 45); // Exact half-turn cannot be distinguished from backwards progress.
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 44);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.backward_indices, 1u);
+    EXPECT_EQ(diagnostics.index_transitions, 2u);
+}
+
+TEST(LidarPacketDiagnostics, RejectsDuplicateAndBackwardWithoutMovingAcceptedBaseline) {
+    uint8_t bytes[22]{};
+    lidar::PacketDiagnostics diagnostics;
+
+    packet(bytes, 0);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 2); // Forward gaps remain valid.
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 2);
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 1); // Backwards is rejected and does not replace accepted index 2.
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    packet(bytes, 3);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+
+    EXPECT_EQ(diagnostics.duplicate_indices, 1u);
+    EXPECT_EQ(diagnostics.backward_indices, 1u);
+    EXPECT_EQ(diagnostics.index_transitions, 3u);
+    EXPECT_EQ(diagnostics.usable_readings, 20u); // Preserve CRC/index-range raw diagnostics.
+}
+
+TEST(LidarPacketDiagnostics, MalformedCallbackKeepsAcceptedIndexBaseline) {
     uint8_t bytes[22]{};
     packet(bytes, 4);
     lidar::PacketDiagnostics diagnostics;
@@ -66,10 +115,14 @@ TEST(LidarPacketDiagnostics, MalformedCallbackIsBoundedAndResetsIndexBaseline) {
     diagnostics.observe_checksum_valid(bytes, sizeof(bytes) - 1);
     EXPECT_EQ(diagnostics.invalid_indices, 1u);
     packet(bytes, 3);
-    diagnostics.observe_checksum_valid(bytes, sizeof(bytes));
-    EXPECT_EQ(diagnostics.index_transitions, 0u);
+    EXPECT_FALSE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.index_transitions, 1u);
+    EXPECT_EQ(diagnostics.backward_indices, 1u);
     diagnostics.observe_checksum_valid(nullptr, sizeof(bytes));
     EXPECT_EQ(diagnostics.invalid_indices, 2u);
+    packet(bytes, 5);
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(bytes, sizeof(bytes)));
+    EXPECT_EQ(diagnostics.index_transitions, 2u);
 }
 
 TEST(LidarPacketGate, InvalidIndexRejectsFourPointsAndLeavesGapUnknown) {

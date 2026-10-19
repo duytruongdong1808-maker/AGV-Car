@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "packet_sequence.h"
 
 namespace lidar {
 
@@ -16,38 +17,34 @@ struct PacketDiagnostics {
     uint32_t backward_indices = 0;
 
     // The LDS driver calls this only after CRC passes. Return true only for a
-    // complete measurement packet with a valid XV11-family index.
+    // fresh first/forward packet with a valid XV11-family index.
     bool observe_checksum_valid(const uint8_t* packet, size_t length) {
         constexpr size_t kPacketLength = 22;
         constexpr size_t kFirstReading = 4;
         constexpr size_t kReadingBytes = 4;
         constexpr size_t kQuadCount = 4;
-        constexpr size_t kIndexOffset = 1;
         if (!packet || length != kPacketLength || packet[0] != 0xfa) {
             ++invalid_indices;
-            have_previous_index_ = false;
             return false;
         }
 
-        const uint8_t index_byte = packet[kIndexOffset];
-        if (index_byte < 0xa0 || index_byte > 0xf9) {
-            ++invalid_indices;
-            have_previous_index_ = false;
-            return false;
-        } else {
-            const uint8_t index = static_cast<uint8_t>(index_byte - 0xa0);
-            if (have_previous_index_) {
-                if (index == previous_index_) {
-                    ++duplicate_indices;
-                } else {
-                    ++index_transitions;
-                    const bool boundary_wrap = previous_index_ >= 85 && index <= 4;
-                    if (index < previous_index_ && !boundary_wrap)
-                        ++backward_indices;
-                }
-            }
-            previous_index_ = index;
-            have_previous_index_ = true;
+        const PacketIndexResult index_result = sequence_.observe(packet[1]);
+        switch (index_result) {
+            case PacketIndexResult::Invalid:
+                ++invalid_indices;
+                return false;
+            case PacketIndexResult::Duplicate:
+                ++duplicate_indices;
+                break;
+            case PacketIndexResult::Backward:
+                ++index_transitions;
+                ++backward_indices;
+                break;
+            case PacketIndexResult::First:
+                break;
+            case PacketIndexResult::Forward:
+                ++index_transitions;
+                break;
         }
 
         for (size_t reading = 0; reading < kQuadCount; ++reading) {
@@ -63,12 +60,15 @@ struct PacketDiagnostics {
             if ((distance_high_flags & 0xc0) == 0 && distance != 0)
                 ++usable_readings;
         }
-        return true;
+        return packet_index_accepted(index_result);
     }
 
+    // Keep boot-lifetime diagnostics while establishing a fresh sequence for
+    // each explicit motor run.
+    void reset_sequence() { sequence_.reset(); }
+
 private:
-    uint8_t previous_index_ = 0;
-    bool have_previous_index_ = false;
+    PacketIndexSequence sequence_;
 };
 
 // The vendor emits four point callbacks immediately after each packet callback.

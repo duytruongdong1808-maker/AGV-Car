@@ -2,10 +2,13 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <deque>
+#include <new>
 #include <vector>
 
 #include "LDS_LDS02RR.h"
+#include "PID_v1_0_0.h"
 
 namespace {
 unsigned long fake_millis = 0;
@@ -16,6 +19,7 @@ public:
     float rpm() const { return scan_rpm; }
     float pwm() const { return pwm_val; }
     float last_pwm() const { return pwm_last; }
+    bool speed_pending() const { return speed_sample_pending; }
 };
 
 std::vector<float> motor_outputs;
@@ -184,14 +188,16 @@ TEST_F(Lds02rrDriverTest, InsertedByteDroppedByteAndEmbeddedNoiseResynchronize) 
     input_bytes.clear(); point_angles.clear(); packet_callbacks = 0; checksum_errors = 0;
     std::vector<uint8_t> dropped(first.begin(), first.end());
     dropped.erase(dropped.begin() + 10);
-    dropped.insert(dropped.end(), second.begin(), second.end());
+    const auto after_drop = make_packet(0xa2, 5.0f);
+    dropped.insert(dropped.end(), after_drop.begin(), after_drop.end());
     feed(dropped);
     EXPECT_EQ(packet_callbacks, 1u);
     EXPECT_EQ(point_angles.size(), 4u);
 
     input_bytes.clear(); point_angles.clear(); packet_callbacks = 0; checksum_errors = 0;
     std::vector<uint8_t> noisy{0x31, 0xfa, 0xfa, 0x55, 0x13, 0xfa, 0x42};
-    noisy.insert(noisy.end(), first.begin(), first.end());
+    const auto after_noise = make_packet(0xa3, 5.0f);
+    noisy.insert(noisy.end(), after_noise.begin(), after_noise.end());
     feed(noisy);
     EXPECT_EQ(packet_callbacks, 1u);
     EXPECT_EQ(point_angles.size(), 4u);
@@ -210,4 +216,140 @@ TEST_F(Lds02rrDriverTest, StartClearsStaleSpeedAndPartialPacketState) {
     feed(make_packet(0xa0, 4.0f));
     EXPECT_NEAR(decoder_.rpm(), 240.0f, 0.001f);
     EXPECT_EQ(point_angles.size(), 8u);
+}
+
+TEST(Lds02rrPid, ConstructorInitializesModeLimitsAndPointersBeforeCalls) {
+    alignas(PID_v1) unsigned char storage[sizeof(PID_v1)];
+    std::memset(storage, 0xff, sizeof(storage));
+    PID_v1* controller = ::new (static_cast<void*>(storage)) PID_v1();
+
+    EXPECT_EQ(controller->GetMode(), 0);
+    EXPECT_EQ(controller->GetDirection(), 0);
+    controller->SetOutputLimits(0.0f, 1.0f); // Safe before init binds pointers.
+
+    controller->~PID_v1();
+}
+
+TEST_F(Lds02rrDriverTest, NoFeedbackStartupHoldsTheBoundedHalfDutyCommand) {
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    EXPECT_FLOAT_EQ(decoder_.last_pwm(), 0.5f);
+    ASSERT_FALSE(motor_outputs.empty());
+    EXPECT_NEAR(motor_outputs.back(), 0.5f, 0.001f);
+
+    for (uint32_t now = 1020; now <= 2000; now += 20) {
+        fake_millis = now;
+        decoder_.loop();
+        EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+        EXPECT_NEAR(motor_outputs.back(), 0.5f, 0.001f);
+    }
+}
+
+TEST_F(Lds02rrDriverTest, MissedFeedbackDoesNotIntegrateTheLastSpeedAgain) {
+    feed(make_packet(0xa0, 4.0f));
+    ASSERT_NEAR(decoder_.rpm(), 240.0f, 0.001f);
+    ASSERT_FALSE(decoder_.speed_pending());
+    const float duty_with_fresh_feedback = decoder_.pwm();
+    ASSERT_GT(duty_with_fresh_feedback, 0.5f);
+
+    for (uint32_t now = 1020; now <= 2000; now += 20) {
+        fake_millis = now;
+        decoder_.loop();
+        EXPECT_FLOAT_EQ(decoder_.pwm(), duty_with_fresh_feedback);
+    }
+}
+
+TEST_F(Lds02rrDriverTest, EarlyComputeKeepsFreshSamplePendingUntilSamplePeriod) {
+    feed(make_packet(0xa0, 5.0f));
+    ASSERT_FALSE(decoder_.speed_pending());
+    ASSERT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+
+    fake_millis += 5;
+    feed(make_packet(0xa1, 6.0f));
+    EXPECT_NEAR(decoder_.rpm(), 360.0f, 0.001f);
+    EXPECT_TRUE(decoder_.speed_pending());
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+
+    fake_millis = 1020;
+    decoder_.loop();
+    EXPECT_FALSE(decoder_.speed_pending());
+    EXPECT_NEAR(decoder_.pwm(), 0.3188f, 0.001f);
+}
+
+TEST_F(Lds02rrDriverTest, DuplicateAndBackwardPacketsCannotChangePidOrEmitPoints) {
+    feed(make_packet(0xa0, 5.0f));
+    ASSERT_EQ(point_angles.size(), 4u);
+    const float accepted_rpm = decoder_.rpm();
+    const float accepted_pwm = decoder_.pwm();
+
+    fake_millis += 20;
+    feed(make_packet(0xa0, 12.5f)); // Duplicate index with a valid, extreme speed.
+    EXPECT_NEAR(decoder_.rpm(), accepted_rpm, 0.001f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), accepted_pwm);
+    EXPECT_EQ(point_angles.size(), 4u);
+
+    feed(make_packet(0xa2, 5.0f)); // Forward gap is allowed.
+    ASSERT_EQ(point_angles.size(), 8u);
+    const float rpm_after_gap = decoder_.rpm();
+    const float pwm_after_gap = decoder_.pwm();
+    fake_millis += 20;
+    feed(make_packet(0xa1, 12.5f)); // Backwards packet does not move the baseline.
+    EXPECT_NEAR(decoder_.rpm(), rpm_after_gap, 0.001f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), pwm_after_gap);
+    EXPECT_EQ(point_angles.size(), 8u);
+
+    feed(make_packet(0xa3, 5.0f)); // Next packet remains forward from accepted index 2.
+    EXPECT_EQ(point_angles.size(), 12u);
+    EXPECT_EQ(packet_callbacks, 5u);
+    EXPECT_EQ(invalid_packet_errors, 2u);
+    EXPECT_EQ(checksum_errors, 0u);
+}
+
+TEST_F(Lds02rrDriverTest, AcceptedSequenceAllowsNearBoundaryWrap) {
+    feed(make_packet(0xf8, 5.0f));
+    feed(make_packet(0xf9, 5.0f));
+    feed(make_packet(0xa5, 5.0f)); // Lost indices 0..4 still allow forward wrap.
+    feed(make_packet(0xa6, 5.0f));
+
+    EXPECT_EQ(packet_callbacks, 4u);
+    EXPECT_EQ(point_angles.size(), 16u);
+    EXPECT_EQ(invalid_packet_errors, 0u);
+    EXPECT_EQ(checksum_errors, 0u);
+}
+
+TEST_F(Lds02rrDriverTest, InvalidIndexCannotRebaselineARepeatedOldIndex) {
+    feed(make_packet(0xa0, 5.0f));
+    ASSERT_NEAR(decoder_.rpm(), 300.0f, 0.001f);
+    ASSERT_EQ(point_angles.size(), 4u);
+
+    fake_millis += 20;
+    feed(make_packet(0x9f, 12.5f));
+    feed(make_packet(0xa0, 12.5f)); // Old index remains duplicate after invalid input.
+    EXPECT_NEAR(decoder_.rpm(), 300.0f, 0.001f);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    EXPECT_EQ(point_angles.size(), 4u);
+    EXPECT_EQ(invalid_packet_errors, 2u);
+
+    feed(make_packet(0xa1, 5.0f)); // Forward progress recovers from the rejected records.
+    EXPECT_NEAR(decoder_.rpm(), 300.0f, 0.001f);
+    EXPECT_EQ(point_angles.size(), 8u);
+}
+
+TEST_F(Lds02rrDriverTest, PendingPidMeasurementSurvivesMillisWrap) {
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    fake_millis = 0xfffffff0UL;
+    decoder_.init();
+    decoder_.setScanTargetFreqHz(5.0f);
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+
+    feed(make_packet(0xa0, 5.0f));
+    ASSERT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    fake_millis = 0xfffffff5UL;
+    feed(make_packet(0xa1, 6.0f));
+    ASSERT_TRUE(decoder_.speed_pending());
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+
+    fake_millis = 4;
+    decoder_.loop();
+    EXPECT_FALSE(decoder_.speed_pending());
+    EXPECT_NEAR(decoder_.pwm(), 0.3188f, 0.001f);
 }

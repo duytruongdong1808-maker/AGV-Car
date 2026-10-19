@@ -3,6 +3,7 @@
 #include <limits>
 #include "hardware_map.h"
 #include "lidar/lidar_policy.h"
+#include "lidar/packet_diagnostics.h"
 
 TEST(LidarSafety, ProductionMappingUsesA1ForLidarAndM4MotorWithUnverifiedCalibration) {
     EXPECT_EQ(orc_profile::kM3In1Pin, 5);
@@ -257,4 +258,29 @@ TEST(LidarSafety, FormerFivePointSixHzOutlierIsBelowOverspeedGuard) {
     policy.packet(200, 5.6f);
     policy.packet(400, 5.6f);
     EXPECT_TRUE(policy.active());
+}
+
+TEST(LidarSafety, DuplicateOnlyStreamDoesNotRefreshPacketWatchdog) {
+    lidar::Policy policy(0.3f);
+    lidar::PacketDiagnostics diagnostics;
+    uint8_t packet[22]{};
+    packet[0] = 0xfa;
+    packet[1] = 0xa0;
+    ASSERT_TRUE(policy.start(0, true, false));
+
+    ASSERT_TRUE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));
+    policy.packet(10, 5.0f);
+    for (uint32_t now = 20; now <= 1500; now += 20) {
+        EXPECT_FALSE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));
+        policy.check(now, true, 5.0f, 5.0f);
+    }
+    EXPECT_TRUE(policy.active());
+
+    policy.check(1510, true, 5.0f, 5.0f);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "packet_timeout");
+    EXPECT_EQ(diagnostics.duplicate_indices, 75u);
+    diagnostics.reset_sequence();
+    EXPECT_TRUE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));
+    EXPECT_EQ(diagnostics.duplicate_indices, 75u); // Run baseline resets, diagnostics do not.
 }

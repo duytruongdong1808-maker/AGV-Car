@@ -48,9 +48,14 @@ manual START using PID at the 5 Hz default under a 100% duty ceiling
 bench and calibrated PID. Complete scans still cap near 5.82 Hz at 115200 baud,
 so 6 Hz may produce partial scans. Boot/reconnect and watchdog stops remain
 active. Firmware v6 restored fixed output with packet diagnostics; a later
-request discussed a 7 Hz target. The current compatible v7 source validates the
-packet index before changing PID feedback and rejects the associated points
-together. A sustained overspeed stop requires three new measurements above
+request discussed a 7 Hz target. The current compatible v7 source validates
+modulo-90 sequence progress before changing PID feedback, extending the packet
+watchdog, or accepting the four points. Forward deltas 1–44 pass; delta 45 is
+ambiguous and deltas 46–89 are rejected without moving the accepted baseline.
+Duplicates and backwards indices remain visible in cumulative diagnostics. PID
+consumes a new accepted speed sample once when its sample interval is ready;
+absent new feedback it holds the startup duty until a watchdog stops the run. A
+sustained overspeed stop requires three new measurements above
 the 6.5 Hz software guard spanning at least 300 ms. Deadline readiness uses current health, while cumulative
 misses remain diagnostic; a new explicit START is required after recovery. The
 updated software has not been verified on hardware.

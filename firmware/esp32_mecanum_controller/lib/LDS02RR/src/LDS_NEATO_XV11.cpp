@@ -24,6 +24,8 @@ void LDS_NEATO_XV11::init() {
   pwm_val = 0.5;
   pwm_last = pwm_val;
   scan_rpm = 0;
+  speed_sample_pending = false;
+  packet_sequence_.reset();
   scan_rpm_setpoint = DEFAULT_SCAN_RPM;  // desired RPM 1.8KHz/5FPS/360 = 1 deg resolution
 
   scanFreqPID.init(&scan_rpm, &pwm_val, &scan_rpm_setpoint, 3.0e-3, 1.0e-3, 0.0, PID_v1::DIRECT);
@@ -63,7 +65,11 @@ void LDS_NEATO_XV11::loop() {
   }
 
   if (motor_enabled) {
-    scanFreqPID.Compute();
+    // A speed sample is consumed at most once when the PID sample interval is
+    // ready. Leave it pending when Compute() is early; without a new packet,
+    // hold the last bounded output until the runtime packet watchdog stops.
+    if (speed_sample_pending && scanFreqPID.Compute())
+      speed_sample_pending = false;
 
     if (pwm_val != pwm_last) {
       setMotorPin(pwm_val, LDS_MOTOR_PWM_PIN);
@@ -188,6 +194,7 @@ void LDS_NEATO_XV11::processSpeed() {
   uint8_t scan_rph_low_byte = Packet[OFFSET_TO_SPEED_LSB];
   uint8_t scan_rph_high_byte = Packet[OFFSET_TO_SPEED_MSB];
   scan_rpm = float((scan_rph_high_byte << 8) | scan_rph_low_byte) / 64.0;
+  speed_sample_pending = true;
 }
 
 uint16_t LDS_NEATO_XV11::processIndex() {
@@ -219,12 +226,17 @@ LDS::result_t LDS_NEATO_XV11::processByte(int inByte) {
       
       if (isValidPacket()) {      // Check packet CRC
         const byte index = Packet[OFFSET_TO_INDEX];
-        if (index < INDEX_LO || index > INDEX_HI) {
+        const lidar::PacketIndexResult sequence_result =
+            packet_sequence_.observe(index);
+        if (!lidar::packet_index_accepted(sequence_result)) {
           // Report checksum-valid malformed packets for diagnostics, but do
           // not let their speed or readings reach the controller or scan.
           postPacket(Packet, PACKET_LENGTH, false);
           result = ERROR_INVALID_PACKET;
-          discardPacketAndResync();
+          if (sequence_result == lidar::PacketIndexResult::Invalid)
+            discardPacketAndResync();
+          else
+            clearVars();
           return result;
         }
 
@@ -280,6 +292,8 @@ float LDS_NEATO_XV11::getTargetScanFreqHz() {
 LDS::result_t LDS_NEATO_XV11::stop() {
   enableMotor(false);
   scan_rpm = 0;
+  speed_sample_pending = false;
+  packet_sequence_.reset();
   clearVars();
   return RESULT_OK;
 }
@@ -287,6 +301,8 @@ LDS::result_t LDS_NEATO_XV11::stop() {
 LDS::result_t LDS_NEATO_XV11::start() {
   // Do not carry scan-speed feedback or a partial UART packet across runs.
   scan_rpm = 0;
+  speed_sample_pending = false;
+  packet_sequence_.reset();
   clearVars();
   pwm_val = 0.5f;
   pwm_last = pwm_val;

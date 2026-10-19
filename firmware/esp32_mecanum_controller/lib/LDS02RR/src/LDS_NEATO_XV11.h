@@ -17,6 +17,7 @@
 #pragma once
 #include "LDS.h"
 #include "PID_v1_0_0.h"
+#include "lidar/packet_sequence.h"
 
 class LDS_NEATO_XV11 : public LDS {
   public:
@@ -102,6 +103,8 @@ class LDS_NEATO_XV11 : public LDS {
     float pwm_val;
     float pwm_last = 0.5f;
     float scan_rpm;
+    bool speed_sample_pending = false;
+    lidar::PacketIndexSequence packet_sequence_;
     PID_v1 scanFreqPID;
     
     uint16_t aryDist[N_DATA_QUADS];    // there are (4) distances, one for each data quad

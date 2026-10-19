@@ -38,6 +38,7 @@ void LidarRuntime::begin(bool diagnostic) {
     decoder_.setScanPointCallback(point);
     decoder_.setErrorCallback(error);
     decoder_.init();
+    packet_diagnostics_.reset_sequence();
     decoder_.setScanTargetFreqHz(status_.target);
     counter_ready_ = pwm_.ready() && setup_counter();
     stop_epoch_ = pwm_.stop_epoch();
@@ -112,6 +113,7 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     if (policy_.active()) return true;
     if (!policy_.start(millis(), healthy_ && pwm_.ready() && counter_ready_, diagnostic_)) return false;
     decoder_.init();
+    packet_diagnostics_.reset_sequence();
     scan_.reset();
     packet_gate_.begin_packet(false);
     accepted_scan_hz_ = 0.0f;
@@ -138,6 +140,7 @@ void LidarRuntime::emergency_stop(const char* reason) {
         control_source_ != lidar::ControlSource::None;
     channels_.clear_commands();
     policy_.stop(reason);
+    packet_diagnostics_.reset_sequence();
     packet_gate_.begin_packet(false);
     const bool bus_stopped = lidar::stop_motor(
         [this]() { decoder_.stop(); pwm_.emergency_stop(); },
