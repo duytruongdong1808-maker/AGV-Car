@@ -7,7 +7,7 @@
 FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                                  Odometry& odometry, Ps4Mapper& mapper,
                                  GestureLease& gesture_lease,
-                                 TelemetryReporter& telemetry,
+                                 const ITelemetrySource& telemetry,
                                  ICalibrationStore& store, Stream& serial,
                                  bool drive_calibration_valid, bool diagnostic_mode)
     : hardware_(hardware), odometry_(odometry), telemetry_(telemetry),
@@ -81,7 +81,9 @@ void FirmwareRuntime::diagnostic_help(Print& out) {
 
 void FirmwareRuntime::diagnostic_status(Print& out) {
     TelemetryReporter status(out);
-    status.print(controller_.snapshot());
+    TelemetrySnapshot snapshot = controller_.snapshot();
+    snapshot.resources = telemetry_.read_snapshot(micros()).resources;
+    status.print(snapshot);
 }
 
 void FirmwareRuntime::diagnostic_reset_encoders(Print& out) {

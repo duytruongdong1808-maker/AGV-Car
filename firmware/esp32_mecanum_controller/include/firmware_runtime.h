@@ -15,7 +15,7 @@ class FirmwareRuntime final : public IDiagnosticActions {
 public:
     FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                     Odometry& odometry, Ps4Mapper& mapper,
-                    GestureLease& gesture_lease, TelemetryReporter& telemetry,
+                    GestureLease& gesture_lease, const ITelemetrySource& telemetry,
                     ICalibrationStore& store, Stream& serial,
                     bool drive_calibration_valid, bool diagnostic_mode);
 
@@ -41,7 +41,7 @@ private:
     void print_boot_status();
     OrcHardware& hardware_;
     Odometry& odometry_;
-    TelemetryReporter& telemetry_;
+    const ITelemetrySource& telemetry_;
     ICalibrationStore& calibration_store_;
     Stream& serial_;
     DiagnosticConsole diagnostic_console_;

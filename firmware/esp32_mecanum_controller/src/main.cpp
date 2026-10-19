@@ -193,7 +193,7 @@ void update_status_led(const TelemetrySnapshot& snapshot) {
 
 FirmwareRuntime g_runtime(
     g_hardware, g_control_loop, g_odometry, g_mapper, g_gesture_lease,
-    g_telemetry,
+    g_telemetry_mailbox,
     g_calibration_store, g_control_stream, orc_profile::hardware_map_is_valid(),
     kDiagnosticMode);
 
