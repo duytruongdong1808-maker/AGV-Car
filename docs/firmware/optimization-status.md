@@ -12,10 +12,10 @@ Passing host tests alone does not establish completion of this objective.
 | Drivetrain commands | NaN/infinite inputs and invalid configuration never become nonzero motor output; valid direction, desaturation, stop and recovery behavior remain covered. | Fixed in `6c84f6b`; parent inspected commit and ran actual adapter/control tests. Final integrated native and board checks passed. |
 | Communication scheduling | Slow HTTP does not prevent USB command/heartbeat servicing; each serial stream has one owner; background logs are bounded. | Separate USB priority-2 and HTTP priority-1 tasks on core 0; control remains priority 3 on core 1. Queue/partial-line regressions and board builds pass; target scheduling under load remains unmeasured. |
 | Runtime timing | 50 Hz control retains deadline checks and independent watchdog; sampling, stop and communication budgets are observable under load. | Control timing and USB/HTTP maximum service gaps are exposed. Counter/wrap/concurrency tests pass; target timing and physical stop latency still require measurement. |
-| Memory and queues | Runtime queues and parsing are bounded; overflow has explicit behavior; CPU, free/minimum/largest heap and task stack margins are measured. | Static queues, saturating atomic log-drop counts, CPU/heap and stack metrics are implemented and compiled. Linked RAM for `s3_serial` is 76,236 bytes; runtime heap and stack headroom have not been measured on the kit. |
+| Memory and queues | Runtime queues and parsing are bounded; overflow has explicit behavior; CPU, free/minimum/largest heap and task stack margins are measured. | Static queues, saturating atomic log-drop counts, CPU/heap and stack metrics are implemented and compiled. Linked RAM for verified `s3_serial` is 76,324 bytes; runtime heap and stack headroom have not been measured on the kit. |
 | Sensor and I2C failures | Missing/short/stale samples stop or degrade the appropriate subsystem; reconnect stays bounded; independent actuator ownership is preserved. | Existing MPU/PS4/controller native coverage passes; source audit confirms 5 ms I2C transactions and bounded reconnect initialization. Electrical bus-loss and independent motor-stop behavior remain unverified. |
 | Build identity | Running firmware exposes an immutable revision sufficient to distinguish fixed and older compatible images. | Control revision 2 is required for host START; source revision/fingerprint/environment and boot identity are present in all three loadable binaries. Device readback remains pending. |
-| Software validation | Full native suite and serial/diagnostic/wheel-test builds pass on the final commits; meaningful regressions exercise the actual drivers. | The zero-speed fix passes 232 native tests and a serial build. The integrated offline preflight records the final three-environment build results and artifact identities separately from the historical baseline below. |
+| Software validation | Full native suite and serial/diagnostic/wheel-test builds pass on the final commits; meaningful regressions exercise the actual drivers. | Integrated preflight on `b3c3136` passes 232 native tests and all three board builds, with matching artifact identities and stable, clean firmware inputs. |
 | Host compatibility | Existing LiDAR protocol/stop behavior remains compatible; changed contracts have regression coverage. | `cd616b8` passes 139 host tests with one ROS-dependent skip. Capture file I/O runs in a bounded background worker, with explicit queue-drop/error reporting and bounded shutdown. Old control revisions retain read-only discovery but are intentionally locked against START. |
 | Physical verification | Verify motor rail/rating, startup, RPM regulation, concurrent wheel/conveyor/network load, disconnects and extended operation on the actual kit. | Not performed; calibration remains unverified. No hardware operation is authorized by this record. |
 
@@ -84,6 +84,24 @@ unachieved even when the offline preflight passes.
 - The preflight runner and first-connection checklist provide reusable
   offline checks and per-run artifacts. A manifest's `offline_ready` result
   and `hardware_verified: false` must always be read together.
+
+The final integrated offline run tested commit
+`b3c3136e98a2e72ecec62f0c0761d9e9e1548a25`. All 18 required checks passed:
+232 native tests, 139 LiDAR host tests, 10 build-metadata tests, 97 dashboard
+tests, dashboard lint/build, installed dependency checks, three board builds,
+binary identity checks and final source integrity. One ROS-dependent test was
+skipped on Windows; ROS/Gazebo and physical operation were not verified.
+The preflight runner itself separately passed 16 unit tests.
+
+The local evidence bundle is
+`logs/firmware-preflight/runs/20261019T143809Z-11716-a8b2f1bf/manifest.json`.
+It reports `offline_ready: true` and `hardware_verified: false`. The adjacent
+`artifacts/` directory contains the application binaries, generated identity
+headers, available boot/partition components and ELF files. Parent verification
+independently rehashed all three copied application binaries and confirmed
+their recorded hashes. This document-only update does not change firmware
+production inputs; the bundle continues to identify its tested commit above.
+No firmware was uploaded and no vehicle or motor connection was performed.
 
 ## Current goal run
 
