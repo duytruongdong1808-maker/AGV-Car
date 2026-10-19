@@ -8,15 +8,15 @@ Passing host tests alone does not establish completion of this objective.
 
 | Area | Acceptance evidence | Current status |
 | --- | --- | --- |
-| LiDAR control | Real driver tests prove bounded startup, no integration of stale feedback, accepted index progression, watchdog expiry on repeated packets, reset and clock wrap handling. | Software regressions pass for `f94f085` and `dcbca26`; PID and startup now share the effective actuator ceiling. Motor regulation remains a physical acceptance item. |
+| LiDAR control | Real driver tests prove bounded startup, no integration of stale or zero-speed feedback, accepted index progression, watchdog expiry on repeated packets, reset and clock wrap handling. | `0e54a4f` also rejects CRC-valid zero-speed packets as control feedback, preserves the accepted index baseline and exposes a diagnostic counter. PID and startup share the effective actuator ceiling. Motor regulation remains a physical acceptance item. |
 | Drivetrain commands | NaN/infinite inputs and invalid configuration never become nonzero motor output; valid direction, desaturation, stop and recovery behavior remain covered. | Fixed in `6c84f6b`; parent inspected commit and ran actual adapter/control tests. Final integrated native and board checks passed. |
 | Communication scheduling | Slow HTTP does not prevent USB command/heartbeat servicing; each serial stream has one owner; background logs are bounded. | Separate USB priority-2 and HTTP priority-1 tasks on core 0; control remains priority 3 on core 1. Queue/partial-line regressions and board builds pass; target scheduling under load remains unmeasured. |
 | Runtime timing | 50 Hz control retains deadline checks and independent watchdog; sampling, stop and communication budgets are observable under load. | Control timing and USB/HTTP maximum service gaps are exposed. Counter/wrap/concurrency tests pass; target timing and physical stop latency still require measurement. |
 | Memory and queues | Runtime queues and parsing are bounded; overflow has explicit behavior; CPU, free/minimum/largest heap and task stack margins are measured. | Static queues, saturating atomic log-drop counts, CPU/heap and stack metrics are implemented and compiled. Linked RAM for `s3_serial` is 76,236 bytes; runtime heap and stack headroom have not been measured on the kit. |
 | Sensor and I2C failures | Missing/short/stale samples stop or degrade the appropriate subsystem; reconnect stays bounded; independent actuator ownership is preserved. | Existing MPU/PS4/controller native coverage passes; source audit confirms 5 ms I2C transactions and bounded reconnect initialization. Electrical bus-loss and independent motor-stop behavior remain unverified. |
 | Build identity | Running firmware exposes an immutable revision sufficient to distinguish fixed and older compatible images. | Control revision 2 is required for host START; source revision/fingerprint/environment and boot identity are present in all three loadable binaries. Device readback remains pending. |
-| Software validation | Full native suite and serial/diagnostic/wheel-test builds pass on the final commits; meaningful regressions exercise the actual drivers. | Verified code `54d28d4`: 226 native tests, all three board builds, and a serial build from a tracked-source archive without secrets pass. |
-| Host compatibility | Existing LiDAR protocol/stop behavior remains compatible; changed contracts have regression coverage. | 131 Python tests pass, including host protocol and metadata tests; one ROS test skips on Windows. Old control revisions retain read-only discovery but are intentionally locked against START. |
+| Software validation | Full native suite and serial/diagnostic/wheel-test builds pass on the final commits; meaningful regressions exercise the actual drivers. | The zero-speed fix passes 232 native tests and a serial build. The integrated offline preflight records the final three-environment build results and artifact identities separately from the historical baseline below. |
+| Host compatibility | Existing LiDAR protocol/stop behavior remains compatible; changed contracts have regression coverage. | `cd616b8` passes 139 host tests with one ROS-dependent skip. Capture file I/O runs in a bounded background worker, with explicit queue-drop/error reporting and bounded shutdown. Old control revisions retain read-only discovery but are intentionally locked against START. |
 | Physical verification | Verify motor rail/rating, startup, RPM regulation, concurrent wheel/conveyor/network load, disconnects and extended operation on the actual kit. | Not performed; calibration remains unverified. No hardware operation is authorized by this record. |
 
 ## Confirmed baseline observations
@@ -49,17 +49,41 @@ authorization. Keep verified changes local unless pushing is requested.
 
 This record is an acceptance audit, not a claim that firmware is fully optimized.
 
-## External blocker
+## Physical acceptance scheduled separately
 
-Three consecutive goal turns found no USB serial device. The current tree is
-clean, production code is unchanged from the verified `54d28d4` revision, and
-the three recorded firmware binary hashes still match their artifacts. The
-remaining acceptance evidence requires the actual kit: power/motor rating,
-device identity readback, RPM regulation, concurrent-load timing, stack/heap
-headroom, physical stop latency and an extended run. No additional host-only
-patch or test can establish those measurements. The full objective remains
-unachieved; connect the kit and provide the electrical measurements before
-resuming physical acceptance.
+The operator requested completing offline preparation on 19 October 2026 and
+connecting the vehicle on 20 October 2026. No device connection, upload, motor
+START or physical test is part of today's preparation. Follow the
+[first-connection checklist](first-connection-checklist.md) tomorrow.
+
+The remaining evidence requires the actual kit: power/motor rating, device
+identity readback, RPM regulation, concurrent-load timing, stack/heap headroom,
+physical stop latency and an extended run. Host-only results cannot establish
+those measurements. The complete hardware-verification objective remains
+unachieved even when the offline preflight passes.
+
+## Offline preparation on 19 October 2026
+
+- `0e54a4f` closes a newly reproduced case where a CRC-valid zero-RPM packet
+  caused the real driver to increase requested duty from 50% to 100%. Such a
+  packet now remains diagnostic evidence without moving the accepted sequence,
+  feeding PID or refreshing the packet watchdog. Positive-speed recovery and
+  overspeed handling retain regression coverage.
+- `cd616b8` moves all capture file operations off the LiDAR receiving thread.
+  An eight-frame queue drops its oldest waiting frame when full; errors and
+  pending work are observable, and CLI shutdown reports incomplete capture.
+  A stuck OS write can leave a daemon worker until process exit; capture does
+  not claim lossless recording or synchronized firmware/host clocks.
+- A headless browser check exercised the real dashboard and radar replay
+  service using a synthetic 5 Hz, 360-point frame. The sequence advanced,
+  REPLAY was visible, motor controls were disabled, and switching dashboard
+  tabs retained one radar iframe. No JavaScript errors occurred. Robot API
+  reads used fixtures, and local services were shut down after the check.
+  Evidence is in `logs/offline-ui/browser-result.json` and
+  `logs/offline-ui/dashboard-replay.png`; it is not physical LiDAR evidence.
+- The preflight runner and first-connection checklist provide reusable
+  offline checks and per-run artifacts. A manifest's `offline_ready` result
+  and `hardware_verified: false` must always be read together.
 
 ## Current goal run
 
@@ -87,10 +111,10 @@ resuming physical acceptance.
 - `dad0f9a` adds atomic service-gap/log-drop measurements, five-second stack
   sampling, shared bounded resource JSON and USB/HTTP access while streaming.
   `54d28d4` also merges sampled resource data into diagnostic STATUS.
-- Final software validation ran against production code `54d28d4c8208d19dea56840a731a2c2f9cfcebb8`:
+- Historical software validation ran against production code `54d28d4c8208d19dea56840a731a2c2f9cfcebb8`:
   226 native tests; 131 Python tests with one ROS skip; all three board builds;
   and a current tracked-source archive serial build with no `wifi_secrets.h`.
-- `logs/firmware-final-validation.json` records the tested source revision,
+- Historical `logs/firmware-final-validation.json` records that tested source revision,
   per-environment fingerprints, binary SHA-256 hashes, paths and log locations.
   It is local evidence, not a committed build output. The metadata headers
   report known clean production inputs; this document-only update does not
