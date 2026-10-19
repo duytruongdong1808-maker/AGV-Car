@@ -226,6 +226,7 @@ describe("read-only health discovery", () => {
         JSON.stringify({
           app: "lds02rr-radar",
           embed_protocol: matching ? "lds02rr-radar.v1" : undefined,
+          control_protocol: matching ? "lds02rr-radar-control.v2" : undefined,
         }),
       );
     });
@@ -238,6 +239,29 @@ describe("read-only health discovery", () => {
       expect(await probeRadar(url)).toBe("ready");
       matching = false;
       expect(await probeRadar(url)).toBe("occupied");
+      matching = true;
+      const oldControlServer = createServer((_request, response) => {
+        response.setHeader("Content-Type", "application/json");
+        response.end(
+          JSON.stringify({
+            app: "lds02rr-radar",
+            embed_protocol: "lds02rr-radar.v1",
+          }),
+        );
+      });
+      await new Promise<void>((done) =>
+        oldControlServer.listen(0, "127.0.0.1", done),
+      );
+      const oldAddress = oldControlServer.address();
+      if (!oldAddress || typeof oldAddress === "string")
+        throw new Error("Missing old radar port");
+      try {
+        expect(await probeRadar(`http://localhost:${oldAddress.port}/`)).toBe(
+          "occupied",
+        );
+      } finally {
+        await new Promise<void>((done) => oldControlServer.close(() => done()));
+      }
     } finally {
       await new Promise<void>((done) => server.close(() => done()));
     }

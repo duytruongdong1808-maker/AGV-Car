@@ -13,9 +13,13 @@ function RadarStartInstructions() {
     <p>
       Trên Windows, mở PowerShell tại thư mục mecanum-autonomous-robot rồi chạy{" "}
       <code>{`& '.\\Start Radar.ps1'${radarPortArgument}`}</code>. Trên
-      Ubuntu/WSL đã build và source ROS workspace, chạy{" "}
-      <code>{`ros2 run vehicle_lidar radar${radarPortArgument}`}</code>. Sau đó
-      bấm Tải lại radar.
+      Ubuntu/WSL, từ thư mục dự án chạy{" "}
+      <code>
+        {`PYTHONPATH=ros2_ws/src/vehicle_lidar python3 -m vehicle_lidar.radar${radarPortArgument}`}
+      </code>
+      . Cần pyserial trong Python đang dùng. Nếu cầu radar đã mở từ trước, hãy
+      đóng và khởi động lại một lần để tải phiên bản điều khiển mới. Sau đó bấm
+      Tải lại radar.
     </p>
   );
 }
@@ -72,7 +76,8 @@ export function LidarPage({
         <div>
           <strong>Radar LDS02RR · M4 / A1 (GPIO2)</strong>
           <p>
-            Giao diện radar gốc · Chọn USB, Kết nối rồi Bắt đầu quét bên dưới.
+            Giao diện radar · Làm mới cổng USB, Kết nối, rồi chủ động bấm Bắt
+            đầu quét.
           </p>
         </div>
         <div className="lidar-actions">
@@ -85,7 +90,9 @@ export function LidarPage({
         </div>
       </div>
       <details className="lidar-help">
-        <summary>Radar trống hoặc chưa kết nối? Xem cách chạy cầu USB</summary>
+        <summary>
+          Radar trống, dữ liệu cũ hoặc chưa kết nối? Xem cách chạy cầu USB
+        </summary>
         <div>
           <RadarStartInstructions />
           <p>
@@ -99,7 +106,8 @@ export function LidarPage({
       <p className="lidar-session-note">
         Tab này giữ kết nối khi chuyển trang trong dashboard. Bấm Dừng motor
         trong radar trước khi tải lại, đóng trang hoặc tháo dây; Đóng băng hình
-        chỉ dừng hiển thị.
+        chỉ dừng hiển thị. LiDAR có trạng thái riêng trong radar; trạng thái
+        Wi-Fi ở đầu dashboard không xác nhận USB hoặc motor.
       </p>
       <div className={`lidar-radar-shell ${ready ? "is-ready" : "is-pending"}`}>
         {!ready && (

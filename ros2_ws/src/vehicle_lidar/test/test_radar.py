@@ -19,11 +19,18 @@ from test_reference_host import make_scan
 
 class FragmentedHub:
     """USB protocol fixture; deliberately never touches an OS serial device."""
-    def __init__(self, lost_hellos=0):
+    def __init__(self, lost_hellos=0, ack_commands=True, apply_commands=True,
+                 reject_commands=(), respond_status=True, ack_delay=0.005):
         self.is_open = False
         self.writes = []
         self.incoming = Queue()
         self.lost_hellos = lost_hellos
+        self.ack_commands = ack_commands
+        self.apply_commands = apply_commands
+        self.reject_commands = set(reject_commands)
+        self.respond_status = respond_status
+        self.ack_delay = ack_delay
+        self.motor = "STOP"
 
     def open(self):
         self.is_open = True
@@ -37,13 +44,33 @@ class FragmentedHub:
         if command == "hello" and self.lost_hellos:
             self.lost_hellos -= 1
             return len(data)
+        if command in ("start", "stop"):
+            rejected = command in self.reject_commands
+            if not rejected and self.apply_commands:
+                self.motor = "RUN" if command == "start" else "STOP"
+            if self.ack_commands:
+                _, record = identity()
+                record.update(type="ack", command=command, ok=not rejected,
+                              motor=self.motor,
+                              stop_reason="hardware_interlock" if rejected else "none")
+                if self.ack_delay:
+                    timer = threading.Timer(self.ack_delay, self.emit, args=(record,))
+                    timer.daemon = True
+                    timer.start()
+                else:
+                    self.emit(record)
+            return len(data)
         hello, status = identity()
+        status["motor"] = self.motor
         record = hello if command == "hello" else status if command == "status" else None
-        if record:
-            payload = (json.dumps(record) + "\n").encode()
-            for chunk in (payload[:17], payload[17:59], payload[59:]):
-                self.incoming.put(chunk)
+        if record and (command != "status" or self.respond_status):
+            self.emit(record)
         return len(data)
+
+    def emit(self, record):
+        payload = (json.dumps(record) + "\n").encode()
+        for chunk in (payload[:17], payload[17:59], payload[59:]):
+            self.incoming.put(chunk)
 
     def readline(self, _limit):
         try:
@@ -69,7 +96,7 @@ def test_fragmented_v7_usb_handshake_allows_explicit_pid_5_6hz_bench_start(monke
         assert bridge.snapshot()["last_scan_quality"] is None
         assert bridge.snapshot()["motor_locked"] is False
         assert bridge.snapshot()["target_hz"] == 5.0
-        bridge.command("start")
+        bridge.command("start", bridge.snapshot()["command_generation"])
         assert "start" in device.writes
         assert "stop" in device.writes
     finally:
@@ -187,12 +214,227 @@ def test_explicit_stop_command_remains_global_when_ps4_owns_motor():
     bridge.hello, bridge.status = identity()
     bridge.status.update(motor="RUN", control_source="ps4")
     bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
     writes = []
     bridge._write = writes.append
 
     bridge.command("stop")
 
     assert writes == ["stop", "status"]
+
+
+def test_start_based_on_pre_stop_generation_is_rejected_without_usb_write():
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
+    writes = []
+    bridge._write = writes.append
+    before_stop = bridge.snapshot()["command_generation"]
+
+    bridge.command("stop")
+    with pytest.raises(ValueError, match="vừa thay đổi"):
+        bridge.command("start", before_stop)
+
+    assert writes == ["stop", "status"]
+    assert bridge.snapshot()["command_pending"] == "stop"
+    assert bridge.snapshot()["command_generation"] > before_stop
+
+
+def test_stop_supersedes_pending_start_and_remains_the_authoritative_action():
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
+    writes = []
+    bridge._write = writes.append
+
+    start = bridge.command("start", bridge.snapshot()["command_generation"])
+    assert start["command_pending"] == "start"
+    assert bridge.snapshot()["command_pending"] == "start"
+    stop = bridge.command("stop")
+
+    assert stop["command_generation"] > start["command_generation"]
+    assert bridge.snapshot()["command_pending"] == "stop"
+    assert writes == ["start", "status", "stop", "status"]
+
+
+def test_firmware_status_age_blocks_start_but_not_stop(monkeypatch):
+    from vehicle_lidar import radar
+
+    clock = [100.0]
+    monkeypatch.setattr(radar, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], time=time.time))
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    bridge.last_status_at = 96.0
+    writes = []
+    bridge._write = writes.append
+
+    snapshot = bridge.snapshot()
+    assert snapshot["status_fresh"] is False
+    assert snapshot["status_age_ms"] == 4000
+    with pytest.raises(ValueError, match="đã cũ"):
+        bridge.command("start", snapshot["command_generation"])
+    bridge.command("stop")
+    assert writes == ["stop", "status"]
+
+
+def test_action_confirmation_requires_write_to_be_issued(monkeypatch):
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
+    writes = []
+    bridge._write = writes.append
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        bridge.write_lock.acquire()
+        action = pool.submit(bridge.command, "stop")
+        try:
+            deadline = time.monotonic() + 1
+            while bridge.snapshot()["command_pending"] != "stop" and time.monotonic() < deadline:
+                time.sleep(0.001)
+            assert bridge.snapshot()["command_pending"] == "stop"
+            with bridge.lock:
+                bridge.status_counter += 1
+                bridge._confirm_command_status_locked(dict(motor="STOP"))
+            _, ack = identity()
+            ack.update(type="ack", command="stop", ok=True, motor="STOP")
+            bridge._handle_command_ack(ack)
+            assert bridge.snapshot()["command_pending"] == "stop"
+            assert writes == []
+        finally:
+            bridge.write_lock.release()
+        action.result(timeout=2)
+
+    assert writes == ["stop", "status"]
+    assert bridge.snapshot()["command_pending"] == "stop"
+
+
+def test_acknowledged_start_and_stop_are_confirmed_by_firmware_ack(monkeypatch):
+    from vehicle_lidar import radar
+
+    device = FragmentedHub(respond_status=True)
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    try:
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        device.respond_status = False
+
+        bridge.command("start", bridge.snapshot()["command_generation"])
+        deadline = time.monotonic() + 1
+        while bridge.snapshot()["command_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert bridge.snapshot()["command_pending"] is None
+        assert bridge.snapshot()["command_error"] == ""
+        assert bridge.snapshot()["motor"] == "RUN"
+        assert "xác nhận motor RUN" in bridge.snapshot()["message"]
+
+        bridge.command("stop")
+        deadline = time.monotonic() + 1
+        while bridge.snapshot()["command_pending"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert bridge.snapshot()["command_pending"] is None
+        assert bridge.snapshot()["motor"] == "STOP"
+        assert "xác nhận motor STOP" in bridge.snapshot()["message"]
+    finally:
+        bridge.disconnect()
+
+
+def test_negative_ack_sets_actionable_error_without_confirming_stop(monkeypatch):
+    from vehicle_lidar import radar
+
+    device = FragmentedHub(reject_commands={"start"})
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    try:
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        bridge.command("start", bridge.snapshot()["command_generation"])
+        deadline = time.monotonic() + 1
+        while not bridge.snapshot()["command_error"] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        snapshot = bridge.snapshot()
+        assert snapshot["command_pending"] is None
+        assert "Hub từ chối lệnh START" in snapshot["command_error"]
+        assert "trạng thái motor" in snapshot["command_error"]
+    finally:
+        bridge.disconnect()
+
+
+def test_missing_ack_and_nonmatching_status_timeout_to_unknown(monkeypatch):
+    from vehicle_lidar import radar
+
+    clock = [100.0]
+    monkeypatch.setattr(radar, "time", SimpleNamespace(
+        monotonic=lambda: clock[0], time=time.time))
+    bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    bridge.last_status_at = clock[0]
+    writes = []
+    bridge._write = writes.append
+
+    bridge.command("start", bridge.snapshot()["command_generation"])
+    assert bridge.snapshot()["command_pending"] == "start"
+    clock[0] = 103.01
+    snapshot = bridge.snapshot()
+
+    assert snapshot["command_pending"] is None
+    assert "chưa xác định" in snapshot["command_error"]
+    assert snapshot["motor"] == "STOP"
+    assert writes == ["start", "status"]
+
+
+def test_disconnect_and_reconnect_invalidate_pending_generation(monkeypatch):
+    from vehicle_lidar import radar
+
+    device = FragmentedHub(ack_commands=False, apply_commands=False)
+    monkeypatch.setattr(radar.serial, "Serial", lambda: device)
+    monkeypatch.setattr(radar.list_ports, "comports", lambda: [
+        SimpleNamespace(device="fixture-only", description="fixture", hwid="303A:1001")])
+    bridge = RadarBridge()
+    try:
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        initial = bridge.snapshot()
+        bridge.command("start", initial["command_generation"])
+        assert bridge.snapshot()["command_pending"] == "start"
+
+        bridge.disconnect()
+        disconnected = bridge.snapshot()
+        assert disconnected["command_pending"] is None
+        assert disconnected["command_generation"] > initial["command_generation"]
+        assert disconnected["status_fresh"] is False
+        assert "chờ xác nhận" in disconnected["command_error"]
+
+        bridge.connect("fixture-only")
+        deadline = time.monotonic() + 2
+        while not bridge.validated and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert bridge.validated, bridge.error
+        reconnected = bridge.snapshot()
+        assert reconnected["command_generation"] > disconnected["command_generation"]
+        assert reconnected["status_fresh"] is True
+        with pytest.raises(ValueError, match="vừa thay đổi"):
+            bridge.command("start", initial["command_generation"])
+        assert device.writes.count("start") == 1
+    finally:
+        bridge.disconnect()
 
 
 @pytest.mark.parametrize("reason", ["ps4_toggle_off", "ps4_disconnected"])
@@ -363,10 +605,11 @@ def test_radar_refuses_locked_start_without_writing_to_usb():
     bridge.hello, bridge.status = identity()
     bridge.status["target_hz"] = 4.0  # Bench override targets must be within 5–6 Hz.
     bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
     writes = []
     bridge._write = writes.append
     with pytest.raises(ValueError, match="locked"):
-        bridge.command("start")
+        bridge.command("start", bridge.snapshot()["command_generation"])
     assert writes == []
     bridge.command("stop")
     assert writes == ["stop", "status"]
@@ -438,13 +681,14 @@ def test_radar_bench_start_requires_explicit_action_and_preserves_warning():
     bridge = RadarBridge()
     bridge.hello, bridge.status = identity()
     bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
     writes = []
     bridge._write = writes.append
     assert bridge.snapshot()["motor_locked"] is False
     assert bridge.snapshot()["motor_bench_override"] is True
     assert bridge.snapshot()["target_hz"] == 5.0
     assert writes == []
-    bridge.command("start")
+    bridge.command("start", bridge.snapshot()["command_generation"])
     assert writes == ["start", "status"]
 
 
@@ -532,6 +776,11 @@ def test_replay_dashboard_and_ros_share_same_fanout_without_usb(tmp_path):
 
 def test_http_token_and_same_origin_are_required_for_control():
     bridge = RadarBridge()
+    bridge.hello, bridge.status = identity()
+    bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
+    writes = []
+    bridge._write = writes.append
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge, "test-token"))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -551,6 +800,14 @@ def test_http_token_and_same_origin_are_required_for_control():
             assert "điểm có khoảng cách" in html and "last_scan_packets_complete" in html
             assert "packet_usable_readings" in html and "Bộ đếm parser/index" in html
             assert "last_scan_quality" in html and "Chưa có frame scan hợp lệ" in html
+            assert "./radarApi.js" in html
+        with urllib.request.urlopen(url + "/radarApi.js") as response:
+            assert response.headers.get_content_type() == "application/javascript"
+            assert "createRadarApi" in response.read().decode()
+        with urllib.request.urlopen(url + "/api/health") as response:
+            health = json.loads(response.read())
+            assert health["embed_protocol"] == "lds02rr-radar.v1"
+            assert health["control_protocol"] == "lds02rr-radar-control.v2"
         request = urllib.request.Request(url + "/api/command", data=b'{"action":"start"}')
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(request)
@@ -564,6 +821,30 @@ def test_http_token_and_same_origin_are_required_for_control():
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(request)
         assert error.value.code == 403
+
+        missing_generation = urllib.request.Request(
+            url + "/api/command", data=b'{"action":"start"}',
+            headers={"X-Radar-Token": "test-token", "Origin": url},
+        )
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(missing_generation)
+        assert error.value.code == 400
+        assert "command_generation" in json.loads(error.value.read())['error']
+
+        expected_generation = bridge.snapshot()["command_generation"]
+        command_request = urllib.request.Request(
+            url + "/api/command",
+            data=json.dumps({"action": "start",
+                             "expected_generation": expected_generation}).encode(),
+            headers={"Content-Type": "application/json",
+                     "X-Radar-Token": "test-token", "Origin": url},
+        )
+        with urllib.request.urlopen(command_request) as response:
+            result = json.loads(response.read())
+        assert result["ok"] is True
+        assert result["command_pending"] == "start"
+        assert result["command_generation"] > expected_generation
+        assert writes == ["start", "status"]
     finally:
         server.shutdown()
         server.server_close()

@@ -250,12 +250,24 @@ function Header({
         </div>
       </div>
       <div className="topbar-meta">
-        <div className={`connection-pill connection-${connection}`}>
+        <div
+          className={
+            page === "lidar"
+              ? "connection-pill"
+              : `connection-pill connection-${connection}`
+          }
+        >
           <span className="connection-dot" />
           <span>
-            <strong>{connectionLabel(connection)}</strong>
+            <strong>
+              {page === "lidar" ? "LiDAR USB" : connectionLabel(connection)}
+            </strong>
             <small>
-              {source === "ros2" ? "ROS 2 gateway" : endpointHost()}
+              {page === "lidar"
+                ? "Status tại radar"
+                : source === "ros2"
+                  ? "ROS 2 gateway"
+                  : endpointHost()}
             </small>
           </span>
         </div>

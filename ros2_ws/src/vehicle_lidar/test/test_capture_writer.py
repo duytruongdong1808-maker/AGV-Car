@@ -254,9 +254,10 @@ def test_radar_bridge_keeps_accepting_scans_when_capture_write_fails(tmp_path, m
     hello, status = identity()
     bridge.hello, bridge.status = hello, status
     bridge.connected = bridge.validated = True
+    bridge.last_status_at = time.monotonic()
     commands = []
     bridge._write = commands.append
-    bridge.command("start")
+    bridge.command("start", bridge.snapshot()["command_generation"])
     assert commands == ["start", "status"]
 
 

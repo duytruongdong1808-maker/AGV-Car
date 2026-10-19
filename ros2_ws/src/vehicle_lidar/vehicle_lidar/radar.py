@@ -76,7 +76,7 @@ class RadarBridge:
         self.last_boot = None
         self.lock = threading.RLock()
         self.lifecycle_lock = threading.RLock()
-        self.write_lock = threading.Lock()
+        self.write_lock = threading.RLock()
         self.serial = None
         self.thread = None
         self.exit = threading.Event()
@@ -99,6 +99,17 @@ class RadarBridge:
         self.rates = deque()
         self.recent = deque(maxlen=40)
         self.stop_reason = ""
+        self.command_generation = secrets.randbits(31)
+        self.session_id = secrets.token_hex(8)
+        self.command_pending = None
+        self.command_error = ""
+        self.command_deadline = 0.0
+        self.command_started_at = 0.0
+        self.command_issued = False
+        self.command_status_baseline = 0
+        self.command_expected_motor = None
+        self.status_counter = 0
+        self.last_status_at = None
 
     @staticmethod
     def ports():
@@ -147,6 +158,7 @@ class RadarBridge:
             self.connecting = True
             self.validated = False
             self.status = {}
+            self.last_status_at = None
             self.hello = None
             self.last_boot = None
             self.ranges = [0] * 360
@@ -156,6 +168,7 @@ class RadarBridge:
             self.last_scan_quality = None
             self.mode = "none"
             self.error = ""
+            self.command_error = ""
             self.stop_reason = ""
             self.message = "Đang kiểm tra bo LiDAR..."
             self.rates.clear()
@@ -176,38 +189,169 @@ class RadarBridge:
     def send(self, command):
         self._write(command)
 
-    def command(self, action):
-        with self.lifecycle_lock:
-            self._command(action)
-
-    def _command(self, action):
+    def command(self, action, expected_generation=None):
         self.touch()
         if action not in ("start", "stop"):
             raise ValueError("Lệnh không được hỗ trợ.")
-        with self.lock:
-            if not self.connected or not self.validated:
-                raise ValueError("Kết nối và kiểm tra bo trước khi điều khiển motor.")
         if self.replay_mode:
             raise ValueError("Replay không điều khiển motor.")
-        if action == "start":
-            try:
-                check_start_safety(self.hello or {}, dict(self.status), "ORC_K2")
-            except ProtocolError as error:
-                raise ValueError(str(error)) from error
-        self._write(action)
-        self._write("status")
         with self.lock:
+            now = time.monotonic()
+            self._expire_command_locked(now)
+            if not self.connected or not self.validated:
+                raise ValueError("Kết nối và kiểm tra bo trước khi điều khiển motor.")
+            if action == "start":
+                if type(expected_generation) is not int:
+                    raise ValueError("Lệnh START cần command_generation hiện tại từ /api/state.")
+                if expected_generation != self.command_generation:
+                    raise ValueError("Trạng thái LiDAR vừa thay đổi. Cập nhật trạng thái rồi thử lại.")
+                if not self._status_fresh_locked(now):
+                    raise ValueError("Status firmware đã cũ. Chờ status mới trước khi chạy motor.")
+                if self.command_pending:
+                    raise ValueError("Đang chờ xác nhận lệnh motor trước đó.")
+                if self.command_error:
+                    raise ValueError("Lệnh trước chưa có trạng thái xác định. Gửi STOP rồi chờ xác nhận trước khi thử START.")
+                try:
+                    check_start_safety(self.hello or {}, dict(self.status), "ORC_K2")
+                except ProtocolError as error:
+                    raise ValueError(str(error)) from error
+            # STOP deliberately ignores status age and an older pending command.
+            self.command_generation += 1
+            generation = self.command_generation
+            self.command_pending = action
+            self.command_error = ""
+            self.command_started_at = now
+            self.command_issued = False
+            self.command_deadline = now + 3.0
+            self.command_expected_motor = "RUN" if action == "start" else "STOP"
             if action == "start":
                 self.stop_reason = ""
-                self.message = "Đang khởi động quét..."
+                self.message = "Đã gửi START; đang chờ bo xác nhận RUN."
             else:
-                self.message = "Đã gửi lệnh dừng motor."
+                self.message = "Đã gửi STOP; đang chờ bo xác nhận STOP."
+        try:
+            # A STOP that advances the generation while START waits for the
+            # serial lock prevents that older START from being written late.
+            with self.write_lock:
+                with self.lock:
+                    if (generation != self.command_generation or
+                            self.command_pending != action):
+                        raise ValueError("Lệnh đã bị thay thế bởi một lệnh mới hơn; lệnh cũ chưa được gửi.")
+                self._write(action)
+                with self.lock:
+                    if (generation == self.command_generation and
+                            self.command_pending == action):
+                        self.command_issued = True
+                        self.command_started_at = time.monotonic()
+                        self.command_status_baseline = self.status_counter
+                self._write("status")
+        except (OSError, serial.SerialException, ValueError) as error:
+            with self.lock:
+                if generation == self.command_generation and self.command_pending == action:
+                    self.command_pending = None
+                    self.command_deadline = 0.0
+                    self.command_issued = False
+                    self.command_expected_motor = None
+                    self.command_error = (
+                        "Không xác định được trạng thái motor sau lỗi gửi lệnh: " + str(error)
+                    )
+                    self.message = self.command_error
+            raise
+        return {"command_generation": generation, "command_pending": action}
+
+    def _status_fresh_locked(self, now):
+        return (self.connected and self.last_status_at is not None and
+                0 <= now - self.last_status_at <= 2.5)
+
+    def _expire_command_locked(self, now):
+        if self.command_pending and now >= self.command_deadline:
+            action = self.command_pending
+            self.command_pending = None
+            self.command_deadline = 0.0
+            self.command_generation += 1
+            self.command_error = (
+                f"Chưa nhận xác nhận cho lệnh {action.upper()} sau 3 giây; "
+                "trạng thái motor chưa xác định. Kiểm tra status trước khi thử lại."
+            )
+            self.message = self.command_error
+
+    def _invalidate_command_locked(self, reason=""):
+        pending = self.command_pending
+        self.command_generation += 1
+        self.command_pending = None
+        self.command_deadline = 0.0
+        self.command_started_at = 0.0
+        self.command_issued = False
+        self.command_status_baseline = self.status_counter
+        self.command_expected_motor = None
+        if pending and reason:
+            self.command_error = f"{reason} Trạng thái motor chưa xác định."
+
+    def _confirm_command_status_locked(self, status):
+        if (self.command_issued and self.command_expected_motor and
+                self.status_counter > self.command_status_baseline and
+                status.get("motor") == self.command_expected_motor):
+            self.command_pending = None
+            self.command_deadline = 0.0
+            self.command_issued = False
+            self.command_expected_motor = None
+            self.command_error = ""
+            self.message = "Firmware status đã xác nhận motor " + status["motor"] + "."
+            return True
+        return False
+
+    def _handle_command_ack(self, obj):
+        with self.lock:
+            ack_status = dict(obj, type="status")
+            try:
+                validate_status(ack_status)
+            except ProtocolError:
+                return
+            rx_gpio, pwm_gpio = BOARD_PINS["ORC_K2"]
+            if (ack_status.get("target_board") != "ORC_K2" or
+                    ack_status.get("firmware") != ORC_K2_FIRMWARE or
+                    ack_status.get("rx_gpio") != rx_gpio or
+                    ack_status.get("pwm_gpio") != pwm_gpio or
+                    ack_status.get("dir_gpio") != ORC_K2_DIR_GPIO or
+                    ack_status.get("motor_port") != "M4"):
+                return
+            self.status = ack_status
+            self.last_status_at = time.monotonic()
+            if self.hello:
+                self.validated = True
+                self.connecting = False
+            action = obj.get("command")
+            expected_motor = "RUN" if action == "start" else "STOP"
+            if (not self.command_issued or self.command_pending != action or
+                    action not in ("start", "stop")):
+                return
+            if obj.get("ok") is False:
+                detail = str(obj.get("stop_reason", "lệnh bị từ chối"))
+                self.command_pending = None
+                self.command_deadline = 0.0
+                self.command_issued = False
+                self.command_expected_motor = None
+                self.command_error = (
+                    f"Hub từ chối lệnh {action.upper()}: {detail}. "
+                    "Kiểm tra trạng thái motor trước khi thử lại."
+                )
+                self.message = self.command_error
+            elif obj.get("ok") is True and obj.get("motor") == expected_motor:
+                self.command_pending = None
+                self.command_deadline = 0.0
+                self.command_issued = False
+                self.command_expected_motor = None
+                self.command_error = ""
+                self.message = "Hub đã xác nhận motor " + expected_motor + "."
 
     def disconnect(self):
         with self.lifecycle_lock:
             self._disconnect()
 
     def _disconnect(self):
+        with self.lock:
+            self._invalidate_command_locked("Ngắt kết nối khi đang chờ xác nhận lệnh.")
+            self.last_status_at = None
         device = self.serial
         if device and device.is_open:
             try:
@@ -268,6 +412,10 @@ class RadarBridge:
 
     def replay(self, path):
         frames = load_replay(path)
+        with self.lock:
+            self._invalidate_command_locked("Replay đã thay đổi nguồn dữ liệu.")
+            self.command_error = ""
+            self.last_status_at = None
         self.replay_mode = True
         self.connected = self.validated = True
         self.port = "REPLAY"
@@ -370,18 +518,32 @@ class RadarBridge:
                             status.get("dir_gpio") != ORC_K2_DIR_GPIO or
                             status.get("motor_port") != "M4"):
                         raise ValueError("Status không khớp profile ORC_K2 v7, A1/GPIO2, M4/PWM14/DIR13.")
+                    status_at = time.monotonic()
                     with self.lock:
                         self.status = status
+                        self.last_status_at = status_at
+                        self.status_counter += 1
+                        self._expire_command_locked(status_at)
                         if self.hello:
                             self.validated = True
                             self.connecting = False
-                            self.message = motor_status_message(status)
                             self.stop_reason = status.get("stop_reason", "")
+                            if self._confirm_command_status_locked(status):
+                                pass
+                            elif self.command_pending:
+                                self.message = (
+                                    "Đã gửi " + self.command_pending.upper() +
+                                    "; đang chờ bo xác nhận " +
+                                    self.command_expected_motor + "."
+                                )
+                            elif self.command_error:
+                                self.message = self.command_error
+                            else:
+                                self.message = motor_status_message(status)
                 elif kind == "scan" and self.validated:
                     self._accept_scan(obj, "live")
-                elif kind == "ack" and obj.get("ok") is False:
-                    with self.lock:
-                        self.message = "Hub từ chối lệnh: " + str(obj.get("stop_reason", "unknown"))
+                elif kind == "ack":
+                    self._handle_command_ack(obj)
                 if self.validated and not stream_requested:
                     self._write("stream ros")
                     stream_requested = True
@@ -399,6 +561,10 @@ class RadarBridge:
             if device and device.is_open:
                 device.close()
             with self.lock:
+                self._invalidate_command_locked(
+                    "USB ngắt trước khi bo xác nhận lệnh."
+                )
+                self.last_status_at = None
                 self.connected = self.validated = self.connecting = False
 
     def snapshot(self):
@@ -407,12 +573,21 @@ class RadarBridge:
             "dropped_scans": 0, "error": None, "pending": 0,
         }
         with self.lock:
+            self._expire_command_locked(now)
             while self.rates and now - self.rates[0][0] > 1:
                 self.rates.popleft()
             stamp = int(time.time() * 1000)
             points = [[i, mm, self.seen_ms[i]]
                       for i, mm in enumerate(self.ranges) if mm > 0]
             scan_quality = self.last_scan_quality
+            status_age_ms = (
+                max(0, int((now - self.last_status_at) * 1000))
+                if self.last_status_at is not None and self.connected else None
+            )
+            status_fresh = (
+                status_age_ms is not None and status_age_ms <= 2500 and
+                self.connected and self.validated and not self.replay_mode
+            )
             packets_complete = (scan_quality is not None and
                                 scan_quality.get("packet_count") == 90 and
                                 scan_quality.get("missing_packets") == 0 and
@@ -421,6 +596,7 @@ class RadarBridge:
                                 scan_quality.get("out_of_order_packets") == 0)
             return dict(
                 app="lds02rr-radar", connected=self.connected,
+                session_id=self.session_id,
                 capture_source="replay" if self.replay_mode else "live",
                 capture_dropped_scans=capture["dropped_scans"],
                 capture_error=capture["error"],
@@ -457,6 +633,10 @@ class RadarBridge:
                 last_run_duty_raw=self.status.get("last_run_duty_raw"),
                 last_run_pwm_hz=self.status.get("last_run_pwm_hz"),
                 connecting=self.connecting, ready=self.validated,
+                status_fresh=status_fresh, status_age_ms=status_age_ms,
+                command_generation=self.command_generation,
+                command_pending=self.command_pending,
+                command_error=self.command_error,
                 port=self.port, firmware=self.status.get("firmware", ""),
                 firmware_control_revision=self.status.get("firmware_control_revision"),
                 source_revision=self.status.get("source_revision"),
@@ -509,13 +689,20 @@ def make_handler(bridge, token):
                 body = (HERE / "radar.html").read_text(encoding="utf-8")
                 self.respond(200, body.replace("__RADAR_TOKEN__", token).encode("utf-8"),
                              "text/html; charset=utf-8")
+            elif self.path == "/radarApi.js":
+                body = (HERE / "radarApi.js").read_bytes()
+                self.respond(200, body, "application/javascript; charset=utf-8")
             elif self.path == "/api/state":
                 bridge.touch()
                 self.respond(200, bridge.snapshot())
             elif self.path == "/api/ports":
                 self.respond(200, bridge.ports())
             elif self.path == "/api/health":
-                self.respond(200, {"app": "lds02rr-radar", "embed_protocol": "lds02rr-radar.v1"})
+                self.respond(200, {
+                    "app": "lds02rr-radar",
+                    "embed_protocol": "lds02rr-radar.v1",
+                    "control_protocol": "lds02rr-radar-control.v2",
+                })
             elif self.path == "/favicon.ico":
                 self.respond(204, b"", "image/x-icon")
             else:
@@ -540,7 +727,11 @@ def make_handler(bridge, token):
                 elif self.path == "/api/disconnect":
                     bridge.disconnect()
                 elif self.path == "/api/command":
-                    bridge.command(obj.get("action"))
+                    result = bridge.command(
+                        obj.get("action"), obj.get("expected_generation")
+                    )
+                    self.respond(200, {"ok": True, **result})
+                    return
                 else:
                     self.respond(404, {"error": "Không hỗ trợ yêu cầu này."})
                     return

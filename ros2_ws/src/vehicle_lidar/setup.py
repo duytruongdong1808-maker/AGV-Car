@@ -11,7 +11,7 @@ setup(
         ("share/vehicle_lidar/launch", glob("launch/*.launch.py")),
         ("share/vehicle_lidar/rviz", glob("rviz/*.rviz")),
     ],
-    package_data={"vehicle_lidar": ["radar.html"]},
+    package_data={"vehicle_lidar": ["radar.html", "radarApi.js"]},
     install_requires=["setuptools", "pyserial"],
     tests_require=["pytest"],
     zip_safe=False,

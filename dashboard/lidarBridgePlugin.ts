@@ -56,7 +56,8 @@ export function probeRadar(url: string): Promise<ProbeState> {
             finish(
               response.statusCode === 200 &&
                 health.app === "lds02rr-radar" &&
-                health.embed_protocol === "lds02rr-radar.v1"
+                health.embed_protocol === "lds02rr-radar.v1" &&
+                health.control_protocol === "lds02rr-radar-control.v2"
                 ? "ready"
                 : "occupied",
             );

@@ -18,7 +18,9 @@ describe("LiDAR workspace", () => {
     expect(markup).not.toContain("sandbox=");
     expect(markup).toContain("Mở riêng");
     expect(markup).toContain("Start Radar.ps1");
-    expect(markup).toContain("ros2 run vehicle_lidar radar");
+    expect(markup).toContain("PYTHONPATH=ros2_ws/src/vehicle_lidar");
+    expect(markup).not.toContain("ros2 run vehicle_lidar radar");
+    expect(markup).toContain("khởi động lại một lần");
     expect(markup).toContain("Đang mở radar LiDAR");
     expect(markup).toContain("Chờ tối đa 8 giây");
     expect(markup).toContain('class="lidar-radar-shell is-pending"');

@@ -22,7 +22,7 @@ h1{font-size:23px;line-height:1.2;font-weight:600;margin:0}p{margin:0}.sub{font-
 .plot-footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--border);padding:13px 22px;color:var(--muted);font-size:12px}
 .dot{display:inline-block;width:7px;height:7px;background:var(--green);border-radius:50%;margin-right:6px}
 .panel{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px;margin-bottom:16px}.panel h2{font-size:14px;font-weight:600;margin:0 0 14px;color:#c3d9e1}
-.connection{display:flex;gap:8px}.connection select{min-width:0;flex:1}.connection button{padding:10px 12px}
+.connection{display:flex;gap:6px}.connection select{min-width:0;flex:1}.connection button{padding:8px 9px;font-size:12px}.connection select,.connection button,.controls button,.secondary{min-height:44px}
 .hint{font-size:12px;color:var(--muted);margin-top:10px}.controls{display:flex;flex-direction:column;gap:10px;margin-top:16px}
 .start{background:var(--green);color:#0b3020;border-color:var(--green);font-weight:600}.start:hover:not(:disabled){background:#9efbc7}
 .stop{background:#3a2028;color:#ffc4c4;border-color:#74404a;font-weight:600}.stop:hover:not(:disabled){background:#542e37}
@@ -54,7 +54,7 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   <aside class="sidebar">
    <section class="panel">
     <h2>Kết nối & điều khiển</h2>
-    <div class="connection"><select id="port" aria-label="Cổng USB"></select><button id="connect">Kết nối</button></div>
+    <div class="connection"><select id="port" aria-label="Cổng USB"></select><button id="connect">Kết nối</button><button id="refreshPorts" type="button" aria-label="Tải lại danh sách cổng USB">Tải lại</button></div>
     <p class="hint" id="portHint">Đóng serial monitor trước khi kết nối.</p>
     <div class="controls"><button id="start" class="start" disabled>Bắt đầu quét</button><button id="stop" class="stop" disabled>Dừng motor</button></div>
     <p class="hint" id="stopHint">Bấm Dừng motor trước khi tháo dây.</p>
@@ -82,19 +82,21 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
  </div>
  <p class="explain">Tâm radar là vị trí LiDAR. Chấm xanh là nơi tia laser đo được vật cản; vùng không có chấm có thể chưa có phản hồi. Di chuột lên một chấm để xem góc và khoảng cách. Đây là hình quét khoảng cách, chưa phải bản đồ SLAM.</p>
 </main>
-<script>
+<script type="module">
+import { createRadarApi } from './radarApi.js';
 (function(){
  'use strict';
  var token='__RADAR_TOKEN__';
  var el=function(id){return document.getElementById(id);};
  var canvas=el('radar'),ctx=canvas.getContext('2d'),plot=el('plot');
- var state=null,viewPoints=[],screenPoints=[],hover=null,scale=2,rotation=0,frozen=false,frozenPoints=null,busy=false;
+ var api=createRadarApi({token:token});
+ var state=null,viewPoints=[],screenPoints=[],hover=null,scale=2,rotation=0,frozen=false,frozenPoints=null,busy=false,backendAvailable=true,localControl=null;
  var displayMode='latest',pointHistory=[],lastSequence=-1,lastMotor='STOP';
  var width=600,height=600;
  var format=function(value,digits){return Number(value).toLocaleString('vi-VN',{minimumFractionDigits:digits,maximumFractionDigits:digits});};
  function activePoints(){
   if(frozen&&frozenPoints)return frozenPoints;
-  if(!state)return [];
+  if(!backendAvailable||!state||(state.capture_source!=='replay'&&!state.status_fresh))return [];
   var now=state.server_time_ms||Date.now();
   var keep=state.motor==='STOP';
   var points=displayMode==='trail'&&pointHistory.length?pointHistory:(state.points||[]);
@@ -129,7 +131,7 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
    label(deg+'°',cx+(radius+23)*Math.sin(a),cy-(radius+23)*Math.cos(a)+4);
   });
   viewPoints=activePoints();screenPoints=[];
-  var dim=!frozen&&state&&state.motor==='RUN'&&state.data_age_ms>1000;
+  var dim=!frozen&&state&&(!backendAvailable||!state.status_fresh||state.motor==='RUN'&&state.data_age_ms>1000);
   viewPoints.forEach(function(p){
    if(p[1]>scale*1000)return;
    var a=(p[0]+rotation)*Math.PI/180,d=p[1]/(scale*1000)*radius;
@@ -142,7 +144,7 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   if(hover){ctx.strokeStyle='#e1ffec';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(hover.x,hover.y,6,0,Math.PI*2);ctx.stroke();}
   if(!viewPoints.length){
    ctx.fillStyle='#bfd5d8';ctx.font='15px Segoe UI';ctx.textAlign='center';
-   ctx.fillText(state&&state.motor==='RUN'?'Đang chờ phản hồi LiDAR...':'Chờ quét',cx,cy+42);
+   ctx.fillText(!backendAvailable?'Cầu radar không phản hồi':state&&state.motor==='RUN'?'Đang chờ phản hồi LiDAR...':'Chờ quét',cx,cy+42);
   }
   var shown=screenPoints.length;
   el('points').textContent=shown.toLocaleString('vi-VN');
@@ -150,24 +152,45 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   el('nearest').textContent=nearest===null?'—':format(nearest,2);
  }
  function showError(message){el('notice').style.display=message?'block':'none';el('notice').textContent=message||'';}
- async function request(path,data){
-  var response=await fetch(path,{method:data?'POST':'GET',cache:'no-store',
-   headers:data?{'Content-Type':'application/json','X-Radar-Token':token}:{},
-   body:data?JSON.stringify(data):undefined});
-  var obj=await response.json();
-  if(!response.ok)throw new Error(obj.error||'Không thực hiện được yêu cầu.');
-  return obj;
- }
  async function ports(){
   try{
-   var items=await request('/api/ports'),select=el('port'),previous=select.value;
+   var items=await api.request('/api/ports'),select=el('port'),previous=select.value;
    select.textContent='';
    items.forEach(function(p){var option=document.createElement('option');option.value=p.port;option.textContent=p.port+(p.native_usb?' · USB native':'');select.appendChild(option);});
-   if(items.length){select.value=items.some(function(p){return p.port===previous;})?previous:items.some(function(p){return p.port==='COM8';})?'COM8':items[0].port;}
+   if(items.length){select.value=items.some(function(p){return p.port===previous;})?previous:(items.find(function(p){return p.native_usb;})||items[0]).port;}
    else{var option=document.createElement('option');option.textContent='Chưa thấy cổng USB';option.value='';select.appendChild(option);}
   }catch(error){showError(error.message);}
  }
  function update(obj){
+  backendAvailable=true;
+  if(typeof obj.session_id!=='string'||!Number.isInteger(obj.command_generation)||typeof obj.status_fresh!=='boolean'){
+   el('statusPill').textContent='Cần khởi động lại cầu radar';el('statusPill').className='pill error';
+   el('start').disabled=true;el('stop').disabled=true;
+   showError('Cầu radar đang chạy phiên bản cũ. Đóng cầu cũ rồi khởi động lại bằng Start Radar.ps1.');
+   el('hz').textContent=el('rpm').textContent=el('nearest').textContent='—';el('points').textContent='0';
+   el('frameLabel').textContent='Cầu radar cần khởi động lại';draw();return;
+  }
+  showError(obj.command_error||obj.error||localActionError||'');
+  var acceptedState=api.acceptState(obj);
+  if(!acceptedState.accepted)return;
+  if(acceptedState.newSession){
+   localControl=null;localActionError='';state=null;lastMotor='STOP';pointHistory=[];lastSequence=-1;
+  }
+  if(localControl){
+   if(localControl.generation==null){
+    if(obj.command_generation<localControl.generationFloor)return;
+    var matchingPending=obj.command_pending===localControl.action;
+    var matchingConfirmed=localControl.action==='start'
+     ? obj.status_fresh===true&&obj.motor==='RUN'
+     : obj.status_fresh===true&&obj.motor==='STOP'&&(!obj.command_pending||obj.command_pending==='stop');
+    var actionFailed=!!obj.command_error;
+    if(!matchingPending&&!matchingConfirmed&&!actionFailed)return;
+    localControl=null;localActionError='';
+   }else{
+    if(obj.command_generation<localControl.generation)return;
+    localControl=null;localActionError='';
+   }
+  }
   if(obj.motor==='RUN'&&lastMotor!=='RUN'){pointHistory=[];lastSequence=-1;}
   if(obj.stream_mode==='full'&&obj.sequence>0&&obj.sequence!==lastSequence){
    pointHistory=pointHistory.filter(function(p){return obj.server_time_ms-p[2]<1500;});
@@ -177,14 +200,21 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   lastMotor=obj.motor;
   state=obj;
   var connected=obj.connected,ready=obj.ready;
+  var replay=obj.capture_source==='replay';
+  var statusFresh=obj.status_fresh===true;
+  var commandError=obj.command_error||'';
+  var pendingCommand=obj.command_pending||(localControl&&localControl.action)||'';
+  var frameAge=Number(obj.data_age_ms);
+  var hasLiveScan=obj.motor==='RUN'&&Number(obj.frames)>0&&obj.data_age_ms!=null&&Number.isFinite(frameAge)&&frameAge>=0&&frameAge<=1000;
   el('connect').textContent=connected?'Ngắt USB':obj.connecting?'Đang kết nối...':'Kết nối';
   el('port').disabled=connected||busy;
-  el('start').disabled=!ready||busy||obj.motor==='RUN'||obj.motor_locked;
+  el('start').disabled=!connected||!ready||!statusFresh||!!pendingCommand||!!commandError||busy||obj.motor==='RUN'||obj.motor_locked||replay;
   var fixedFullBench=obj.board==='ORC_K2'&&obj.motor_control==='fixed_full'&&obj.motor_bench_override===true&&Number(obj.max_duty)===1;
   var pidTarget=obj.motor_control==='pid'?Number(obj.target_hz||5):0;
   el('start').textContent=obj.capture_source==='replay'?'Replay · không chạy motor':!ready?'Bắt đầu quét':obj.motor_locked?'M4 đang khóa nguồn':fixedFullBench?'Bắt đầu quét · 100% cố định':pidTarget>0?'Bắt đầu quét · PID '+format(pidTarget,0)+' Hz':'Bắt đầu quét';
-  el('stop').disabled=!ready||busy||obj.capture_source==='replay';
-  el('connect').disabled=busy||obj.capture_source==='replay';
+  el('stop').disabled=!connected||!ready||replay;
+  el('connect').disabled=busy||replay;
+  el('refreshPorts').disabled=busy||replay;
    var boardName=obj.board==='ORC_K2'?'ORC K2 · M4/A1':obj.board==='STICKS3'?'StickS3':'ESP32-S3 N16R8';
    el('boardTitle').textContent='LDS02RR · '+(obj.board?boardName:'ESP32-S3')+' · Radar khoảng cách 360°';
   el('portHint').textContent=connected?boardName+' · '+obj.port+' · firmware '+obj.firmware+' · PWM G'+obj.pwm_gpio+'/RX G'+obj.rx_gpio:'Đóng serial monitor trước khi kết nối.';
@@ -192,21 +222,21 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
    var pill=el('statusPill');
    var sourceLabel=obj.control_source==='ps4'?'PS4':obj.control_source==='usb'?'USB':'';
    var sourcePrefix=sourceLabel?sourceLabel+' · ':'';
-   var frameAge=Number(obj.data_age_ms);
-   var hasLiveScan=obj.motor==='RUN'&&Number(obj.frames)>0&&obj.data_age_ms!=null&&Number.isFinite(frameAge)&&frameAge>=0&&frameAge<=1000;
-  pill.className='pill'+(ready&&hasLiveScan?' live':obj.error?' error':'');
-   pill.textContent=!connected?'Chưa kết nối USB':!ready?'Đang kiểm tra bo':obj.motor==='RUN'?sourcePrefix+(hasLiveScan?'Đang nhận LiDAR · ':'M4 đang bật, chờ dữ liệu LiDAR · ')+obj.port:'Đã dừng · '+obj.port;
-  el('hz').textContent=ready?format(obj.motor==='RUN'||obj.capture_source==='replay'?obj.scan_hz:0,2):'—';
-  el('rpm').textContent=ready?format(obj.motor==='RUN'||obj.capture_source==='replay'?obj.rpm:0,0):'—';
-  el('frameLabel').textContent=obj.frames?'Vòng quét #'+obj.sequence:'Chờ dữ liệu';
+  var statusText=commandError?'Lệnh motor chưa xác nhận':!connected?'Chưa kết nối USB':!ready?'Đang kiểm tra bo':replay?'REPLAY · dữ liệu từ bản ghi':!statusFresh?'Status firmware cũ · motor chưa xác định':pendingCommand?pendingCommand.toUpperCase()+' đã gửi · chờ xác nhận':obj.motor==='RUN'?sourcePrefix+(hasLiveScan?'Đang nhận LiDAR · ':'M4 RUN · chờ dữ liệu LiDAR · ')+obj.port:'Đã xác nhận STOP · '+obj.port;
+  pill.className='pill'+(ready&&statusFresh&&hasLiveScan?' live':obj.error||commandError||!statusFresh?' error':'');
+  pill.textContent=statusText;
+  var showScanMetrics=ready&&(replay||statusFresh&&(obj.motor!=='RUN'||hasLiveScan));
+  el('hz').textContent=showScanMetrics?format(obj.motor==='RUN'||replay?obj.scan_hz:0,2):'—';
+  el('rpm').textContent=showScanMetrics?format(obj.motor==='RUN'||replay?obj.rpm:0,0):'—';
+  el('frameLabel').textContent=!statusFresh&&!replay?'Status cũ · frame không cập nhật':obj.frames?'Vòng quét #'+obj.sequence:'Chờ dữ liệu';
   el('resolution').textContent=obj.stream_mode==='sparse'?'Mẫu thưa từ firmware cũ':'360 góc mỗi vòng';
-  var freshness=frozen?'Hình đang đóng băng':!obj.points.length?(obj.motor==='RUN'?'Đã gửi lệnh motor, chưa nhận điểm LiDAR':'Bấm Bắt đầu quét để xem dữ liệu'):obj.motor==='STOP'?'Đã dừng — giữ vòng quét cuối':obj.data_age_ms>1000?'Chưa nhận điểm mới':'Dữ liệu mới · '+obj.data_age_ms+' ms';
+  var freshness=frozen?'Hình đang đóng băng':!statusFresh&&!replay?'Status firmware cũ · dữ liệu ẩn':pendingCommand?'Đã gửi lệnh · chờ firmware xác nhận':!obj.points.length?(obj.motor==='RUN'?'M4 RUN · chờ dữ liệu LiDAR':'Bấm Bắt đầu quét để xem dữ liệu'):obj.motor==='STOP'?'Đã xác nhận STOP — giữ vòng quét cuối':obj.data_age_ms>1000?'Chưa nhận điểm mới':'Dữ liệu mới · '+obj.data_age_ms+' ms';
   el('freshness').textContent=freshness;
-  if(obj.capture_source==='replay'){pill.textContent='REPLAY · dữ liệu từ bản ghi';el('freshness').textContent=frozen?'REPLAY · hình đang đóng băng':'REPLAY · không phải USB live';el('portHint').textContent='Bản ghi '+boardName+' · không mở USB';el('stopHint').textContent='Chế độ replay không điều khiển thiết bị.';}
+  if(replay){el('freshness').textContent=frozen?'REPLAY · hình đang đóng băng':'REPLAY · không phải USB live';el('portHint').textContent='Bản ghi '+boardName+' · không mở USB';el('stopHint').textContent='Chế độ replay không điều khiển thiết bị.';}
   el('pointSource').textContent=obj.capture_source==='replay'?'Điểm từ bản ghi':'Điểm đo từ LiDAR';
-  el('message').textContent=obj.error||obj.message;
+  el('message').textContent=commandError||obj.error||(pendingCommand?'Đã gửi '+pendingCommand.toUpperCase()+'; chờ bo xác nhận trạng thái motor.':!statusFresh&&!replay&&connected&&ready?'Status firmware đã cũ. Bắt đầu quét bị khóa cho tới khi có status mới.':obj.message);
   var stoppedFault=ready&&obj.motor==='STOP'&&['startup_timeout','packet_timeout','pwm_feedback_fault','hardware_interlock','target_speed_not_reached','overspeed','motor_bus_start_failed','motor_bus_stop_failed'].indexOf(obj.stop_reason)>=0;
-  el('message').className='message'+(obj.error||stoppedFault?' error':'');
+  el('message').className='message'+(obj.error||commandError||stoppedFault||!statusFresh&&!replay?' error':'');
   var raw=typeof obj.duty_raw==='number'?obj.duty_raw:'—';
   var feedback=obj.motor_control==='fixed_full'&&obj.duty_raw>=2048?'mức HIGH (100%)':typeof obj.pwm_hz==='number'?format(obj.pwm_hz,0)+' Hz':'—';
   el('diagnostics').textContent='Packet qua checksum: '+obj.valid_packets.toLocaleString('vi-VN')+' · Lỗi checksum: '+obj.checksum_errors+' · RX: '+(obj.rx_bytes==null?'—':obj.rx_bytes)+' byte · M4 raw hiện tại: '+raw+' · Phản hồi GPIO: '+feedback+' · Raw lần chạy trước: '+(obj.last_run_duty_raw==null?'—':obj.last_run_duty_raw)+' · Hz lần chạy trước: '+(obj.last_run_pwm_hz==null?'—':format(obj.last_run_pwm_hz,0));
@@ -232,30 +262,72 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
   if(obj.index_backwards!=null)decoderValues.push('index-backwards '+obj.index_backwards);
   if(decoderValues.length)el('diagnostics').textContent+=' · Bộ đếm parser/index từ firmware: '+decoderValues.join(', ')+'.';
   if(obj.ros_dropped!=null)el('diagnostics').textContent+=' · ROS dropped '+obj.ros_dropped+'.';
+  el('diagnostics').textContent+=' · Tuổi status firmware: '+(obj.status_age_ms==null?'không có':obj.status_age_ms+' ms')+' · '+(obj.status_fresh?'mới':'cũ/chưa xác nhận')+'.';
+  if(obj.capture_dropped_scans!=null)el('diagnostics').textContent+=' · Scan ghi chậm: '+obj.capture_dropped_scans+'.';
+  if(obj.capture_pending!=null&&obj.capture_pending>0)el('diagnostics').textContent+=' · Scan đang chờ ghi: '+obj.capture_pending+'.';
+  if(obj.capture_error)el('diagnostics').textContent+=' · Lỗi ghi dữ liệu: '+obj.capture_error+'.';
   el('log').textContent=(obj.recent_logs||[]).slice(-5).join('\n');
-  if(obj.error)showError(obj.error);
+  showError(commandError||obj.error||localActionError||'');
   draw();
  }
  async function poll(){
-  try{update(await request('/api/state'));}
+  try{update(await api.request('/api/state'));}
   catch(error){
-   el('statusPill').textContent='Cầu nối chưa chạy';el('statusPill').className='pill error';
+   backendAvailable=false;
+   el('statusPill').textContent='Cầu radar không phản hồi';el('statusPill').className='pill error';
    el('start').disabled=true;el('stop').disabled=true;
-   showError('Không nối được cầu USB. Mở lại bằng Start Radar.ps1.');
+   el('hz').textContent=el('rpm').textContent=el('nearest').textContent='—';el('points').textContent='0';
+   el('frameLabel').textContent='Không có status mới';el('freshness').textContent='Radar/backend không phản hồi';
+   el('message').textContent='Không lấy được trạng thái radar. Motor chưa được xác nhận dừng.';el('message').className='message error';
+   showError(error.message+' Nếu cần, kiểm tra cầu USB rồi thử lại.');draw();
   }
   setTimeout(poll,150);
  }
+ var localActionError='';
+ function showLocalCommand(action){
+  el('statusPill').textContent=action.toUpperCase()+' đã gửi · chờ xác nhận';
+  el('statusPill').className='pill';
+  el('message').textContent='Đã gửi '+action.toUpperCase()+'; trạng thái motor chưa được xác nhận.';
+  el('message').className='message';
+  el('start').disabled=true;
+ }
  async function action(path,obj){
-  if(busy)return;busy=true;el('connect').disabled=true;
-  try{await request(path,obj);showError('');}
-  catch(error){showError(error.message);}
-  finally{busy=false;el('connect').disabled=false;if(state)update(state);}
+  if(path==='/api/command'){
+   var actionName=obj.action;
+   if(actionName==='start'&&(!state||!Number.isInteger(state.command_generation))){
+    showError('Cần có trạng thái command_generation hiện tại trước khi gửi START.');return;
+   }
+   localActionError='';
+   var operation=api.command(actionName,state?state.command_generation:undefined);
+   localControl={action:actionName,id:operation.id,generation:null,
+    generationFloor:state&&Number.isInteger(state.command_generation)?state.command_generation+1:0};
+   showLocalCommand(actionName);
+   var outcome=await operation.promise;
+   if(!outcome.current||!api.isCurrentAction(operation.id)||!localControl||localControl.id!==operation.id)return;
+   if(outcome.error){
+    if(outcome.error.status){localControl=null;localActionError=outcome.error.message;}
+    else{localControl.error=outcome.error.message;localActionError=outcome.error.message;}
+    showError(outcome.error.message);
+    if(localControl)showLocalCommand(actionName);
+    else if(state)update(state);
+    return;
+   }
+   localControl.generation=Number.isInteger(outcome.data.command_generation)?outcome.data.command_generation:localControl.generationFloor;
+   if(state&&state.command_generation>=localControl.generation)update(state);
+   else showLocalCommand(actionName);
+   return;
+  }
+  if(busy)return;busy=true;el('connect').disabled=true;el('refreshPorts').disabled=true;
+  try{await api.request(path,obj);showError('');localActionError='';}
+  catch(error){showError(error.message);localActionError=error.message;}
+  finally{busy=false;el('connect').disabled=false;el('refreshPorts').disabled=false;if(state)update(state);}
  }
  el('connect').addEventListener('click',function(){
   if(state&&state.connected)action('/api/disconnect',{});
   else if(el('port').value)action('/api/connect',{port:el('port').value});
   else ports();
  });
+ el('refreshPorts').addEventListener('click',ports);
  el('start').addEventListener('click',function(){action('/api/command',{action:'start'});});
  el('stop').addEventListener('click',function(){action('/api/command',{action:'stop'});});
  el('displayMode').addEventListener('change',function(){displayMode=this.value;hover=null;draw();});
