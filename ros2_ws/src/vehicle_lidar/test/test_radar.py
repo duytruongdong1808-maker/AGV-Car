@@ -96,6 +96,20 @@ def test_discovery_retries_hello_after_priority_stop_flush(monkeypatch):
         bridge.disconnect()
 
 
+@pytest.mark.parametrize("revision", [None, 1, 3, True])
+def test_control_revision_lock_message_is_actionable_for_old_firmware(revision):
+    from vehicle_lidar.radar import motor_status_message
+
+    _, status = identity()
+    if revision is None:
+        status.pop("firmware_control_revision")
+    else:
+        status["firmware_control_revision"] = revision
+    message = motor_status_message(status)
+    assert "control revision 2" in message
+    assert "nạp firmware ORC_K2 mới" in message
+
+
 @pytest.mark.parametrize(
     ("control_source", "legacy_status", "expected_stop_count"),
     [("ps4", False, 1), ("usb", False, 2), ("none", False, 2),

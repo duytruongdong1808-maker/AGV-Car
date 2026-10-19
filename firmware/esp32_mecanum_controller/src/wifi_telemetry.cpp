@@ -8,7 +8,18 @@
 #include <cmath>
 #include <cstring>
 
+#if defined(__has_include)
+#if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
+#else
+#define ORC_WIFI_SSID ""
+#define ORC_WIFI_PASSWORD ""
+#define ORC_GESTURE_API_TOKEN ""
+#endif
+#else
+#include "wifi_secrets.h"
+#endif
+#include "firmware_build.h"
 #include "security/bearer_token.h"
 
 #ifndef ORC_GESTURE_API_TOKEN
@@ -216,8 +227,24 @@ void WifiTelemetryServer::handle_status() {
     const TelemetrySnapshot snapshot_ = telemetry_.read_snapshot(micros());
     const OdometryTelemetry& odom = snapshot_.odometry;
     String body;
-    body.reserve(1900);
-    body += F("{\"state\":");
+    body.reserve(2300);
+    body += F("{\"protocol\":");
+    append_json_string(body, firmware_build::kProtocol);
+    body += F(",\"firmware\":");
+    append_json_string(body, firmware_build::kFirmware);
+    body += F(",\"firmware_control_revision\":");
+    body += String(firmware_build::kControlRevision);
+    body += F(",\"source_revision\":");
+    append_json_string(body, firmware_build::kSourceRevision);
+    body += F(",\"source_dirty\":");
+    body += firmware_build::kSourceDirty ? F("true") : F("false");
+    body += F(",\"source_dirty_known\":");
+    body += firmware_build::kSourceDirtyKnown ? F("true") : F("false");
+    body += F(",\"build_environment\":");
+    append_json_string(body, firmware_build::kBuildEnvironment);
+    body += F(",\"source_fingerprint\":");
+    append_json_string(body, firmware_build::kSourceFingerprint);
+    body += F(",\"state\":");
     append_json_string(body, runtime_state_name(snapshot_.state));
     body += F(",\"fault\":");
     append_json_string(body, runtime_fault_name(snapshot_.fault));

@@ -11,7 +11,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import serial
 from serial.tools import list_ports
-from .protocol import (ProtocolError, ORC_K2_FIRMWARE, ORC_K2_DIR_GPIO, BOARD_PINS,
+from .protocol import (ProtocolError, ORC_K2_FIRMWARE, ORC_K2_CONTROL_REVISION,
+                       ORC_K2_DIR_GPIO, BOARD_PINS,
                        validate_hello, validate_status, validate_scan, check_start_safety,
                        sequence_delta, orc_power_allowed)
 from .usb_bridge import ClientHub, CaptureWriter, Heartbeat, UsbError, load_replay, prepare_replay_frame
@@ -35,6 +36,15 @@ STOP_MESSAGES = {
 
 
 def motor_status_message(status):
+    if (status.get("target_board") == "ORC_K2" and
+            status.get("firmware") == ORC_K2_FIRMWARE and
+            (type(status.get("firmware_control_revision")) is not int or
+             status.get("firmware_control_revision") != ORC_K2_CONTROL_REVISION)):
+        return (
+            "M4 đang khóa: firmware cần control revision 2 để xác minh phản hồi LiDAR "
+            "và thứ tự lệnh. Hãy nạp firmware ORC_K2 mới, kết nối lại và xác nhận "
+            "firmware_control_revision=2 trong hello/status."
+        )
     if status.get("motor") == "STOP" and status.get("stop_reason") in STOP_MESSAGES:
         return STOP_MESSAGES[status["stop_reason"]]
     if not orc_power_allowed(status):

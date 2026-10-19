@@ -10,6 +10,7 @@ def identity():
                   lidar_model="LDS02RR", motor="STOP", rx_gpio=2, pwm_gpio=14, dir_gpio=13,
                   motor_port="M4", motor_power_validated=False, motor_bench_override=True,
                   motor_control="pid", max_duty=1.0, target_hz=5.0,
+                  firmware_control_revision=2,
                   uart_baud=115200, scan_slots=360, range_unit="mm",
                   angle_mapping="driver_callback_degrees", invalid_range_mm=0,
                   mac="00:11:22:33:44:55", pwm_ready=True, pwm_fault=False)
@@ -47,6 +48,38 @@ def test_start_requires_v7_pid_range_and_both_matching_identities(field, value):
         pair[index][field] = value
         with pytest.raises(ProtocolError):
             check_start_safety(*pair, "ORC_K2")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("firmware_control_revision", None),
+    ("firmware_control_revision", 1),
+    ("firmware_control_revision", 3),
+    ("firmware_control_revision", True),
+])
+def test_orc_start_requires_exact_integer_control_revision_two(field, value):
+    hello, status = identity()
+    check_start_safety(hello, status, "ORC_K2")
+    for index in (0, 1):
+        pair = [copy.deepcopy(hello), copy.deepcopy(status)]
+        if value is None:
+            pair[index].pop(field)
+        else:
+            pair[index][field] = value
+        with pytest.raises(ProtocolError, match="control revision 2"):
+            check_start_safety(*pair, "ORC_K2")
+        assert not orc_power_allowed(pair[index])
+
+
+def test_missing_control_revision_still_allows_read_only_identity_discovery():
+    from vehicle_lidar.protocol import validate_hello, validate_status
+
+    hello, status = identity()
+    hello.pop("firmware_control_revision")
+    status.pop("firmware_control_revision")
+    assert validate_hello(hello) is hello
+    assert validate_status(status) is status
+    with pytest.raises(ProtocolError, match="control revision 2"):
+        check_start_safety(hello, status, "ORC_K2")
 
 
 def test_orc_scan_uses_same_geometry_and_rejects_unknown_board():

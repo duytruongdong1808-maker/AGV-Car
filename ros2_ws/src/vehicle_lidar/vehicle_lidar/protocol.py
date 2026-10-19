@@ -10,6 +10,7 @@ from typing import Any
 PROTOCOL_VERSION = "lds02rr-usb.v1"
 SCAN_SLOTS = 360
 ORC_K2_FIRMWARE = "orc-lds02rr-7"
+ORC_K2_CONTROL_REVISION = 2
 ORC_K2_MIN_TARGET_HZ = 5.0
 ORC_K2_MAX_TARGET_HZ = 6.0
 ORC_K2_TARGET_HZ = 5.0
@@ -119,6 +120,18 @@ def _check_orc_power(record: dict[str, Any]) -> None:
                 record.get("dir_gpio") != ORC_K2_DIR_GPIO or
                 record.get("motor_port") != "M4"):
             raise ProtocolError("M4 locked: ORC_K2 firmware v7 mapping RX2/PWM14/DIR13 is required")
+        control_revision = record.get("firmware_control_revision")
+        if type(control_revision) is not int:
+            raise ProtocolError(
+                "M4 locked: ORC_K2 firmware control revision 2 is missing or invalid; "
+                "upload the updated ORC_K2 firmware and confirm revision 2 in hello/status"
+            )
+        if control_revision != ORC_K2_CONTROL_REVISION:
+            raise ProtocolError(
+                f"M4 locked: ORC_K2 firmware control revision 2 is required "
+                f"(reported {control_revision}); "
+                "upload the updated ORC_K2 firmware and confirm revision 2 in hello/status"
+            )
         numeric_maximum = type(maximum) in (int, float) and math.isfinite(maximum)
         target_hz = record.get("target_hz")
         valid_target = (type(target_hz) in (int, float) and math.isfinite(target_hz) and
