@@ -42,14 +42,26 @@ TEST(LidarAggregation, ReferencePacketAndGeometryScenarios) {
   RosScan scan;
   scan.reset();
 
-  // Wait for an explicit angle-zero packet; do not publish startup fragments.
-  packet(scan, 12, 1000);
+  // A startup fragment is published with its known slots; earlier indices
+  // stay missing and its span is scaled to one revolution.
+  packet(scan, 85, 1000);
   ASSERT_TRUE(!scan.ready());
-  revolution(scan, 10000);
+  packet(scan, 0, 10000);
+  ASSERT_TRUE(scan.ready());
+  const RosScan::Frame startup = scan.frame();
+  ASSERT_TRUE(startup.seq == 1);
+  ASSERT_TRUE(startup.packet_count == 1 && startup.missing_packets == 89);
+  ASSERT_TRUE(startup.valid_points == 4 && startup.missing_points == 356);
+  ASSERT_TRUE(startup.ranges_mm[340] == 440);
+  ASSERT_TRUE(startup.scan_time_us == 162000);
+  scan.consume();
+  for (uint8_t index = 1; index < RosScan::kPacketCount; ++index) {
+    packet(scan, index, 10000 + static_cast<uint32_t>(index) * 2000);
+  }
   packet(scan, 0, 200000);
   ASSERT_TRUE(scan.ready());
   const RosScan::Frame first = scan.frame();
-  ASSERT_TRUE(first.seq == 1);
+  ASSERT_TRUE(first.seq == 2);
   ASSERT_TRUE(first.packet_count == 90 && first.missing_packets == 0);
   ASSERT_TRUE(first.valid_points == 360);
   ASSERT_TRUE(first.scan_time_us == 190000);
@@ -64,7 +76,7 @@ TEST(LidarAggregation, ReferencePacketAndGeometryScenarios) {
   packet(scan, 0, 390000);
   ASSERT_TRUE(scan.ready());
   const RosScan::Frame partial = scan.frame();
-  ASSERT_TRUE(partial.seq == 2);
+  ASSERT_TRUE(partial.seq == 3);
   ASSERT_TRUE(partial.packet_count == 89 && partial.missing_packets == 1);
   ASSERT_TRUE(partial.valid_points == 356);
   ASSERT_TRUE(partial.invalid_points == 0 && partial.missing_points == 4);
@@ -72,24 +84,31 @@ TEST(LidarAggregation, ReferencePacketAndGeometryScenarios) {
   ASSERT_TRUE(partial.ranges_mm[203] == 0);
   scan.consume();
 
-  // Losing angle zero at wrap closes the prior scan, then quarantines the
-  // next partial revolution until a later explicit zero. No cross-scan mix.
+  // Losing angle zero at wrap closes the prior scan and publishes the next
+  // revolution with slots 0..3 unknown. No cross-scan mix.
   remainder(scan, 390000);
   packet(scan, 1, 580000);
   ASSERT_TRUE(scan.ready());
-  ASSERT_TRUE(scan.frame().seq == 3);
+  ASSERT_TRUE(scan.frame().seq == 4);
   ASSERT_TRUE(scan.frame().valid_points == 360);
   scan.consume();
   for (uint8_t index = 2; index < RosScan::kPacketCount; ++index) {
     packet(scan, index, 582000 + static_cast<uint32_t>(index - 2) * 2000);
   }
   packet(scan, 0, 760000);
-  ASSERT_TRUE(!scan.ready());  // The angle-zero-missing fragment was dropped.
-  ASSERT_TRUE(scan.droppedScans() == 1);
+  ASSERT_TRUE(scan.ready());
+  const RosScan::Frame no_zero = scan.frame();
+  ASSERT_TRUE(no_zero.seq == 5);
+  ASSERT_TRUE(no_zero.packet_count == 89 && no_zero.missing_packets == 1);
+  ASSERT_TRUE(no_zero.valid_points == 356 && no_zero.missing_points == 4);
+  ASSERT_TRUE(no_zero.ranges_mm[0] == 0 && no_zero.ranges_mm[3] == 0);
+  ASSERT_TRUE(no_zero.ranges_mm[4] == 104);
+  ASSERT_TRUE(scan.droppedScans() == 0);
+  scan.consume();
   remainder(scan, 760000);
   packet(scan, 0, 940000);
   ASSERT_TRUE(scan.ready());
-  ASSERT_TRUE(scan.frame().seq == 5);
+  ASSERT_TRUE(scan.frame().seq == 6);
   ASSERT_TRUE(scan.frame().valid_points == 360);
   scan.consume();
 
@@ -108,9 +127,9 @@ TEST(LidarAggregation, ReferencePacketAndGeometryScenarios) {
   for (uint8_t index = 1; index < RosScan::kPacketCount; ++index) {
     packet(scan, index, 181000 + static_cast<uint32_t>(index) * 2000);
   }
-  packet(scan, 39, 361000);  // Out-of-order, not a plausible wrap.
-  for (uint8_t index = 40; index < RosScan::kPacketCount; ++index) {
-    packet(scan, index, 361000 + static_cast<uint32_t>(index - 39) * 2000);
+  packet(scan, 50, 361000);  // Modulo step 51 is backward, not a wrap.
+  for (uint8_t index = 51; index < RosScan::kPacketCount; ++index) {
+    packet(scan, index, 361000 + static_cast<uint32_t>(index - 50) * 2000);
   }
   packet(scan, 0, 480000);
   ASSERT_TRUE(!scan.ready());
@@ -161,4 +180,68 @@ TEST(LidarAggregation, ReferencePacketAndGeometryScenarios) {
 
   std::cout << "ROS scan aggregation checks passed.\n";
 
+}
+
+TEST(LidarAggregation, PublishesRevolutionsWhenAngleZeroIsNeverReceived) {
+  RosScan scan;
+  scan.reset();
+
+  // Overspeed UART loss can repeat the same subset every turn. Only odd
+  // indices arrive here, so index 0 is never seen.
+  for (uint32_t turn = 0; turn < 4; ++turn) {
+    for (uint8_t index = 1; index < RosScan::kPacketCount; index += 2) {
+      packet(scan, index, turn * 180000 + static_cast<uint32_t>(index) * 2000);
+    }
+    if (turn == 0) {
+      ASSERT_TRUE(!scan.ready());
+      continue;
+    }
+    ASSERT_TRUE(scan.ready());
+    const RosScan::Frame frame = scan.frame();
+    EXPECT_EQ(frame.seq, turn);
+    EXPECT_EQ(frame.packet_count, 45u);
+    EXPECT_EQ(frame.missing_packets, 45u);
+    EXPECT_EQ(frame.valid_points, 180u);
+    EXPECT_EQ(frame.invalid_points, 0u);
+    EXPECT_EQ(frame.missing_points, 180u);
+    EXPECT_EQ(frame.ranges_mm[0], 0u);
+    EXPECT_EQ(frame.ranges_mm[4], 104u);
+    EXPECT_EQ(frame.scan_time_us, 180000u);
+    scan.consume();
+  }
+  EXPECT_EQ(scan.droppedScans(), 0u);
+}
+
+TEST(LidarAggregation, LateWrapKeepsFinishedRevolution) {
+  RosScan scan;
+  scan.reset();
+
+  // Indices 89 and 0..6 are lost: 88 -> 7 is a modulo-90 step of 9, a real
+  // wrap. The finished revolution must still publish.
+  for (uint8_t index = 0; index <= 88; ++index) {
+    packet(scan, index, static_cast<uint32_t>(index) * 2000);
+  }
+  packet(scan, 7, 194000);
+  ASSERT_TRUE(scan.ready());
+  const RosScan::Frame done = scan.frame();
+  EXPECT_EQ(done.packet_count, 89u);
+  EXPECT_EQ(done.missing_packets, 1u);
+  EXPECT_EQ(done.valid_points, 356u);
+  EXPECT_EQ(done.scan_time_us, 180000u);  // 194 ms over 97 packet periods.
+  EXPECT_EQ(done.ranges_mm[359], 0u);
+  scan.consume();
+
+  for (uint8_t index = 8; index < RosScan::kPacketCount; ++index) {
+    packet(scan, index, 194000 + static_cast<uint32_t>(index - 7) * 2000);
+  }
+  packet(scan, 0, 360000);
+  ASSERT_TRUE(scan.ready());
+  const RosScan::Frame next = scan.frame();
+  EXPECT_EQ(next.packet_count, 83u);
+  EXPECT_EQ(next.missing_packets, 7u);
+  EXPECT_EQ(next.valid_points, 332u);
+  EXPECT_EQ(next.missing_points, 28u);
+  EXPECT_EQ(next.ranges_mm[27], 0u);
+  EXPECT_EQ(next.ranges_mm[28], 128u);
+  EXPECT_EQ(scan.droppedScans(), 0u);
 }

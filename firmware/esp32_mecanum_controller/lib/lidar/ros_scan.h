@@ -34,6 +34,7 @@ class RosScan {
     accepting_packet_ = false;
     frame_valid_ = true;
     ready_ = false;
+    first_index_ = 0;
     last_index_ = 0;
     next_seq_ = 1;
     dropped_scans_ = 0;
@@ -45,7 +46,9 @@ class RosScan {
   }
 
   // Called once for each checksum-valid LDS packet, before its four points.
-  // Packet indices are the XV11-family 0..89 sequence.
+  // Packet indices are the XV11-family 0..89 sequence. Each index fixes its
+  // four absolute angles, so a revolution whose angle-zero packet was lost is
+  // still published with those slots unknown rather than dropped.
   void packet(uint8_t index, uint32_t at_us) {
     accepting_packet_ = false;
     if (index >= kPacketCount) {
@@ -57,25 +60,7 @@ class RosScan {
     }
 
     if (!active_) {
-      if (index == 0) {
-        beginFrame(index, at_us, true);
-      }
-      return;  // Do not publish a startup fragment before a known angle zero.
-    }
-
-    if (index == 0) {
-      if (index == last_index_) {
-        ++working_.duplicate_packets;
-        frame_valid_ = false;
-        return;
-      }
-      if (last_index_ < 85) {
-        ++working_.out_of_order_packets;
-        frame_valid_ = false;
-        return;  // An early zero is not a revolution boundary.
-      }
-      closeFrame(at_us);
-      beginFrame(index, at_us, true);
+      beginFrame(index, at_us);
       return;
     }
 
@@ -97,13 +82,13 @@ class RosScan {
       return;
     }
 
-    // A backwards index near 89 -> 1 means the angle-zero packet was lost.
-    // Close the old revolution, then quarantine the fragment until the next
-    // explicit index zero. This prevents points 359..357 crossing the boundary.
-    if (last_index_ >= 85 && index <= 4) {
-      closeFrame(at_us);
-      beginFrame(index, at_us, false);
-      working_.missing_packets = index;  // Missing indices 0 through index-1.
+    // A lower index is a revolution boundary when it is a short modulo-90
+    // forward step, matching lidar::PacketIndexSequence (gaps up to 44).
+    // The boundary may be any index, so a lost angle-zero packet no longer
+    // discards the finished revolution or the next one.
+    if (forwardDelta(index) < kPacketCount / 2) {
+      closeFrame(at_us, index);
+      beginFrame(index, at_us);
       return;
     }
 
@@ -154,20 +139,29 @@ class RosScan {
  private:
   void clearWorking() { working_ = Frame{}; }
 
-  void beginFrame(uint8_t index, uint32_t at_us, bool has_angle_zero) {
+  uint8_t forwardDelta(uint8_t index) const {
+    return static_cast<uint8_t>((index + kPacketCount - last_index_) %
+                                kPacketCount);
+  }
+
+  void beginFrame(uint8_t index, uint32_t at_us) {
     clearWorking();
     active_ = true;
     accepting_packet_ = true;
     frame_valid_ = true;
+    first_index_ = index;
     last_index_ = index;
     working_.seq = next_seq_++;
     working_.start_us = at_us;
     working_.end_us = at_us;
     working_.packet_count = 1;
-    has_angle_zero_ = has_angle_zero;
+    working_.missing_packets = index;  // Indices 0 through index-1 were lost.
   }
 
-  void closeFrame(uint32_t boundary_us) {
+  // boundary_index is the first packet of the next revolution. The measured
+  // span covers (90 - first_index_) + boundary_index packet periods; scale it
+  // to one turn so scan_time_us and start_us describe angle 0 to angle 0.
+  void closeFrame(uint32_t boundary_us, uint8_t boundary_index) {
     if (!active_) {
       return;
     }
@@ -179,11 +173,16 @@ class RosScan {
         working_.missing_packets > kSlots / 4
             ? kSlots
             : working_.missing_packets * 4);
-    working_.scan_time_us = boundary_us - working_.start_us;
+    const uint32_t span_us = boundary_us - working_.start_us;
+    const uint32_t periods =
+        static_cast<uint32_t>(kPacketCount - first_index_) + boundary_index;
+    working_.scan_time_us = static_cast<uint32_t>(
+        static_cast<uint64_t>(span_us) * kPacketCount / periods);
+    working_.start_us = boundary_us - working_.scan_time_us;
     working_.checksum_errors = total_checksum_errors_ - checksum_at_boundary_;
     checksum_at_boundary_ = total_checksum_errors_;
 
-    if (has_angle_zero_ && frame_valid_ && working_.scan_time_us > 0) {
+    if (frame_valid_ && working_.scan_time_us > 0) {
       if (ready_) {
         ++dropped_scans_;  // The USB consumer was too slow for the one-frame slot.
       }
@@ -200,8 +199,8 @@ class RosScan {
   bool active_ = false;
   bool accepting_packet_ = false;
   bool frame_valid_ = true;
-  bool has_angle_zero_ = false;
   bool ready_ = false;
+  uint8_t first_index_ = 0;
   uint8_t last_index_ = 0;
   uint32_t next_seq_ = 1;
   uint32_t dropped_scans_ = 0;
