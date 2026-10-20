@@ -1,4 +1,4 @@
-# AGV car Control Dashboard
+# Mecanum AGV Control Room
 
 Local dashboard for the AGV car mecanum robot. It reads the ESP32-S3 `GET /status`
 endpoint and provides camera-based gesture control through the
@@ -121,6 +121,27 @@ session, and invalidate pending client actions when `session_id` changes.
 `GET /api/health` advertises `control_protocol: lds02rr-radar-control.v2` alongside
 the existing embed protocol.
 
+## Layout
+
+The UI is a dark-by-default control room (Light and Auto themes are available
+from the status bar). A sticky status bar shows link, data freshness, robot
+state, fault/stop and motion on every page except LiDAR, whose status lives in
+the radar itself.
+
+| Page           | Contents                                                                     |
+| -------------- | ---------------------------------------------------------------------------- |
+| Overview       | Hardware status tiles, map/odometry, 3D motion, velocity, trend, diagnostics |
+| Manual control | Interlocks, PS4/Camera mode switch, gesture camera and map                   |
+| Telemetry      | Body velocity, commands, speed trend, odometry pose                          |
+| Hardware       | Status tiles, diagnostics, IMU, motor duty, encoders, ESP32 resources        |
+| LiDAR          | Embedded LDS02RR radar (kept mounted after the first visit)                  |
+| Settings       | Robot endpoint and polling limits                                            |
+
+Source layout: `src/app` (shell, navigation, theme), `src/layout` (sidebar,
+status bar, notices), `src/pages`, `src/components/ui` (Panel, Metric,
+DataRow, StatusTile), `src/components/cards`, and `src/styles` (`tokens.css`
+holds every colour; components reference tokens only).
+
 ## Data handling
 
 - Polling runs every 400 ms. Requests time out after 1,200 ms and never overlap.
@@ -131,12 +152,12 @@ the existing embed protocol.
 - Trend history stores at most 90 valid odometry samples and is not persisted.
 - Battery voltage is shown when the motor driver reports a positive reading;
   firmware uses zero for unavailable voltage. No battery percentage is estimated.
-- Diagnostics shows the ESP32-S3's per-core CPU busy estimate and separate
+- Hardware shows the ESP32-S3's per-core CPU busy estimate and separate
   Internal RAM/PSRAM use from the firmware `resources` status object. RAM use
   includes linked static data/BSS and application heap; system-reserved and
   instruction-only memory are excluded. The resource card is hidden for ROS 2
   gateway telemetry.
-- Firmware does not expose Wi-Fi RSSI or uptime. The header shows the active
+- Firmware does not expose Wi-Fi RSSI or uptime. The status bar shows the active
   connection and configured endpoint.
 - Manual Control previews the laptop camera and detected finger count. One
   finger drives forward, two drive backward, and no hand or any other count

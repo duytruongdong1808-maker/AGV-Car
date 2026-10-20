@@ -7,7 +7,7 @@ import {
   OdometryCard,
   StatusCards,
   TelemetryCard,
-} from "../components/Cards";
+} from "../components/cards";
 import { markRosTelemetryStale } from "./useRobotTelemetry";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 import type { TelemetryState } from "../types/telemetry";

@@ -1,0 +1,97 @@
+/* Design tokens. Dark control-room theme is the default; light overrides the same names. */
+:root,
+:root[data-theme="dark"] {
+  --font-sans: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --bg: #0b0f14;
+  --surface: #11161d;
+  --surface-2: #161c25;
+  --surface-3: #1c2430;
+  --line: #232b36;
+  --line-strong: #313b48;
+  --text: #d7dee8;
+  --text-strong: #f1f5f9;
+  --muted: #8592a3;
+  --subtle: #5d6978;
+
+  --accent: #3fb8d8;
+  --accent-soft: rgba(63, 184, 216, 0.12);
+  --accent-ink: #061218;
+  --good: #3ccf8e;
+  --good-soft: rgba(60, 207, 142, 0.12);
+  --warn: #f2b23e;
+  --warn-soft: rgba(242, 178, 62, 0.13);
+  --bad: #f0564a;
+  --bad-soft: rgba(240, 86, 74, 0.13);
+  --info: #7aa7ff;
+  --info-soft: rgba(122, 167, 255, 0.12);
+  --focus: #6fd3ee;
+
+  --series-1: #3ccf8e;
+  --series-2: #3fb8d8;
+  --series-3: #c08cff;
+  --series-4: #f2b23e;
+
+  --map-background: #0e141a;
+  --map-occupied: #e0614f;
+  --map-free: #52636a;
+  --map-unknown: #1b242c;
+  --map-grid: rgba(215, 222, 232, 0.12);
+  --map-border: #4a5866;
+  --map-lidar: #f2c14e;
+  --map-robot: #3fb8d8;
+  --map-robot-outline: #0b0f14;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --gap: 10px;
+  --pad: 14px;
+  --sidebar-width: 208px;
+  --statusbar-height: 52px;
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #eef1f5;
+  --surface: #ffffff;
+  --surface-2: #f6f8fa;
+  --surface-3: #eceff3;
+  --line: #dde2e8;
+  --line-strong: #c7ced7;
+  --text: #1f2933;
+  --text-strong: #0d151d;
+  --muted: #5c6977;
+  --subtle: #8994a1;
+
+  --accent: #0f7fa0;
+  --accent-soft: rgba(15, 127, 160, 0.1);
+  --accent-ink: #ffffff;
+  --good: #11804f;
+  --good-soft: rgba(17, 128, 79, 0.1);
+  --warn: #9a6400;
+  --warn-soft: rgba(196, 128, 0, 0.12);
+  --bad: #c0352b;
+  --bad-soft: rgba(192, 53, 43, 0.1);
+  --info: #2f5fc4;
+  --info-soft: rgba(47, 95, 196, 0.1);
+  --focus: #0f7fa0;
+
+  --series-1: #11804f;
+  --series-2: #0f7fa0;
+  --series-3: #7b4bcc;
+  --series-4: #b9770e;
+
+  --map-background: #f4f6f7;
+  --map-occupied: #c84d43;
+  --map-free: #d6dfdc;
+  --map-unknown: #e6ebee;
+  --map-grid: rgba(31, 41, 51, 0.1);
+  --map-border: #8a98a3;
+  --map-lidar: #d89a00;
+  --map-robot: #0f7fa0;
+  --map-robot-outline: #ffffff;
+
+  color-scheme: light;
+}

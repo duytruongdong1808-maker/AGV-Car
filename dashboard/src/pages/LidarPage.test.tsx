@@ -16,13 +16,13 @@ describe("LiDAR workspace", () => {
     expect(markup).toContain("<iframe");
     expect(markup).not.toContain("srcDoc");
     expect(markup).not.toContain("sandbox=");
-    expect(markup).toContain("Mở riêng");
+    expect(markup).toContain("Open in new tab");
     expect(markup).toContain("Start Radar.ps1");
     expect(markup).toContain("PYTHONPATH=ros2_ws/src/vehicle_lidar");
     expect(markup).not.toContain("ros2 run vehicle_lidar radar");
-    expect(markup).toContain("khởi động lại một lần");
-    expect(markup).toContain("Đang mở radar LiDAR");
-    expect(markup).toContain("Chờ tối đa 8 giây");
+    expect(markup).toContain("restart it once");
+    expect(markup).toContain("Opening LiDAR radar");
+    expect(markup).toContain("Waits up to 8 seconds");
     expect(markup).toContain('class="lidar-radar-shell is-pending"');
     expect(markup).toContain('aria-hidden="true"');
     expect(markup).toContain('tabindex="-1"');
@@ -32,7 +32,7 @@ describe("LiDAR workspace", () => {
     const markup = renderToStaticMarkup(<LidarPage active={false} visited />);
     expect(markup).toContain('hidden=""');
     expect(markup).toContain(`src="${LIDAR_RADAR_URL}"`);
-    expect(markup).toContain("Dừng motor");
+    expect(markup).toContain("Stop motor");
   });
 });
 

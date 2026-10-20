@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { HardwareResourcesCard } from "./Cards";
-import type { RobotTelemetry } from "../types/telemetry";
+import { HardwareResourcesCard } from "./HardwareResourcesCard";
+import type { RobotTelemetry } from "../../types/telemetry";
 
 describe("hardware resource diagnostics", () => {
   it("shows unavailable readings as N/A while waiting for telemetry", () => {

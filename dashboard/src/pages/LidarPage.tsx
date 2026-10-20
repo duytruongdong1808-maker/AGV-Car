@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "./Icon";
+import { Icon } from "../components/Icon";
 import { isRadarReadyMessage } from "./lidarHandshake";
 
 export const LIDAR_RADAR_URL = __LIDAR_RADAR_URL__;
@@ -11,15 +11,15 @@ const radarOrigin = new URL(LIDAR_RADAR_URL).origin;
 function RadarStartInstructions() {
   return (
     <p>
-      Trên Windows, mở PowerShell tại thư mục mecanum-autonomous-robot rồi chạy{" "}
-      <code>{`& '.\\Start Radar.ps1'${radarPortArgument}`}</code>. Trên
-      Ubuntu/WSL, từ thư mục dự án chạy{" "}
+      On Windows, open PowerShell in the mecanum-autonomous-robot folder and run{" "}
+      <code>{`& '.\\Start Radar.ps1'${radarPortArgument}`}</code>. On
+      Ubuntu/WSL, from the project folder run{" "}
       <code>
         {`PYTHONPATH=ros2_ws/src/vehicle_lidar python3 -m vehicle_lidar.radar${radarPortArgument}`}
       </code>
-      . Cần pyserial trong Python đang dùng. Nếu cầu radar đã mở từ trước, hãy
-      đóng và khởi động lại một lần để tải phiên bản điều khiển mới. Sau đó bấm
-      Tải lại radar.
+      . The active Python needs pyserial. If the radar bridge was already
+      running, close it and restart it once to load the current control build.
+      Then press Reload radar.
     </p>
   );
 }
@@ -75,39 +75,42 @@ export function LidarPage({
       <div className="lidar-toolbar">
         <div>
           <strong>Radar LDS02RR · M4 / A1 (GPIO2)</strong>
-          <p>
-            Giao diện radar · Làm mới cổng USB, Kết nối, rồi chủ động bấm Bắt
-            đầu quét.
-          </p>
+          <p>Refresh the USB port, Connect, then explicitly Start scan.</p>
         </div>
         <div className="lidar-actions">
-          <button type="button" onClick={retry}>
-            Tải lại radar
+          <button type="button" className="button" onClick={retry}>
+            Reload radar
           </button>
-          <a href={LIDAR_RADAR_URL} target="_blank" rel="noopener noreferrer">
-            Mở riêng <Icon name="arrow" size={15} />
+          <a
+            className="button"
+            href={LIDAR_RADAR_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open in new tab <Icon name="arrow" size={14} />
           </a>
         </div>
       </div>
       <details className="lidar-help">
         <summary>
-          Radar trống, dữ liệu cũ hoặc chưa kết nối? Xem cách chạy cầu USB
+          Radar blank, stale or not connected? How to run the USB bridge
         </summary>
         <div>
           <RadarStartInstructions />
           <p>
-            Cầu radar tại <a href={LIDAR_RADAR_URL}>{LIDAR_RADAR_URL}</a> chạy
-            trên cùng máy với trình duyệt. Chỉ cầu này được giữ USB; đóng serial
-            monitor và không chạy thêm USB bridge. Trạng thái Wi-Fi/ROS ở đầu
-            trang không quyết định kết nối LiDAR.
+            The radar bridge at <a href={LIDAR_RADAR_URL}>{LIDAR_RADAR_URL}</a>{" "}
+            runs on the same machine as this browser. Only this bridge may hold
+            the USB port: close any serial monitor and do not start another USB
+            bridge. The Wi-Fi/ROS status in the header does not reflect the
+            LiDAR connection.
           </p>
         </div>
       </details>
       <p className="lidar-session-note">
-        Tab này giữ kết nối khi chuyển trang trong dashboard. Bấm Dừng motor
-        trong radar trước khi tải lại, đóng trang hoặc tháo dây; Đóng băng hình
-        chỉ dừng hiển thị. LiDAR có trạng thái riêng trong radar; trạng thái
-        Wi-Fi ở đầu dashboard không xác nhận USB hoặc motor.
+        This tab keeps its connection while you switch dashboard pages. Press
+        Stop motor in the radar before reloading, closing the page or
+        unplugging; Freeze only pauses the display. LiDAR status lives inside
+        the radar — the header Wi-Fi status does not confirm USB or motor.
       </p>
       <div className={`lidar-radar-shell ${ready ? "is-ready" : "is-pending"}`}>
         {!ready && (
@@ -115,16 +118,14 @@ export function LidarPage({
             className={`lidar-radar-placeholder ${failed ? "is-unavailable" : ""}`}
             role={failed ? "alert" : "status"}
           >
-            <Icon name={failed ? "alert" : "lidar"} size={28} />
+            <Icon name={failed ? "alert" : "lidar"} size={26} />
             <h3>
-              {failed
-                ? "Chưa tải được giao diện radar"
-                : "Đang mở radar LiDAR…"}
+              {failed ? "Radar interface did not load" : "Opening LiDAR radar…"}
             </h3>
             <p>
               {failed
-                ? "Cầu radar chưa phản hồi. Kiểm tra backend trên cùng máy tại "
-                : "Đang chờ giao diện radar sẵn sàng tại "}
+                ? "The radar bridge did not respond. Check the backend on this machine at "
+                : "Waiting for the radar interface at "}
               <a
                 href={LIDAR_RADAR_URL}
                 target="_blank"
@@ -138,15 +139,15 @@ export function LidarPage({
               <>
                 <RadarStartInstructions />
                 <div className="lidar-actions">
-                  <button type="button" onClick={retry}>
-                    Thử tải lại radar
+                  <button type="button" className="button" onClick={retry}>
+                    Retry radar
                   </button>
                 </div>
               </>
             ) : (
               <p>
-                Chờ tối đa 8 giây. Kết nối USB và motor chỉ thực hiện trong
-                radar sau khi tải xong.
+                Waits up to 8 seconds. USB and motor control happen only inside
+                the radar once it has loaded.
               </p>
             )}
           </div>
@@ -155,7 +156,7 @@ export function LidarPage({
           key={revision}
           ref={radarFrame}
           className="lidar-radar-frame"
-          title="LDS02RR radar — điều khiển USB và motor M4"
+          title="LDS02RR radar — USB and motor M4 control"
           src={LIDAR_RADAR_URL}
           loading="eager"
           referrerPolicy="no-referrer"

@@ -1,14 +1,11 @@
 import { useMemo } from "react";
-import type {
-  Pose,
-  TrendSample,
-} from "../types/telemetry";
+import type { Pose, TrendSample } from "../types/telemetry";
 import { formatValue } from "../lib/format";
 
 const SERIES = [
-  { key: "vx", label: "vx", unit: "m/s", color: "#159a69" },
-  { key: "vy", label: "vy", unit: "m/s", color: "#2d6fe8" },
-  { key: "wz", label: "wz", unit: "rad/s", color: "#9256dd" },
+  { key: "vx", label: "vx", unit: "m/s", color: "var(--series-1)" },
+  { key: "vy", label: "vy", unit: "m/s", color: "var(--series-2)" },
+  { key: "wz", label: "wz", unit: "rad/s", color: "var(--series-3)" },
 ] as const;
 
 export function PosePlot({
@@ -199,7 +196,7 @@ export function SpeedTrend({
                   key={series.key}
                   d={series.path}
                   fill="none"
-                  stroke={series.color}
+                  style={{ stroke: series.color }}
                   strokeWidth="2.4"
                   strokeLinecap="round"
                   strokeLinejoin="round"

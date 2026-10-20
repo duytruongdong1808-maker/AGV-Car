@@ -18,7 +18,7 @@ import {
   type MotionGesture,
 } from "../services/gestureControl";
 import { Icon } from "./Icon";
-import { Panel } from "./Cards";
+import { Panel } from "./ui";
 import { describeControlSelection } from "../lib/operatorStatus";
 
 type ResourceState = "starting" | "ready" | "error";

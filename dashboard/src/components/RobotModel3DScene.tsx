@@ -655,7 +655,7 @@ function Robot({
       >
         <circleGeometry args={[5.35, 72]} />
         <meshStandardMaterial
-          color={theme === "dark" ? "#344149" : "#eef0ea"}
+          color={theme === "dark" ? "#1f2833" : "#eceff3"}
           roughness={1}
         />
       </mesh>
@@ -666,7 +666,7 @@ function Robot({
       >
         <circleGeometry args={[1, 56]} />
         <meshBasicMaterial
-          color={theme === "dark" ? "#10191f" : "#344044"}
+          color={theme === "dark" ? "#05080b" : "#344044"}
           transparent
           opacity={theme === "dark" ? 0.24 : 0.1}
           depthWrite={false}
@@ -723,7 +723,7 @@ export default function RobotModel3DScene({
     >
       <color
         attach="background"
-        args={[theme === "dark" ? "#26343b" : "#f7f8f4"]}
+        args={[theme === "dark" ? "#161c25" : "#f6f8fa"]}
       />
       <ambientLight intensity={1.2} />
       <hemisphereLight args={["#ffffff", "#c0bbaa", 1.25]} />
