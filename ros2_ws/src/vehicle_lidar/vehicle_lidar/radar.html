@@ -109,7 +109,10 @@ import { createRadarApi } from './radarApi.js';
   ctx.setTransform(ratio,0,0,ratio,0,0);draw();
  }
  function label(text,x,y,align){
-  ctx.textAlign=align||'center';ctx.fillStyle='#93b1bb';ctx.font='12px Segoe UI';ctx.fillText(text,x,y);
+  ctx.textAlign=align||'center';ctx.fillStyle='#93b1bb';ctx.font='12px Segoe UI';
+  var textWidth=ctx.measureText(text).width,anchor=ctx.textAlign==='left'?0:ctx.textAlign==='right'?1:0.5;
+  x=Math.max(3+textWidth*anchor,Math.min(width-3-textWidth*(1-anchor),x));
+  ctx.fillText(text,x,Math.max(14,Math.min(height-3,y)));
  }
  function draw(){
   ctx.clearRect(0,0,width,height);
