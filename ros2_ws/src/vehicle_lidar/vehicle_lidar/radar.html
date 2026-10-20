@@ -34,8 +34,8 @@ details{font-size:12px;color:var(--muted)}summary{cursor:pointer}pre{font:11px/1
 .notice{padding:12px 14px;border:1px solid #634d30;border-radius:10px;background:#2b2219;color:#eed5a7;font-size:13px;margin-bottom:16px;display:none}
 .explain{color:var(--muted);font-size:13px;margin-top:18px;max-width:850px}
 @media(max-width:1000px){.app{padding:20px}.layout{grid-template-columns:minmax(0,1fr) 280px;gap:16px}}
-@media(max-width:780px){.layout{grid-template-columns:1fr}.sidebar{display:grid;grid-template-columns:1fr 1fr;gap:14px}.panel{margin:0}.sidebar .panel:last-child{grid-column:1/-1}.plot{max-height:none}.header{align-items:flex-start}.app{padding:15px}.panel{padding:16px}}
-@media(max-width:470px){.sidebar{grid-template-columns:1fr}.sidebar .panel:last-child{grid-column:auto}.header .pill{max-width:145px;white-space:normal;text-align:right}.plot-heading{padding:14px 15px 0}.plot-footer{padding:11px 15px}h1{font-size:20px}}
+@media(max-width:780px){.layout{grid-template-columns:minmax(0,1fr);min-width:0}.layout>*{min-width:0}.sidebar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0}.sidebar>*{min-width:0}.panel{min-width:0;margin:0}.sidebar .panel:last-child{grid-column:1/-1}.plot{max-height:none}.header{align-items:flex-start}.app{padding:15px}.panel{padding:16px}}
+@media(max-width:470px){.sidebar{grid-template-columns:minmax(0,1fr)}.sidebar .panel:last-child{grid-column:auto}.header .pill{max-width:145px;white-space:normal;text-align:right}.plot-heading{padding:14px 15px 0}.plot-footer{padding:11px 15px}h1{font-size:20px}}
 </style>
 </head>
 <body>
@@ -131,7 +131,7 @@ import { createRadarApi } from './radarApi.js';
    label(deg+'°',cx+(radius+23)*Math.sin(a),cy-(radius+23)*Math.cos(a)+4);
   });
   viewPoints=activePoints();screenPoints=[];
-  var dim=!frozen&&state&&(!backendAvailable||!state.status_fresh||state.motor==='RUN'&&state.data_age_ms>1000);
+  var dim=!frozen&&state&&(!backendAvailable||state.capture_source!=='replay'&&!state.status_fresh||state.motor==='RUN'&&state.data_age_ms>1000);
   viewPoints.forEach(function(p){
    if(p[1]>scale*1000)return;
    var a=(p[0]+rotation)*Math.PI/180,d=p[1]/(scale*1000)*radius;
@@ -223,7 +223,7 @@ import { createRadarApi } from './radarApi.js';
    var sourceLabel=obj.control_source==='ps4'?'PS4':obj.control_source==='usb'?'USB':'';
    var sourcePrefix=sourceLabel?sourceLabel+' · ':'';
   var statusText=commandError?'Lệnh motor chưa xác nhận':!connected?'Chưa kết nối USB':!ready?'Đang kiểm tra bo':replay?'REPLAY · dữ liệu từ bản ghi':!statusFresh?'Status firmware cũ · motor chưa xác định':pendingCommand?pendingCommand.toUpperCase()+' đã gửi · chờ xác nhận':obj.motor==='RUN'?sourcePrefix+(hasLiveScan?'Đang nhận LiDAR · ':'M4 RUN · chờ dữ liệu LiDAR · ')+obj.port:'Đã xác nhận STOP · '+obj.port;
-  pill.className='pill'+(ready&&statusFresh&&hasLiveScan?' live':obj.error||commandError||!statusFresh?' error':'');
+  pill.className='pill'+(ready&&statusFresh&&hasLiveScan?' live':obj.error||commandError||!replay&&!statusFresh?' error':'');
   pill.textContent=statusText;
   var showScanMetrics=ready&&(replay||statusFresh&&(obj.motor!=='RUN'||hasLiveScan));
   el('hz').textContent=showScanMetrics?format(obj.motor==='RUN'||replay?obj.scan_hz:0,2):'—';
