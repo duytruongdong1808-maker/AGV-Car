@@ -106,7 +106,7 @@ switching dashboard pages to preserve its USB session and UI heartbeat. A notice
 on other pages links back to its Stop control. Switching dashboard pages does
 not stop the motor. Stop it in the radar before reloading, closing the browser,
 or disconnecting wires. Browser suspension/closure can interrupt the heartbeat;
-the backend's timeout then requests STOP. Reconnecting never auto-starts M4.
+the backend's timeout then requests STOP. Reconnecting never auto-starts the LiDAR motor.
 Do not run another serial monitor or USB bridge while the radar owns USB.
 When using ROS alongside the radar, run both backends in the same Ubuntu/WSL
 environment; see `ros2_ws/src/vehicle_lidar/README.md` for USB forwarding and RViz.

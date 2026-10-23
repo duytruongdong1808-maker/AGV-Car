@@ -74,7 +74,7 @@ export function LidarPage({
     <section className="lidar-page" hidden={!active} aria-label="LiDAR radar">
       <div className="lidar-toolbar">
         <div>
-          <strong>Radar LDS02RR · M4 / A1 (GPIO2)</strong>
+          <strong>Radar LDS02RR · D3 PWM / D4 RX (GPIO6 / GPIO7)</strong>
           <p>Refresh the USB port, Connect, then explicitly Start scan.</p>
         </div>
         <div className="lidar-actions">
@@ -156,7 +156,7 @@ export function LidarPage({
           key={revision}
           ref={radarFrame}
           className="lidar-radar-frame"
-          title="LDS02RR radar — USB and motor M4 control"
+          title="LDS02RR radar — USB and TB6612 motor control"
           src={LIDAR_RADAR_URL}
           loading="eager"
           referrerPolicy="no-referrer"
