@@ -29,12 +29,12 @@ TEST(HardwareCalibrationTest, ConveyorUsesIndependentM3PortAndForwardPolarity) {
 
 TEST(HardwareCalibrationTest, LocalMotorPwmPinsAreDistinctAndDoNotUseI2c) {
     const int pins[] = {orc_profile::kM3In1Pin, orc_profile::kM3In2Pin,
-                        orc_profile::kM4In1Pin, orc_profile::kM4In2Pin};
-    for (int i = 0; i < 4; ++i) {
+                        orc_profile::kLidarPwmPin};
+    for (int i = 0; i < 3; ++i) {
         EXPECT_GE(pins[i], 0);
         EXPECT_NE(pins[i], orc_profile::kI2cSdaPin);
         EXPECT_NE(pins[i], orc_profile::kI2cSclPin);
-        for (int j = i + 1; j < 4; ++j) {
+        for (int j = i + 1; j < 3; ++j) {
             EXPECT_NE(pins[i], pins[j]);
         }
     }

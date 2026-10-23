@@ -1,7 +1,6 @@
 #include "MotorDrivers.h"
 
 #include <math.h>
-#include "lidar/motor_bus.h"
 
 namespace ohstem {
 namespace robotics {
@@ -253,16 +252,6 @@ void MotorDriverV2::brakeLocalMotor(uint8_t index) {
 
   digitalWrite(in1, HIGH);
   digitalWrite(in2, HIGH);
-}
-
-bool MotorDriverV2::setM4BusActive(bool active) {
-  uint8_t payload[4]{};
-  lidar::m4_bus_payload(active, payload);
-  wire_->beginTransmission(address_);
-  const bool register_ok = wire_->write(kRegMotorIndex) == 1;
-  const bool payload_ok = wire_->write(payload, sizeof(payload)) == sizeof(payload);
-  lastIoOk_ = wire_->endTransmission() == 0 && register_ok && payload_ok;
-  return lastIoOk_;
 }
 
 void MotorDriverV2::setMotors(uint8_t motors, int speed) {

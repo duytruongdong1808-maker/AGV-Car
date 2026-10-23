@@ -71,8 +71,6 @@ class MotorDriverV2 : public MotorDriverBase {
   bool begin() override;
   String firmwareVersion();
   float battery();
-  // M4 bus command only; preserves the caller's exclusive local PWM backend.
-  bool setM4BusActive(bool active);
 
   void setMotors(uint8_t motors, int speed) override;
   void stop(uint8_t motors = ALL) override;

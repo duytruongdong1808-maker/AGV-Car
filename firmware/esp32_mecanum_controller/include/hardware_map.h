@@ -5,7 +5,7 @@
 #include "vehicle_measurements.h"
 
 // Motor Driver V2 ports are logical bitmasks. M1/M2/E1/E2 use I2C;
-// the ORC hub's M3/M4 H-bridges also require local ESP32 PWM inputs.
+// M3 uses local PWM; LiDAR uses an external TB6612 on Grove D3/D4.
 
 namespace orc_profile {
 
@@ -18,18 +18,15 @@ constexpr uint8_t kPs4ReceiverAddress = 0x55;
 constexpr uint8_t kMpu6050Address0 = 0x68;
 constexpr uint8_t kMpu6050Address1 = 0x69;
 
-// OhStem mdv2.py: M3 uses D2/A3; M4 uses A7/A6. These are ESP32
-// GPIO numbers, not Arduino digital pin labels. The vendored driver requires
-// all four inputs to be configured before it enables either local motor.
+// M3 remains the conveyor. These are ESP32 GPIO numbers, not D-pin labels.
 constexpr int kM3In1Pin = 5;  // Yolo Uno D2
 constexpr int kM3In2Pin = 4;  // Yolo Uno A3
-constexpr int kM4In1Pin = 14;  // Yolo Uno A7
-constexpr int kM4In2Pin = 13;  // Yolo Uno A6
 
-constexpr int kLidarRxPin = 2;  // Grove A1, UART1 RX
-constexpr int kLidarAltRxPin = 1;  // Grove A0, passive UART2 diagnostics only
+constexpr int kLidarRxPin = 7;  // Grove D4, UART1 RX; TX is not connected
+constexpr int kLidarPwmPin = 6;  // Grove D3 -> external TB6612 PWMA
+constexpr int kLidarDirPin = -1;  // AIN1/STBY tied to 3V3, AIN2 tied to GND
 constexpr uint32_t kLidarBaud = 115200;
-constexpr uint8_t kLidarMotorPort = 0x08;  // M4, not a GPIO number
+constexpr const char* kLidarMotorPort = "D3";
 
 // OhStem Motor Driver V2 port bitmasks: M1, M2, M3, E1, E2.
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};

@@ -14,11 +14,6 @@ GPIO14/13, which MDV2 uses for M4; the example variant's former GPIO8/7 mapping
 was incorrect. This project retains its native USB IDs and LED definitions.
 
 Local adaptation: MotorDriverV2 accepts an optional checked local-motor writer.
-The ORC runtime uses it to reserve independent M3/M4 LEDC timers and enforce
-the M4 electrical lock; callers without a writer retain the upstream backend.
-
-M4 also exposes a checked bus-only START/STOP matching the upstream MDV2
-register-16 command (M4 mask, speed times ten). LiDAR sends that command before
-positive local PWM and clears local pins before bus STOP; it never calls the
-generic positive M4 writer. This restores vendor API parity, without asserting
-that the I2C value is a physical power gate on every hub revision.
+The ORC runtime uses it to drive M3 on its own LEDC timer and to accept only
+STOP on the unused hub M4; callers without a writer retain the upstream backend.
+The LiDAR motor runs on an external TB6612 and never goes through this driver.

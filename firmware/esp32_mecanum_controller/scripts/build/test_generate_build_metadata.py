@@ -167,7 +167,7 @@ def test_header_rendering_preserves_types_and_identity_fields():
         "source_fingerprint": "sha256:" + "a" * 64,
     }
     rendered = metadata.render_header(identity)
-    assert "kControlRevision = 2;" in rendered
+    assert "kControlRevision = 3;" in rendered
     assert 'kSourceDirty = false;' in rendered
     assert 'kSourceDirtyKnown = false;' in rendered
     assert 'kSourceRevision[] = "unknown";' in rendered

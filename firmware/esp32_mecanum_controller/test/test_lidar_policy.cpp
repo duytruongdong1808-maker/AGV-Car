@@ -5,24 +5,22 @@
 #include "lidar/lidar_policy.h"
 #include "lidar/packet_diagnostics.h"
 
-TEST(LidarSafety, ProductionMappingUsesA1ForLidarAndM4MotorWithUnverifiedCalibration) {
+TEST(LidarSafety, ProductionMappingUsesGroveD3D4AndExternalTb6612) {
     EXPECT_EQ(orc_profile::kM3In1Pin, 5);
     EXPECT_EQ(orc_profile::kM3In2Pin, 4);
     EXPECT_EQ(orc_profile::kI2cSdaPin, 11);
     EXPECT_EQ(orc_profile::kI2cSclPin, 12);
-    EXPECT_EQ(orc_profile::kLidarRxPin, 2);
-    EXPECT_EQ(orc_profile::kLidarAltRxPin, 1);
+    EXPECT_EQ(orc_profile::kLidarRxPin, 7);
     EXPECT_EQ(orc_profile::kLidarBaud, 115200u);
-    EXPECT_EQ(orc_profile::kLidarMotorPort, 8);
-    EXPECT_EQ(orc_profile::kM4In1Pin, 14);
-    EXPECT_EQ(orc_profile::kM4In2Pin, 13);
+    EXPECT_STREQ(orc_profile::kLidarMotorPort, "D3");
+    EXPECT_EQ(orc_profile::kLidarPwmPin, 6);
+    EXPECT_EQ(orc_profile::kLidarDirPin, -1);
     const int local_pins[] = {orc_profile::kM3In1Pin, orc_profile::kM3In2Pin,
-                              orc_profile::kM4In1Pin, orc_profile::kM4In2Pin};
+                              orc_profile::kLidarPwmPin};
     for (size_t i = 0; i < sizeof(local_pins) / sizeof(local_pins[0]); ++i) {
         EXPECT_NE(local_pins[i], orc_profile::kI2cSdaPin);
         EXPECT_NE(local_pins[i], orc_profile::kI2cSclPin);
         EXPECT_NE(local_pins[i], orc_profile::kLidarRxPin);
-        EXPECT_NE(local_pins[i], orc_profile::kLidarAltRxPin);
         for (size_t j = i + 1; j < sizeof(local_pins) / sizeof(local_pins[0]); ++j)
             EXPECT_NE(local_pins[i], local_pins[j]);
     }
@@ -31,7 +29,7 @@ TEST(LidarSafety, ProductionMappingUsesA1ForLidarAndM4MotorWithUnverifiedCalibra
     EXPECT_FALSE(orc_profile::kLidarFixedFullDuty);
     EXPECT_FALSE(lidar::power_validated(orc_profile::kMeasuredLidarMaxDuty));
     EXPECT_FLOAT_EQ(lidar::effective_max_duty(orc_profile::kMeasuredLidarMaxDuty,
-                                            orc_profile::kLidarMotorBenchOverride), 1.0f);
+                                            orc_profile::kLidarMotorBenchOverride), 0.7f);
     lidar::Policy policy(orc_profile::kMeasuredLidarMaxDuty);
     EXPECT_FALSE(policy.start(1, true, false));
     EXPECT_STREQ(policy.reason(), "motor_power_unverified");
@@ -43,11 +41,11 @@ TEST(LidarSafety, ProductionMappingUsesA1ForLidarAndM4MotorWithUnverifiedCalibra
 }
 TEST(LidarSafety, BenchOverrideMustBeExplicitAndDoesNotValidatePower) {
     EXPECT_EQ(lidar::effective_max_duty(0, false), 0);
-    EXPECT_FLOAT_EQ(lidar::effective_max_duty(0, true), 1.0f);
+    EXPECT_FLOAT_EQ(lidar::effective_max_duty(0, true), 0.7f);
     EXPECT_EQ(lidar::effective_max_duty(-1, true), 0);
     EXPECT_EQ(lidar::effective_max_duty(0.9f, true), 0);
     EXPECT_EQ(lidar::effective_max_duty(std::numeric_limits<float>::quiet_NaN(), true), 0);
-    EXPECT_FLOAT_EQ(lidar::limited_duty(2, lidar::effective_max_duty(0, true)), 1.0f);
+    EXPECT_FLOAT_EQ(lidar::limited_duty(2, lidar::effective_max_duty(0, true)), 0.7f);
     EXPECT_FALSE(lidar::power_validated(1));
     EXPECT_TRUE(lidar::duty_limit_valid(1));
     EXPECT_FLOAT_EQ(lidar::effective_max_duty(0.2f, true), 0.2f);
@@ -70,14 +68,15 @@ TEST(LidarSafety, FixedFullIgnoresPidChangesButStopStillWritesZero) {
     EXPECT_FALSE(policy.active());
     ASSERT_TRUE(policy.start(0, true, false));
     for (float pid : {0.0f, 0.2f, 0.5f, 1.0f, 2.0f}) {
-        EXPECT_FLOAT_EQ(lidar::running_duty(pid, 0, true, true), 1.0f);
-        EXPECT_EQ(lidar::raw_duty(lidar::running_duty(pid, 0, true, true), maximum), 2048u);
+        EXPECT_FLOAT_EQ(lidar::running_duty(pid, 0, true, true), 0.7f);
+        // 0.7 x 2048 rounds to 1434: never constant HIGH on the bench.
+        EXPECT_EQ(lidar::raw_duty(lidar::running_duty(pid, 0, true, true), maximum), 1434u);
     }
     EXPECT_EQ(lidar::running_duty(-1, 0, true, true), 0);
     EXPECT_EQ(lidar::running_duty(std::numeric_limits<float>::quiet_NaN(), 0, true, true), 0);
     EXPECT_EQ(lidar::commanded_duty(0.5f, 0, true, true, false), 0);
-    EXPECT_EQ(lidar::commanded_duty(0.5f, 0, true, true, true), 1.0f);
-    EXPECT_EQ(lidar::raw_duty(2, maximum), 2048u);
+    EXPECT_FLOAT_EQ(lidar::commanded_duty(0.5f, 0, true, true, true), 0.7f);
+    EXPECT_EQ(lidar::raw_duty(2, maximum), 1434u);
     EXPECT_EQ(lidar::raw_duty(0, maximum), 0u);
     EXPECT_FLOAT_EQ(lidar::running_duty(0.1f, 0.2f, true), 0.1f);
     EXPECT_FLOAT_EQ(lidar::running_duty(0.5f, 0.2f, true), 0.2f);
@@ -89,28 +88,27 @@ TEST(LidarSafety, FixedFullIgnoresPidChangesButStopStillWritesZero) {
 }
 TEST(LidarSafety, PidOutputUsesBenchOverrideOnlyAsCeilingAndAllowsZero) {
     const float maximum = lidar::effective_max_duty(0, true);
-    EXPECT_EQ(maximum, 1.0f);
+    EXPECT_FLOAT_EQ(maximum, 0.7f);
     EXPECT_EQ(lidar::running_duty(0, 0, true, false), 0);
     EXPECT_FLOAT_EQ(lidar::running_duty(0.25f, 0, true, false), 0.25f);
-    EXPECT_FLOAT_EQ(lidar::running_duty(0.75f, 0, true, false), 0.75f);
-    EXPECT_FLOAT_EQ(lidar::running_duty(2.0f, 0, true, false), 1.0f);
+    EXPECT_FLOAT_EQ(lidar::running_duty(0.6f, 0, true, false), 0.6f);
+    EXPECT_FLOAT_EQ(lidar::running_duty(0.75f, 0, true, false), 0.7f);
+    EXPECT_FLOAT_EQ(lidar::running_duty(2.0f, 0, true, false), 0.7f);
     EXPECT_EQ(lidar::raw_duty(lidar::running_duty(0, 0, true, false), maximum), 0u);
     EXPECT_EQ(lidar::raw_duty(lidar::running_duty(0.25f, 0, true, false), maximum), 512u);
     EXPECT_EQ(lidar::raw_duty(lidar::running_duty(-1, 0, true, false), maximum), 0u);
     EXPECT_EQ(lidar::commanded_duty(0.5f, 0, true, false, false), 0);
     EXPECT_FLOAT_EQ(lidar::commanded_duty(0.5f, 0, true, false, true), 0.5f);
 }
-TEST(LidarSafety, FullDutyFeedbackRequiresHighPositiveAndLowNegativeInsteadOfEdges) {
-    EXPECT_TRUE(lidar::feedback_healthy(2048, 0, true, false));
-    EXPECT_FALSE(lidar::feedback_healthy(2048, 0, false, false));
-    EXPECT_FALSE(lidar::feedback_healthy(2048, 10000, true, true));
-    EXPECT_FALSE(lidar::feedback_healthy(2049, 10000, true, false));
-    EXPECT_TRUE(lidar::feedback_healthy(614, 10000, false, false));
-    EXPECT_TRUE(lidar::feedback_healthy(614, 10000, true, false));
-    EXPECT_FALSE(lidar::feedback_healthy(614, 0, true, false));
-    EXPECT_FALSE(lidar::feedback_healthy(614, 10000, false, true));
-    EXPECT_FALSE(lidar::feedback_healthy(614, std::numeric_limits<float>::quiet_NaN(), false, false));
-    EXPECT_TRUE(lidar::feedback_healthy(0, 0, false, false));
+TEST(LidarSafety, FullDutyFeedbackRequiresHighPwmInsteadOfEdges) {
+    EXPECT_TRUE(lidar::feedback_healthy(2048, 0, true));
+    EXPECT_FALSE(lidar::feedback_healthy(2048, 0, false));
+    EXPECT_FALSE(lidar::feedback_healthy(2049, 10000, true));
+    EXPECT_TRUE(lidar::feedback_healthy(614, 10000, false));
+    EXPECT_TRUE(lidar::feedback_healthy(614, 10000, true));
+    EXPECT_FALSE(lidar::feedback_healthy(614, 0, true));
+    EXPECT_FALSE(lidar::feedback_healthy(614, std::numeric_limits<float>::quiet_NaN(), false));
+    EXPECT_TRUE(lidar::feedback_healthy(0, 0, false));
 }
 TEST(LidarSafety, PartialPwmFeedbackWaitsForCleanWindowButHasBoundedGrace) {
     EXPECT_TRUE(lidar::feedback_window_pending(512, false, 0));
@@ -119,11 +117,10 @@ TEST(LidarSafety, PartialPwmFeedbackWaitsForCleanWindowButHasBoundedGrace) {
     EXPECT_FALSE(lidar::feedback_window_pending(512, true, 0));
     EXPECT_FALSE(lidar::feedback_window_pending(0, false, 0));
     EXPECT_FALSE(lidar::feedback_window_pending(2048, false, 0));
-    EXPECT_FALSE(lidar::feedback_healthy(512, 0, false, false, false));
-    EXPECT_TRUE(lidar::feedback_healthy(512, 10000, false, false, true));
-    EXPECT_TRUE(lidar::feedback_healthy(2048, 0, true, false, false));
-    EXPECT_FALSE(lidar::feedback_electrical_healthy(512, false, true));
-    EXPECT_FALSE(lidar::feedback_electrical_healthy(2049, true, false));
+    EXPECT_FALSE(lidar::feedback_healthy(512, 0, false, false));
+    EXPECT_TRUE(lidar::feedback_healthy(512, 10000, false, true));
+    EXPECT_TRUE(lidar::feedback_healthy(2048, 0, true, false));
+    EXPECT_FALSE(lidar::feedback_electrical_healthy(2049, true));
     uint32_t accumulated = lidar::accumulate_unverified_partial_ms(0, 200);
     accumulated = lidar::accumulate_unverified_partial_ms(accumulated, 200);
     accumulated = lidar::accumulate_unverified_partial_ms(accumulated, 99);
@@ -134,12 +131,12 @@ TEST(LidarSafety, PartialPwmFeedbackWaitsForCleanWindowButHasBoundedGrace) {
     EXPECT_EQ(lidar::accumulate_unverified_partial_ms(400, 500),
               lidar::kPartialFeedbackGraceMs);
 }
-TEST(LidarSafety, SeparateTimersAndChannelPairsPreserveM3) {
-    EXPECT_NE(lidar::kM3Timer, lidar::kM4Timer);
+TEST(LidarSafety, SeparateTimersAndChannelsPreserveM3) {
+    EXPECT_NE(lidar::kM3Timer, lidar::kLidarPwmTimer);
     for (auto a : lidar::kM3Channels)
-        for (auto b : lidar::kM4Channels) EXPECT_NE(a, b);
+        EXPECT_NE(a, lidar::kLidarPwmChannel);
     EXPECT_EQ(lidar::kM3Frequency, 1000u);
-    EXPECT_EQ(lidar::kM4Frequency, 10000u);
+    EXPECT_EQ(lidar::kLidarPwmFrequency, 10000u);
 }
 TEST(LidarSafety, DiagnosticAndHardwareFaultsCannotStart) {
     lidar::Policy policy(lidar::effective_max_duty(0, true));

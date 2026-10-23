@@ -8,13 +8,12 @@
 #include "local_motor_pwm.h"
 #include "orc_hardware.h"
 #include "telemetry.h"
-#include "lidar/motor_bus.h"
 #include "lidar/packet_diagnostics.h"
 #include "lidar/ps4_control.h"
 #include "lidar/ros_scan.h"
 
 struct LidarStatus {
-    uint32_t boot_id = 0, rx_bytes = 0, rx_alt_bytes = 0;
+    uint32_t boot_id = 0, rx_bytes = 0;
     uint32_t valid_packets = 0, measurement_packets = 0, checksum_errors = 0;
     uint32_t zero_speed_packets = 0;
     uint32_t packet_invalid_data_readings = 0, packet_strength_warnings = 0;
@@ -26,9 +25,7 @@ struct LidarStatus {
     float hz = 0, target = 5, pwm_hz = 0;
     float last_run_pwm_hz = 0;
     bool active = false, pwm_ready = false, pwm_fault = false, streaming = false;
-    bool motor_bus_active = false, motor_bus_ok = false;
-    uint8_t rx_alt_gpio = orc_profile::kLidarAltRxPin;
-    bool rx_gpio_level = false, rx_alt_gpio_level = false;
+    bool rx_gpio_level = false;
     const char* control_source = "none";
     const char* reason = "boot_stop";
 };
@@ -96,7 +93,6 @@ private:
     LidarChannels& channels_;
     lidar::Policy policy_;
     HardwareSerial uart_{1};
-    HardwareSerial alternate_uart_{2};
     LDS_LDS02RR decoder_;
     RosScan scan_;
     LidarFrame pending_{};

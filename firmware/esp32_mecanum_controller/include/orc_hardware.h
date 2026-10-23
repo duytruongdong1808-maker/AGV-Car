@@ -29,9 +29,6 @@ public:
     const OrcHardwareStatus& status() const { return status_; }
 
     bool stop_all();
-    bool set_lidar_bus_active(bool active, bool force = false);
-    bool lidar_bus_active() const { return lidar_bus_active_; }
-    bool lidar_bus_ok() const { return lidar_bus_ok_; }
     void report_motor_io_failure(uint32_t now_us);
     bool motor_io_faulted() const { return motors_.io_faulted(); }
     bool reset_encoders();
@@ -66,8 +63,6 @@ private:
     uint8_t imu_read_failures_ = 0;
     uint32_t last_battery_us_ = 0;
     float battery_v_ = 0.0f;
-    bool lidar_bus_active_ = false, lidar_bus_ok_ = false;
-    uint32_t lidar_bus_attempt_us_ = 0;
 };
 
 #endif  // ARDUINO

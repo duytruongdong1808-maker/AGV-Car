@@ -43,8 +43,8 @@ void LidarConsole::emit(const LidarReply& reply) {
                "\"build_environment\":\"%s\",\"source_fingerprint\":\"%s\","
                "\"target_board\":\"ORC_K2\",\"lidar_model\":\"LDS02RR\","
                "\"boot_id\":%lu,\"motor\":\"%s\",\"command\":\"%s\",\"ok\":%s,"
-               "\"rx_gpio\":%d,\"rx_alt_gpio\":%d,\"rx_gpio_level\":%s,\"rx_alt_gpio_level\":%s,"
-               "\"pwm_gpio\":%d,\"dir_gpio\":%d,\"motor_port\":\"M4\","
+               "\"rx_gpio\":%d,\"rx_gpio_level\":%s,"
+               "\"pwm_gpio\":%d,\"dir_gpio\":%d,\"motor_port\":\"%s\",\"motor_driver\":\"TB6612FNG\","
                "\"uart_baud\":%lu,\"scan_slots\":360,\"range_unit\":\"mm\","
                "\"angle_mapping\":\"driver_callback_degrees\",\"invalid_range_mm\":0,"
                "\"motor_power_validated\":%s,\"motor_bench_override\":%s,"
@@ -58,9 +58,9 @@ void LidarConsole::emit(const LidarReply& reply) {
                firmware_build::kBuildEnvironment, firmware_build::kSourceFingerprint,
                static_cast<unsigned long>(s.boot_id), s.active ? "RUN" : "STOP",
                command_name(reply.type), reply.ok ? "true" : "false",
-                orc_profile::kLidarRxPin, static_cast<int>(s.rx_alt_gpio),
-                s.rx_gpio_level ? "true" : "false", s.rx_alt_gpio_level ? "true" : "false",
-                orc_profile::kM4In1Pin, orc_profile::kM4In2Pin,
+                orc_profile::kLidarRxPin, s.rx_gpio_level ? "true" : "false",
+                orc_profile::kLidarPwmPin, orc_profile::kLidarDirPin,
+                orc_profile::kLidarMotorPort,
                static_cast<unsigned long>(orc_profile::kLidarBaud),
                lidar::power_validated(orc_profile::kMeasuredLidarMaxDuty) ? "true" : "false",
                lidar::bench_override(orc_profile::kMeasuredLidarMaxDuty,
@@ -76,9 +76,9 @@ void LidarConsole::emit(const LidarReply& reply) {
         out.append(",\"mac\":\"%02x:%02x:%02x:%02x:%02x:%02x\"",
                    mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     }
-    out.append(",\"motor_bus_active\":%s,\"motor_bus_ok\":%s,"
+    out.append(",\"motor_bus_required\":false,"
                "\"pwm_ready\":%s,\"pwm_fault\":%s,\"duty_raw\":%lu,"
-               "\"target_hz\":%.3f,\"scan_hz\":%.3f,\"rpm\":%.1f,\"rx_bytes\":%lu,\"rx_alt_bytes\":%lu,"
+               "\"target_hz\":%.3f,\"scan_hz\":%.3f,\"rpm\":%.1f,\"rx_bytes\":%lu,"
                "\"valid_packets\":%lu,\"measurement_packets\":%lu,"
                "\"zero_speed_packets\":%lu,"
                "\"valid_packet_bytes\":%lu,\"checksum_errors\":%lu,"
@@ -88,10 +88,9 @@ void LidarConsole::emit(const LidarReply& reply) {
                "\"index_invalid\":%lu,\"index_duplicates\":%lu,\"index_backwards\":%lu,"
                "\"scans\":%lu,\"ros_dropped\":%lu,\"pwm_hz\":%.1f,"
                "\"last_run_duty_raw\":%lu,\"last_run_pwm_hz\":%.1f",
-               s.motor_bus_active ? "true" : "false", s.motor_bus_ok ? "true" : "false",
                s.pwm_ready ? "true" : "false", s.pwm_fault ? "true" : "false",
                static_cast<unsigned long>(s.duty_raw), s.target, s.hz, s.hz * 60,
-                static_cast<unsigned long>(s.rx_bytes), static_cast<unsigned long>(s.rx_alt_bytes),
+                static_cast<unsigned long>(s.rx_bytes),
                 static_cast<unsigned long>(s.valid_packets),
                static_cast<unsigned long>(s.measurement_packets),
                static_cast<unsigned long>(s.zero_speed_packets),
@@ -124,7 +123,7 @@ void LidarConsole::emit(const LidarReply& reply) {
 void LidarConsole::emit_frame(const LidarFrame& frame) {
     const auto& f = frame.scan;
     JsonWriter out(output_, sizeof(output_));
-    out.append("{\"type\":\"scan\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-7\","
+    out.append("{\"type\":\"scan\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-8\","
                "\"target_board\":\"ORC_K2\",\"lidar_model\":\"LDS02RR\","
                "\"boot_id\":%lu,\"seq\":%lu,\"start_us\":%lu,\"end_us\":%lu,"
                "\"scan_time_us\":%lu,\"scan_hz\":%.3f,\"n\":360,\"range_unit\":\"mm\","

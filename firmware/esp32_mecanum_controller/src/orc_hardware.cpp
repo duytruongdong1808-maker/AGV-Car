@@ -6,9 +6,7 @@ using namespace ohstem::robotics;
 
 OrcHardware::OrcHardware(TwoWire& wire)
     : wire_(&wire),
-      driver_(wire, orc_profile::kMotorDriverAddress,
-              orc_profile::kM3In1Pin, orc_profile::kM3In2Pin,
-              orc_profile::kM4In1Pin, orc_profile::kM4In2Pin),
+      driver_(wire, orc_profile::kMotorDriverAddress),
       motors_(driver_),
       ps4_receiver_(wire, orc_profile::kPs4ReceiverAddress),
       gamepad_(&ps4_receiver_),
@@ -40,14 +38,13 @@ void OrcHardware::service_reconnects(uint32_t now_us) {
 
 void OrcHardware::try_motor_driver(uint32_t now_us) {
     if (!motor_retry_.due(now_us)) return;
+    local_pwm_.emergency_stop();
     motors_.stop_all();
     motors_.stop();
     status_.motor_driver_ready = driver_.begin();
     status_.motor_driver_io_ok = status_.motor_driver_ready &&
                                  driver_.communicationOk();
     if (status_.motor_driver_ready && status_.motor_driver_io_ok) {
-        lidar_bus_active_ = false;  // driver.begin() confirmed stop(ALL).
-        lidar_bus_ok_ = true;
         motors_.clear_io_fault();
         motor_retry_.reset();
     } else {
@@ -163,29 +160,15 @@ OrcHardwareSample OrcHardware::poll(uint32_t now_us) {
 }
 
 bool OrcHardware::stop_all() {
-    // M4 is independent of wheel stops, but belongs to every full hardware stop.
+    // External LiDAR PWM belongs to every full hardware stop.
     local_pwm_.emergency_stop();
     const bool wheels_stopped = motors_.stop_all();
     const bool conveyor_stopped = motors_.stop();
-    const bool lidar_stopped = set_lidar_bus_active(false, true);
-    const bool stopped = wheels_stopped && conveyor_stopped && lidar_stopped;
-    if (!stopped) mark_motor_driver_lost(micros(), false);
-    return stopped;
-}
-
-bool OrcHardware::set_lidar_bus_active(bool active, bool force) {
-    const uint32_t now = micros();
-    if (active && (!status_.motor_driver_ready || !status_.motor_driver_io_ok)) return false;
-    if (!force && !active) {
-        if (!lidar_bus_active_ && lidar_bus_ok_) return true;
-        // Repeated watchdog stops must not flood I2C after a failed STOP.
-        if (!lidar_bus_ok_ && now - lidar_bus_attempt_us_ < kReconnectBackoffUs) return false;
-    }
-    lidar_bus_attempt_us_ = now;
-    lidar_bus_ok_ = driver_.setM4BusActive(active);
-    if (lidar_bus_ok_) lidar_bus_active_ = active;
-    else mark_motor_driver_lost(now, false);
-    return lidar_bus_ok_;
+    const bool driver_stopped = wheels_stopped && conveyor_stopped;
+    if (!driver_stopped) mark_motor_driver_lost(micros(), false);
+    // An LEDC fault is local to the ESP32 and is reported as pwm_fault; it
+    // fails this stop without blaming the I2C motor driver.
+    return driver_stopped && local_pwm_.ready();
 }
 
 void OrcHardware::report_motor_io_failure(uint32_t now_us) {

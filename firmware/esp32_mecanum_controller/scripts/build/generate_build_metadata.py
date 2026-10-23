@@ -26,8 +26,8 @@ from typing import Any
 
 
 SCONS_IMPORT = globals().get("Import")
-CONTROL_REVISION = 2
-FIRMWARE_VERSION = "orc-lds02rr-7"
+CONTROL_REVISION = 3
+FIRMWARE_VERSION = "orc-lds02rr-8"
 PROTOCOL_VERSION = "lds02rr-usb.v1"
 GENERATED_HEADER = "firmware_build_metadata.h"
 

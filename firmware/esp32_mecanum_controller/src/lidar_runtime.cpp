@@ -27,10 +27,7 @@ void LidarRuntime::begin(bool diagnostic) {
     status_.boot_id = esp_random();
     uart_.setRxBufferSize(2048);
     uart_.begin(orc_profile::kLidarBaud, SERIAL_8N1, orc_profile::kLidarRxPin, -1);
-    alternate_uart_.setRxBufferSize(2048);
-    alternate_uart_.begin(orc_profile::kLidarBaud, SERIAL_8N1, orc_profile::kLidarAltRxPin, -1);
     gpio_ll_input_enable(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarRxPin));
-    gpio_ll_input_enable(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarAltRxPin));
     decoder_.setSerialReadCallback(read_byte);
     decoder_.setSerialWriteCallback(write_bytes);
     decoder_.setMotorPinCallback(motor);
@@ -125,14 +122,11 @@ bool LidarRuntime::start(lidar::ControlSource source) {
         emergency_stop("driver_start_failed");
         return false;
     }
-    // Reset parser/PID before permitting decoder.start() to apply motor output.
-    bool bus_started = false;
-    if (!lidar::start_motor(
-            [this]() { pwm_.lidar_duty(0); },
-            [this, &bus_started]() { return bus_started = hardware_.set_lidar_bus_active(true); },
-            [this]() { return decoder_.setScanTargetFreqHz(status_.target) == LDS::RESULT_OK &&
-                              decoder_.start() == LDS::RESULT_OK && pwm_.ready(); })) {
-        emergency_stop(bus_started ? "driver_start_failed" : "motor_bus_start_failed");
+    // External TB6612: zero PWMA before starting PID; no hub M4/I2C command.
+    if (!pwm_.lidar_duty(0) ||
+        decoder_.setScanTargetFreqHz(status_.target) != LDS::RESULT_OK ||
+        decoder_.start() != LDS::RESULT_OK || !pwm_.ready()) {
+        emergency_stop("driver_start_failed");
         return false;
     }
     control_source_ = source;
@@ -143,16 +137,12 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     return true;
 }
 void LidarRuntime::emergency_stop(const char* reason) {
-    const bool force_bus_stop = policy_.active() ||
-        control_source_ != lidar::ControlSource::None;
     channels_.clear_commands();
     policy_.stop(reason);
     packet_diagnostics_.reset_sequence();
     packet_gate_.begin_packet(false);
-    const bool bus_stopped = lidar::stop_motor(
-        [this]() { decoder_.stop(); pwm_.emergency_stop(); },
-        [this, force_bus_stop]() { return hardware_.set_lidar_bus_active(false, force_bus_stop); });
-    if (!bus_stopped) policy_.stop("motor_bus_stop_failed");
+    decoder_.stop();
+    pwm_.emergency_stop();
     control_source_ = lidar::ControlSource::None;
     stop_epoch_ = pwm_.stop_epoch();
     channels_.clear_frames();
@@ -194,12 +184,8 @@ void LidarRuntime::publish_status() {
     status_.pwm_fault = pwm_.fault() || !counter_ready_;
     status_.duty_raw = pwm_.lidar_raw();
     status_.hz = accepted_scan_hz_;
-    status_.motor_bus_active = hardware_.lidar_bus_active();
-    status_.motor_bus_ok = hardware_.lidar_bus_ok();
     status_.control_source = lidar::control_source_name(control_source_);
-    status_.rx_alt_gpio = orc_profile::kLidarAltRxPin;
     status_.rx_gpio_level = gpio_ll_get_level(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarRxPin)) != 0;
-    status_.rx_alt_gpio_level = gpio_ll_get_level(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarAltRxPin)) != 0;
     channels_.status(static_cast<const LidarStatus&>(status_));
 }
 void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample) {
@@ -285,8 +271,6 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample) 
     }
 
     read_budget_ = 512;  // > 115200-baud input per 20 ms, bounded work per cycle.
-    for (unsigned i = 0; i < 512 && alternate_uart_.available(); ++i)
-        if (alternate_uart_.read() >= 0) ++status_.rx_alt_bytes;
     const bool was_active = policy_.active();
     decoder_.loop();
     update_counter();
@@ -312,12 +296,10 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample) 
         const bool waiting_for_partial_window = lidar::feedback_window_pending(
             raw, pwm_frequency_valid_, pending_age);
         const bool positive_high = gpio_ll_get_level(
-            &GPIO, static_cast<gpio_num_t>(orc_profile::kM4In1Pin)) != 0;
-        const bool negative_high = gpio_ll_get_level(
-            &GPIO, static_cast<gpio_num_t>(orc_profile::kM4In2Pin)) != 0;
-        if (!lidar::feedback_electrical_healthy(raw, positive_high, negative_high) ||
+            &GPIO, static_cast<gpio_num_t>(orc_profile::kLidarPwmPin)) != 0;
+        if (!lidar::feedback_electrical_healthy(raw, positive_high) ||
             (!waiting_for_partial_window &&
-             !lidar::feedback_healthy(raw, status_.pwm_hz, positive_high, negative_high,
+             !lidar::feedback_healthy(raw, status_.pwm_hz, positive_high,
                                       pwm_frequency_valid_)))
             emergency_stop("pwm_feedback_fault");
     }
@@ -344,9 +326,8 @@ bool LidarRuntime::setup_counter() {
     config.counter_h_lim = 32767; config.counter_l_lim = -32768;
     if (pcnt_unit_config(&config) != ESP_OK) return false;
     // Preserve the PWM output route while enabling feedback from its pad.
-    gpio_ll_input_enable(&GPIO, static_cast<gpio_num_t>(orc_profile::kM4In1Pin));
-    gpio_ll_input_enable(&GPIO, static_cast<gpio_num_t>(orc_profile::kM4In2Pin));
-    gpio_matrix_in(orc_profile::kM4In1Pin, PCNT_SIG_CH0_IN0_IDX, false);
+    gpio_ll_input_enable(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarPwmPin));
+    gpio_matrix_in(orc_profile::kLidarPwmPin, PCNT_SIG_CH0_IN0_IDX, false);
     counter_at_ = millis();
     pwm_mode_since_ = counter_at_;
     pwm_output_mode_ = lidar::pwm_output_mode(pwm_.lidar_raw());

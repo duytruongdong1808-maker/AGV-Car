@@ -6,14 +6,14 @@
 
 namespace lidar {
 constexpr unsigned kM3Timer = 0;
-constexpr unsigned kM4Timer = 1;
+constexpr unsigned kLidarPwmTimer = 1;
 constexpr unsigned kM3Channels[2] = {0, 1};
-constexpr unsigned kM4Channels[2] = {2, 3};
+constexpr unsigned kLidarPwmChannel = 2;
 constexpr unsigned kM3Frequency = 1000;
-constexpr unsigned kM4Frequency = 10000;
+constexpr unsigned kLidarPwmFrequency = 10000;
 constexpr unsigned kM3Bits = 8;
-constexpr unsigned kM4Bits = 11;
-constexpr uint32_t kM4FullDutyRaw = 1u << kM4Bits;
+constexpr unsigned kLidarPwmBits = 11;
+constexpr uint32_t kLidarFullDutyRaw = 1u << kLidarPwmBits;
 
 // 90 packets x 22 bytes x 10 UART bits at 115200 baud caps a complete stream
 // at about 5.82 scans/s. Keep a 6.5 Hz software stop margin above the
@@ -30,7 +30,9 @@ inline bool power_validated(float maximum) {
     return std::isfinite(maximum) && maximum > 0.0f && maximum <= 0.8f;
 }
 
-constexpr float kBenchMaxDuty = 1.0f;
+// About 3.5 V average on the 5 V TB6612 VM: enough to reach the 5 Hz target
+// without letting an unsaturated PID start drive the LDS02RR motor flat out.
+constexpr float kBenchMaxDuty = 0.7f;
 inline bool bench_override(float measured, bool requested) {
     return measured == 0.0f && requested;
 }
@@ -45,7 +47,7 @@ inline float limited_duty(float request, float maximum) {
 }
 
 // The bench override sets the available ceiling; fixed-full output is an
-// independent, explicit mode. Symbolic STOP and direction callbacks bypass it.
+// explicit mode pinned at that ceiling. Symbolic STOP and direction callbacks bypass it.
 inline float running_duty(float request, float measured, bool override_requested,
                           bool fixed_full = false) {
     if (!std::isfinite(request) || request < 0) return 0;
@@ -58,7 +60,7 @@ inline float commanded_duty(float request, float measured, bool override_request
 }
 
 inline uint32_t raw_duty(float request, float maximum) {
-    return static_cast<uint32_t>(limited_duty(request, maximum) * kM4FullDutyRaw + 0.5f);
+    return static_cast<uint32_t>(limited_duty(request, maximum) * kLidarFullDutyRaw + 0.5f);
 }
 
 // A full LEDC period is constant HIGH, so counting 10 kHz edges is incorrect.
@@ -66,7 +68,7 @@ enum class PwmOutputMode : uint8_t { Off, Partial, Full };
 constexpr uint32_t kPartialFeedbackGraceMs = 500;
 inline PwmOutputMode pwm_output_mode(uint32_t raw) {
     return raw == 0 ? PwmOutputMode::Off :
-           raw >= kM4FullDutyRaw ? PwmOutputMode::Full : PwmOutputMode::Partial;
+           raw >= kLidarFullDutyRaw ? PwmOutputMode::Full : PwmOutputMode::Partial;
 }
 inline bool feedback_window_pending(uint32_t raw, bool frequency_valid,
                                     uint32_t unverified_partial_ms) {
@@ -80,15 +82,14 @@ inline uint32_t accumulate_unverified_partial_ms(uint32_t accumulated_ms,
         return kPartialFeedbackGraceMs;
     return accumulated_ms + segment_ms;
 }
-inline bool feedback_electrical_healthy(uint32_t raw, bool positive_high,
-                                        bool negative_high) {
-    return !negative_high && raw <= kM4FullDutyRaw &&
-           (raw != kM4FullDutyRaw || positive_high);
+inline bool feedback_electrical_healthy(uint32_t raw, bool positive_high) {
+    return raw <= kLidarFullDutyRaw &&
+           (raw != kLidarFullDutyRaw || positive_high);
 }
-inline bool feedback_healthy(uint32_t raw, float hz, bool positive_high, bool negative_high,
+inline bool feedback_healthy(uint32_t raw, float hz, bool positive_high,
                              bool frequency_valid = true) {
-    if (!feedback_electrical_healthy(raw, positive_high, negative_high)) return false;
-    if (raw == kM4FullDutyRaw) return true;
+    if (!feedback_electrical_healthy(raw, positive_high)) return false;
+    if (raw == kLidarFullDutyRaw) return true;
     return raw == 0 || (frequency_valid && std::isfinite(hz) && hz >= 9000 && hz <= 11000);
 }
 
