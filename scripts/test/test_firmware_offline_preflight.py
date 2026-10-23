@@ -16,9 +16,9 @@ import firmware_offline_preflight as preflight  # noqa: E402
 
 
 class FakeGenerator:
-    CONTROL_REVISION = 2
+    CONTROL_REVISION = 3
     PROTOCOL_VERSION = "lds02rr-usb.v1"
-    FIRMWARE_VERSION = "orc-lds02rr-7"
+    FIRMWARE_VERSION = "orc-lds02rr-8"
 
     def __init__(self):
         self.revision = "a" * 40

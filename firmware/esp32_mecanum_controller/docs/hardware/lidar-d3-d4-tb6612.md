@@ -33,21 +33,22 @@ Xác nhận đúng cổng D3/D4, màu dây và OUT=3,3 V trước khi đấu khi
   heartbeat, packet/startup watchdog và liên động lỗi. Boot/reconnect là STOP;
   diagnostic không chạy motor. Sau STOP phải có START mới.
 - Giữ calibration `kMeasuredLidarMaxDuty=0` và bench override hiện có; chưa
-  ghi nhận điện áp/dòng hay duty của bộ nguồn mới là đã đo.
+  ghi nhận điện áp/dòng hay duty của bộ nguồn mới là đã đo. Trần duty bench là
+  **70%** (`kBenchMaxDuty`, khoảng 3,5 V trung bình trên VM 5 V); `max_duty=0.7`.
+- Lỗi LEDC là lỗi cục bộ (`pwm_fault`), không đánh dấu mất Motor Driver V2.
 - PCNT phản hồi **pad GPIO6**, không đo RPM motor và không đo AIN1/AIN2.
 
 `hello/status` phải báo `firmware=orc-lds02rr-8`,
 `firmware_control_revision=3`, `rx_gpio=7`, `pwm_gpio=6`, `dir_gpio=-1`,
 `motor_port=D3`, `motor_driver=TB6612FNG`, `motor_bus_required=false`.
-ROS2 và dashboard hiện giữ nguyên theo yêu cầu. Bridge cũ chỉ chấp nhận
-firmware v7/M4/A1 nên chưa thể START bản v8 từ bridge đó; cần cập nhật host
-trong bước sau. Có thể kiểm hello/status qua USB và dùng điều khiển PS4 hiện có.
-Không có dữ liệu RX phụ/I2C motor ở bản này.
+Host `vehicle_lidar` (radar/dashboard, ROS bridge) chỉ chấp nhận đúng danh tính
+v8 này với trần bench 0,7 và từ chối firmware v1–v7 (M4/A1). Khởi động lại
+backend radar sau khi cập nhật. Không có dữ liệu RX phụ/I2C motor ở bản này.
 
 ## Kiểm tra
 
 Build `s3_serial`, `s3_diagnostic`, `s3_wheel_test`, chạy unit test firmware,
-và metadata. ROS2/dashboard chưa sửa. Chưa nạp hoặc xác nhận khả năng quay/scan trên phần cứng.
+và metadata; test `vehicle_lidar` và preflight cho host. Chưa nạp hoặc xác nhận khả năng quay/scan trên phần cứng.
 Sau khi đấu dây: kiểm STOP lúc boot, kiểm hello/status, START thủ công và
 quan sát packet/scan, sau đó STOP và xác nhận motor dừng thật.
 

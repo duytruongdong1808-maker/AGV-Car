@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LiDAR Radar · ORC M4/A1</title>
+<title>LiDAR Radar · ORC D3/D4</title>
 <style>
 :root{color-scheme:dark;--bg:#071016;--surface:#101d26;--border:#21343e;--text:#e7f3f4;--muted:#8da7b3;--green:#72f3b1;--red:#ff8585;--blue:#75c6ed}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",sans-serif}
@@ -214,18 +214,18 @@ import { createRadarApi } from './radarApi.js';
   el('start').disabled=!connected||!ready||!statusFresh||!!pendingCommand||!!commandError||busy||obj.motor==='RUN'||obj.motor_locked||replay;
   var fixedFullBench=obj.board==='ORC_K2'&&obj.motor_control==='fixed_full'&&obj.motor_bench_override===true&&Number(obj.max_duty)===1;
   var pidTarget=obj.motor_control==='pid'?Number(obj.target_hz||5):0;
-  el('start').textContent=obj.capture_source==='replay'?'Replay · không chạy motor':!ready?'Bắt đầu quét':obj.motor_locked?'M4 đang khóa nguồn':fixedFullBench?'Bắt đầu quét · 100% cố định':pidTarget>0?'Bắt đầu quét · PID '+format(pidTarget,0)+' Hz':'Bắt đầu quét';
+  el('start').textContent=obj.capture_source==='replay'?'Replay · không chạy motor':!ready?'Bắt đầu quét':obj.motor_locked?'Motor LiDAR đang khóa':fixedFullBench?'Bắt đầu quét · 100% cố định':pidTarget>0?'Bắt đầu quét · PID '+format(pidTarget,0)+' Hz':'Bắt đầu quét';
   el('stop').disabled=!connected||!ready||replay;
   el('connect').disabled=busy||replay;
   el('refreshPorts').disabled=busy||replay;
-   var boardName=obj.board==='ORC_K2'?'ORC K2 · M4/A1':obj.board==='STICKS3'?'StickS3':'ESP32-S3 N16R8';
+   var boardName=obj.board==='ORC_K2'?'ORC K2 · D3/D4 · TB6612':obj.board==='STICKS3'?'StickS3':'ESP32-S3 N16R8';
    el('boardTitle').textContent='LDS02RR · '+(obj.board?boardName:'ESP32-S3')+' · Radar khoảng cách 360°';
   el('portHint').textContent=connected?boardName+' · '+obj.port+' · firmware '+obj.firmware+' · PWM G'+obj.pwm_gpio+'/RX G'+obj.rx_gpio:'Đóng serial monitor trước khi kết nối.';
   el('stopHint').textContent=obj.board==='STICKS3'?'Có thể dừng bằng nút B trên StickS3.':'Bấm Dừng motor trước khi tháo dây.';
    var pill=el('statusPill');
    var sourceLabel=obj.control_source==='ps4'?'PS4':obj.control_source==='usb'?'USB':'';
    var sourcePrefix=sourceLabel?sourceLabel+' · ':'';
-  var statusText=commandError?'Lệnh motor chưa xác nhận':!connected?'Chưa kết nối USB':!ready?'Đang kiểm tra bo':replay?'REPLAY · dữ liệu từ bản ghi':!statusFresh?'Status firmware cũ · motor chưa xác định':pendingCommand?pendingCommand.toUpperCase()+' đã gửi · chờ xác nhận':obj.motor==='RUN'?sourcePrefix+(hasLiveScan?'Đang nhận LiDAR · ':'M4 RUN · chờ dữ liệu LiDAR · ')+obj.port:'Đã xác nhận STOP · '+obj.port;
+  var statusText=commandError?'Lệnh motor chưa xác nhận':!connected?'Chưa kết nối USB':!ready?'Đang kiểm tra bo':replay?'REPLAY · dữ liệu từ bản ghi':!statusFresh?'Status firmware cũ · motor chưa xác định':pendingCommand?pendingCommand.toUpperCase()+' đã gửi · chờ xác nhận':obj.motor==='RUN'?sourcePrefix+(hasLiveScan?'Đang nhận LiDAR · ':'Motor RUN · chờ dữ liệu LiDAR · ')+obj.port:'Đã xác nhận STOP · '+obj.port;
   pill.className='pill'+(ready&&statusFresh&&hasLiveScan?' live':obj.error||commandError||!replay&&!statusFresh?' error':'');
   pill.textContent=statusText;
   var showScanMetrics=ready&&(replay||statusFresh&&(obj.motor!=='RUN'||hasLiveScan));
@@ -233,19 +233,18 @@ import { createRadarApi } from './radarApi.js';
   el('rpm').textContent=showScanMetrics?format(obj.motor==='RUN'||replay?obj.rpm:0,0):'—';
   el('frameLabel').textContent=!statusFresh&&!replay?'Status cũ · frame không cập nhật':obj.frames?'Vòng quét #'+obj.sequence:'Chờ dữ liệu';
   el('resolution').textContent=obj.stream_mode==='sparse'?'Mẫu thưa từ firmware cũ':'360 góc mỗi vòng';
-  var freshness=frozen?'Hình đang đóng băng':!statusFresh&&!replay?'Status firmware cũ · dữ liệu ẩn':pendingCommand?'Đã gửi lệnh · chờ firmware xác nhận':!obj.points.length?(obj.motor==='RUN'?'M4 RUN · chờ dữ liệu LiDAR':'Bấm Bắt đầu quét để xem dữ liệu'):obj.motor==='STOP'?'Đã xác nhận STOP — giữ vòng quét cuối':obj.data_age_ms>1000?'Chưa nhận điểm mới':'Dữ liệu mới · '+obj.data_age_ms+' ms';
+  var freshness=frozen?'Hình đang đóng băng':!statusFresh&&!replay?'Status firmware cũ · dữ liệu ẩn':pendingCommand?'Đã gửi lệnh · chờ firmware xác nhận':!obj.points.length?(obj.motor==='RUN'?'Motor RUN · chờ dữ liệu LiDAR':'Bấm Bắt đầu quét để xem dữ liệu'):obj.motor==='STOP'?'Đã xác nhận STOP — giữ vòng quét cuối':obj.data_age_ms>1000?'Chưa nhận điểm mới':'Dữ liệu mới · '+obj.data_age_ms+' ms';
   el('freshness').textContent=freshness;
   if(replay){el('freshness').textContent=frozen?'REPLAY · hình đang đóng băng':'REPLAY · không phải USB live';el('portHint').textContent='Bản ghi '+boardName+' · không mở USB';el('stopHint').textContent='Chế độ replay không điều khiển thiết bị.';}
   el('pointSource').textContent=obj.capture_source==='replay'?'Điểm từ bản ghi':'Điểm đo từ LiDAR';
   el('message').textContent=commandError||obj.error||(pendingCommand?'Đã gửi '+pendingCommand.toUpperCase()+'; chờ bo xác nhận trạng thái motor.':!statusFresh&&!replay&&connected&&ready?'Status firmware đã cũ. Bắt đầu quét bị khóa cho tới khi có status mới.':obj.message);
-  var stoppedFault=ready&&obj.motor==='STOP'&&['startup_timeout','packet_timeout','pwm_feedback_fault','hardware_interlock','target_speed_not_reached','overspeed','motor_bus_start_failed','motor_bus_stop_failed'].indexOf(obj.stop_reason)>=0;
+  var stoppedFault=ready&&obj.motor==='STOP'&&['startup_timeout','packet_timeout','pwm_feedback_fault','hardware_interlock','target_speed_not_reached','overspeed'].indexOf(obj.stop_reason)>=0;
   el('message').className='message'+(obj.error||commandError||stoppedFault||!statusFresh&&!replay?' error':'');
   var raw=typeof obj.duty_raw==='number'?obj.duty_raw:'—';
   var feedback=obj.motor_control==='fixed_full'&&obj.duty_raw>=2048?'mức HIGH (100%)':typeof obj.pwm_hz==='number'?format(obj.pwm_hz,0)+' Hz':'—';
-  el('diagnostics').textContent='Packet qua checksum: '+obj.valid_packets.toLocaleString('vi-VN')+' · Lỗi checksum: '+obj.checksum_errors+' · RX: '+(obj.rx_bytes==null?'—':obj.rx_bytes)+' byte · M4 raw hiện tại: '+raw+' · Phản hồi GPIO: '+feedback+' · Raw lần chạy trước: '+(obj.last_run_duty_raw==null?'—':obj.last_run_duty_raw)+' · Hz lần chạy trước: '+(obj.last_run_pwm_hz==null?'—':format(obj.last_run_pwm_hz,0));
+  el('diagnostics').textContent='Packet qua checksum: '+obj.valid_packets.toLocaleString('vi-VN')+' · Lỗi checksum: '+obj.checksum_errors+' · RX: '+(obj.rx_bytes==null?'—':obj.rx_bytes)+' byte · PWM D3 raw hiện tại: '+raw+' · Phản hồi GPIO: '+feedback+' · Raw lần chạy trước: '+(obj.last_run_duty_raw==null?'—':obj.last_run_duty_raw)+' · Hz lần chạy trước: '+(obj.last_run_pwm_hz==null?'—':format(obj.last_run_pwm_hz,0));
   if(obj.measurement_packets!=null)el('diagnostics').textContent+=' · Packet đo đúng index: '+obj.measurement_packets+'.';
-  el('diagnostics').textContent+=' · Lệnh I2C M4: '+(obj.motor_bus_ok==null?'firmware chưa báo':!obj.motor_bus_ok?'lỗi':obj.motor_bus_active?'đã xác nhận bật':'đã xác nhận dừng')+' · GPIO/I2C không đo điện áp hoặc vòng quay motor.';
-  if(obj.rx_alt_gpio!=null)el('diagnostics').textContent+=' · RX phụ GPIO'+obj.rx_alt_gpio+': '+(obj.rx_alt_bytes||0)+' byte · Mức RX chính/phụ: '+obj.rx_gpio_level+'/'+obj.rx_alt_gpio_level+'.';
+  el('diagnostics').textContent+=' · Driver motor: '+(obj.motor_driver||'firmware chưa báo')+(obj.motor_port?' qua '+obj.motor_port:'')+' (không qua I2C) · Mức RX D4: '+(obj.rx_gpio_level==null?'—':obj.rx_gpio_level)+' · GPIO không đo điện áp hoặc vòng quay motor.';
   if(obj.last_scan_quality){
    var q=obj.last_scan_quality;
    var completePackets=obj.last_scan_packets_complete===true;

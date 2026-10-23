@@ -6,41 +6,43 @@ from test_reference_host import make_scan
 
 
 def identity():
-    common = dict(protocol="lds02rr-usb.v1", firmware="orc-lds02rr-7", target_board="ORC_K2",
-                  lidar_model="LDS02RR", motor="STOP", rx_gpio=2, pwm_gpio=14, dir_gpio=13,
-                  motor_port="M4", motor_power_validated=False, motor_bench_override=True,
-                  motor_control="pid", max_duty=1.0, target_hz=5.0,
-                  firmware_control_revision=2,
+    common = dict(protocol="lds02rr-usb.v1", firmware="orc-lds02rr-8", target_board="ORC_K2",
+                  lidar_model="LDS02RR", motor="STOP", rx_gpio=7, pwm_gpio=6, dir_gpio=-1,
+                  motor_port="D3", motor_driver="TB6612FNG", motor_power_validated=False,
+                  motor_bench_override=True, motor_control="pid", max_duty=0.7, target_hz=5.0,
+                  firmware_control_revision=3,
                   uart_baud=115200, scan_slots=360, range_unit="mm",
                   angle_mapping="driver_callback_degrees", invalid_range_mm=0,
                   mac="00:11:22:33:44:55", pwm_ready=True, pwm_fault=False)
     return dict(common, type="hello"), dict(common, type="status")
 
 
-def test_v7_pid_bench_profile_defaults_to_5hz_without_voltage_validation():
+def test_v8_pid_bench_profile_defaults_to_5hz_without_voltage_validation():
     hello, status = identity()
     check_start_safety(hello, status, "ORC_K2")
     assert status["motor_power_validated"] is False
     assert status["motor_bench_override"] is True
-    assert status["motor_control"] == "pid" and status["target_hz"] == 5.0 and status["max_duty"] == 1.0
+    assert status["motor_control"] == "pid" and status["target_hz"] == 5.0 and status["max_duty"] == 0.7
 
 
 @pytest.mark.parametrize("field,value", [
-    ("rx_gpio", 1), ("rx_gpio", 3), ("pwm_gpio", 8), ("pwm_gpio", 15), ("dir_gpio", 7),
-    ("dir_gpio", 8), ("motor_port", "M3"),
+    # The retired M4/A1 mapping and neighbouring pins must all be refused.
+    ("rx_gpio", 2), ("rx_gpio", 6), ("pwm_gpio", 14), ("pwm_gpio", 7), ("dir_gpio", 13),
+    ("dir_gpio", 0), ("motor_port", "M4"), ("motor_port", "D4"),
+    ("motor_driver", "MDV2"), ("motor_driver", None),
     ("firmware", "orc-lds02rr-1"), ("firmware", "orc-lds02rr-2"),
     ("firmware", "orc-lds02rr-3"), ("firmware", "orc-lds02rr-4"),
     ("firmware", "orc-lds02rr-5"),
-    ("firmware", "orc-lds02rr-6"),
+    ("firmware", "orc-lds02rr-6"), ("firmware", "orc-lds02rr-7"),
     ("motor_power_validated", True), ("motor_power_validated", None),
     ("motor_bench_override", False), ("motor_bench_override", None),
     ("motor_control", "fixed_full"), ("target_hz", 4.0),
     ("target_hz", 6.01), ("target_hz", 7.0),
     ("target_hz", math.nan), ("target_hz", math.inf), ("target_hz", True),
-    ("max_duty", 0), ("max_duty", 0.8),
+    ("max_duty", 0), ("max_duty", 0.8), ("max_duty", 1.0),
     ("max_duty", 1.01), ("max_duty", math.nan), ("max_duty", True),
 ])
-def test_start_requires_v7_pid_range_and_both_matching_identities(field, value):
+def test_start_requires_v8_pid_range_and_both_matching_identities(field, value):
     hello, status = identity()
     check_start_safety(hello, status, "ORC_K2")
     for index in (0, 1):
@@ -52,11 +54,11 @@ def test_start_requires_v7_pid_range_and_both_matching_identities(field, value):
 
 @pytest.mark.parametrize("field,value", [
     ("firmware_control_revision", None),
-    ("firmware_control_revision", 1),
-    ("firmware_control_revision", 3),
+    ("firmware_control_revision", 2),
+    ("firmware_control_revision", 4),
     ("firmware_control_revision", True),
 ])
-def test_orc_start_requires_exact_integer_control_revision_two(field, value):
+def test_orc_start_requires_exact_integer_control_revision_three(field, value):
     hello, status = identity()
     check_start_safety(hello, status, "ORC_K2")
     for index in (0, 1):
@@ -65,7 +67,7 @@ def test_orc_start_requires_exact_integer_control_revision_two(field, value):
             pair[index].pop(field)
         else:
             pair[index][field] = value
-        with pytest.raises(ProtocolError, match="control revision 2"):
+        with pytest.raises(ProtocolError, match="control revision 3"):
             check_start_safety(*pair, "ORC_K2")
         assert not orc_power_allowed(pair[index])
 
@@ -78,7 +80,7 @@ def test_missing_control_revision_still_allows_read_only_identity_discovery():
     status.pop("firmware_control_revision")
     assert validate_hello(hello) is hello
     assert validate_status(status) is status
-    with pytest.raises(ProtocolError, match="control revision 2"):
+    with pytest.raises(ProtocolError, match="control revision 3"):
         check_start_safety(hello, status, "ORC_K2")
 
 
@@ -101,15 +103,15 @@ def test_explicit_pid_5hz_default_bench_override_allows_start_without_calibratio
         check_start_safety(hello, status, "ORC_K2")
 
 
-@pytest.mark.parametrize("maximum", [0, 0.3, 0.8, 0.99, 1.01, math.nan, True])
-def test_unverified_bench_pid_requires_exact_full_duty_ceiling(maximum):
+@pytest.mark.parametrize("maximum", [0, 0.3, 0.69, 0.71, 0.8, 1.0, 1.01, math.nan, True])
+def test_unverified_bench_pid_requires_exact_seventy_percent_ceiling(maximum):
     hello, status = identity()
     status["max_duty"] = maximum
     with pytest.raises(ProtocolError):
         check_start_safety(hello, status, "ORC_K2")
 
 
-def test_calibrated_v7_profile_keeps_pid_ceiling_at_eighty_percent():
+def test_calibrated_v8_profile_keeps_pid_ceiling_at_eighty_percent():
     hello, status = identity()
     for record in (hello, status):
         record.update(motor_power_validated=True, motor_bench_override=False,
@@ -121,11 +123,12 @@ def test_calibrated_v7_profile_keeps_pid_ceiling_at_eighty_percent():
         check_start_safety(hello, status, "ORC_K2")
 
 
-def test_v7_pid_bench_profile_requires_v7_mapping_and_is_not_generalized():
+def test_v8_pid_bench_profile_requires_d3_d4_mapping_and_is_not_generalized():
     _, status = identity()
     assert orc_power_allowed(status)
-    for field, value in (("firmware", "orc-lds02rr-6"), ("rx_gpio", 1),
-                         ("pwm_gpio", 8), ("dir_gpio", 7)):
+    for field, value in (("firmware", "orc-lds02rr-7"), ("rx_gpio", 2),
+                         ("pwm_gpio", 14), ("dir_gpio", 13), ("motor_port", "M4"),
+                         ("motor_driver", "MDV2")):
         incompatible = copy.deepcopy(status)
         incompatible[field] = value
         assert not orc_power_allowed(incompatible)

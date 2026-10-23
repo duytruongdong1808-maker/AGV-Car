@@ -9,13 +9,17 @@ from typing import Any
 
 PROTOCOL_VERSION = "lds02rr-usb.v1"
 SCAN_SLOTS = 360
-ORC_K2_FIRMWARE = "orc-lds02rr-7"
-ORC_K2_CONTROL_REVISION = 2
+ORC_K2_FIRMWARE = "orc-lds02rr-8"
+ORC_K2_CONTROL_REVISION = 3
 ORC_K2_MIN_TARGET_HZ = 5.0
 ORC_K2_MAX_TARGET_HZ = 6.0
 ORC_K2_TARGET_HZ = 5.0
-ORC_K2_DIR_GPIO = 13
-BOARD_PINS = {"S3_N16R8": (16, 15), "ORC_K2": (2, 14)}
+# External TB6612 on Grove D3/D4: AIN1/STBY tied to 3V3, so no direction GPIO.
+ORC_K2_DIR_GPIO = -1
+ORC_K2_MOTOR_PORT = "D3"
+ORC_K2_MOTOR_DRIVER = "TB6612FNG"
+ORC_K2_BENCH_MAX_DUTY = 0.7
+BOARD_PINS = {"S3_N16R8": (16, 15), "ORC_K2": (7, 6)}
 MAX_RANGE_MM = 16383
 MAX_JSON_LINE_BYTES = 16 * 1024
 
@@ -105,6 +109,15 @@ def validate_status(message: dict[str, Any]) -> dict[str, Any]:
     return message
 
 
+def orc_identity_matches(record: dict[str, Any]) -> bool:
+    rx_gpio, pwm_gpio = BOARD_PINS["ORC_K2"]
+    return (record.get("rx_gpio") == rx_gpio and
+            record.get("pwm_gpio") == pwm_gpio and
+            record.get("dir_gpio") == ORC_K2_DIR_GPIO and
+            record.get("motor_port") == ORC_K2_MOTOR_PORT and
+            record.get("motor_driver") == ORC_K2_MOTOR_DRIVER)
+
+
 def _check_orc_power(record: dict[str, Any]) -> None:
     verified_raw = record.get("motor_power_validated")
     bench_raw = record.get("motor_bench_override")
@@ -113,35 +126,36 @@ def _check_orc_power(record: dict[str, Any]) -> None:
     control = record.get("motor_control")
     maximum = record.get("max_duty")
     if record.get("target_board") == "ORC_K2":
-        rx_gpio, pwm_gpio = BOARD_PINS["ORC_K2"]
-        if (record.get("firmware") != ORC_K2_FIRMWARE or
-                record.get("rx_gpio") != rx_gpio or
-                record.get("pwm_gpio") != pwm_gpio or
-                record.get("dir_gpio") != ORC_K2_DIR_GPIO or
-                record.get("motor_port") != "M4"):
-            raise ProtocolError("M4 locked: ORC_K2 firmware v7 mapping RX2/PWM14/DIR13 is required")
+        if record.get("firmware") != ORC_K2_FIRMWARE or not orc_identity_matches(record):
+            raise ProtocolError(
+                "LiDAR motor locked: ORC_K2 firmware v8 mapping RX7(D4)/PWM6(D3) "
+                "with external TB6612FNG is required"
+            )
         control_revision = record.get("firmware_control_revision")
         if type(control_revision) is not int:
             raise ProtocolError(
-                "M4 locked: ORC_K2 firmware control revision 2 is missing or invalid; "
-                "upload the updated ORC_K2 firmware and confirm revision 2 in hello/status"
+                "LiDAR motor locked: ORC_K2 firmware control revision 3 is missing or invalid; "
+                "upload the updated ORC_K2 firmware and confirm revision 3 in hello/status"
             )
         if control_revision != ORC_K2_CONTROL_REVISION:
             raise ProtocolError(
-                f"M4 locked: ORC_K2 firmware control revision 2 is required "
+                f"LiDAR motor locked: ORC_K2 firmware control revision 3 is required "
                 f"(reported {control_revision}); "
-                "upload the updated ORC_K2 firmware and confirm revision 2 in hello/status"
+                "upload the updated ORC_K2 firmware and confirm revision 3 in hello/status"
             )
         numeric_maximum = type(maximum) in (int, float) and math.isfinite(maximum)
         target_hz = record.get("target_hz")
         valid_target = (type(target_hz) in (int, float) and math.isfinite(target_hz) and
                         ORC_K2_MIN_TARGET_HZ <= target_hz <= ORC_K2_MAX_TARGET_HZ)
         bench_pid = (verified_raw is False and bench_raw is True and control == "pid" and
-                     numeric_maximum and maximum == 1.0 and valid_target)
+                     numeric_maximum and math.isclose(maximum, ORC_K2_BENCH_MAX_DUTY) and
+                     valid_target)
         calibrated = (verified_raw is True and bench_raw is False and control == "pid" and
                       numeric_maximum and 0 < maximum <= 0.8 and valid_target)
         if not (bench_pid or calibrated):
-            raise ProtocolError("M4 locked: ORC_K2 v7 requires bench or calibrated PID at 5-6 Hz")
+            raise ProtocolError(
+                "LiDAR motor locked: ORC_K2 v8 requires bench (70%) or calibrated PID at 5-6 Hz"
+            )
         return
 
     fixed_full = control == "fixed_full"
@@ -185,7 +199,7 @@ def check_start_safety(
         raise ProtocolError("Refusing motor start for an unexpected LiDAR model")
     if expected_board == "ORC_K2" and any(
             record.get("firmware") != ORC_K2_FIRMWARE for record in (hello, status)):
-        raise ProtocolError("Refusing ORC_K2 motor start: firmware v7 is required")
+        raise ProtocolError("Refusing ORC_K2 motor start: firmware v8 is required")
     if hello["rx_gpio"] != expected_rx_gpio or hello["pwm_gpio"] != expected_pwm_gpio:
         raise ProtocolError("Refusing motor start: firmware pin identity does not match")
     if status.get("target_board") != expected_board:
@@ -196,10 +210,8 @@ def check_start_safety(
         raise ProtocolError("Refusing motor start: PWM is not ready or has a fault")
     if expected_board == "ORC_K2":
         for record in (hello, status):
-            if (record.get("motor_port") != "M4" or
-                    record.get("rx_gpio") != rx or record.get("pwm_gpio") != pwm or
-                    record.get("dir_gpio") != ORC_K2_DIR_GPIO):
-                raise ProtocolError("Refusing motor start: ORC M4 identity does not match")
+            if not orc_identity_matches(record):
+                raise ProtocolError("Refusing motor start: ORC D3/TB6612 identity does not match")
             _check_orc_power(record)
         if status["max_duty"] != hello["max_duty"]:
             raise ProtocolError("Refusing motor start: inconsistent verified duty limit")

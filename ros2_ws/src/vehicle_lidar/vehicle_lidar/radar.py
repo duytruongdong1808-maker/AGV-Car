@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import serial
 from serial.tools import list_ports
 from .protocol import (ProtocolError, ORC_K2_FIRMWARE, ORC_K2_CONTROL_REVISION,
-                       ORC_K2_DIR_GPIO, BOARD_PINS,
+                       orc_identity_matches,
                        validate_hello, validate_status, validate_scan, check_start_safety,
                        sequence_delta, orc_power_allowed)
 from .usb_bridge import (
@@ -29,15 +29,13 @@ from .usb_bridge import (
 HERE = Path(__file__).resolve().parent
 
 STOP_MESSAGES = {
-    "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → A1/GPIO2.",
+    "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → D4/GPIO7 (dây trắng Grove).",
     "packet_timeout": "Đã tự dừng: mất packet LiDAR quá 1,5 giây.",
     "target_speed_not_reached": "Đã tự dừng: tốc độ quét chưa đạt ngưỡng sau 10 giây.",
     "overspeed": "Đã tự dừng: ít nhất 3 packet đo mới báo trên 6,5 Hz trong khoảng thời gian tối thiểu 300 ms; kiểm tra tốc độ motor và đường UART 115200 baud.",
     "host_heartbeat_timeout": "Đã tự dừng: mất heartbeat từ máy tính.",
-    "pwm_feedback_fault": "Đã tự dừng: phản hồi chân điều khiển M4 không đúng.",
+    "pwm_feedback_fault": "Đã tự dừng: phản hồi chân PWM D3/GPIO6 tới TB6612 không đúng.",
     "hardware_interlock": "Đã dừng theo liên động phần cứng hoặc tác vụ điều khiển.",
-    "motor_bus_start_failed": "Không bật M4: Motor Driver V2 chưa xác nhận lệnh I2C. Kiểm tra kết nối driver và nguồn hub.",
-    "motor_bus_stop_failed": "Đã hạ PWM M4 về 0 nhưng driver chưa xác nhận STOP qua I2C. Kiểm tra driver trước khi thử lại.",
     "host_stop": "Hub đã xác nhận dừng motor theo lệnh người dùng.",
     "ps4_toggle_off": "Đã dừng LiDAR bằng nút tròn trên PS4.",
     "ps4_disconnected": "Đã tự dừng LiDAR vì tay cầm PS4 mất kết nối.",
@@ -50,20 +48,20 @@ def motor_status_message(status):
             (type(status.get("firmware_control_revision")) is not int or
              status.get("firmware_control_revision") != ORC_K2_CONTROL_REVISION)):
         return (
-            "M4 đang khóa: firmware cần control revision 2 để xác minh phản hồi LiDAR "
-            "và thứ tự lệnh. Hãy nạp firmware ORC_K2 mới, kết nối lại và xác nhận "
-            "firmware_control_revision=2 trong hello/status."
+            "Motor LiDAR đang khóa: firmware cần control revision 3 (D3/D4 + TB6612). "
+            "Hãy nạp firmware ORC_K2 mới, kết nối lại và xác nhận "
+            "firmware_control_revision=3 trong hello/status."
         )
     if status.get("motor") == "STOP" and status.get("stop_reason") in STOP_MESSAGES:
         return STOP_MESSAGES[status["stop_reason"]]
     if not orc_power_allowed(status):
-        return "M4 đang khóa: chưa xác minh nguồn hoặc cấu hình chế độ thử chưa hợp lệ."
+        return "Motor LiDAR đang khóa: chưa xác minh nguồn hoặc cấu hình chế độ thử chưa hợp lệ."
     if status.get("motor_bench_override") is True:
         percent = round(status["max_duty"] * 100)
         if status.get("motor_control") == "pid":
-            return f"CHẠY THỬ M4 · PID {status.get('target_hz', 5):g} Hz (khuyến nghị 5–6 Hz) · trần {percent}% PWM; nguồn motor chưa xác minh."
+            return f"CHẠY THỬ TB6612 · PID {status.get('target_hz', 5):g} Hz (khuyến nghị 5–6 Hz) · trần {percent}% PWM; nguồn motor chưa xác minh."
         mode = "cố định" if status.get("motor_control") == "fixed_full" else "tối đa"
-        return f"CHẠY THỬ M4 · {mode} {percent}% PWM; nguồn motor chưa xác minh."
+        return f"CHẠY THỬ TB6612 · {mode} {percent}% PWM; nguồn motor chưa xác minh."
     return "Đã kết nối ORC_K2. Bấm Bắt đầu quét."
 
 
@@ -307,13 +305,9 @@ class RadarBridge:
                 validate_status(ack_status)
             except ProtocolError:
                 return
-            rx_gpio, pwm_gpio = BOARD_PINS["ORC_K2"]
             if (ack_status.get("target_board") != "ORC_K2" or
                     ack_status.get("firmware") != ORC_K2_FIRMWARE or
-                    ack_status.get("rx_gpio") != rx_gpio or
-                    ack_status.get("pwm_gpio") != pwm_gpio or
-                    ack_status.get("dir_gpio") != ORC_K2_DIR_GPIO or
-                    ack_status.get("motor_port") != "M4"):
+                    not orc_identity_matches(ack_status)):
                 return
             self.status = ack_status
             self.last_status_at = time.monotonic()
@@ -500,24 +494,20 @@ class RadarBridge:
                 kind = obj.get("type")
                 if kind == "hello":
                     hello = validate_hello(obj)
-                    rx_gpio, pwm_gpio = BOARD_PINS["ORC_K2"]
                     if (hello["target_board"] != "ORC_K2" or hello["lidar_model"] != "LDS02RR" or
                             hello.get("firmware") != ORC_K2_FIRMWARE or
-                            hello["rx_gpio"] != rx_gpio or hello["pwm_gpio"] != pwm_gpio or
-                            hello.get("dir_gpio") != ORC_K2_DIR_GPIO or
-                            hello.get("motor_port") != "M4"):
-                        raise ValueError("Không đúng profile ORC_K2 v7, cổng A0-A1/A1-GPIO2 và M4/PWM14/DIR13.")
+                            not orc_identity_matches(hello)):
+                        raise ValueError("Không đúng profile ORC_K2 v8: Grove D4/GPIO7 RX, "
+                                         "D3/GPIO6 PWM, TB6612FNG ngoài.")
                     with self.lock:
                         self.hello = hello
                 elif kind == "status":
                     status = validate_status(obj)
-                    rx_gpio, pwm_gpio = BOARD_PINS["ORC_K2"]
                     if (status.get("target_board") != "ORC_K2" or
                             status.get("firmware") != ORC_K2_FIRMWARE or
-                            status.get("rx_gpio") != rx_gpio or status.get("pwm_gpio") != pwm_gpio or
-                            status.get("dir_gpio") != ORC_K2_DIR_GPIO or
-                            status.get("motor_port") != "M4"):
-                        raise ValueError("Status không khớp profile ORC_K2 v7, A1/GPIO2, M4/PWM14/DIR13.")
+                            not orc_identity_matches(status)):
+                        raise ValueError("Status không khớp profile ORC_K2 v8, D4/GPIO7 RX, "
+                                         "D3/GPIO6 PWM, TB6612FNG.")
                     status_at = time.monotonic()
                     with self.lock:
                         self.status = status
@@ -608,16 +598,13 @@ class RadarBridge:
                 target_hz=self.status.get("target_hz"),
                 motor_locked=self.replay_mode or not orc_power_allowed(self.status),
                 duty_raw=self.status.get("duty_raw"), pwm_hz=self.status.get("pwm_hz"),
-                motor_bus_active=self.status.get("motor_bus_active"),
-                motor_bus_ok=self.status.get("motor_bus_ok"),
+                motor_port=self.status.get("motor_port"),
+                motor_driver=self.status.get("motor_driver"),
                 pwm_ready=self.status.get("pwm_ready"), pwm_fault=self.status.get("pwm_fault"),
                 rx_bytes=self.status.get("rx_bytes"),
                 measurement_packets=self.status.get("measurement_packets"),
                 zero_speed_packets=self.status.get("zero_speed_packets"),
-                rx_alt_gpio=self.status.get("rx_alt_gpio"),
-                rx_alt_bytes=self.status.get("rx_alt_bytes"),
                 rx_gpio_level=self.status.get("rx_gpio_level"),
-                rx_alt_gpio_level=self.status.get("rx_alt_gpio_level"),
                 packet_usable_readings=self.status.get("packet_usable_readings"),
                 packet_invalid_data_readings=self.status.get("packet_invalid_data_readings"),
                 packet_strength_warnings=self.status.get("packet_strength_warnings"),

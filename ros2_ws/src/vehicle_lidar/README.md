@@ -1,4 +1,4 @@
-# LDS02RR trên ORC K2 — M4/A1 (giắc A0–A1)
+# LDS02RR trên ORC K2 — Grove D3/D4 + TB6612FNG
 
 Dashboard radar được mang từ project `lidar-home-test`, giữ giao diện và các
 chế độ xem vòng mới nhất/giữ vệt/xoay hình. Firmware hub dùng driver và scan
@@ -6,25 +6,23 @@ aggregation từ cùng project. Đây là xem scan; chưa phải SLAM hoặc b�
 
 ## Wiring và khóa nguồn
 
-| LDS02RR | ORC hub |
+| LDS02RR / TB6612 | ORC hub và nguồn |
 | --- | --- |
-| TX, logic 3,3 V | Chân A1/GPIO2 trên đầu nối ghi A0-A1, UART1 RX, 115200 8N1 |
-| RX | Không nối; firmware không gán UART TX |
-| MOT+/MOT− | M4, cầu H điều khiển bởi PWM GPIO14 / DIR GPIO13 |
-| VCC cảm biến | Nguồn 5 V phù hợp; xác nhận điện áp/dòng trước khi nối |
-| GND | GND chung |
+| TX LiDAR, logic 3,3 V | Grove D4 / GPIO7 (dây trắng), UART1 RX, 115200 8N1 |
+| RX LiDAR | Không nối; firmware không gán UART TX |
+| TB6612 PWMA | Grove D3 / GPIO6 (dây vàng), LEDC 10 kHz |
+| TB6612 AO1 / AO2 | MOT+ / MOT− của LiDAR; AO2 không nối GND |
+| TB6612 VCC, STBY, AIN1 | 3,3 V (dây đỏ Grove chỉ khi đo đúng 3,3 V) |
+| TB6612 AIN2, BIN1/BIN2/PWMB | GND |
+| TB6612 VM + VCC LiDAR | Pin dự phòng USB 5 V riêng, không nối vào hub |
+| GND | GND chung: hub, TB6612, pin 5 V, cả hai GND LiDAR |
 
-M4 dùng chung pin danh định **7,4 V**; trạng thái nguồn pin 7,4 V bật đã được
-xác nhận. Host bridge chỉ chấp nhận firmware ORC_K2 `orc-lds02rr-7` với RX GPIO2,
-M4/PWM GPIO14 và DIR GPIO13. PID mặc định 5 Hz; khuyến nghị vận hành 5–6 Hz.
-Trần duty bench vẫn 100%.
-Cáp hiện tại đưa TX
-vào chân A1/GPIO2 trên đầu nối có nhãn A0-A1; firmware v3 đọc RX GPIO1 nên
-không nhận dữ liệu từ cáp này. Firmware v1/v2 dùng PWM8/DIR7 và cũng bị từ chối.
-Cập nhật cả firmware lẫn host bridge, rồi kiểm tra hello/status readback báo v7
-và mapping mới trước khi vận hành. Tên đầu nối A0-A1 vẫn giữ nguyên; mapping host
-chỉ chọn chân A1/GPIO2 cho TX. Xác nhận pin bật chưa chứng minh motor tương thích
-với nguồn M4.
+Motor LiDAR không còn đi qua cổng M4 hay Motor Driver V2: firmware không gửi
+lệnh I2C nào cho LiDAR. Host bridge chỉ chấp nhận firmware ORC_K2
+`orc-lds02rr-8`, control revision 3, RX GPIO7, PWM GPIO6, `dir_gpio=-1`,
+`motor_port=D3` và `motor_driver=TB6612FNG`. Firmware v1–v7 (mapping A1/GPIO2,
+M4/PWM14/DIR13 hoặc cũ hơn) đều bị từ chối. Kiểm tra hello/status readback báo
+v8 và mapping D3/D4 trước khi vận hành.
 
 Tốc độ dữ liệu cũng bị giới hạn bởi UART: một scan đủ gồm 90 packet × 22 byte,
 UART 115200 baud 8N1 có thông lượng tối đa xấp xỉ 5,82 scan/giây. Firmware và
@@ -38,26 +36,23 @@ minh tốc độ hoặc độ ổn định trên thiết bị thật.
 
 Calibration thực
 `kMeasuredLidarMaxDuty` trong `include/vehicle_measurements.h` vẫn bằng **0**.
-Firmware v7 dùng `motor_control=pid`, mục tiêu mặc định 5 Hz, khuyến nghị 5–6 Hz,
-`kLidarMotorBenchOverride=true`, `kLidarFixedFullDuty=false` và `max_duty=1.0`.
-START rõ ràng cho PID điều chỉnh tới mục tiêu với trần duty 100%.
-`motor_power_validated=false` vẫn được công bố: pin đã bật/xác nhận 7,4 V,
-nhưng tương thích điện của motor và điện áp tại motor khi tải chưa được xác minh.
-Host chỉ chấp nhận metadata PID bench đúng v7/RX2/PWM14/DIR13 và target 5–6 Hz.
-PID đã hiệu chuẩn vẫn có trần tối đa 80%; PID bench tường minh có trần 100%
-nhưng luôn công bố `motor_power_validated=false` và không tự xác nhận tương thích nguồn.
+Firmware v8 dùng `motor_control=pid`, mục tiêu mặc định 5 Hz, khuyến nghị 5–6 Hz,
+`kLidarMotorBenchOverride=true`, `kLidarFixedFullDuty=false` và `max_duty=0.7`.
+START rõ ràng cho PID điều chỉnh tới mục tiêu với trần duty bench 70%, khoảng
+3,5 V trung bình trên VM 5 V. Host chỉ chấp nhận metadata PID bench đúng
+v8/RX7/PWM6/D3/TB6612 với trần 0,7 và target 5–6 Hz. PID đã hiệu chuẩn có trần
+tối đa 80%. Nếu PID chạm trần mà scan chưa đạt 5 Hz, nâng `kBenchMaxDuty` trong
+`lib/lidar/lidar_policy.h` và hằng `ORC_K2_BENCH_MAX_DUTY` của host cùng lúc.
 
 Boot/reconnect luôn STOP; chỉ chạy sau lệnh START rõ ràng. Muốn khóa lại, đặt
 `kLidarMotorBenchOverride=false` rồi build/nạp lại. Không có lệnh từ dashboard
-hoặc serial để nâng trần, sửa calibration hay bật override. Không áp mức 80%
-của bench nguồn 5 V sang M4. Mục tiêu hiện tại 5 Hz phù hợp tốc độ tham khảo
-của subsystem LDS, nhưng scan đầy đủ vẫn cần được xác minh bằng dữ liệu thật.
-Cần xác minh rating motor, điện áp pin đầy, cực tính và dòng trên thiết bị thật.
-Watchdog dừng nếu tốc độ không đạt 75% mục tiêu sau 10 giây; giới hạn trên
-riêng dừng lượt chạy sau ba packet đo mới báo trên 6,5 Hz trong ít nhất 300 ms.
+hoặc serial để nâng trần, sửa calibration hay bật override. Cần xác minh cực
+tính motor và dòng trên thiết bị thật. Watchdog dừng nếu tốc độ không đạt 75%
+mục tiêu sau 10 giây; giới hạn trên riêng dừng lượt chạy sau ba packet đo mới
+báo trên 6,5 Hz trong ít nhất 300 ms.
 
-Không nối VCC LiDAR vào điện áp pin hoặc đầu ra M4. Xác định nhãn/thứ tự chân
-giắc A0 thực tế trước khi cắm; bảng trên là mapping tín hiệu, không chỉ hướng giắc.
+Không nối +5 V pin dự phòng vào hub, và không lấy VCC LiDAR từ pin 7,4 V của
+robot. Kiểm tra màu dây Grove bằng lệnh firmware trước khi cắm LiDAR.
 
 ## Chạy dashboard trên Windows
 
@@ -111,15 +106,11 @@ ros2 launch vehicle_lidar lidar.launch.py
 
 Radar server là tiến trình duy nhất mở USB và chuyển scan qua TCP localhost
 8769. ROS node chỉ đọc TCP. **Không chạy thêm `usb_bridge serve` hoặc serial
-monitor khi radar đang giữ USB.** Chỉ có scan live sau khi firmware v7 đã được
-chủ động nạp, hello/status readback xác nhận A1/GPIO2 và M4/PWM14/DIR13, wiring
-đúng và người dùng bấm START. Firmware v3 với RX GPIO1 không nhận được TX từ
-cáp đang dùng; firmware v1/v2 còn dùng mapping PWM8/DIR7, firmware v3/v4 có
-mapping/mode cũ, v5 PID 5Hz bench, v6 fixed100. Host v7 từ chối v1-v6.
-Mức pin 7,4 V đã được xác nhận bật, nhưng chưa xác nhận tương thích điện của
-motor hoặc điện áp tại motor khi tải.
+monitor khi radar đang giữ USB.** Chỉ có scan live sau khi firmware v8 đã được
+chủ động nạp, hello/status readback xác nhận D4/GPIO7 RX và D3/GPIO6 PWM qua
+TB6612FNG, wiring đúng và người dùng bấm START. Host v8 từ chối firmware v1–v7.
 
-`max_duty=1.0` và phản hồi GPIO/I2C cho biết mức lệnh/đầu ra được xác nhận;
+`max_duty=0.7` và phản hồi GPIO cho biết mức lệnh/đầu ra được xác nhận;
 chúng không xác nhận tốc độ motor hay chất lượng scan. Chi tiết kết nối phân biệt
 frame nhận đủ 90 packet với packet thiếu/lỗi, checksum, thứ tự packet và số điểm
 có khoảng cách. Đủ packet không đồng nghĩa 360 tia có phản hồi: bề mặt/tường

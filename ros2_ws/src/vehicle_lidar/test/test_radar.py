@@ -123,7 +123,7 @@ def test_discovery_retries_hello_after_priority_stop_flush(monkeypatch):
         bridge.disconnect()
 
 
-@pytest.mark.parametrize("revision", [None, 1, 3, True])
+@pytest.mark.parametrize("revision", [None, 2, 4, True])
 def test_control_revision_lock_message_is_actionable_for_old_firmware(revision):
     from vehicle_lidar.radar import motor_status_message
 
@@ -133,7 +133,7 @@ def test_control_revision_lock_message_is_actionable_for_old_firmware(revision):
     else:
         status["firmware_control_revision"] = revision
     message = motor_status_message(status)
-    assert "control revision 2" in message
+    assert "control revision 3" in message
     assert "nạp firmware ORC_K2 mới" in message
 
 
@@ -532,7 +532,7 @@ def test_discovery_rejects_valid_json_with_wrong_profile_or_schema(wrong_profile
     assert not bridge.connected and not bridge.validated
     assert bridge.error
     if wrong_profile:
-        assert "ORC_K2 v7" in bridge.error
+        assert "ORC_K2 v8" in bridge.error
     assert "start" not in device.writes
     assert not device.is_open
 
@@ -544,7 +544,8 @@ def test_discovery_rejects_valid_json_with_wrong_profile_or_schema(wrong_profile
      ("orc-lds02rr-3", 1, 14, 13, "pid"),
      ("orc-lds02rr-4", 2, 14, 13, "fixed_full"),
      ("orc-lds02rr-5", 2, 14, 13, "pid"),
-     ("orc-lds02rr-6", 2, 14, 13, "fixed_full")],
+     ("orc-lds02rr-6", 2, 14, 13, "fixed_full"),
+     ("orc-lds02rr-7", 2, 14, 13, "pid")],
 )
 def test_discovery_rejects_old_orc_profiles_without_motor_command(
         bad_record, firmware, rx_gpio, pwm_gpio, dir_gpio, motor_control):
@@ -564,7 +565,7 @@ def test_discovery_rejects_old_orc_profiles_without_motor_command(
 
     assert not bridge.connected and not bridge.validated
     assert bridge.error
-    assert "ORC_K2 v7" in bridge.error
+    assert "ORC_K2 v8" in bridge.error
     assert "start" not in device.writes
     assert not device.is_open
 
@@ -620,12 +621,12 @@ def test_resource_snapshot_preserves_unknowns_and_isolates_mutable_metrics():
     bridge = RadarBridge()
     assert bridge.snapshot()["resources"] is None
     bridge.status = dict(
-        firmware_control_revision=2, source_revision="abc123", source_dirty=False,
+        firmware_control_revision=3, source_revision="abc123", source_dirty=False,
         source_dirty_known=True, build_environment="s3_serial", source_fingerprint="sha256:test",
         resources=dict(runtime=dict(stack_min_free_bytes=dict(orc_control=None, orc_usb_io=0))),
     )
     snapshot = bridge.snapshot()
-    assert snapshot["firmware_control_revision"] == 2
+    assert snapshot["firmware_control_revision"] == 3
     assert snapshot["source_dirty"] is False and snapshot["source_dirty_known"] is True
     assert snapshot["resources"]["runtime"]["stack_min_free_bytes"] == dict(
         orc_control=None, orc_usb_io=0)
@@ -633,32 +634,32 @@ def test_resource_snapshot_preserves_unknowns_and_isolates_mutable_metrics():
     assert bridge.status["resources"]["runtime"]["stack_min_free_bytes"]["orc_usb_io"] == 0
 
 
-def test_bus_diagnostics_do_not_claim_motor_voltage_or_rotation():
+def test_driver_diagnostics_do_not_claim_motor_voltage_or_rotation():
     bridge = RadarBridge()
-    assert bridge.snapshot()["motor_bus_ok"] is None
-    bridge.status = dict(motor_bus_active=True, motor_bus_ok=True,
+    assert bridge.snapshot()["motor_driver"] is None
+    bridge.status = dict(motor_port="D3", motor_driver="TB6612FNG",
                          motor="RUN", scan_hz=0, rx_bytes=0, ros_dropped=7)
     snapshot = bridge.snapshot()
-    assert snapshot["motor_bus_active"] is True
-    assert snapshot["motor_bus_ok"] is True
+    assert snapshot["motor_port"] == "D3"
+    assert snapshot["motor_driver"] == "TB6612FNG"
     assert snapshot["ros_dropped"] == 7
     assert snapshot["scan_hz"] == 0 and snapshot["rx_bytes"] == 0
-    for reason in ("motor_bus_start_failed", "motor_bus_stop_failed"):
-        assert "I2C" in motor_status_message(dict(motor="STOP", stop_reason=reason))
+    # The external TB6612 has no I2C bus step, so no bus fault is reported.
+    assert "motor_bus_ok" not in snapshot
+    assert "D4/GPIO7" in motor_status_message(dict(motor="STOP", stop_reason="startup_timeout"))
+    assert "D3/GPIO6" in motor_status_message(dict(motor="STOP", stop_reason="pwm_feedback_fault"))
 
 
-def test_passive_alternate_rx_diagnostics_do_not_become_scan_data():
+def test_rx_diagnostics_do_not_become_scan_data():
     bridge = RadarBridge()
-    bridge.status = dict(rx_bytes=0, rx_alt_gpio=2, rx_alt_bytes=120,
-                         rx_gpio_level=1, rx_alt_gpio_level=0,
+    bridge.status = dict(rx_bytes=0, rx_gpio_level=1,
                          packet_usable_readings=12, packet_invalid_data_readings=2,
                          packet_strength_warnings=1, packet_zero_distances=3,
                          zero_speed_packets=4,
                          index_transitions=8, index_invalid=0, index_duplicates=0,
                          index_backwards=0)
     snapshot = bridge.snapshot()
-    assert snapshot["rx_alt_bytes"] == 120 and snapshot["rx_alt_gpio"] == 2
-    assert snapshot["rx_gpio_level"] == 1 and snapshot["rx_alt_gpio_level"] == 0
+    assert snapshot["rx_gpio_level"] == 1 and "rx_alt_bytes" not in snapshot
     assert snapshot["rx_bytes"] == 0 and snapshot["frames"] == 0
     assert snapshot["last_scan_quality"] is None
     assert snapshot["points"] == []
@@ -701,7 +702,7 @@ def test_pid_snapshot_exposes_target_and_retained_diagnostics():
     bridge.connected = bridge.validated = True
     snapshot = bridge.snapshot()
     assert snapshot["motor_control"] == "pid"
-    assert snapshot["max_duty"] == 1
+    assert snapshot["max_duty"] == 0.7
     assert snapshot["target_hz"] == 5.0
     assert snapshot["duty_raw"] == 0
     assert snapshot["last_run_duty_raw"] == 2048
@@ -709,7 +710,7 @@ def test_pid_snapshot_exposes_target_and_retained_diagnostics():
     message = motor_status_message(dict(bridge.status, motor="RUN", stop_reason="none"))
     assert "PID 5 Hz" in message
     assert "khuyến nghị 5–6 Hz" in message
-    assert "trần 100%" in message
+    assert "trần 70%" in message
 
 
 def test_last_scan_packet_completeness_is_separate_from_distance_returns():
@@ -789,8 +790,9 @@ def test_http_token_and_same_origin_are_required_for_control():
         with urllib.request.urlopen(url) as response:
             html = response.read().decode()
             assert "test-token" in html and "motor_locked" in html
-            assert "LiDAR Radar · ORC M4/A1" in html
-            assert "ORC K2 · M4/A1" in html
+            assert "LiDAR Radar · ORC D3/D4" in html
+            assert "ORC K2 · D3/D4 · TB6612" in html
+            assert "M4/A1" not in html
             assert "ORC M4/A0" not in html
             assert "Bắt đầu quét · 100% cố định" in html
             assert "Packet qua checksum" in html
