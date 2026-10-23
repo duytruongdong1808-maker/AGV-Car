@@ -328,7 +328,7 @@ class JsonLink:
                     message = decode_console_line(line)
                 except ProtocolError as error:
                     self.malformed += 1
-                    print(f"Bỏ record lỗi: {error}", file=sys.stderr)
+                    print(f"Skipping invalid record: {error}", file=sys.stderr)
                     continue
                 if message is not None:
                     self.messages.append(message)
@@ -488,7 +488,7 @@ def request_termux_fd(args, original_argv: list[str]) -> int:
     resumed_args = [value for value in resumed_args if value != "--start"]
     requested = args.device
     while True:
-        print("USB đã ngắt; watchdog dừng motor. Chờ kết nối lại (không tự start).",
+        print("USB disconnected; the watchdog stops the motor. Waiting to reconnect (no automatic start).",
               file=sys.stderr, flush=True)
         device = choose_termux_device(requested, wait_for_device=True)
         if "--device" in resumed_args:
@@ -846,7 +846,7 @@ def _prepare_live(link: JsonLink, start_requested: bool,
     if start_requested:
         check_start_safety(hello, status, expected_board)
     elif status["motor"] != "STOP":
-        print(f"Motor đang {status['motor']} khi kết nối; gửi STOP trước serve/stream.",
+        print(f"Motor is {status['motor']} on connection; sending STOP before serve/stream.",
               file=sys.stderr)
         link.send("stop")
         ack = link.wait_ack("stop", 2.0)

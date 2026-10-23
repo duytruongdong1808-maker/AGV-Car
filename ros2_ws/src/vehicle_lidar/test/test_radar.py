@@ -134,7 +134,7 @@ def test_control_revision_lock_message_is_actionable_for_old_firmware(revision):
         status["firmware_control_revision"] = revision
     message = motor_status_message(status)
     assert "control revision 3" in message
-    assert "nạp firmware ORC_K2 mới" in message
+    assert "Flash the latest ORC_K2 firmware" in message
 
 
 @pytest.mark.parametrize(
@@ -233,7 +233,7 @@ def test_start_based_on_pre_stop_generation_is_rejected_without_usb_write():
     before_stop = bridge.snapshot()["command_generation"]
 
     bridge.command("stop")
-    with pytest.raises(ValueError, match="vừa thay đổi"):
+    with pytest.raises(ValueError, match="has changed"):
         bridge.command("start", before_stop)
 
     assert writes == ["stop", "status"]
@@ -275,7 +275,7 @@ def test_firmware_status_age_blocks_start_but_not_stop(monkeypatch):
     snapshot = bridge.snapshot()
     assert snapshot["status_fresh"] is False
     assert snapshot["status_age_ms"] == 4000
-    with pytest.raises(ValueError, match="đã cũ"):
+    with pytest.raises(ValueError, match="is stale"):
         bridge.command("start", snapshot["command_generation"])
     bridge.command("stop")
     assert writes == ["stop", "status"]
@@ -335,7 +335,7 @@ def test_acknowledged_start_and_stop_are_confirmed_by_firmware_ack(monkeypatch):
         assert bridge.snapshot()["command_pending"] is None
         assert bridge.snapshot()["command_error"] == ""
         assert bridge.snapshot()["motor"] == "RUN"
-        assert "xác nhận motor RUN" in bridge.snapshot()["message"]
+        assert "confirmed motor RUN" in bridge.snapshot()["message"]
 
         bridge.command("stop")
         deadline = time.monotonic() + 1
@@ -343,7 +343,7 @@ def test_acknowledged_start_and_stop_are_confirmed_by_firmware_ack(monkeypatch):
             time.sleep(0.005)
         assert bridge.snapshot()["command_pending"] is None
         assert bridge.snapshot()["motor"] == "STOP"
-        assert "xác nhận motor STOP" in bridge.snapshot()["message"]
+        assert "confirmed motor STOP" in bridge.snapshot()["message"]
     finally:
         bridge.disconnect()
 
@@ -367,8 +367,8 @@ def test_negative_ack_sets_actionable_error_without_confirming_stop(monkeypatch)
             time.sleep(0.005)
         snapshot = bridge.snapshot()
         assert snapshot["command_pending"] is None
-        assert "Hub từ chối lệnh START" in snapshot["command_error"]
-        assert "trạng thái motor" in snapshot["command_error"]
+        assert "Hub rejected START" in snapshot["command_error"]
+        assert "motor state" in snapshot["command_error"]
     finally:
         bridge.disconnect()
 
@@ -392,7 +392,7 @@ def test_missing_ack_and_nonmatching_status_timeout_to_unknown(monkeypatch):
     snapshot = bridge.snapshot()
 
     assert snapshot["command_pending"] is None
-    assert "chưa xác định" in snapshot["command_error"]
+    assert "is unknown" in snapshot["command_error"]
     assert snapshot["motor"] == "STOP"
     assert writes == ["start", "status"]
 
@@ -420,7 +420,7 @@ def test_disconnect_and_reconnect_invalidate_pending_generation(monkeypatch):
         assert disconnected["command_pending"] is None
         assert disconnected["command_generation"] > initial["command_generation"]
         assert disconnected["status_fresh"] is False
-        assert "chờ xác nhận" in disconnected["command_error"]
+        assert "waiting for command confirmation" in disconnected["command_error"]
 
         bridge.connect("fixture-only")
         deadline = time.monotonic() + 2
@@ -430,7 +430,7 @@ def test_disconnect_and_reconnect_invalidate_pending_generation(monkeypatch):
         reconnected = bridge.snapshot()
         assert reconnected["command_generation"] > disconnected["command_generation"]
         assert reconnected["status_fresh"] is True
-        with pytest.raises(ValueError, match="vừa thay đổi"):
+        with pytest.raises(ValueError, match="has changed"):
             bridge.command("start", initial["command_generation"])
         assert device.writes.count("start") == 1
     finally:
@@ -444,10 +444,10 @@ def test_ps4_stop_reasons_have_specific_status_messages(reason):
 
 def test_overspeed_stop_has_uart_diagnostic_message():
     message = motor_status_message(dict(motor="STOP", stop_reason="overspeed"))
-    assert "3 packet" in message
+    assert "3 fresh measurement packets" in message
     assert "300 ms" in message
-    assert "6,5 Hz" in message
-    assert "UART 115200" in message
+    assert "6.5 Hz" in message
+    assert "115200 baud UART" in message
 
 
 def test_discovery_discards_malformed_usb_tail_before_validating(monkeypatch):
@@ -461,7 +461,7 @@ def test_discovery_discards_malformed_usb_tail_before_validating(monkeypatch):
     try:
         bridge.connect("fixture-only")
         assert not bridge.validated
-        with pytest.raises(ValueError, match="Kết nối"):
+        with pytest.raises(ValueError, match="Connect"):
             bridge.command("start")
         deadline = time.monotonic() + 4
         while not bridge.validated and time.monotonic() < deadline:
@@ -706,11 +706,11 @@ def test_pid_snapshot_exposes_target_and_retained_diagnostics():
     assert snapshot["target_hz"] == 5.0
     assert snapshot["duty_raw"] == 0
     assert snapshot["last_run_duty_raw"] == 2048
-    assert "7 giây" in motor_status_message(bridge.status)
+    assert "7 seconds" in motor_status_message(bridge.status)
     message = motor_status_message(dict(bridge.status, motor="RUN", stop_reason="none"))
     assert "PID 5 Hz" in message
-    assert "khuyến nghị 5–6 Hz" in message
-    assert "trần 100%" in message
+    assert "recommended 5–6 Hz" in message
+    assert "ceiling 100%" in message
 
 
 def test_last_scan_packet_completeness_is_separate_from_distance_returns():
@@ -794,14 +794,14 @@ def test_http_token_and_same_origin_are_required_for_control():
             assert "ORC K2 · PWM D5 · RX D6 · TB6612" in html
             assert "M4/A1" not in html
             assert "ORC M4/A0" not in html
-            assert "Bắt đầu quét · 100% cố định" in html
-            assert "Packet qua checksum" in html
-            assert "Packet checksum hợp lệ" not in html
-            assert "Packet đo đúng index" in html
-            assert "Nhận đủ 90 packet" in html and "Thiếu/lỗi packet" in html
-            assert "điểm có khoảng cách" in html and "last_scan_packets_complete" in html
-            assert "packet_usable_readings" in html and "Bộ đếm parser/index" in html
-            assert "last_scan_quality" in html and "Chưa có frame scan hợp lệ" in html
+            assert "Start scan · fixed 100%" in html
+            assert "Packets passing checksum" in html
+            assert "Checksum-valid packets" not in html
+            assert "Packets with valid index" in html
+            assert "All 90 packets received" in html and "Missing/bad packets" in html
+            assert "points with distance" in html and "last_scan_packets_complete" in html
+            assert "packet_usable_readings" in html and "Firmware parser/index counters" in html
+            assert "last_scan_quality" in html and "No valid scan frame yet" in html
             assert "./radarApi.js" in html
         with urllib.request.urlopen(url + "/radarApi.js") as response:
             assert response.headers.get_content_type() == "application/javascript"

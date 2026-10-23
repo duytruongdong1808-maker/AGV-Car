@@ -25,7 +25,7 @@ describe("standalone radar requests", () => {
     const api = createRadarApi({ token: "test-token", timeoutMs: 30, fetcher });
     const request = api.request("/api/state");
     const rejected = expect(request).rejects.toThrow(
-      "không phản hồi trong thời gian chờ",
+      "did not respond before the timeout",
     );
 
     await vi.advanceTimersByTimeAsync(30);

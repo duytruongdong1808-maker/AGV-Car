@@ -76,10 +76,10 @@ machine as the browser. For a different local radar port, set
 backend with `--http-port 18768` when running separately. Restart Vite or rebuild static files after changing
 it. Only HTTP URLs on `localhost` or `127.0.0.1` are accepted; credentials,
 non-root paths, query strings and fragments are rejected at build/server startup.
-Use **Tải lại radar** after starting/restarting the backend;
+Use **Reload radar** after starting/restarting the backend;
 the expandable help remains available if the frame cannot load. If the child
 does not confirm readiness, the tab hides the broken browser frame and shows
-the endpoint, startup instructions and explicit retry. **Mở riêng**
+the endpoint, startup instructions and explicit retry. **Open in new tab**
 opens the same original radar in a separate tab. The iframe talks directly to its
 own origin and keeps the backend's token/Host/Origin protections; the main
 dashboard never proxies USB commands or receives its session token.

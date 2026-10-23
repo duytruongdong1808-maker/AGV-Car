@@ -36,7 +36,7 @@ export function createRadarApi({
       const result = await response.json();
       if (!response.ok) {
         const error = new Error(
-          result.error || "Không thực hiện được yêu cầu.",
+          result.error || "Unable to complete the request.",
         );
         error.status = response.status;
         throw error;
@@ -46,16 +46,16 @@ export function createRadarApi({
       if (timedOut) {
         throw new Error(
           data?.action === "stop"
-            ? "Hết thời gian chờ STOP; bo chưa xác nhận trạng thái motor. Kiểm tra status trước khi thao tác tiếp."
-            : "Cầu radar không phản hồi trong thời gian chờ. Kiểm tra kết nối rồi thử lại.",
+            ? "STOP timed out; the board has not confirmed motor state. Check status before taking further action."
+            : "The radar bridge did not respond before the timeout. Check the connection, then try again.",
         );
       }
       if (outerSignal?.aborted) {
-        throw new Error("Yêu cầu đã được thay thế bởi thao tác mới hơn.");
+        throw new Error("Request superseded by a newer action.");
       }
       throw error instanceof Error
         ? error
-        : new Error("Không thực hiện được yêu cầu radar.");
+        : new Error("Unable to complete the radar request.");
     } finally {
       clearTimeout(timer);
       outerSignal?.removeEventListener("abort", cancel);
@@ -64,7 +64,7 @@ export function createRadarApi({
 
   function command(action, expectedGeneration) {
     if (action !== "start" && action !== "stop") {
-      throw new Error("Lệnh motor không được hỗ trợ.");
+      throw new Error("Unsupported motor command.");
     }
     const id = ++latestActionId;
     if (action === "stop") activeStartController?.abort();

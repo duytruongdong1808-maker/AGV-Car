@@ -29,16 +29,16 @@ from .usb_bridge import (
 HERE = Path(__file__).resolve().parent
 
 STOP_MESSAGES = {
-    "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → D6/GPIO9 (dây trắng cổng D5/D6).",
-    "packet_timeout": "Đã tự dừng: mất packet LiDAR quá 1,5 giây.",
-    "target_speed_not_reached": "Đã tự dừng: tốc độ quét chưa đạt ngưỡng sau 10 giây.",
-    "overspeed": "Đã tự dừng: ít nhất 3 packet đo mới báo trên 6,5 Hz trong khoảng thời gian tối thiểu 300 ms; kiểm tra tốc độ motor và đường UART 115200 baud.",
-    "host_heartbeat_timeout": "Đã tự dừng: mất heartbeat từ máy tính.",
-    "pwm_feedback_fault": "Đã tự dừng: phản hồi chân PWM D5/GPIO8 (dây vàng D5/D6) tới TB6612 không đúng.",
-    "hardware_interlock": "Đã dừng theo liên động phần cứng hoặc tác vụ điều khiển.",
-    "host_stop": "Hub đã xác nhận dừng motor theo lệnh người dùng.",
-    "ps4_toggle_off": "Đã dừng LiDAR bằng nút tròn trên PS4.",
-    "ps4_disconnected": "Đã tự dừng LiDAR vì tay cầm PS4 mất kết nối.",
+    "startup_timeout": "Auto-stopped: no valid LiDAR packet received within 7 seconds. Check motor power, sensor 5 V power, and TX → D6/GPIO9 (white wire on D5/D6).",
+    "packet_timeout": "Auto-stopped: no LiDAR packets for more than 1.5 seconds.",
+    "target_speed_not_reached": "Auto-stopped: scan speed did not reach the threshold within 10 seconds.",
+    "overspeed": "Auto-stopped: at least 3 fresh measurement packets reported over 6.5 Hz across at least 300 ms; check motor speed and the 115200 baud UART link.",
+    "host_heartbeat_timeout": "Auto-stopped: host heartbeat lost.",
+    "pwm_feedback_fault": "Auto-stopped: incorrect feedback on PWM D5/GPIO8 (yellow D5/D6 wire) to the TB6612.",
+    "hardware_interlock": "Stopped by a hardware interlock or the control task.",
+    "host_stop": "Hub confirmed the motor stopped at the user’s request.",
+    "ps4_toggle_off": "LiDAR stopped using the PS4 Circle button.",
+    "ps4_disconnected": "LiDAR auto-stopped because the PS4 controller disconnected.",
 }
 
 
@@ -48,21 +48,21 @@ def motor_status_message(status):
             (type(status.get("firmware_control_revision")) is not int or
              status.get("firmware_control_revision") != ORC_K2_CONTROL_REVISION)):
         return (
-            "Motor LiDAR đang khóa: firmware cần control revision 3 (D3/D4 + TB6612). "
-            "Hãy nạp firmware ORC_K2 mới, kết nối lại và xác nhận "
-            "firmware_control_revision=3 trong hello/status."
+            "LiDAR motor locked: firmware requires control revision 3 (D5/D6 + TB6612). "
+            "Flash the latest ORC_K2 firmware, reconnect, and confirm "
+            "firmware_control_revision=3 in hello/status."
         )
     if status.get("motor") == "STOP" and status.get("stop_reason") in STOP_MESSAGES:
         return STOP_MESSAGES[status["stop_reason"]]
     if not orc_power_allowed(status):
-        return "Motor LiDAR đang khóa: chưa xác minh nguồn hoặc cấu hình chế độ thử chưa hợp lệ."
+        return "LiDAR motor locked: power is unverified or the bench profile is invalid."
     if status.get("motor_bench_override") is True:
         percent = round(status["max_duty"] * 100)
         if status.get("motor_control") == "pid":
-            return f"CHẠY THỬ TB6612 · PID {status.get('target_hz', 5):g} Hz (khuyến nghị 5–6 Hz) · trần {percent}% PWM; nguồn motor chưa xác minh."
-        mode = "cố định" if status.get("motor_control") == "fixed_full" else "tối đa"
-        return f"CHẠY THỬ TB6612 · {mode} {percent}% PWM; nguồn motor chưa xác minh."
-    return "Đã kết nối ORC_K2. Bấm Bắt đầu quét."
+            return f"TB6612 BENCH TEST · PID {status.get('target_hz', 5):g} Hz (recommended 5–6 Hz) · ceiling {percent}% PWM; motor power is unverified."
+        mode = "fixed" if status.get("motor_control") == "fixed_full" else "maximum"
+        return f"TB6612 BENCH TEST · {mode} {percent}% PWM; motor power is unverified."
+    return "ORC_K2 connected. Press Start scan."
 
 
 class RadarBridge:
@@ -92,7 +92,7 @@ class RadarBridge:
         self.last_angle = 0
         self.mode = "none"
         self.error = ""
-        self.message = "Chọn cổng USB rồi kết nối."
+        self.message = "Select a USB port, then connect."
         self.last_client = time.monotonic()
         self.rates = deque()
         self.recent = deque(maxlen=40)
@@ -124,13 +124,13 @@ class RadarBridge:
 
     def _connect(self, port):
         if self.replay_mode:
-            raise ValueError("Replay không mở USB hoặc điều khiển motor.")
+            raise ValueError("Replay does not open USB or control the motor.")
         if not isinstance(port, str):
-            raise ValueError("Cổng USB không hợp lệ.")
+            raise ValueError("Invalid USB port.")
         normalized = os.path.normcase(os.path.realpath(port))
         available = {os.path.normcase(os.path.realpath(p.device)) for p in list_ports.comports()}
         if normalized not in available:
-            raise ValueError("Không tìm thấy cổng " + port + ".")
+            raise ValueError("Port not found: " + port + ".")
         with self.lock:
             if self.connected and self.port.upper() == port.upper():
                 return
@@ -147,8 +147,8 @@ class RadarBridge:
         try:
             device.open()
         except serial.SerialException as error:
-            raise ValueError("Không mở được " + port +
-                             ". Đóng serial monitor bằng Ctrl+C rồi thử lại.") from error
+            raise ValueError("Unable to open " + port +
+                             ". Close the serial monitor with Ctrl+C, then try again.") from error
         with self.lock:
             self.serial = device
             self.port = port
@@ -168,7 +168,7 @@ class RadarBridge:
             self.error = ""
             self.command_error = ""
             self.stop_reason = ""
-            self.message = "Đang kiểm tra bo LiDAR..."
+            self.message = "Checking the LiDAR board..."
             self.rates.clear()
             self.exit.clear()
             self.touch()
@@ -190,25 +190,25 @@ class RadarBridge:
     def command(self, action, expected_generation=None):
         self.touch()
         if action not in ("start", "stop"):
-            raise ValueError("Lệnh không được hỗ trợ.")
+            raise ValueError("Unsupported command.")
         if self.replay_mode:
-            raise ValueError("Replay không điều khiển motor.")
+            raise ValueError("Replay does not control the motor.")
         with self.lock:
             now = time.monotonic()
             self._expire_command_locked(now)
             if not self.connected or not self.validated:
-                raise ValueError("Kết nối và kiểm tra bo trước khi điều khiển motor.")
+                raise ValueError("Connect and validate the board before controlling the motor.")
             if action == "start":
                 if type(expected_generation) is not int:
-                    raise ValueError("Lệnh START cần command_generation hiện tại từ /api/state.")
+                    raise ValueError("START requires the current command_generation from /api/state.")
                 if expected_generation != self.command_generation:
-                    raise ValueError("Trạng thái LiDAR vừa thay đổi. Cập nhật trạng thái rồi thử lại.")
+                    raise ValueError("LiDAR state has changed. Refresh the state, then try again.")
                 if not self._status_fresh_locked(now):
-                    raise ValueError("Status firmware đã cũ. Chờ status mới trước khi chạy motor.")
+                    raise ValueError("Firmware status is stale. Wait for fresh status before starting the motor.")
                 if self.command_pending:
-                    raise ValueError("Đang chờ xác nhận lệnh motor trước đó.")
+                    raise ValueError("Waiting for confirmation of the previous motor command.")
                 if self.command_error:
-                    raise ValueError("Lệnh trước chưa có trạng thái xác định. Gửi STOP rồi chờ xác nhận trước khi thử START.")
+                    raise ValueError("The previous command has an unknown outcome. Send STOP and wait for confirmation before trying START.")
                 try:
                     check_start_safety(self.hello or {}, dict(self.status), "ORC_K2")
                 except ProtocolError as error:
@@ -224,9 +224,9 @@ class RadarBridge:
             self.command_expected_motor = "RUN" if action == "start" else "STOP"
             if action == "start":
                 self.stop_reason = ""
-                self.message = "Đã gửi START; đang chờ bo xác nhận RUN."
+                self.message = "START sent; waiting for the board to confirm RUN."
             else:
-                self.message = "Đã gửi STOP; đang chờ bo xác nhận STOP."
+                self.message = "STOP sent; waiting for the board to confirm STOP."
         try:
             # A STOP that advances the generation while START waits for the
             # serial lock prevents that older START from being written late.
@@ -234,7 +234,7 @@ class RadarBridge:
                 with self.lock:
                     if (generation != self.command_generation or
                             self.command_pending != action):
-                        raise ValueError("Lệnh đã bị thay thế bởi một lệnh mới hơn; lệnh cũ chưa được gửi.")
+                        raise ValueError("Command superseded by a newer command; the old command was not sent.")
                 self._write(action)
                 with self.lock:
                     if (generation == self.command_generation and
@@ -251,7 +251,7 @@ class RadarBridge:
                     self.command_issued = False
                     self.command_expected_motor = None
                     self.command_error = (
-                        "Không xác định được trạng thái motor sau lỗi gửi lệnh: " + str(error)
+                        "Motor state is unknown after a command send error: " + str(error)
                     )
                     self.message = self.command_error
             raise
@@ -268,8 +268,8 @@ class RadarBridge:
             self.command_deadline = 0.0
             self.command_generation += 1
             self.command_error = (
-                f"Chưa nhận xác nhận cho lệnh {action.upper()} sau 3 giây; "
-                "trạng thái motor chưa xác định. Kiểm tra status trước khi thử lại."
+                f"No confirmation for {action.upper()} after 3 seconds; "
+                "motor state is unknown. Check status before trying again."
             )
             self.message = self.command_error
 
@@ -283,7 +283,7 @@ class RadarBridge:
         self.command_status_baseline = self.status_counter
         self.command_expected_motor = None
         if pending and reason:
-            self.command_error = f"{reason} Trạng thái motor chưa xác định."
+            self.command_error = f"{reason} Motor state is unknown."
 
     def _confirm_command_status_locked(self, status):
         if (self.command_issued and self.command_expected_motor and
@@ -294,7 +294,7 @@ class RadarBridge:
             self.command_issued = False
             self.command_expected_motor = None
             self.command_error = ""
-            self.message = "Firmware status đã xác nhận motor " + status["motor"] + "."
+            self.message = "Firmware status confirmed motor " + status["motor"] + "."
             return True
         return False
 
@@ -320,14 +320,14 @@ class RadarBridge:
                     action not in ("start", "stop")):
                 return
             if obj.get("ok") is False:
-                detail = str(obj.get("stop_reason", "lệnh bị từ chối"))
+                detail = str(obj.get("stop_reason", "command rejected"))
                 self.command_pending = None
                 self.command_deadline = 0.0
                 self.command_issued = False
                 self.command_expected_motor = None
                 self.command_error = (
-                    f"Hub từ chối lệnh {action.upper()}: {detail}. "
-                    "Kiểm tra trạng thái motor trước khi thử lại."
+                    f"Hub rejected {action.upper()}: {detail}. "
+                    "Check motor state before trying again."
                 )
                 self.message = self.command_error
             elif obj.get("ok") is True and obj.get("motor") == expected_motor:
@@ -336,7 +336,7 @@ class RadarBridge:
                 self.command_issued = False
                 self.command_expected_motor = None
                 self.command_error = ""
-                self.message = "Hub đã xác nhận motor " + expected_motor + "."
+                self.message = "Hub confirmed motor " + expected_motor + "."
 
     def disconnect(self):
         with self.lifecycle_lock:
@@ -344,7 +344,7 @@ class RadarBridge:
 
     def _disconnect(self):
         with self.lock:
-            self._invalidate_command_locked("Ngắt kết nối khi đang chờ xác nhận lệnh.")
+            self._invalidate_command_locked("Disconnected while waiting for command confirmation.")
             self.last_status_at = None
         device = self.serial
         if device and device.is_open:
@@ -364,18 +364,18 @@ class RadarBridge:
             if thread.is_alive():
                 with self.lock:
                     self.connected = self.validated = False
-                raise ValueError("Reader USB chưa kết thúc; chưa mở kết nối mới.")
+                raise ValueError("USB reader has not stopped; a new connection cannot be opened yet.")
         with self.lock:
             self.serial = None
             self.connected = False
             self.validated = False
             self.connecting = False
-            self.message = "Đã ngắt USB; đã yêu cầu STOP, chưa có xác nhận sau ngắt kết nối."
+            self.message = "USB disconnected; STOP requested, with no confirmation after disconnect."
 
     def _accept_scan(self, scan, source):
         scan = validate_scan(scan)
         if source == "live" and scan["target_board"] != "ORC_K2":
-            raise ProtocolError("Live scan không khớp profile ORC_K2")
+            raise ProtocolError("Live scan does not match the ORC_K2 profile")
         quality_fields = (
             "packet_count", "missing_packets", "checksum_errors",
             "duplicate_packets", "out_of_order_packets",
@@ -407,7 +407,7 @@ class RadarBridge:
     def replay(self, path):
         frames = load_replay(path)
         with self.lock:
-            self._invalidate_command_locked("Replay đã thay đổi nguồn dữ liệu.")
+            self._invalidate_command_locked("Replay changed the data source.")
             self.command_error = ""
             self.last_status_at = None
         self.replay_mode = True
@@ -415,7 +415,7 @@ class RadarBridge:
         self.port = "REPLAY"
         self.status = dict(target_board=frames[0]["target_board"], firmware=frames[0]["firmware"],
                            motor="STOP", motor_power_validated=False)
-        self.message = "REPLAY: dữ liệu từ bản ghi; không kết nối USB hoặc chạy motor."
+        self.message = "REPLAY: recorded data; USB is not connected and the motor is not driven."
         self.exit.clear()
         def run():
             boot = secrets.randbits(32)
@@ -448,7 +448,7 @@ class RadarBridge:
                 heartbeat.check()
                 now = time.monotonic()
                 if not self.validated and now - began > 6:
-                    raise ValueError("Hub chưa trả hello/status tương thích LDS02RR ORC_K2.")
+                    raise ValueError("Hub has not returned compatible LDS02RR ORC_K2 hello/status.")
                 if self.hub:
                     self.hub.accept_clients()
                 if now - heartbeat_at >= 1:
@@ -465,7 +465,7 @@ class RadarBridge:
                     self._write("stop")
                     timeout_stop_sent = True
                     with self.lock:
-                        self.message = "Đã yêu cầu dừng vì giao diện không còn kết nối."
+                        self.message = "Stop requested because the UI disconnected."
                 elif now - self.last_client <= 4:
                     timeout_stop_sent = False
                 raw = device.readline(16385)
@@ -473,7 +473,7 @@ class RadarBridge:
                     continue
                 pending.extend(raw)
                 if len(pending) > 16384:
-                    raise ValueError("USB record vượt giới hạn 16 KiB.")
+                    raise ValueError("USB record exceeds the 16 KiB limit.")
                 if not pending.endswith(b"\n"):
                     continue
                 raw = bytes(pending)
@@ -497,8 +497,8 @@ class RadarBridge:
                     if (hello["target_board"] != "ORC_K2" or hello["lidar_model"] != "LDS02RR" or
                             hello.get("firmware") != ORC_K2_FIRMWARE or
                             not orc_identity_matches(hello)):
-                        raise ValueError("Không đúng profile ORC_K2 v8: Grove D6/GPIO9 RX, "
-                                         "D5/GPIO8 PWM, TB6612FNG ngoài.")
+                        raise ValueError("Incorrect ORC_K2 v8 profile: Grove D6/GPIO9 RX, "
+                                         "D5/GPIO8 PWM, external TB6612FNG.")
                     with self.lock:
                         self.hello = hello
                 elif kind == "status":
@@ -506,7 +506,7 @@ class RadarBridge:
                     if (status.get("target_board") != "ORC_K2" or
                             status.get("firmware") != ORC_K2_FIRMWARE or
                             not orc_identity_matches(status)):
-                        raise ValueError("Status không khớp profile ORC_K2 v8, D6/GPIO9 RX, "
+                        raise ValueError("Status does not match the ORC_K2 v8 profile, D6/GPIO9 RX, "
                                          "D5/GPIO8 PWM, TB6612FNG.")
                     status_at = time.monotonic()
                     with self.lock:
@@ -522,8 +522,8 @@ class RadarBridge:
                                 pass
                             elif self.command_pending:
                                 self.message = (
-                                    "Đã gửi " + self.command_pending.upper() +
-                                    "; đang chờ bo xác nhận " +
+                                    "Sent " + self.command_pending.upper() +
+                                    "; waiting for the board to confirm " +
                                     self.command_expected_motor + "."
                                 )
                             elif self.command_error:
@@ -540,7 +540,7 @@ class RadarBridge:
         except (OSError, ValueError, ProtocolError, UsbError, serial.SerialException) as error:
             with self.lock:
                 self.error = str(error)
-                self.message = "Mất kết nối; trạng thái STOP chưa được xác nhận."
+                self.message = "Connection lost; STOP state has not been confirmed."
         finally:
             heartbeat.stop()
             try:
@@ -552,7 +552,7 @@ class RadarBridge:
                 device.close()
             with self.lock:
                 self._invalidate_command_locked(
-                    "USB ngắt trước khi bo xác nhận lệnh."
+                    "USB disconnected before the board confirmed the command."
                 )
                 self.last_status_at = None
                 self.connected = self.validated = self.connecting = False
@@ -670,7 +670,7 @@ def make_handler(bridge, token):
 
         def do_GET(self):
             if not self.valid_host():
-                self.respond(403, {"error": "Host không hợp lệ."})
+                self.respond(403, {"error": "Invalid host."})
                 return
             if self.path in ("/", "/index.html"):
                 body = (HERE / "radar.html").read_text(encoding="utf-8")
@@ -693,22 +693,22 @@ def make_handler(bridge, token):
             elif self.path == "/favicon.ico":
                 self.respond(204, b"", "image/x-icon")
             else:
-                self.respond(404, {"error": "Không tìm thấy trang."})
+                self.respond(404, {"error": "Page not found."})
 
         def do_POST(self):
             host = self.headers.get("Host", "")
             origin = self.headers.get("Origin", "")
             if (not self.valid_host() or self.headers.get("X-Radar-Token") != token or
                     (origin and origin not in ("http://" + host,))):
-                self.respond(403, {"error": "Yêu cầu điều khiển không hợp lệ."})
+                self.respond(403, {"error": "Invalid control request."})
                 return
             try:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 4096:
-                    raise ValueError("Nội dung yêu cầu không hợp lệ.")
+                    raise ValueError("Invalid request body.")
                 obj = json.loads(self.rfile.read(size))
                 if not isinstance(obj, dict):
-                    raise ValueError("Yêu cầu không hợp lệ.")
+                    raise ValueError("Invalid request.")
                 if self.path == "/api/connect":
                     bridge.connect(obj.get("port", ""))
                 elif self.path == "/api/disconnect":
@@ -720,7 +720,7 @@ def make_handler(bridge, token):
                     self.respond(200, {"ok": True, **result})
                     return
                 else:
-                    self.respond(404, {"error": "Không hỗ trợ yêu cầu này."})
+                    self.respond(404, {"error": "Unsupported request."})
                     return
                 self.respond(200, {"ok": True})
             except (ValueError, OSError, ProtocolError, serial.SerialException) as error:
@@ -747,7 +747,7 @@ def main():
     parser.add_argument("--parent-stdin", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.replay and args.port:
-        parser.error("--replay và --port không dùng cùng nhau")
+        parser.error("--replay and --port cannot be used together")
     hub = ClientHub(args.tcp_port)
     bridge = RadarBridge(hub)
     token = secrets.token_urlsafe(24)
