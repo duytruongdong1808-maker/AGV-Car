@@ -8,9 +8,9 @@ aggregation từ cùng project. Đây là xem scan; chưa phải SLAM hoặc b�
 
 | LDS02RR / TB6612 | ORC hub và nguồn |
 | --- | --- |
-| TX LiDAR, logic 3,3 V | Grove D4 / GPIO7 (dây trắng), UART1 RX, 115200 8N1 |
+| TX LiDAR, logic 3,3 V | Grove D5/D6 dây trắng = D6 / GPIO9, UART1 RX, 115200 8N1 |
 | RX LiDAR | Không nối; firmware không gán UART TX |
-| TB6612 PWMA | Grove D3 / GPIO6 (dây vàng), LEDC 10 kHz |
+| TB6612 PWMA | Grove D5/D6 dây vàng = D5 / GPIO8, LEDC 10 kHz |
 | TB6612 AO1 / AO2 | MOT+ / MOT− của LiDAR; AO2 không nối GND |
 | TB6612 VCC, STBY, AIN1 | 3,3 V (dây đỏ Grove chỉ khi đo đúng 3,3 V) |
 | TB6612 AIN2, BIN1/BIN2/PWMB | GND |
@@ -19,8 +19,8 @@ aggregation từ cùng project. Đây là xem scan; chưa phải SLAM hoặc b�
 
 Motor LiDAR không còn đi qua cổng M4 hay Motor Driver V2: firmware không gửi
 lệnh I2C nào cho LiDAR. Host bridge chỉ chấp nhận firmware ORC_K2
-`orc-lds02rr-8`, control revision 3, RX GPIO7, PWM GPIO6, `dir_gpio=-1`,
-`motor_port=D3` và `motor_driver=TB6612FNG`. Firmware v1–v7 (mapping A1/GPIO2,
+`orc-lds02rr-8`, control revision 3, RX GPIO9, PWM GPIO8, `dir_gpio=-1`,
+`motor_port=D5` và `motor_driver=TB6612FNG`. Firmware v1–v7 (mapping A1/GPIO2,
 M4/PWM14/DIR13 hoặc cũ hơn) đều bị từ chối. Kiểm tra hello/status readback báo
 v8 và mapping D3/D4 trước khi vận hành.
 
@@ -37,10 +37,11 @@ minh tốc độ hoặc độ ổn định trên thiết bị thật.
 Calibration thực
 `kMeasuredLidarMaxDuty` trong `include/vehicle_measurements.h` vẫn bằng **0**.
 Firmware v8 dùng `motor_control=pid`, mục tiêu mặc định 5 Hz, khuyến nghị 5–6 Hz,
-`kLidarMotorBenchOverride=true`, `kLidarFixedFullDuty=false` và `max_duty=0.7`.
-START rõ ràng cho PID điều chỉnh tới mục tiêu với trần duty bench 70%, khoảng
-3,5 V trung bình trên VM 5 V. Host chỉ chấp nhận metadata PID bench đúng
-v8/RX7/PWM6/D3/TB6612 với trần 0,7 và target 5–6 Hz. PID đã hiệu chuẩn có trần
+`kLidarMotorBenchOverride=true`, `kLidarFixedFullDuty=false` và `max_duty=1.0`.
+START rõ ràng khởi động motor ở 100% (5 V trên VM) và giữ mức đó tới packet tốc
+độ hợp lệ đầu tiên, vì PID chỉ chạy khi có packet và 50% (2,5 V) không kéo được
+motor. Sau đó PID điều chỉnh về mục tiêu. Host chỉ chấp nhận metadata PID bench
+đúng v8/RX9/PWM8/D5/TB6612 với trần 1,0 và target 5–6 Hz. PID đã hiệu chuẩn có trần
 tối đa 80%. Nếu PID chạm trần mà scan chưa đạt 5 Hz, nâng `kBenchMaxDuty` trong
 `lib/lidar/lidar_policy.h` và hằng `ORC_K2_BENCH_MAX_DUTY` của host cùng lúc.
 
@@ -107,10 +108,10 @@ ros2 launch vehicle_lidar lidar.launch.py
 Radar server là tiến trình duy nhất mở USB và chuyển scan qua TCP localhost
 8769. ROS node chỉ đọc TCP. **Không chạy thêm `usb_bridge serve` hoặc serial
 monitor khi radar đang giữ USB.** Chỉ có scan live sau khi firmware v8 đã được
-chủ động nạp, hello/status readback xác nhận D4/GPIO7 RX và D3/GPIO6 PWM qua
+chủ động nạp, hello/status readback xác nhận D6/GPIO9 RX và D5/GPIO8 PWM qua
 TB6612FNG, wiring đúng và người dùng bấm START. Host v8 từ chối firmware v1–v7.
 
-`max_duty=0.7` và phản hồi GPIO cho biết mức lệnh/đầu ra được xác nhận;
+`max_duty=1.0` và phản hồi GPIO cho biết mức lệnh/đầu ra được xác nhận;
 chúng không xác nhận tốc độ motor hay chất lượng scan. Chi tiết kết nối phân biệt
 frame nhận đủ 90 packet với packet thiếu/lỗi, checksum, thứ tự packet và số điểm
 có khoảng cách. Đủ packet không đồng nghĩa 360 tia có phản hồi: bề mặt/tường

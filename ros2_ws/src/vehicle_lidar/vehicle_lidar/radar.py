@@ -29,12 +29,12 @@ from .usb_bridge import (
 HERE = Path(__file__).resolve().parent
 
 STOP_MESSAGES = {
-    "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → D4/GPIO7 (dây trắng Grove).",
+    "startup_timeout": "Đã tự dừng: sau 7 giây chưa nhận packet LiDAR hợp lệ. Kiểm tra nguồn motor, nguồn 5 V cảm biến và dây TX → D6/GPIO9 (dây trắng cổng D5/D6).",
     "packet_timeout": "Đã tự dừng: mất packet LiDAR quá 1,5 giây.",
     "target_speed_not_reached": "Đã tự dừng: tốc độ quét chưa đạt ngưỡng sau 10 giây.",
     "overspeed": "Đã tự dừng: ít nhất 3 packet đo mới báo trên 6,5 Hz trong khoảng thời gian tối thiểu 300 ms; kiểm tra tốc độ motor và đường UART 115200 baud.",
     "host_heartbeat_timeout": "Đã tự dừng: mất heartbeat từ máy tính.",
-    "pwm_feedback_fault": "Đã tự dừng: phản hồi chân PWM D3/GPIO6 tới TB6612 không đúng.",
+    "pwm_feedback_fault": "Đã tự dừng: phản hồi chân PWM D5/GPIO8 (dây vàng D5/D6) tới TB6612 không đúng.",
     "hardware_interlock": "Đã dừng theo liên động phần cứng hoặc tác vụ điều khiển.",
     "host_stop": "Hub đã xác nhận dừng motor theo lệnh người dùng.",
     "ps4_toggle_off": "Đã dừng LiDAR bằng nút tròn trên PS4.",
@@ -497,8 +497,8 @@ class RadarBridge:
                     if (hello["target_board"] != "ORC_K2" or hello["lidar_model"] != "LDS02RR" or
                             hello.get("firmware") != ORC_K2_FIRMWARE or
                             not orc_identity_matches(hello)):
-                        raise ValueError("Không đúng profile ORC_K2 v8: Grove D4/GPIO7 RX, "
-                                         "D3/GPIO6 PWM, TB6612FNG ngoài.")
+                        raise ValueError("Không đúng profile ORC_K2 v8: Grove D6/GPIO9 RX, "
+                                         "D5/GPIO8 PWM, TB6612FNG ngoài.")
                     with self.lock:
                         self.hello = hello
                 elif kind == "status":
@@ -506,8 +506,8 @@ class RadarBridge:
                     if (status.get("target_board") != "ORC_K2" or
                             status.get("firmware") != ORC_K2_FIRMWARE or
                             not orc_identity_matches(status)):
-                        raise ValueError("Status không khớp profile ORC_K2 v8, D4/GPIO7 RX, "
-                                         "D3/GPIO6 PWM, TB6612FNG.")
+                        raise ValueError("Status không khớp profile ORC_K2 v8, D6/GPIO9 RX, "
+                                         "D5/GPIO8 PWM, TB6612FNG.")
                     status_at = time.monotonic()
                     with self.lock:
                         self.status = status

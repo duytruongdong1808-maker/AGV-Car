@@ -637,17 +637,17 @@ def test_resource_snapshot_preserves_unknowns_and_isolates_mutable_metrics():
 def test_driver_diagnostics_do_not_claim_motor_voltage_or_rotation():
     bridge = RadarBridge()
     assert bridge.snapshot()["motor_driver"] is None
-    bridge.status = dict(motor_port="D3", motor_driver="TB6612FNG",
+    bridge.status = dict(motor_port="D5", motor_driver="TB6612FNG",
                          motor="RUN", scan_hz=0, rx_bytes=0, ros_dropped=7)
     snapshot = bridge.snapshot()
-    assert snapshot["motor_port"] == "D3"
+    assert snapshot["motor_port"] == "D5"
     assert snapshot["motor_driver"] == "TB6612FNG"
     assert snapshot["ros_dropped"] == 7
     assert snapshot["scan_hz"] == 0 and snapshot["rx_bytes"] == 0
     # The external TB6612 has no I2C bus step, so no bus fault is reported.
     assert "motor_bus_ok" not in snapshot
-    assert "D4/GPIO7" in motor_status_message(dict(motor="STOP", stop_reason="startup_timeout"))
-    assert "D3/GPIO6" in motor_status_message(dict(motor="STOP", stop_reason="pwm_feedback_fault"))
+    assert "D6/GPIO9" in motor_status_message(dict(motor="STOP", stop_reason="startup_timeout"))
+    assert "D5/GPIO8" in motor_status_message(dict(motor="STOP", stop_reason="pwm_feedback_fault"))
 
 
 def test_rx_diagnostics_do_not_become_scan_data():
@@ -702,7 +702,7 @@ def test_pid_snapshot_exposes_target_and_retained_diagnostics():
     bridge.connected = bridge.validated = True
     snapshot = bridge.snapshot()
     assert snapshot["motor_control"] == "pid"
-    assert snapshot["max_duty"] == 0.7
+    assert snapshot["max_duty"] == 1
     assert snapshot["target_hz"] == 5.0
     assert snapshot["duty_raw"] == 0
     assert snapshot["last_run_duty_raw"] == 2048
@@ -710,7 +710,7 @@ def test_pid_snapshot_exposes_target_and_retained_diagnostics():
     message = motor_status_message(dict(bridge.status, motor="RUN", stop_reason="none"))
     assert "PID 5 Hz" in message
     assert "khuyến nghị 5–6 Hz" in message
-    assert "trần 70%" in message
+    assert "trần 100%" in message
 
 
 def test_last_scan_packet_completeness_is_separate_from_distance_returns():
@@ -790,8 +790,8 @@ def test_http_token_and_same_origin_are_required_for_control():
         with urllib.request.urlopen(url) as response:
             html = response.read().decode()
             assert "test-token" in html and "motor_locked" in html
-            assert "LiDAR Radar · ORC D3/D4" in html
-            assert "ORC K2 · D3/D4 · TB6612" in html
+            assert "LiDAR Radar · ORC D5/D6" in html
+            assert "ORC K2 · PWM D5 · RX D6 · TB6612" in html
             assert "M4/A1" not in html
             assert "ORC M4/A0" not in html
             assert "Bắt đầu quét · 100% cố định" in html

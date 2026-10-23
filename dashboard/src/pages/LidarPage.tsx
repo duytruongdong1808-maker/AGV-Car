@@ -74,7 +74,7 @@ export function LidarPage({
     <section className="lidar-page" hidden={!active} aria-label="LiDAR radar">
       <div className="lidar-toolbar">
         <div>
-          <strong>Radar LDS02RR · D3 PWM / D4 RX (GPIO6 / GPIO7)</strong>
+          <strong>Radar LDS02RR · D5 PWM / D6 RX (GPIO8 / GPIO9)</strong>
           <p>Refresh the USB port, Connect, then explicitly Start scan.</p>
         </div>
         <div className="lidar-actions">

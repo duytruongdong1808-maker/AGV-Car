@@ -38,6 +38,9 @@ class LDS_NEATO_XV11 : public LDS {
     virtual result_t setScanPIDSamplePeriodMs(uint32_t sample_period_ms) override;
     // Set the internal PID ceiling before start; running changes are rejected.
     result_t setMotorDutyLimit(float maximum);
+    // Duty held from start() until the first speed packet, capped by the limit.
+    // The PID never runs without feedback, so this must break the motor away.
+    result_t setMotorStartupDuty(float duty);
 
   protected:
     static constexpr float DEFAULT_SCAN_RPM = 300.0f;
@@ -70,6 +73,10 @@ class LDS_NEATO_XV11 : public LDS {
     float scan_rpm_setpoint; // desired scan RPM
     bool motor_enabled = false;
     float motor_duty_limit_ = 1.0f;
+    float motor_startup_duty_ = 0.5f;
+    float startup_duty() const {
+      return motor_duty_limit_ < motor_startup_duty_ ? motor_duty_limit_ : motor_startup_duty_;
+    }
     bool pid_initialized_ = false;
     int eState;
 

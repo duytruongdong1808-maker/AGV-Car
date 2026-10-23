@@ -300,6 +300,38 @@ TEST_F(Lds02rrDriverTest, NoFeedbackStartupHoldsTheBoundedHalfDutyCommand) {
     }
 }
 
+TEST_F(Lds02rrDriverTest, StartupDutyIsHeldUntilFeedbackThenPidTakesOver) {
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorStartupDuty(1.0f), LDS::RESULT_OK);
+    decoder_.init();
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 1.0f);
+    EXPECT_NEAR(motor_outputs.back(), 1.0f, 0.001f);
+
+    // A stalled motor sends no speed packets; the full kick must persist.
+    for (uint32_t now = 1020; now <= 2000; now += 20) {
+        fake_millis = now;
+        decoder_.loop();
+        EXPECT_FLOAT_EQ(decoder_.pwm(), 1.0f);
+    }
+
+    fake_millis += 20;
+    feed(make_packet(0xa0, 7.0f));  // Spun up past the target: PID reduces duty.
+    EXPECT_LT(decoder_.pwm(), 1.0f);
+}
+
+TEST_F(Lds02rrDriverTest, StartupDutyIsCappedByLimitAndValidated) {
+    ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
+    for (float invalid : {0.0f, -0.1f, 1.01f, std::numeric_limits<float>::quiet_NaN()})
+        EXPECT_EQ(decoder_.setMotorStartupDuty(invalid), LDS::ERROR_INVALID_VALUE);
+    ASSERT_EQ(decoder_.setMotorStartupDuty(1.0f), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorDutyLimit(0.3f), LDS::RESULT_OK);
+    decoder_.init();
+    ASSERT_EQ(decoder_.start(), LDS::RESULT_OK);
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.3f);
+    EXPECT_EQ(decoder_.setMotorStartupDuty(0.8f), LDS::ERROR_NOT_READY);
+}
+
 TEST_F(Lds02rrDriverTest, ConfiguredDutyLimitConstrainsStartupAndPidReversal) {
     ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
     ASSERT_EQ(decoder_.setMotorDutyLimit(0.3f), LDS::RESULT_OK);

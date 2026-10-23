@@ -18,13 +18,14 @@ namespace orc_profile {
 // External TB6612 VM uses a separate regulated 5 V supply. Zero means no
 // verified calibration for this new motor/supply combination.
 // With zero calibration, positive output requires the explicit bench override
-// below; the 70% bench ceiling is not proof of motor-voltage compatibility.
+// below; the 100% bench ceiling is not proof of motor-voltage compatibility.
 // Set a measured value only after validating this hardware. No serial override.
 constexpr float kMeasuredLidarMaxDuty = 0.0f;
 // Explicit operator-requested bring-up override, not a measured calibration.
 // It permits PID bring-up with the existing bench duty ceiling below.
 constexpr bool kLidarMotorBenchOverride = true;
-// Follow the selected LDS02RR speed target under the explicit 70% bench ceiling.
+// Start at the explicit 100% bench ceiling, then follow the selected LDS02RR
+// speed target once packets report rotation.
 constexpr bool kLidarFixedFullDuty = false;
 
 constexpr float kMeasuredWheelBaseXM = orc_robot_config::wheel_base_x;

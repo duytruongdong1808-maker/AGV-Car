@@ -7,9 +7,9 @@ from test_reference_host import make_scan
 
 def identity():
     common = dict(protocol="lds02rr-usb.v1", firmware="orc-lds02rr-8", target_board="ORC_K2",
-                  lidar_model="LDS02RR", motor="STOP", rx_gpio=7, pwm_gpio=6, dir_gpio=-1,
-                  motor_port="D3", motor_driver="TB6612FNG", motor_power_validated=False,
-                  motor_bench_override=True, motor_control="pid", max_duty=0.7, target_hz=5.0,
+                  lidar_model="LDS02RR", motor="STOP", rx_gpio=9, pwm_gpio=8, dir_gpio=-1,
+                  motor_port="D5", motor_driver="TB6612FNG", motor_power_validated=False,
+                  motor_bench_override=True, motor_control="pid", max_duty=1.0, target_hz=5.0,
                   firmware_control_revision=3,
                   uart_baud=115200, scan_slots=360, range_unit="mm",
                   angle_mapping="driver_callback_degrees", invalid_range_mm=0,
@@ -22,13 +22,15 @@ def test_v8_pid_bench_profile_defaults_to_5hz_without_voltage_validation():
     check_start_safety(hello, status, "ORC_K2")
     assert status["motor_power_validated"] is False
     assert status["motor_bench_override"] is True
-    assert status["motor_control"] == "pid" and status["target_hz"] == 5.0 and status["max_duty"] == 0.7
+    assert status["motor_control"] == "pid" and status["target_hz"] == 5.0 and status["max_duty"] == 1.0
 
 
 @pytest.mark.parametrize("field,value", [
     # The retired M4/A1 mapping and neighbouring pins must all be refused.
-    ("rx_gpio", 2), ("rx_gpio", 6), ("pwm_gpio", 14), ("pwm_gpio", 7), ("dir_gpio", 13),
-    ("dir_gpio", 0), ("motor_port", "M4"), ("motor_port", "D4"),
+    # So must the abandoned D3/D4 (RX7/PWM6) and D4/D6 (RX7/PWM9) mappings.
+    ("rx_gpio", 2), ("rx_gpio", 7), ("pwm_gpio", 14), ("pwm_gpio", 6), ("pwm_gpio", 9),
+    ("dir_gpio", 13), ("dir_gpio", 0), ("motor_port", "M4"), ("motor_port", "D3"),
+    ("motor_port", "D6"),
     ("motor_driver", "MDV2"), ("motor_driver", None),
     ("firmware", "orc-lds02rr-1"), ("firmware", "orc-lds02rr-2"),
     ("firmware", "orc-lds02rr-3"), ("firmware", "orc-lds02rr-4"),
@@ -39,7 +41,7 @@ def test_v8_pid_bench_profile_defaults_to_5hz_without_voltage_validation():
     ("motor_control", "fixed_full"), ("target_hz", 4.0),
     ("target_hz", 6.01), ("target_hz", 7.0),
     ("target_hz", math.nan), ("target_hz", math.inf), ("target_hz", True),
-    ("max_duty", 0), ("max_duty", 0.8), ("max_duty", 1.0),
+    ("max_duty", 0), ("max_duty", 0.7), ("max_duty", 0.8),
     ("max_duty", 1.01), ("max_duty", math.nan), ("max_duty", True),
 ])
 def test_start_requires_v8_pid_range_and_both_matching_identities(field, value):
@@ -103,8 +105,8 @@ def test_explicit_pid_5hz_default_bench_override_allows_start_without_calibratio
         check_start_safety(hello, status, "ORC_K2")
 
 
-@pytest.mark.parametrize("maximum", [0, 0.3, 0.69, 0.71, 0.8, 1.0, 1.01, math.nan, True])
-def test_unverified_bench_pid_requires_exact_seventy_percent_ceiling(maximum):
+@pytest.mark.parametrize("maximum", [0, 0.3, 0.7, 0.8, 0.99, 1.01, math.nan, True])
+def test_unverified_bench_pid_requires_exact_full_duty_ceiling(maximum):
     hello, status = identity()
     status["max_duty"] = maximum
     with pytest.raises(ProtocolError):

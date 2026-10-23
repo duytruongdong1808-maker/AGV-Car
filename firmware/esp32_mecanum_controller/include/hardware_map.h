@@ -5,7 +5,7 @@
 #include "vehicle_measurements.h"
 
 // Motor Driver V2 ports are logical bitmasks. M1/M2/E1/E2 use I2C;
-// M3 uses local PWM; LiDAR uses an external TB6612 on Grove D3/D4.
+// M3 uses local PWM; LiDAR uses an external TB6612 on the Grove D5/D6 port.
 
 namespace orc_profile {
 
@@ -22,11 +22,13 @@ constexpr uint8_t kMpu6050Address1 = 0x69;
 constexpr int kM3In1Pin = 5;  // Yolo Uno D2
 constexpr int kM3In2Pin = 4;  // Yolo Uno A3
 
-constexpr int kLidarRxPin = 7;  // Grove D4, UART1 RX; TX is not connected
-constexpr int kLidarPwmPin = 6;  // Grove D3 -> external TB6612 PWMA
+// On this hub the D3/D4 port did not carry GPIO6 (yellow stayed at 0 V while
+// GPIO6 was HIGH); a probe confirmed both D5/D6 wires are live GPIOs.
+constexpr int kLidarRxPin = 9;  // Grove D5/D6 white (D6), UART1 RX; TX is not connected
+constexpr int kLidarPwmPin = 8;  // Grove D5/D6 yellow (D5) -> external TB6612 PWMA
 constexpr int kLidarDirPin = -1;  // AIN1/STBY tied to 3V3, AIN2 tied to GND
 constexpr uint32_t kLidarBaud = 115200;
-constexpr const char* kLidarMotorPort = "D3";
+constexpr const char* kLidarMotorPort = "D5";
 
 // OhStem Motor Driver V2 port bitmasks: M1, M2, M3, E1, E2.
 constexpr uint8_t kWheelPorts[4] = {0x01, 0x02, 0x10, 0x20};

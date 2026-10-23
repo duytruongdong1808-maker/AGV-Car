@@ -118,7 +118,10 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     status_.hz = 0.0f;
     const float max_motor_duty = lidar::effective_max_duty(
         orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride);
-    if (decoder_.setMotorDutyLimit(max_motor_duty) != LDS::RESULT_OK) {
+    // Start at the ceiling: the PID only runs on speed packets, and a stalled
+    // motor sends none, so a low start duty would never be raised.
+    if (decoder_.setMotorDutyLimit(max_motor_duty) != LDS::RESULT_OK ||
+        decoder_.setMotorStartupDuty(max_motor_duty) != LDS::RESULT_OK) {
         emergency_stop("driver_start_failed");
         return false;
     }

@@ -1,7 +1,8 @@
 # ESP32 mecanum controller
 
-LDS02RR uses **Grove D3/D4 and an external TB6612FNG**: GPIO6 drives
-PWMA and UART1 receives TX on GPIO7 at 115200 baud. A0/A1 and the hub M4
+LDS02RR uses **an external TB6612FNG on the Grove D5/D6 port**: the yellow wire
+(D5, GPIO8) drives PWMA and UART1 receives TX on the white wire (D6, GPIO9) at
+115200 baud. On this hub the D3/D4 port did not carry GPIO6/GPIO7. A0/A1 and the hub M4
 motor outputs are no longer used for LiDAR. The sensor and TB6612 VM use a
 separate regulated 5 V supply; TB6612 VCC/STBY/AIN1 use 3.3 V, with AIN2 at GND.
 All grounds are common. The Grove red power wire is left disconnected.
@@ -14,7 +15,7 @@ unchanged: the existing bridge still expects v7/M4/A1 and cannot START this v8
 profile until a later host update. The existing USB console and PS4 controls
 remain available. UART throughput can still produce partial scans near 6 Hz.
 
-See [wiring and bench checks](docs/hardware/lidar-d3-d4-tb6612.md).
+See [wiring and bench checks](docs/hardware/lidar-d5-d6-tb6612.md).
 The old DHT20/light sensor power-benchmark targets have been retired.
 The imported radar and ROS/RViz instructions are in
 [`vehicle_lidar`](../../ros2_ws/src/vehicle_lidar/README.md).

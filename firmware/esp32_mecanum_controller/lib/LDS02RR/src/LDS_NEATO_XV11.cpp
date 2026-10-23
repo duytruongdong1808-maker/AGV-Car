@@ -23,7 +23,7 @@ void LDS_NEATO_XV11::init() {
   motor_enabled = false;
   clearVars();
   cw = false;
-  pwm_val = motor_duty_limit_ < 0.5f ? motor_duty_limit_ : 0.5f;
+  pwm_val = startup_duty();
   pwm_last = pwm_val;
   scan_rpm = 0;
   speed_sample_pending = false;
@@ -69,6 +69,16 @@ LDS::result_t LDS_NEATO_XV11::setMotorDutyLimit(float maximum) {
     if (pwm_val < 0.0f) pwm_val = 0.0f;
     pwm_last = pwm_val;
   }
+  return RESULT_OK;
+}
+
+LDS::result_t LDS_NEATO_XV11::setMotorStartupDuty(float duty) {
+  if (!std::isfinite(duty) || duty <= 0.0f || duty > 1.0f)
+    return ERROR_INVALID_VALUE;
+  if (motor_enabled)
+    return ERROR_NOT_READY;
+
+  motor_startup_duty_ = duty;
   return RESULT_OK;
 }
 
@@ -323,7 +333,7 @@ LDS::result_t LDS_NEATO_XV11::start() {
   speed_sample_pending = false;
   packet_sequence_.reset();
   clearVars();
-  pwm_val = motor_duty_limit_ < 0.5f ? motor_duty_limit_ : 0.5f;
+  pwm_val = startup_duty();
   pwm_last = pwm_val;
   scanFreqPID.SetMode(PID_v1::MANUAL);
   scanFreqPID.SetMode(PID_v1::AUTOMATIC);

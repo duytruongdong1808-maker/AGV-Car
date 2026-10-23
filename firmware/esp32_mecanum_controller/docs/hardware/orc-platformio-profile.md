@@ -33,8 +33,8 @@ diagnostic read above.
 M1/M2/M3/E1/E2 are logical Motor Driver V2 ports. M1/M2/E1/E2 use I2C;
 M3 requires local ESP32 PWM on GPIO5 (D2) and GPIO4 (A3), as defined by
 [OhStem mdv2.py](https://github.com/AITT-VN/yolouno_extension_robotics/blob/main/mdv2.py).
-LiDAR now uses an external TB6612FNG: Grove D3/GPIO6 drives PWMA and
-D4/GPIO7 receives UART1 at 115200 baud. The hub M4 GPIO14/13 and the
+LiDAR now uses an external TB6612FNG on the Grove D5/D6 port: the yellow wire
+(D5, GPIO8) drives PWMA and the white wire (D6, GPIO9) receives UART1 at 115200 baud. The hub M4 GPIO14/13 and the
 A0/A1 analog Grove UARTs are not initialized for LiDAR. M3 continues using
 its existing local PWM callback; encoder counters remain on I2C.
 
@@ -50,7 +50,7 @@ PID, PS4 toggle, default 5 Hz/allowed 5–6 Hz, packet validation and watchdogs
 are preserved. Calibration is still unverified and the existing explicit
 bench override remains. Boot/reconnect are STOP and diagnostic disallows
 motor output. This new wiring has not been verified on hardware.
-See [LDS02RR D3/D4 + TB6612](lidar-d3-d4-tb6612.md).
+See [LDS02RR D5/D6 + TB6612](lidar-d5-d6-tb6612.md).
 
 ## M3 conveyor bench verification
 

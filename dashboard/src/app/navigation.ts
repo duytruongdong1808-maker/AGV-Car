@@ -41,7 +41,7 @@ export const NAV_ITEMS: NavItem[] = [
     key: "lidar",
     label: "LiDAR",
     icon: "lidar",
-    description: "LDS02RR radar · dedicated USB · TB6612 PWM on Grove D3, TX on D4 / GPIO7.",
+    description: "LDS02RR radar · dedicated USB · TB6612 PWM on Grove D5 / GPIO8, TX on D6 / GPIO9.",
   },
   {
     key: "settings",

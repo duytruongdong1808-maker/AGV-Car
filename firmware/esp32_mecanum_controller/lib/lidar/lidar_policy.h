@@ -30,9 +30,9 @@ inline bool power_validated(float maximum) {
     return std::isfinite(maximum) && maximum > 0.0f && maximum <= 0.8f;
 }
 
-// About 3.5 V average on the 5 V TB6612 VM: enough to reach the 5 Hz target
-// without letting an unsaturated PID start drive the LDS02RR motor flat out.
-constexpr float kBenchMaxDuty = 0.7f;
+// Full 5 V TB6612 VM. The PID holds its start duty until the first speed
+// packet, and 50% (2.5 V) did not break the LDS02RR motor away on the bench.
+constexpr float kBenchMaxDuty = 1.0f;
 inline bool bench_override(float measured, bool requested) {
     return measured == 0.0f && requested;
 }

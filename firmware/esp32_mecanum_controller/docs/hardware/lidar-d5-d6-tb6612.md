@@ -1,14 +1,15 @@
-# LDS02RR — Grove D3/D4 + TB6612 ngoài
+# LDS02RR — Grove D5/D6 + TB6612 ngoài
 
 Firmware `orc-lds02rr-8`, control revision **3**, thay đường M4/A0–A1 cũ.
-Đây là cấu hình phần mềm theo sơ đồ được chọn; chưa xác minh trên hub thực tế.
+Người dùng đã xác nhận LiDAR chạy ổn định trên hub với cách đấu dưới đây.
 
 ## Đấu dây
 
 | Điểm nguồn/tín hiệu | Nối tới |
 | --- | --- |
-| Grove D3 / GPIO6 (vàng theo cáp OhStem) | PWMA của TB6612 |
-| TX LiDAR, logic 3,3 V | Grove D4 / GPIO7 (trắng), UART1 RX 115200 8N1 |
+| Grove D5/D6 dây vàng = D5 / GPIO8 | PWMA của TB6612 |
+| TX LiDAR, logic 3,3 V | Grove D5/D6 dây trắng = D6 / GPIO9, UART1 RX 115200 8N1 |
+| Cổng D3/D4 | Không dùng: dây vàng đo 0 V khi GPIO6 đang HIGH |
 | Grove GND (đen) | Mass chung |
 | Grove nguồn (đỏ) | Không nối; bọc cách điện |
 | Pin dự phòng USB +5 V | VM TB6612 + VCC LiDAR + IN module ổn áp 5 V → 3,3 V |
@@ -19,12 +20,17 @@ Firmware `orc-lds02rr-8`, control revision **3**, thay đường M4/A0–A1 cũ.
 
 Laptop cấp nguồn hub qua USB. Không nối song song +5 V pin dự phòng với
 nguồn hub. Không nối AO2 vào GND, không cấp pin robot 7–12 V cho LiDAR.
-Xác nhận đúng cổng D3/D4, màu dây và OUT=3,3 V trước khi đấu khi đã ngắt nguồn.
+Xác nhận đúng cổng D5/D6, màu dây và OUT=3,3 V trước khi đấu khi đã ngắt nguồn.
+
+Trên hub ORC, nhãn cổng Grove không khớp hoàn toàn pinout Yolo UNO: ở cổng
+D3/D4, GPIO6 lên HIGH nhưng dây vàng D3 vẫn 0 V. Chỉ dùng chân đã đo xác nhận.
 
 ## Firmware
 
-- Chỉ mở UART1 RX GPIO7; không mở UART phụ ở A0/GPIO1 hoặc đọc A1/GPIO2.
-- GPIO6 điều khiển một đầu PWMA, 10 kHz / 11 bit, LEDC timer1/channel2.
+- Chỉ mở UART1 RX GPIO9; không mở UART phụ ở A0/GPIO1 hoặc đọc A1/GPIO2.
+- GPIO8 (dây vàng D5/D6) điều khiển một đầu PWMA, 10 kHz / 11 bit, LEDC
+  timer1/channel2. Đo bằng firmware dò tạm (GPIO8 HIGH, GPIO9 nháy 1 Hz) cho
+  thấy dây vàng D5 = GPIO8 và dây trắng D6 = GPIO9.
   AIN1/STBY và AIN2 được đấu cố định; `dir_gpio=-1` không phải chân cần cắm.
 - Không khởi tạo PWM GPIO14/13 của M4, không gửi lệnh START/STOP M4 qua I2C.
   Channel3 được để trống. Thư viện vẫn có thể xử lý STOP toàn bộ cổng của hub.
@@ -34,22 +40,32 @@ Xác nhận đúng cổng D3/D4, màu dây và OUT=3,3 V trước khi đấu khi
   diagnostic không chạy motor. Sau STOP phải có START mới.
 - Giữ calibration `kMeasuredLidarMaxDuty=0` và bench override hiện có; chưa
   ghi nhận điện áp/dòng hay duty của bộ nguồn mới là đã đo. Trần duty bench là
-  **70%** (`kBenchMaxDuty`, khoảng 3,5 V trung bình trên VM 5 V); `max_duty=0.7`.
+  **100%** (`kBenchMaxDuty`, 5 V trên VM); `max_duty=1.0`. START khởi động ở
+  trần và giữ tới packet tốc độ hợp lệ đầu tiên (`setMotorStartupDuty`), vì 50%
+  (2,5 V) không kéo được motor khi chạy thử.
 - Lỗi LEDC là lỗi cục bộ (`pwm_fault`), không đánh dấu mất Motor Driver V2.
-- PCNT phản hồi **pad GPIO6**, không đo RPM motor và không đo AIN1/AIN2.
+- PCNT phản hồi **pad GPIO8**, không đo RPM motor và không đo AIN1/AIN2.
 
 `hello/status` phải báo `firmware=orc-lds02rr-8`,
-`firmware_control_revision=3`, `rx_gpio=7`, `pwm_gpio=6`, `dir_gpio=-1`,
-`motor_port=D3`, `motor_driver=TB6612FNG`, `motor_bus_required=false`.
+`firmware_control_revision=3`, `rx_gpio=9`, `pwm_gpio=8`, `dir_gpio=-1`,
+`motor_port=D5`, `motor_driver=TB6612FNG`, `motor_bus_required=false`.
 Host `vehicle_lidar` (radar/dashboard, ROS bridge) chỉ chấp nhận đúng danh tính
-v8 này với trần bench 0,7 và từ chối firmware v1–v7 (M4/A1). Khởi động lại
+v8 này với trần bench 1,0 và từ chối firmware v1–v7 (M4/A1). Khởi động lại
 backend radar sau khi cập nhật. Không có dữ liệu RX phụ/I2C motor ở bản này.
 
 ## Kiểm tra
 
 Build `s3_serial`, `s3_diagnostic`, `s3_wheel_test`, chạy unit test firmware,
-và metadata; test `vehicle_lidar` và preflight cho host. Chưa nạp hoặc xác nhận khả năng quay/scan trên phần cứng.
+và metadata; test `vehicle_lidar` và preflight cho host.
 Sau khi đấu dây: kiểm STOP lúc boot, kiểm hello/status, START thủ công và
 quan sát packet/scan, sau đó STOP và xác nhận motor dừng thật.
 
 Lịch sử M4/A1 cũ được giữ trong [tài liệu cũ](lidar-m4-a0.md).
+
+## Hub reset liên tục sau lỗi I2C
+
+Nếu log khởi động lặp lại `Wire ... Error 263` rồi `task_wdt ... orc_control`,
+bus I2C (GPIO11/12: Motor Driver V2 0x54, PS4 0x55, IMU 0x68) không trả lời.
+Thường do tắt pin chính khi hub vẫn cắm USB: Motor Driver V2 mất nguồn hoặc
+một thiết bị giữ SDA/SCL ở mức thấp. Tắt pin và rút USB vài giây, bật pin
+trước rồi cắm USB. Nạp `s3_i2c_scan` để xem mức SDA/SCL và địa chỉ đang trả lời.

@@ -14,12 +14,13 @@ ORC_K2_CONTROL_REVISION = 3
 ORC_K2_MIN_TARGET_HZ = 5.0
 ORC_K2_MAX_TARGET_HZ = 6.0
 ORC_K2_TARGET_HZ = 5.0
-# External TB6612 on Grove D3/D4: AIN1/STBY tied to 3V3, so no direction GPIO.
+# External TB6612 on the Grove D5/D6 port: yellow D5 (GPIO8) drives PWMA and
+# white D6 (GPIO9) receives LiDAR TX. AIN1/STBY tied to 3V3, so no direction GPIO.
 ORC_K2_DIR_GPIO = -1
-ORC_K2_MOTOR_PORT = "D3"
+ORC_K2_MOTOR_PORT = "D5"
 ORC_K2_MOTOR_DRIVER = "TB6612FNG"
-ORC_K2_BENCH_MAX_DUTY = 0.7
-BOARD_PINS = {"S3_N16R8": (16, 15), "ORC_K2": (7, 6)}
+ORC_K2_BENCH_MAX_DUTY = 1.0
+BOARD_PINS = {"S3_N16R8": (16, 15), "ORC_K2": (9, 8)}
 MAX_RANGE_MM = 16383
 MAX_JSON_LINE_BYTES = 16 * 1024
 
@@ -128,7 +129,7 @@ def _check_orc_power(record: dict[str, Any]) -> None:
     if record.get("target_board") == "ORC_K2":
         if record.get("firmware") != ORC_K2_FIRMWARE or not orc_identity_matches(record):
             raise ProtocolError(
-                "LiDAR motor locked: ORC_K2 firmware v8 mapping RX7(D4)/PWM6(D3) "
+                "LiDAR motor locked: ORC_K2 firmware v8 mapping RX9(D6)/PWM8(D5) "
                 "with external TB6612FNG is required"
             )
         control_revision = record.get("firmware_control_revision")
@@ -154,7 +155,7 @@ def _check_orc_power(record: dict[str, Any]) -> None:
                       numeric_maximum and 0 < maximum <= 0.8 and valid_target)
         if not (bench_pid or calibrated):
             raise ProtocolError(
-                "LiDAR motor locked: ORC_K2 v8 requires bench (70%) or calibrated PID at 5-6 Hz"
+                "LiDAR motor locked: ORC_K2 v8 requires bench (100%) or calibrated PID at 5-6 Hz"
             )
         return
 

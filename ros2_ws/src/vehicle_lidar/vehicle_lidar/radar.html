@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LiDAR Radar · ORC D3/D4</title>
+<title>LiDAR Radar · ORC D5/D6</title>
 <style>
 :root{color-scheme:dark;--bg:#071016;--surface:#101d26;--border:#21343e;--text:#e7f3f4;--muted:#8da7b3;--green:#72f3b1;--red:#ff8585;--blue:#75c6ed}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",sans-serif}
@@ -218,7 +218,7 @@ import { createRadarApi } from './radarApi.js';
   el('stop').disabled=!connected||!ready||replay;
   el('connect').disabled=busy||replay;
   el('refreshPorts').disabled=busy||replay;
-   var boardName=obj.board==='ORC_K2'?'ORC K2 · D3/D4 · TB6612':obj.board==='STICKS3'?'StickS3':'ESP32-S3 N16R8';
+   var boardName=obj.board==='ORC_K2'?'ORC K2 · PWM D5 · RX D6 · TB6612':obj.board==='STICKS3'?'StickS3':'ESP32-S3 N16R8';
    el('boardTitle').textContent='LDS02RR · '+(obj.board?boardName:'ESP32-S3')+' · Radar khoảng cách 360°';
   el('portHint').textContent=connected?boardName+' · '+obj.port+' · firmware '+obj.firmware+' · PWM G'+obj.pwm_gpio+'/RX G'+obj.rx_gpio:'Đóng serial monitor trước khi kết nối.';
   el('stopHint').textContent=obj.board==='STICKS3'?'Có thể dừng bằng nút B trên StickS3.':'Bấm Dừng motor trước khi tháo dây.';
@@ -242,7 +242,7 @@ import { createRadarApi } from './radarApi.js';
   el('message').className='message'+(obj.error||commandError||stoppedFault||!statusFresh&&!replay?' error':'');
   var raw=typeof obj.duty_raw==='number'?obj.duty_raw:'—';
   var feedback=obj.motor_control==='fixed_full'&&obj.duty_raw>=2048?'mức HIGH (100%)':typeof obj.pwm_hz==='number'?format(obj.pwm_hz,0)+' Hz':'—';
-  el('diagnostics').textContent='Packet qua checksum: '+obj.valid_packets.toLocaleString('vi-VN')+' · Lỗi checksum: '+obj.checksum_errors+' · RX: '+(obj.rx_bytes==null?'—':obj.rx_bytes)+' byte · PWM D3 raw hiện tại: '+raw+' · Phản hồi GPIO: '+feedback+' · Raw lần chạy trước: '+(obj.last_run_duty_raw==null?'—':obj.last_run_duty_raw)+' · Hz lần chạy trước: '+(obj.last_run_pwm_hz==null?'—':format(obj.last_run_pwm_hz,0));
+  el('diagnostics').textContent='Packet qua checksum: '+obj.valid_packets.toLocaleString('vi-VN')+' · Lỗi checksum: '+obj.checksum_errors+' · RX: '+(obj.rx_bytes==null?'—':obj.rx_bytes)+' byte · PWM D5 raw hiện tại: '+raw+' · Phản hồi GPIO: '+feedback+' · Raw lần chạy trước: '+(obj.last_run_duty_raw==null?'—':obj.last_run_duty_raw)+' · Hz lần chạy trước: '+(obj.last_run_pwm_hz==null?'—':format(obj.last_run_pwm_hz,0));
   if(obj.measurement_packets!=null)el('diagnostics').textContent+=' · Packet đo đúng index: '+obj.measurement_packets+'.';
   el('diagnostics').textContent+=' · Driver motor: '+(obj.motor_driver||'firmware chưa báo')+(obj.motor_port?' qua '+obj.motor_port:'')+' (không qua I2C) · Mức RX D4: '+(obj.rx_gpio_level==null?'—':obj.rx_gpio_level)+' · GPIO không đo điện áp hoặc vòng quay motor.';
   if(obj.last_scan_quality){

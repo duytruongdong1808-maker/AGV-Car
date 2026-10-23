@@ -1,5 +1,5 @@
 > **LỊCH SỬ — không dùng cho firmware v8.** Cấu hình hiện tại là
-> [Grove D3/D4 + TB6612 ngoài](lidar-d3-d4-tb6612.md). Nội dung bên dưới
+> [Grove D5/D6 + TB6612 ngoài](lidar-d5-d6-tb6612.md). Nội dung bên dưới
 > ghi lại các lần thử M4/A1 trước khi chuyển dây.
 
 # LDS02RR — ORC M4/A1 (giắc A0–A1)
