@@ -3,11 +3,23 @@ import type {
   DataSource,
   RobotTelemetry,
 } from "../../types/telemetry";
+import { evaluateRobotHealth, type HealthSummary } from "../../lib/robotHealth";
 import { Icon } from "../Icon";
 import { DataList, DataRow, Panel } from "../ui";
 import { pretty, yesNo } from "./format";
 
-function DiagnosticsRows({ telemetry }: { telemetry: RobotTelemetry }) {
+function checkTone(summary: HealthSummary, label: string) {
+  const ok = summary.checks.find((check) => check.label === label)?.ok;
+  return ok === true ? "good" : ok === false ? "warn" : "neutral";
+}
+
+function DiagnosticsRows({
+  telemetry,
+  summary,
+}: {
+  telemetry: RobotTelemetry;
+  summary: HealthSummary;
+}) {
   if (telemetry.source === "ros2") {
     const health = telemetry.rosHealth;
     const liveTone = (value: boolean | null | undefined) =>
@@ -55,7 +67,11 @@ function DiagnosticsRows({ telemetry }: { telemetry: RobotTelemetry }) {
               : "neutral"
         }
       />
-      <DataRow label="Stop reason" value={pretty(telemetry.stopReason)} />
+      <DataRow
+        label="Stop reason"
+        value={pretty(telemetry.stopReason)}
+        tone={checkTone(summary, "Stop reason")}
+      />
       <DataRow
         label="Heartbeat"
         value={yesNo(telemetry.hardware.heartbeatAlive, "Alive", "Lost")}
@@ -66,6 +82,26 @@ function DiagnosticsRows({ telemetry }: { telemetry: RobotTelemetry }) {
               ? "bad"
               : "neutral"
         }
+      />
+      <DataRow
+        label="Motor driver"
+        value={yesNo(telemetry.hardware.motorDriver, "Ready", "Missing")}
+        tone={checkTone(summary, "Motor driver")}
+      />
+      <DataRow
+        label="Driver I/O"
+        value={yesNo(telemetry.hardware.motorDriverIoOk, "OK", "Fault")}
+        tone={checkTone(summary, "Driver I/O")}
+      />
+      <DataRow
+        label="IMU"
+        value={yesNo(telemetry.hardware.imuReady, "Ready", "Missing")}
+        tone={checkTone(summary, "IMU")}
+      />
+      <DataRow
+        label="Gyro sample"
+        value={yesNo(telemetry.hardware.gyroSampleValid, "Valid", "Invalid")}
+        tone={checkTone(summary, "Gyro sample")}
       />
       <DataRow
         label="Drive calibration"
@@ -81,24 +117,6 @@ function DiagnosticsRows({ telemetry }: { telemetry: RobotTelemetry }) {
   );
 }
 
-function isNominal(telemetry: RobotTelemetry): boolean {
-  if (telemetry.source === "ros2") {
-    return (
-      telemetry.rosHealth.ros === true &&
-      telemetry.rosHealth.controller === true &&
-      telemetry.rosHealth.lidar === true &&
-      telemetry.rosHealth.localization === true
-    );
-  }
-  return (
-    (telemetry.state === "ready" || telemetry.state === "driving") &&
-    telemetry.fault === "none" &&
-    telemetry.hardware.heartbeatAlive === true &&
-    telemetry.hardware.motorDriver === true &&
-    telemetry.hardware.imuReady === true
-  );
-}
-
 export function DiagnosticsCard({
   source,
   telemetry,
@@ -108,8 +126,10 @@ export function DiagnosticsCard({
   telemetry: RobotTelemetry | null;
   connection: ConnectionState;
 }) {
-  const nominal = telemetry ? isNominal(telemetry) : false;
-  const waiting = !telemetry || connection !== "connected";
+  const summary = telemetry ? evaluateRobotHealth(telemetry) : null;
+  const waiting = !summary || connection !== "connected";
+  const verdict = summary?.verdict ?? "incomplete";
+  const nominal = verdict === "nominal";
   const tone = waiting ? "neutral" : nominal ? "good" : "warn";
   return (
     <Panel
@@ -133,19 +153,23 @@ export function DiagnosticsCard({
               ? "Waiting for data"
               : nominal
                 ? "All systems nominal"
-                : "Attention required"}
+                : verdict === "attention"
+                  ? "Attention required"
+                  : "Checks incomplete"}
           </strong>
           <span>
             {waiting
               ? "No current robot status received."
               : nominal
-                ? "Available checks report a healthy state."
-                : "One or more checks are missing or need attention."}
+                ? `All ${summary!.checks.length} checks report a healthy state.`
+                : verdict === "attention"
+                  ? `Needs attention: ${summary!.failing.join(", ")}.`
+                  : `Not reported: ${summary!.unknown.join(", ")}.`}
           </span>
         </div>
       </div>
-      {telemetry ? (
-        <DiagnosticsRows telemetry={telemetry} />
+      {telemetry && summary ? (
+        <DiagnosticsRows telemetry={telemetry} summary={summary} />
       ) : (
         <div className="empty-state">
           <span className="pulse-dot" />

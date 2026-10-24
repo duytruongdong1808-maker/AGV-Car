@@ -20,6 +20,7 @@ import {
 import { Icon } from "./Icon";
 import { Panel } from "./ui";
 import { describeControlSelection } from "../lib/operatorStatus";
+import { gestureLeaseLabel, robotDriveLabel } from "../lib/manualControlStatus";
 
 type ResourceState = "starting" | "ready" | "error";
 
@@ -587,7 +588,7 @@ export function GestureControlPanel({
                   : "Confirming firmware arm"
                 : controlMode === "camera"
                   ? "Camera mode · disarmed"
-                  : "PS4 mode · camera off";
+                  : "PS4 mode · gesture drive off";
   return (
     <div className="gesture-layout">
       <ol className="control-sequence" aria-label="Manual control sequence">
@@ -820,9 +821,12 @@ export function GestureControlPanel({
           <div className="camera-topline">
             <span className="camera-feed-tag">
               <i /> CAMERA / LOCAL
+              {cameraState === "ready" ? " · PREVIEW ON" : ""}
             </span>
-            <span>
-              {armed && firmwareConfirmed ? "LEASE ACTIVE" : "MOTOR OUTPUT OFF"}
+            <span className="camera-drive-status">
+              {gestureLeaseLabel(armed, firmwareConfirmed).toUpperCase()}
+              {" · "}
+              {robotDriveLabel(telemetry, fresh).toUpperCase()}
             </span>
           </div>
           {cameraState !== "ready" && (

@@ -1,16 +1,29 @@
-import type { DataSource, TrendSample } from "../../types/telemetry";
+import { formatAge } from "../../lib/format";
+import { trendStaleReason } from "../../lib/telemetryFreshness";
+import type {
+  ConnectionState,
+  DataSource,
+  RobotTelemetry,
+  TrendSample,
+} from "../../types/telemetry";
 import { SpeedTrend } from "../RobotVisuals";
 import { Panel } from "../ui";
 
 export function SpeedTrendCard({
   source,
   history,
-  stale,
+  connection,
+  telemetry,
+  now = Date.now(),
 }: {
   source: DataSource;
   history: TrendSample[];
-  stale: boolean;
+  connection: ConnectionState;
+  telemetry: RobotTelemetry | null;
+  now?: number;
 }) {
+  const staleReason = trendStaleReason(connection, telemetry, history);
+  const lastSampleAt = history.at(-1)?.time ?? null;
   return (
     <Panel
       title="Speed trend"
@@ -37,10 +50,11 @@ export function SpeedTrendCard({
           wz <small>rad/s</small>
         </span>
       </div>
-      <SpeedTrend history={history} stale={stale} />
-      {stale && (
-        <p className="panel-footnote">
-          Showing the last valid samples received before the connection changed.
+      <SpeedTrend history={history} stale={staleReason !== null} />
+      {staleReason && (
+        <p className="panel-footnote" role="status">
+          Not live: {staleReason}. Last valid sample{" "}
+          {formatAge(lastSampleAt, now).toLowerCase()}.
         </p>
       )}
     </Panel>

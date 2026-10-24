@@ -38,7 +38,8 @@ export function OverviewPage({
         <SpeedTrendCard
           source={source}
           history={history}
-          stale={connection !== "connected" && history.length > 0}
+          connection={connection}
+          telemetry={telemetry}
         />
         <DiagnosticsCard
           source={source}

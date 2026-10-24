@@ -3,12 +3,13 @@ import type {
   MemoryPoolResourceUsage,
   RobotTelemetry,
 } from "../../types/telemetry";
+import { DISPLAY_LOCALE } from "../../lib/format";
 import { DataList, DataRow, Metric, MetricGrid, Panel, type Tone } from "../ui";
 
 function resourceBytes(value: number | null | undefined): string {
   return value === null || value === undefined
     ? "N/A"
-    : `${value.toLocaleString()} B`;
+    : `${value.toLocaleString(DISPLAY_LOCALE)} B`;
 }
 
 function loadTone(percent: number | null): Tone | undefined {
