@@ -11,18 +11,8 @@ describe("missing-value formatting", () => {
     expect(formatValue(null)).toBe("-");
     expect(formatValue(undefined)).toBe("-");
     expect(formatValue(Number.NaN)).toBe("-");
-    const twoDecimals = new Intl.NumberFormat(undefined, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-      useGrouping: false,
-    });
-    const threeDecimals = new Intl.NumberFormat(undefined, {
-      minimumFractionDigits: 3,
-      maximumFractionDigits: 3,
-      useGrouping: false,
-    });
-    expect(formatValue(0)).toBe(twoDecimals.format(0));
-    expect(formatValue(-0.0002, { digits: 3 })).toBe(threeDecimals.format(0));
+    expect(formatValue(0)).toBe("0.00");
+    expect(formatValue(-0.0002, { digits: 3 })).toBe("0.000");
     expect(formatValue(0, { digits: 0, suffix: "%" })).toBe("0%");
   });
 

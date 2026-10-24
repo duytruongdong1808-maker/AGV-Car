@@ -51,10 +51,7 @@ describe("hardware resource diagnostics", () => {
 
     expect(markup).toContain("0%");
     expect(markup).toContain("50%");
-    const numbers = new Intl.NumberFormat();
-    expect(markup).toContain(
-      `${numbers.format(100)} B / ${numbers.format(1000)} B`,
-    );
+    expect(markup).toContain("100 B / 1,000 B");
     expect(markup).toContain("10%");
   });
 
