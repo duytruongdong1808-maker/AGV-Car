@@ -59,6 +59,16 @@ inline float commanded_duty(float request, float measured, bool override_request
     return active ? running_duty(request, measured, override_requested, fixed_full) : 0.0f;
 }
 
+// Fixed-run mode: the startup ceiling breaks the motor away; once a speed
+// packet proves rotation, hold this duty instead of following the PID.
+// Zero keeps PID control. The ceiling and overspeed/underspeed stops still apply.
+inline bool fixed_running_duty_valid(float duty) {
+    return std::isfinite(duty) && duty > 0.0f && duty <= 1.0f;
+}
+inline float settled_duty(float request, bool rotating, float fixed_running) {
+    return rotating && fixed_running_duty_valid(fixed_running) ? fixed_running : request;
+}
+
 inline uint32_t raw_duty(float request, float maximum) {
     return static_cast<uint32_t>(limited_duty(request, maximum) * kLidarFullDutyRaw + 0.5f);
 }
@@ -140,6 +150,7 @@ public:
         }
     }
     bool active() const { return active_; }
+    bool rotating() const { return active_ && have_packet_; }
     const char* reason() const { return reason_; }
 private:
     void reset_overspeed() {

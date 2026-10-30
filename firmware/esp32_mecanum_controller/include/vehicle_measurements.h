@@ -27,6 +27,9 @@ constexpr bool kLidarMotorBenchOverride = true;
 // Start at the explicit 100% bench ceiling, then follow the selected LDS02RR
 // speed target once packets report rotation.
 constexpr bool kLidarFixedFullDuty = false;
+// Operator-selected running duty after the 100% startup: the first positive
+// speed packet switches from the PID output to this fixed duty. 0 = PID.
+constexpr float kLidarFixedRunningDuty = 0.8f;
 
 constexpr float kMeasuredWheelBaseXM = orc_robot_config::wheel_base_x;
 constexpr float kMeasuredWheelBaseYM = orc_robot_config::wheel_base_y;

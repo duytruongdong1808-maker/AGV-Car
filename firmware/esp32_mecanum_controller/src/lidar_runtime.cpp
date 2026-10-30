@@ -62,6 +62,8 @@ void LidarRuntime::motor(float value, LDS::lds_pin_t pin) {
         self.policy_.stop("invalid_motor_request");
         value = 0;
     }
+    value = lidar::settled_duty(value, self.policy_.rotating(),
+                                orc_profile::kLidarFixedRunningDuty);
     self.pwm_.lidar_duty(lidar::commanded_duty(
         value, orc_profile::kMeasuredLidarMaxDuty,
         orc_profile::kLidarMotorBenchOverride,
@@ -90,6 +92,18 @@ void LidarRuntime::packet(uint8_t* data, uint16_t length, bool) {
     self.accepted_scan_hz_ = static_cast<float>(speed_raw) / 64.0f / 60.0f;
     self.status_.hz = self.accepted_scan_hz_;
     self.policy_.packet(millis(), self.accepted_scan_hz_);
+    // A PID saturated at the startup ceiling never calls motor() again, so
+    // switch to the fixed running duty here once rotation is proven.
+    if (lidar::fixed_running_duty_valid(orc_profile::kLidarFixedRunningDuty) &&
+        self.policy_.rotating()) {
+        const float duty = lidar::commanded_duty(
+            orc_profile::kLidarFixedRunningDuty, orc_profile::kMeasuredLidarMaxDuty,
+            orc_profile::kLidarMotorBenchOverride, orc_profile::kLidarFixedFullDuty, true);
+        const float maximum = lidar::effective_max_duty(
+            orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride);
+        if (self.pwm_.lidar_raw() != lidar::raw_duty(duty, maximum))
+            self.pwm_.lidar_duty(duty);
+    }
     if (self.status_.streaming && self.policy_.active())
         self.scan_.packet(data[1] - 0xa0, micros());
 }

@@ -99,6 +99,32 @@ TEST(LidarSafety, PidOutputUsesBenchOverrideOnlyAsCeilingAndAllowsZero) {
     EXPECT_EQ(lidar::commanded_duty(0.5f, 0, true, false, false), 0);
     EXPECT_FLOAT_EQ(lidar::commanded_duty(0.5f, 0, true, false, true), 0.5f);
 }
+TEST(LidarSafety, FixedRunningDutyStartsAtCeilingThenHoldsAfterRotation) {
+    EXPECT_FLOAT_EQ(orc_profile::kLidarFixedRunningDuty, 0.8f);
+    const float maximum = lidar::effective_max_duty(0, true);
+    lidar::Policy policy(maximum);
+    ASSERT_TRUE(policy.start(0, true, false));
+    EXPECT_FALSE(policy.rotating());
+    // Before the first speed packet the PID startup ceiling passes through.
+    EXPECT_FLOAT_EQ(lidar::settled_duty(1.0f, policy.rotating(), 0.8f), 1.0f);
+    policy.packet(10, 0.0f);
+    EXPECT_FALSE(policy.rotating());
+    policy.packet(10, 5.0f);
+    EXPECT_TRUE(policy.rotating());
+    for (float pid : {0.0f, 0.3f, 1.0f})
+        EXPECT_FLOAT_EQ(lidar::settled_duty(pid, policy.rotating(), 0.8f), 0.8f);
+    EXPECT_EQ(lidar::raw_duty(lidar::commanded_duty(
+        lidar::settled_duty(1.0f, true, 0.8f), 0, true, false, true), maximum), 1638u);
+    // Zero or invalid keeps the PID request.
+    for (float fixed : {0.0f, -0.1f, 1.5f, std::numeric_limits<float>::quiet_NaN()})
+        EXPECT_FLOAT_EQ(lidar::settled_duty(0.6f, true, fixed), 0.6f);
+    policy.stop("host_stop");
+    EXPECT_FALSE(policy.rotating());
+    EXPECT_EQ(lidar::commanded_duty(lidar::settled_duty(1.0f, policy.rotating(), 0.8f),
+                                    0, true, false, policy.active()), 0);
+    ASSERT_TRUE(policy.start(20, true, false));
+    EXPECT_FALSE(policy.rotating());
+}
 TEST(LidarSafety, FullDutyFeedbackRequiresHighPwmInsteadOfEdges) {
     EXPECT_TRUE(lidar::feedback_healthy(2048, 0, true));
     EXPECT_FALSE(lidar::feedback_healthy(2048, 0, false));
