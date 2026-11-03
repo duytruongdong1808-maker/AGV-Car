@@ -50,7 +50,7 @@ PID, PS4 toggle, default 5 Hz/allowed 5–6 Hz, packet validation and watchdogs
 are preserved. Calibration is still unverified and the existing explicit
 bench override remains. Boot/reconnect are STOP and diagnostic disallows
 motor output. This new wiring has not been verified on hardware.
-See [LDS02RR D5/D6 + TB6612](lidar-d5-d6-tb6612.md).
+See [LDS02RR integration specification](lidar-specification.md).
 
 ## M3 conveyor bench verification
 

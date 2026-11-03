@@ -15,7 +15,7 @@ unchanged: the existing bridge still expects v7/M4/A1 and cannot START this v8
 profile until a later host update. The existing USB console and PS4 controls
 remain available. UART throughput can still produce partial scans near 6 Hz.
 
-See [wiring and bench checks](docs/hardware/lidar-d5-d6-tb6612.md).
+See [wiring and bench checks](docs/hardware/lidar-specification.md).
 The old DHT20/light sensor power-benchmark targets have been retired.
 The imported radar and ROS/RViz instructions are in
 [`vehicle_lidar`](../../ros2_ws/src/vehicle_lidar/README.md).

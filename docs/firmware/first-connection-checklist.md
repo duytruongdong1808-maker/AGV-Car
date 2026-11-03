@@ -102,7 +102,7 @@ can establish hardware acceptance.
   fingerprint fields.
 - [Firmware resource verification](resource-verification.md) describes the
   runtime counters and the limits of host testing.
-- [LDS02RR M4/A1 hardware notes](../hardware/lidar-m4-a0.md) records the known
-  GPIO mapping and current power-validation gaps.
+- [LDS02RR integration specification](../../firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md) defines the current
+  D5/D6 wiring, startup control, and power-validation limits.
 - [Firmware project guide](../../firmware/esp32_mecanum_controller/README.md)
   lists the PlatformIO environments and their purposes.

@@ -180,4 +180,4 @@ colcon test-result --verbose
 ```
 
 For bench instructions and PWM mapping, see
-`firmware/esp32_mecanum_controller/docs/hardware/lidar-m4-a0.md` from the repository root.
+`firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md` from the repository root.

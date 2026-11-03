@@ -23,7 +23,7 @@ ESP32-S3 -- I2C GPIO11 (SDA), GPIO12 (SCL), 100 kHz --> Motor Driver V2 @ 0x54
   tiêu 7 Hz, với trần duty 100% theo yêu cầu. Boot/reconnect vẫn STOP. V6 đã
   quay được motor nhưng chỉ tạo frame thiếu packet; chất lượng scan sau đổi
   7 Hz cần được quan sát bằng log live.
-  Xem [mapping và bài thử LiDAR](../../firmware/esp32_mecanum_controller/docs/hardware/lidar-m4-a0.md).
+  Xem [mapping và bài thử LiDAR](../../firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md).
 
 ## Quy trình an toàn
 
