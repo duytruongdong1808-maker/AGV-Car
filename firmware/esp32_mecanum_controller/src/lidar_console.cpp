@@ -70,6 +70,9 @@ void LidarConsole::emit(const LidarReply& reply) {
                                          orc_profile::kLidarMotorBenchOverride),
                orc_profile::kLidarFixedFullDuty ? "fixed_full" : "pid",
                s.reason);
+    out.append(",\"speed_duty_ceiling\":%.3f,\"startup_duty\":%.3f,\"startup_ramp_ms\":%lu",
+               orc_profile::kLidarSpeedDutyCeiling, orc_profile::kLidarStartupDuty,
+               static_cast<unsigned long>(orc_profile::kLidarStartupRampMs));
     if (hello) {
         uint8_t mac[6]{};
         esp_read_mac(mac, ESP_MAC_WIFI_STA);

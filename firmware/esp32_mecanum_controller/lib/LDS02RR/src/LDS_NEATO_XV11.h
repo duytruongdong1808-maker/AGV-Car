@@ -41,6 +41,8 @@ class LDS_NEATO_XV11 : public LDS {
     // Duty held from start() until the first speed packet, capped by the limit.
     // The PID never runs without feedback, so this must break the motor away.
     result_t setMotorStartupDuty(float duty);
+    // Ramp without feedback, then seed PID independently of the ramp output.
+    result_t setMotorStartupRamp(uint32_t duration_ms);
 
   protected:
     static constexpr float DEFAULT_SCAN_RPM = 300.0f;
@@ -74,6 +76,9 @@ class LDS_NEATO_XV11 : public LDS {
     bool motor_enabled = false;
     float motor_duty_limit_ = 1.0f;
     float motor_startup_duty_ = 0.5f;
+    uint32_t startup_ramp_ms_ = 0;
+    uint32_t startup_at_ = 0;
+    bool startup_pending_ = false;
     float startup_duty() const {
       return motor_duty_limit_ < motor_startup_duty_ ? motor_duty_limit_ : motor_startup_duty_;
     }

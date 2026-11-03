@@ -100,7 +100,10 @@ TEST(LidarSafety, PidOutputUsesBenchOverrideOnlyAsCeilingAndAllowsZero) {
     EXPECT_FLOAT_EQ(lidar::commanded_duty(0.5f, 0, true, false, true), 0.5f);
 }
 TEST(LidarSafety, FixedRunningDutyStartsAtCeilingThenHoldsAfterRotation) {
-    EXPECT_FLOAT_EQ(orc_profile::kLidarFixedRunningDuty, 0.8f);
+    EXPECT_FLOAT_EQ(orc_profile::kLidarFixedRunningDuty, 0.0f);
+    EXPECT_FLOAT_EQ(orc_profile::kLidarSpeedDutyCeiling, 0.8f);
+    EXPECT_FLOAT_EQ(orc_profile::kLidarStartupDuty, 0.5f);
+    EXPECT_EQ(orc_profile::kLidarStartupRampMs, 1000u);
     const float maximum = lidar::effective_max_duty(0, true);
     lidar::Policy policy(maximum);
     ASSERT_TRUE(policy.start(0, true, false));

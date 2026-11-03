@@ -300,6 +300,70 @@ TEST_F(Lds02rrDriverTest, NoFeedbackStartupHoldsTheBoundedHalfDutyCommand) {
     }
 }
 
+TEST_F(Lds02rrDriverTest, SoftStartRampsToCeilingAndReseedsAtFirstFeedback) {
+    decoder_.stop();
+    ASSERT_EQ(decoder_.setMotorDutyLimit(0.8f), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorStartupDuty(0.5f), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorStartupRamp(1000), LDS::RESULT_OK);
+    decoder_.init();
+    decoder_.start();
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    fake_millis = 1500;
+    decoder_.loop();
+    EXPECT_NEAR(decoder_.pwm(), 0.65f, 0.0001f);
+    feed(make_packet(0xa0, 0.0f));
+    EXPECT_NEAR(decoder_.pwm(), 0.65f, 0.0001f);
+    fake_millis = 2000;
+    decoder_.loop();
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.8f);
+    fake_millis = 3000;
+    decoder_.loop();
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.8f);
+    feed(make_packet(0xa0, 5.0f));
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+    fake_millis += 20;
+    feed(make_packet(0xa1, 6.0f));
+    EXPECT_NEAR(decoder_.pwm(), 0.3188f, 0.0001f);
+    fake_millis += 200;
+    decoder_.loop();
+    EXPECT_NEAR(decoder_.pwm(), 0.3188f, 0.0001f);
+    decoder_.stop();
+    decoder_.start();
+    EXPECT_FLOAT_EQ(decoder_.pwm(), 0.5f);
+}
+
+TEST_F(Lds02rrDriverTest, SoftStartWrapAndValidation) {
+    EXPECT_EQ(decoder_.setMotorStartupRamp(1000), LDS::ERROR_NOT_READY);
+    decoder_.stop();
+    EXPECT_EQ(decoder_.setMotorStartupRamp(5001), LDS::ERROR_INVALID_VALUE);
+    ASSERT_EQ(decoder_.setMotorDutyLimit(0.8f), LDS::RESULT_OK);
+    ASSERT_EQ(decoder_.setMotorStartupRamp(1000), LDS::RESULT_OK);
+    fake_millis = 0xffffff00UL;
+    decoder_.init();
+    decoder_.start();
+    fake_millis = 244;
+    decoder_.loop();
+    EXPECT_NEAR(decoder_.pwm(), 0.65f, 0.0001f);
+    decoder_.stop();
+    decoder_.loop();
+    EXPECT_FALSE(decoder_.isActive());
+}
+
+TEST_F(Lds02rrDriverTest, SaturatedUnderspeedCannotWindUpIntegral) {
+    decoder_.stop();
+    decoder_.setMotorDutyLimit(0.8f);
+    decoder_.init();
+    decoder_.start();
+    for (unsigned i = 0; i < 100; ++i) {
+        fake_millis += 20;
+        feed(make_packet(0xa0 + i % 90, 1.0f));
+        EXPECT_FLOAT_EQ(decoder_.pwm(), 0.8f);
+    }
+    fake_millis += 20;
+    feed(make_packet(0xa0 + 100 % 90, 6.0f));
+    EXPECT_NEAR(decoder_.pwm(), 0.3188f, 0.0001f);
+}
+
 TEST_F(Lds02rrDriverTest, StartupDutyIsHeldUntilFeedbackThenPidTakesOver) {
     ASSERT_EQ(decoder_.stop(), LDS::RESULT_OK);
     ASSERT_EQ(decoder_.setMotorStartupDuty(1.0f), LDS::RESULT_OK);

@@ -64,6 +64,7 @@ void LidarRuntime::motor(float value, LDS::lds_pin_t pin) {
     }
     value = lidar::settled_duty(value, self.policy_.rotating(),
                                 orc_profile::kLidarFixedRunningDuty);
+    value = lidar::limited_duty(value, orc_profile::kLidarSpeedDutyCeiling);
     self.pwm_.lidar_duty(lidar::commanded_duty(
         value, orc_profile::kMeasuredLidarMaxDuty,
         orc_profile::kLidarMotorBenchOverride,
@@ -130,12 +131,13 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     packet_gate_.begin_packet(false);
     accepted_scan_hz_ = 0.0f;
     status_.hz = 0.0f;
-    const float max_motor_duty = lidar::effective_max_duty(
-        orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride);
-    // Start at the ceiling: the PID only runs on speed packets, and a stalled
-    // motor sends none, so a low start duty would never be raised.
+    const float max_motor_duty = lidar::limited_duty(
+        orc_profile::kLidarSpeedDutyCeiling, lidar::effective_max_duty(
+            orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride));
+    // Use the same ceiling inside PID and hardware; ramp can break static friction.
     if (decoder_.setMotorDutyLimit(max_motor_duty) != LDS::RESULT_OK ||
-        decoder_.setMotorStartupDuty(max_motor_duty) != LDS::RESULT_OK) {
+        decoder_.setMotorStartupDuty(orc_profile::kLidarStartupDuty) != LDS::RESULT_OK ||
+        decoder_.setMotorStartupRamp(orc_profile::kLidarStartupRampMs) != LDS::RESULT_OK) {
         emergency_stop("driver_start_failed");
         return false;
     }

@@ -64,10 +64,15 @@ bool PID_v1::Compute()
       /*Compute all the working error variables*/
     float input = *myInput;
       float error = *mySetpoint - input;
-      ITerm+= (ki * error);
-      if(ITerm > outMax) ITerm= outMax;
-      else if(ITerm < outMin) ITerm= outMin;
       float dInput = (input - lastInput);
+      float candidate = ITerm + ki * error;
+      if (candidate > outMax) candidate = outMax;
+      else if (candidate < outMin) candidate = outMin;
+      const float candidate_output = kp * error + candidate - kd * dInput;
+      // Integrate only when the error does not push farther into saturation.
+      if (!((candidate_output > outMax && error > 0) ||
+            (candidate_output < outMin && error < 0)))
+        ITerm = candidate;
  
       /*Compute PID Output*/
       float output = kp * error + ITerm- kd * dInput;

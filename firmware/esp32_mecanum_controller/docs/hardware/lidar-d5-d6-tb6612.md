@@ -40,9 +40,16 @@ D3/D4, GPIO6 lên HIGH nhưng dây vàng D3 vẫn 0 V. Chỉ dùng chân đã đ
   diagnostic không chạy motor. Sau STOP phải có START mới.
 - Giữ calibration `kMeasuredLidarMaxDuty=0` và bench override hiện có; chưa
   ghi nhận điện áp/dòng hay duty của bộ nguồn mới là đã đo. Trần duty bench là
-  **100%** (`kBenchMaxDuty`, 5 V trên VM); `max_duty=1.0`. START khởi động ở
-  trần và giữ tới packet tốc độ hợp lệ đầu tiên (`setMotorStartupDuty`), vì 50%
-  (2,5 V) không kéo được motor khi chạy thử.
+  **100%** (`kBenchMaxDuty`, 5 V trên VM); `max_duty=1.0` vẫn mô tả quyền bench.
+  Profile tốc độ thực tế giới hạn **80%** ở cả PID và callback, báo riêng bằng
+  `speed_duty_ceiling=0.8`. START bắt đầu **50%**, tăng tuyến tính tới 80%
+  trong tối đa **1000 ms** nếu chưa có feedback tốc độ hợp lệ. Khi có feedback,
+  kết thúc ramp và seed I về 50% (hoặc trần thấp hơn), rồi PID bám target 5 Hz.
+  Không giữ cố định 80% sau packet đầu; `kLidarFixedRunningDuty=0`.
+  PID chống windup khi sai số đẩy đầu ra sâu hơn vào bão hòa; không tích phân
+  lại tốc độ cũ khi thiếu sample. Ramp không tính vào I, không tự lặp lại khi
+  đã vào PID. Nếu 80% vẫn không kéo motor, startup watchdog 7 s sẽ STOP.
+  Xem [báo cáo cơ chế mới](lidar-soft-start-report.md) và test native.
 - Lỗi LEDC là lỗi cục bộ (`pwm_fault`), không đánh dấu mất Motor Driver V2.
 - PCNT phản hồi **pad GPIO8**, không đo RPM motor và không đo AIN1/AIN2.
 

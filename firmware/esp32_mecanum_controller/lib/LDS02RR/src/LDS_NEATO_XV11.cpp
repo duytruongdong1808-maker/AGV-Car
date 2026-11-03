@@ -27,6 +27,7 @@ void LDS_NEATO_XV11::init() {
   pwm_last = pwm_val;
   scan_rpm = 0;
   speed_sample_pending = false;
+  startup_pending_ = false;
   packet_sequence_.reset();
   scan_rpm_setpoint = DEFAULT_SCAN_RPM;  // desired RPM 1.8KHz/5FPS/360 = 1 deg resolution
 
@@ -82,6 +83,13 @@ LDS::result_t LDS_NEATO_XV11::setMotorStartupDuty(float duty) {
   return RESULT_OK;
 }
 
+LDS::result_t LDS_NEATO_XV11::setMotorStartupRamp(uint32_t duration_ms) {
+  if (motor_enabled) return ERROR_NOT_READY;
+  if (duration_ms > 5000) return ERROR_INVALID_VALUE;
+  startup_ramp_ms_ = duration_ms;
+  return RESULT_OK;
+}
+
 void LDS_NEATO_XV11::loop() {
   while (true) {
     int c = readSerial();
@@ -94,6 +102,20 @@ void LDS_NEATO_XV11::loop() {
   }
 
   if (motor_enabled) {
+    if (startup_pending_) {
+      if (speed_sample_pending) {
+        // Discard the open-loop ramp from the integral seed before feedback control.
+        scanFreqPID.SetMode(PID_v1::MANUAL);
+        pwm_val = startup_duty();
+        scanFreqPID.SetMode(PID_v1::AUTOMATIC);
+        startup_pending_ = false;
+      } else {
+        const uint32_t elapsed = static_cast<uint32_t>(millis()) - startup_at_;
+        const float progress = elapsed >= startup_ramp_ms_ ? 1.0f :
+            static_cast<float>(elapsed) / startup_ramp_ms_;
+        pwm_val = startup_duty() + (motor_duty_limit_ - startup_duty()) * progress;
+      }
+    }
     // A speed sample is consumed at most once when the PID sample interval is
     // ready. Leave it pending when Compute() is early; without a new packet,
     // hold the last bounded output until the runtime packet watchdog stops.
@@ -320,6 +342,7 @@ float LDS_NEATO_XV11::getTargetScanFreqHz() {
 
 LDS::result_t LDS_NEATO_XV11::stop() {
   enableMotor(false);
+  startup_pending_ = false;
   scan_rpm = 0;
   speed_sample_pending = false;
   packet_sequence_.reset();
@@ -335,6 +358,8 @@ LDS::result_t LDS_NEATO_XV11::start() {
   clearVars();
   pwm_val = startup_duty();
   pwm_last = pwm_val;
+  startup_at_ = static_cast<uint32_t>(millis());
+  startup_pending_ = startup_ramp_ms_ > 0;
   scanFreqPID.SetMode(PID_v1::MANUAL);
   scanFreqPID.SetMode(PID_v1::AUTOMATIC);
   enableMotor(true);

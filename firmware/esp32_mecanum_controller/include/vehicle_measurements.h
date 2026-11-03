@@ -24,12 +24,12 @@ constexpr float kMeasuredLidarMaxDuty = 0.0f;
 // Explicit operator-requested bring-up override, not a measured calibration.
 // It permits PID bring-up with the existing bench duty ceiling below.
 constexpr bool kLidarMotorBenchOverride = true;
-// Start at the explicit 100% bench ceiling, then follow the selected LDS02RR
-// speed target once packets report rotation.
+// Closed-loop speed control with a bounded 50%-to-80% startup ramp.
 constexpr bool kLidarFixedFullDuty = false;
-// Operator-selected running duty after the 100% startup: the first positive
-// speed packet switches from the PID output to this fixed duty. 0 = PID.
-constexpr float kLidarFixedRunningDuty = 0.8f;
+constexpr float kLidarFixedRunningDuty = 0.0f;
+constexpr float kLidarSpeedDutyCeiling = 0.8f;
+constexpr float kLidarStartupDuty = 0.5f;
+constexpr uint32_t kLidarStartupRampMs = 1000;
 
 constexpr float kMeasuredWheelBaseXM = orc_robot_config::wheel_base_x;
 constexpr float kMeasuredWheelBaseYM = orc_robot_config::wheel_base_y;
