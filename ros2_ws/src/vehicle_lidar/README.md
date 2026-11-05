@@ -171,6 +171,53 @@ profile remains available when explicitly selecting `--expected-board S3_N16R8`.
 - The node publishes only the latest scan, drops duplicate/stale scans, stops
   publishing on TCP loss, and reconnects automatically. Reconnect does not START the motor.
 
+## ORC odometry in RViz
+
+The ORC controller exposes measured encoder/gyro odometry through its Wi-Fi
+`GET /status` endpoint. Enable the ROS bridge with the endpoint reachable from
+the machine running ROS (use the IP printed as `WiFi telemetry IP` on the ORC
+serial console if `orc-k2.local` does not resolve):
+
+```bash
+source /opt/ros/jazzy/setup.bash
+cd ros2_ws
+colcon build --symlink-install --packages-select vehicle_lidar
+source install/setup.bash
+ros2 launch vehicle_lidar lidar.launch.py telemetry_url:=http://orc-k2.local/status
+```
+
+This launch keeps the existing scan TCP client and adds `odom_node`, publishing
+`nav_msgs/Odometry` on `/odom` and matching TF `odom -> base_footprint`. RViz loads
+the scan/odometry layout with Fixed Frame `odom`. The node reads only `/status`.
+It publishes new responses only when `control.snapshot_stale=false`,
+`calibration.odometry_ready=true` and `odometry.valid=true/status=ready`. Missing
+calibration, stale data, HTTP errors and invalid values suspend both odometry
+and its TF until valid telemetry resumes.
+
+The pose is in `odom`, and twist retains the firmware's body-frame `vx/vy/wz`
+including lateral Mecanum velocity. Stamps estimate sample time from the HTTP
+request midpoint. The current firmware endpoint has no acquisition timestamp,
+so verify timing on the robot before SLAM during motion. Default planar
+covariances are configurable conservative values, not measured sensor accuracy
+(`pose_variances` and `twist_variances` in x/y/yaw order).
+
+For scans to appear in the same `odom` view, supply the measured mounting TF
+from the robot description. Alternatively pass both `lidar_xyz:="X Y Z"` and
+`lidar_rpy:="ROLL PITCH YAW"` to this launch, replacing the letters with measured
+metres/radians relative to `base_footprint`. Leave these empty when the existing
+robot description already publishes the mounting TF. Set `odom_tf:=false` if
+an existing estimator owns `odom -> base_footprint`.
+
+```bash
+ros2 topic echo /odom --once
+ros2 topic hz /odom
+ros2 run tf2_ros tf2_echo odom base_footprint
+ros2 run tf2_ros tf2_echo odom lidar_link
+```
+
+The standalone node can also be started with
+`ros2 run vehicle_lidar odom_node --ros-args -p telemetry_url:=http://ROBOT_IP/status`.
+
 ## Tests
 
 ```bash

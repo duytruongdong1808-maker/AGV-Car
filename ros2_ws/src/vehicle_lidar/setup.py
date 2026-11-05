@@ -22,6 +22,7 @@ setup(
     entry_points={"console_scripts": [
         "usb_bridge = vehicle_lidar.usb_bridge:cli",
         "scan_node = vehicle_lidar.scan_node:main",
+        "odom_node = vehicle_lidar.odom_node:main",
         "radar = vehicle_lidar.radar:main",
     ]},
 )
