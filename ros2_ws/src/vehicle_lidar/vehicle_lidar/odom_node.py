@@ -52,7 +52,7 @@ def main(args=None):
             self.period = 1.0 / rate
             self.last_error = None
             self.create_timer(min(self.period, 0.02), self.poll)
-            self.get_logger().info(f"Measured /odom from {self.url}")
+            self.get_logger().info(f"Waiting for valid ORC odometry telemetry at {self.url}")
 
         def poll(self):
             if self.pending is not None and self.pending.done():

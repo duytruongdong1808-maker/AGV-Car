@@ -2,7 +2,7 @@ from pathlib import Path
 import math
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -33,6 +33,11 @@ def _telemetry_and_rviz(context):
             parameters=[{"telemetry_url": url, "use_sim_time": False,
                          "publish_tf": ParameterValue(LaunchConfiguration("odom_tf"), value_type=bool)}],
         ))
+    else:
+        actions.append(LogInfo(msg=(
+            "[vehicle_lidar] /odom is disabled because telemetry_url is empty. "
+            "Enable it with telemetry_url:=http://ORC_IP/status."
+        )))
     share = Path(get_package_share_directory("vehicle_lidar"))
     config = "lidar_odom.rviz" if url else "lidar.rviz"
     actions.append(Node(
