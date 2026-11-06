@@ -19,8 +19,9 @@ PARAMS = [
     _p("Belt_Length", 500, "Measure overall belt length including both rounded ends"),
     _p("Belt_Width", 245, "Measure belt outer width along Y"),
     _p("Belt_Thickness", 8, "Measure modular link radial thickness"),
-    _p("Top_Z", 183, "Measure belt top surface height above ground"),
-    _p("Plate_Height", 76, "Measure side plate height and semicircular end diameter"),
+    _p("Top_Z", 200, "Measure belt top surface height above ground"),
+    _p("Plate_Height", 68, "Measure side plate height and semicircular end diameter"),
+    _p("Lidar_Clearance", 10, "Minimum gap turret top -> belt underside; measure installed gap"),
     _p("Plate_Thickness", 6, "Measure each white side plate thickness along Y"),
     _p("Center_X", 23, "Measure conveyor centre forward of wheelbase midpoint"),
     _p("Support_Span", 260, "Measure support outside span along X"),
@@ -58,12 +59,14 @@ def _support_hits(piece, box):
     return min(max(ys), box[1][1]) > max(min(ys), box[0][1]) + 1e-6
 
 
-def layout(v, keepouts=None):
+def layout(v, keepouts=None, lidar_top=None):
     """Pure geometry in mm; optionally reject support/drivetrain intersections.
 
     keepouts uses Ctx's name -> (min_corner, max_corner) format. Each support
     piece is a convex YZ section extruded over its X interval; its large overall
     bbox is not treated as solid across either the U opening or the slope.
+    lidar_top raises the module for turret clearance; chassis-seated feet stay
+    fixed and supports grow taller. Measured parameters are never changed.
     """
     p = lambda key: v["UNVERIFIED_Conveyor_" + key]
     dimensions = {name.removeprefix("UNVERIFIED_Conveyor_"): v[name]
@@ -80,12 +83,19 @@ def layout(v, keepouts=None):
         raise ValueError("conveyor: stadium needs positive distance between end centres")
     cx, half = p("Center_X"), p("Belt_Width") / 2
     rear, front = cx - distance / 2, cx + distance / 2
-    z = p("Top_Z") - outer_r
+    if lidar_top is not None and not math.isfinite(lidar_top):
+        raise ValueError("conveyor: lidar_top must be finite")
+    raise_mm = (max(0, lidar_top + p("Lidar_Clearance") - (p("Top_Z") - 2 * outer_r))
+                if lidar_top is not None else 0)
+    top_z = p("Top_Z") + raise_mm
+    z = top_z - outer_r
     plate_t = p("Plate_Thickness")
     if 2 * plate_t >= p("Belt_Width"):
         raise ValueError("conveyor: side plates leave no roller width")
     belt = ((rear - outer_r, -half, z - outer_r),
             (front + outer_r, half, z + outer_r))
+    if lidar_top is not None:
+        assert belt[0][2] + 1e-9 >= lidar_top + p("Lidar_Clearance")
     boxes = {"Belt_Envelope": belt}
     plates = {}
     for side, y0, y1 in (("L", half - plate_t, half), ("R", -half, -half + plate_t)):
@@ -144,7 +154,7 @@ def layout(v, keepouts=None):
     return dict(dimensions=dimensions, boxes=boxes, end_x=(rear, front), axis_z=z,
                 plate_radius=r, outer_radius=outer_r, plates=plates, rollers=rollers,
                 supports=supports, motor=motor, bbox=_envelope(list(boxes.values())),
-                top_center=(cx, 0, p("Top_Z")))
+                top_center=(cx, 0, top_z), top_z=top_z, raise_mm=raise_mm)
 
 
 def _finish(body, name, rgb):
@@ -164,22 +174,27 @@ def _stadium(comp, plan, radius, y0, distance, name, inner_radius=None):
                         negative=ny < 0, name=name).bodies.item(0)
 
 
-def _clearance_notes(ctx, bottom):
-    # The requested underside test concerns the belt, not chassis-seated feet.
+def _lidar_top(ctx):
+    if "LIDAR_TURRET_TOP" in ctx.anchors:
+        return ctx.anchors["LIDAR_TURRET_TOP"]["p"][2]
     tops = []
-    mount = ctx.occ.get("07_LiDAR_Mount")
+    mount = ctx.occ.get("07_LiDAR_AsBuilt")
     if mount is not None:
         for occ in [mount] + list(mount.component.allOccurrences):
             tops.extend(body.boundingBox.maxPoint.z * 10
                         for body in occ.component.bRepBodies)
-    if tops:
-        lidar_top = max(tops)
-        if bottom < lidar_top + 2:
-            ctx.note("CONFLICT: conveyor belt return bottom Z=%.3f mm; LiDAR mount top Z=%.3f mm; "
-                     "gap=%.3f mm, requires >=2 mm for scan-band clearance. Measure before export." %
-                     (bottom, lidar_top, bottom - lidar_top))
-    else:
-        ctx.note("Conveyor: LiDAR mount bodies unavailable; 360-degree scan clearance is unverified.")
+    return max(tops) if tops else None
+
+
+def _clearance_notes(ctx, plan, lidar_top):
+    bottom = plan["boxes"]["Belt_Envelope"][0][2]
+    if lidar_top is None:
+        ctx.note("Conveyor: LiDAR turret top unavailable; clearance is unverified.")
+    elif plan["raise_mm"] > 0:
+        ctx.note("Conveyor raised by %.3f mm: Top_Z %.3f -> %.3f to keep >= %.3f mm above LiDAR turret "
+                 "top %.3f; adjust the real robot" %
+                 (plan["raise_mm"], ctx.v["UNVERIFIED_Conveyor_Top_Z"], plan["top_z"],
+                  ctx.v["UNVERIFIED_Conveyor_Lidar_Clearance"], lidar_top))
     if "HUB_BODY" in ctx.keepouts:
         hub_top = ctx.keepouts["HUB_BODY"][1][2]
         if bottom < hub_top + 2:
@@ -188,8 +203,9 @@ def _clearance_notes(ctx, bottom):
 
 
 def build(ctx):
-    plan = layout(ctx.v, ctx.keepouts)
-    _clearance_notes(ctx, plan["boxes"]["Belt_Envelope"][0][2])
+    lidar_top = _lidar_top(ctx)
+    plan = layout(ctx.v, ctx.keepouts, lidar_top)
+    _clearance_notes(ctx, plan, lidar_top)
     root = ctx.add(None, "08_Conveyor")
     frame = ctx.add(root, "Conveyor_Frame").component
     belt = ctx.add(root, "Conveyor_Belt").component

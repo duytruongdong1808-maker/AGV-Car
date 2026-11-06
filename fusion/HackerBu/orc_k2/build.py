@@ -30,7 +30,8 @@ STAGES = [
     ("04_Electronics", "electronics"),
     ("05_Wiring", "wiring"),
     ("06_Reference_Geometry", "reference"),
-    ("07_LiDAR_Mount", "lidar_mount"),      # printed LiDAR box + fork (option A, front)
+    ("07_LiDAR_AsBuilt", "lidar_asbuilt"),
+    # ("07_LiDAR_Mount", "lidar_mount"),    # Switch back by replacing the as-built entry above.
     ("08_Conveyor", "conveyor"),
 ]
 
