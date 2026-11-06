@@ -39,6 +39,8 @@ from .protocol import (
 BAUD_RATE = 115200
 USB_TIMEOUT = -7
 USB_NO_DEVICE = -4
+USB_BUSY = -6
+USB_NOT_SUPPORTED = -12
 MAX_USB_CLIENTS = 4
 CLIENT_QUEUE_FRAMES = 2
 CAPTURE_QUEUE_FRAMES = 8
@@ -116,6 +118,7 @@ class CdcPort:
         self.handle = C.c_void_p()
         self.claimed: list[int] = []
         self.comm = -1
+        self.control_lines_set = False
         self.pending = JsonLineBuffer()
         self._bind()
         try:
@@ -141,15 +144,13 @@ class CdcPort:
             self.comm, self.data, self.bulk_in, self.bulk_out = cdc_endpoints(
                 self._descriptor(2, total)
             )
-            for interface in (self.comm, self.data):
-                if interface not in self.claimed:
-                    self._check(self.lib.libusb_claim_interface(self.handle, interface))
-                    self.claimed.append(interface)
+            self._claim_interfaces()
             # ESP32-S3 USB Serial/JTAG exposes a CDC-ACM console; line coding
             # is advisory at the USB layer because the firmware UART is separate.
             self._control(0x21, 0x20, 0, self.comm,
                           BAUD_RATE.to_bytes(4, "little") + b"\0\0\x08")
             self._control(0x21, 0x22, 3, self.comm)
+            self.control_lines_set = True
         except Exception:
             self.close()
             raise
@@ -169,6 +170,9 @@ class CdcPort:
         lib.libusb_claim_interface.restype = C.c_int
         lib.libusb_release_interface.argtypes = [C.c_void_p, C.c_int]
         lib.libusb_release_interface.restype = C.c_int
+        if hasattr(lib, "libusb_set_auto_detach_kernel_driver"):
+            lib.libusb_set_auto_detach_kernel_driver.argtypes = [C.c_void_p, C.c_int]
+            lib.libusb_set_auto_detach_kernel_driver.restype = C.c_int
         lib.libusb_control_transfer.argtypes = [
             C.c_void_p, C.c_uint8, C.c_uint8, C.c_uint16, C.c_uint16,
             C.c_void_p, C.c_uint16, C.c_uint
@@ -180,6 +184,30 @@ class CdcPort:
         lib.libusb_bulk_transfer.restype = C.c_int
         lib.libusb_error_name.argtypes = [C.c_int]
         lib.libusb_error_name.restype = C.c_char_p
+
+    def _claim_interfaces(self) -> None:
+        # Android may bind a CDC driver before Termux receives its USB fd.
+        # libusb detaches only interfaces we claim and reattaches on release.
+        detach = "unavailable"
+        if hasattr(self.lib, "libusb_set_auto_detach_kernel_driver"):
+            result = self.lib.libusb_set_auto_detach_kernel_driver(self.handle, 1)
+            if result == USB_NOT_SUPPORTED:
+                detach = "unsupported"
+            else:
+                self._check(result)
+                detach = "enabled"
+        for interface in (self.comm, self.data):
+            if interface in self.claimed:
+                continue
+            result = self.lib.libusb_claim_interface(self.handle, interface)
+            if result == USB_BUSY:
+                raise UsbError(
+                    f"CDC interface {interface}: LIBUSB_ERROR_BUSY (-6); "
+                    f"auto-detach={detach}. Another application or driver still owns "
+                    "the interface; close USB serial apps and retry."
+                )
+            self._check(result)
+            self.claimed.append(interface)
 
     def _check(self, result: int) -> int:
         if result < 0:
@@ -228,16 +256,18 @@ class CdcPort:
 
     def close(self) -> None:
         if self.handle.value:
-            if self.comm >= 0:
+            if self.control_lines_set:
                 try:
                     self._control(0x21, 0x22, 0, self.comm)
                 except UsbError:
                     pass
+                self.control_lines_set = False
             for interface in reversed(self.claimed):
                 try:
                     self.lib.libusb_release_interface(self.handle, interface)
                 except Exception:
                     pass
+            self.claimed.clear()
             self.lib.libusb_close(self.handle)
             self.handle = C.c_void_p()
         if self.ctx.value:
