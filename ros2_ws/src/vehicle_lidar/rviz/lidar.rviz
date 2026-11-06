@@ -29,6 +29,10 @@ Visualization Manager:
       Color Transformer: FlatColor
       Color: 62; 228; 161
       Decay Time: 0
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/Select
   Views:
     Current:
       Class: rviz_default_plugins/TopDownOrtho

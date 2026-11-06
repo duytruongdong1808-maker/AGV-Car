@@ -38,7 +38,9 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Depth: 10
-      Keep: 100
+      Keep: 1
+      Covariance:
+        Value: false
       Position Tolerance: 0.01
       Angle Tolerance: 0.01
     - Class: rviz_default_plugins/TF
@@ -47,6 +49,10 @@ Visualization Manager:
       Show Names: true
       Show Axes: true
       Show Arrows: true
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/Select
   Views:
     Current:
       Class: rviz_default_plugins/TopDownOrtho
