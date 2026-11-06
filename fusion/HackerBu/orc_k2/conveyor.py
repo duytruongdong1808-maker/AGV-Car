@@ -27,6 +27,9 @@ PARAMS = [
     _p("Support_Span", 260, "Measure support outside span along X"),
     _p("Support_Upright_Width", 25, "Measure each U upright width along X"),
     _p("Support_Bar_Height", 20, "Measure U bottom bar vertical height"),
+    _p("Support_Scan_Bar_Height", 30, "Measure horizontal scan-bar vertical height"),
+    _p("Support_Scan_Bar_Offset", 0, "Measure scan-bar centre Z minus optical scan Z"),
+    _p("Support_Scan_Bar_Margin", 5, "Measure minimum scan-plane distance to scan-bar top/bottom edges"),
     _p("Support_Thickness", 6, "Measure support lateral thickness along Y, not normal to slope"),
     _p("Support_Base_Half_Width", 70, "Measure absolute Y of support inboard face at chassis top"),
     _p("Support_Belt_Clearance", 2, "Measure vertical gap from belt return underside to support slope knee"),
@@ -59,7 +62,70 @@ def _support_hits(piece, box):
     return min(max(ys), box[1][1]) > max(min(ys), box[0][1]) + 1e-6
 
 
-def layout(v, keepouts=None, lidar_top=None):
+def _ray_hits(origin, direction, rectangle):
+    """Closed XY rectangle/ray intersection, including surfaces, within 2 m."""
+    enter, leave = 0.0, 2000.0
+    for i in (0, 1):
+        if abs(direction[i]) < 1e-12:
+            if not rectangle[0][i] <= origin[i] <= rectangle[1][i]:
+                return False
+        else:
+            a, b = sorted((corner[i] - origin[i]) / direction[i] for corner in rectangle)
+            enter, leave = max(enter, a), min(leave, b)
+    return enter <= leave
+
+
+def _scan_blocked(plan, scan):
+    """360 integer-degree rays against exact horizontal sections of built solids."""
+    z = scan[2]
+    sections = []
+    for pieces in plan["supports"].values():
+        for piece in pieces:
+            a, b, c, d = piece["section"]
+            if a[1] <= z <= c[1]:
+                ys = [p[0] + (q[0] - p[0]) * (z - p[1]) / (q[1] - p[1])
+                      for p, q in ((a, d), (b, c))]
+                sections.append(((piece["x"][0], min(ys)), (piece["x"][1], max(ys))))
+    for name, bb in plan["boxes"].items():
+        if name in plan["supports"] or not bb[0][2] <= z <= bb[1][2]:
+            continue
+        if name == "Belt_Envelope" or name in plan["plates"]:
+            radius = plan["outer_radius"] if name == "Belt_Envelope" else plan["plate_radius"]
+            dz = z - plan["axis_z"]
+            dx = math.sqrt(max(0, radius * radius - dz * dz))
+            rear, front = plan["end_x"]
+            intervals = [(rear - dx, front + dx)]
+            if name == "Belt_Envelope" and abs(dz) < plan["plate_radius"]:
+                inner = math.sqrt(plan["plate_radius"] ** 2 - dz * dz)
+                intervals = [(rear - dx, rear - inner), (front + inner, front + dx)]
+            sections.extend(((xa, bb[0][1]), (xb, bb[1][1])) for xa, xb in intervals)
+        elif name in plan["rollers"] or name == "Belt_Motor":
+            p0, p1, radius = plan["motor"] if name == "Belt_Motor" else plan["rollers"][name]
+            dx = math.sqrt(max(0, radius * radius - (z - p0[2]) ** 2))
+            sections.append(((p0[0] - dx, p0[1]), (p0[0] + dx, p1[1])))
+        else:  # Box-shaped hardware.
+            sections.append((bb[0][:2], bb[1][:2]))
+    blocked = [degree for degree in range(-180, 180)
+               if any(_ray_hits(scan, (math.cos(math.radians(degree)), math.sin(math.radians(degree))),
+                                section) for section in sections)]
+    front = [degree for degree in blocked if -90 <= degree <= 90]
+    if front:
+        raise ValueError("conveyor: front LiDAR rays blocked at scan %s within 2000 mm: %s deg" %
+                         (repr(scan), repr(front)))
+    return blocked
+
+
+def _scan_sectors(blocked):
+    sectors = []
+    for degree in blocked:
+        if sectors and degree == sectors[-1][1] + 1:
+            sectors[-1][1] = degree
+        else:
+            sectors.append([degree, degree])
+    return ", ".join(str(a) if a == b else "%d..%d" % (a, b) for a, b in sectors) or "none"
+
+
+def layout(v, keepouts=None, lidar_top=None, scan=None):
     """Pure geometry in mm; optionally reject support/drivetrain intersections.
 
     keepouts uses Ctx's name -> (min_corner, max_corner) format. Each support
@@ -67,15 +133,18 @@ def layout(v, keepouts=None, lidar_top=None):
     bbox is not treated as solid across either the U opening or the slope.
     lidar_top raises the module for turret clearance; chassis-seated feet stay
     fixed and supports grow taller. Measured parameters are never changed.
+    scan adds a LiDAR-tied cross-bar per side and certifies the front 180 degrees.
     """
     p = lambda key: v["UNVERIFIED_Conveyor_" + key]
     dimensions = {name.removeprefix("UNVERIFIED_Conveyor_"): v[name]
-                  for name, *_ in PARAMS if not name.endswith("_Center_X")}
+                  for name, *_ in PARAMS if not name.endswith(("_Center_X", "_Scan_Bar_Offset"))}
     for name, value in dimensions.items():
         if not math.isfinite(value) or value <= 0:
             raise ValueError("conveyor: positive finite dimension required: " + name)
     if not math.isfinite(p("Center_X")):
         raise ValueError("conveyor: Center_X must be finite")
+    if not math.isfinite(p("Support_Scan_Bar_Offset")):
+        raise ValueError("conveyor: Support_Scan_Bar_Offset must be finite")
     r, t = p("Plate_Height") / 2, p("Belt_Thickness")
     outer_r = r + t
     distance = p("Belt_Length") - 2 * outer_r
@@ -117,13 +186,26 @@ def layout(v, keepouts=None, lidar_top=None):
             2 * width < span <= distance and p("Support_Base_Half_Width") < half):
         raise ValueError("conveyor: invalid support height, span, opening or inward lean")
     x0, x1 = cx - span / 2, cx + span / 2
+    support_ranges = [(x0, x1, base, bar_top),
+                      (x0, x0 + width, bar_top, top), (x1 - width, x1, bar_top, top)]
+    if scan is not None:
+        if not all(math.isfinite(value) for value in scan):
+            raise ValueError("conveyor: scan must be finite: " + repr(scan))
+        low = scan[2] + p("Support_Scan_Bar_Offset") - p("Support_Scan_Bar_Height") / 2
+        high = low + p("Support_Scan_Bar_Height")
+        margin = p("Support_Scan_Bar_Margin")
+        if min(scan[2] - low, high - scan[2]) < margin:
+            raise ValueError("conveyor: scan Z %.3f needs margin >= %.3f to bar edges %.3f..%.3f" %
+                             (scan[2], margin, low, high))
+        if low < bar_top or high > top:
+            raise ValueError("conveyor: scan-bar Z %.3f..%.3f overlaps bottom bar %.3f..%.3f "
+                             "or exceeds upright top %.3f" % (low, high, base, bar_top, top))
+        support_ranges.append((x0, x1, low, high))
     supports = {}
     for side, sign in (("L", 1), ("R", -1)):
         pieces = []
         # Bottom bar first so each subsequently joined upright has a seat.
-        for xa, xb, low, high in ((x0, x1, base, bar_top),
-                                  (x0, x0 + width, bar_top, top),
-                                  (x1 - width, x1, bar_top, top)):
+        for xa, xb, low, high in support_ranges:
             levels = sorted(set([low, high] + ([knee] if low < knee < high else [])))
             for za, zb in zip(levels, levels[1:]):
                 inner = [p("Support_Base_Half_Width") +
@@ -151,10 +233,12 @@ def layout(v, keepouts=None, lidar_top=None):
     mr = p("Motor_Radius")
     motor = ((front, -half - p("Motor_Length"), z), (front, -half, z), mr)
     boxes["Belt_Motor"] = ((front - mr, motor[0][1], z - mr), (front + mr, -half, z + mr))
-    return dict(dimensions=dimensions, boxes=boxes, end_x=(rear, front), axis_z=z,
+    plan = dict(dimensions=dimensions, boxes=boxes, end_x=(rear, front), axis_z=z,
                 plate_radius=r, outer_radius=outer_r, plates=plates, rollers=rollers,
                 supports=supports, motor=motor, bbox=_envelope(list(boxes.values())),
                 top_center=(cx, 0, top_z), top_z=top_z, raise_mm=raise_mm)
+    plan["scan_blocked"] = _scan_blocked(plan, scan) if scan is not None else []
+    return plan
 
 
 def _finish(body, name, rgb):
@@ -186,6 +270,23 @@ def _lidar_top(ctx):
     return max(tops) if tops else None
 
 
+def _lidar_scan(ctx):
+    if "LIDAR_SCAN_PLANE" in ctx.anchors:
+        return tuple(ctx.anchors["LIDAR_SCAN_PLANE"]["p"])
+    mount = ctx.occ.get("07_LiDAR_AsBuilt")
+    if mount is not None:
+        for occ in [mount] + list(mount.component.allOccurrences):
+            for body in occ.component.bRepBodies:
+                if body.name == "LDS02RR_Body1":
+                    bb = body.boundingBox
+                    above_base = ctx.v.get("UNVERIFIED_Lidar_AsBuilt_Scan_Plane_Above_Base", 6)
+                    # Nominal native turret top = 19 mm above STEP base top.
+                    return ((bb.minPoint.x + bb.maxPoint.x) * 5,
+                            (bb.minPoint.y + bb.maxPoint.y) * 5,
+                            bb.maxPoint.z * 10 - (19.0 - above_base))
+    return None
+
+
 def _clearance_notes(ctx, plan, lidar_top):
     bottom = plan["boxes"]["Belt_Envelope"][0][2]
     if lidar_top is None:
@@ -204,7 +305,14 @@ def _clearance_notes(ctx, plan, lidar_top):
 
 def build(ctx):
     lidar_top = _lidar_top(ctx)
-    plan = layout(ctx.v, ctx.keepouts, lidar_top)
+    scan = _lidar_scan(ctx)
+    plan = layout(ctx.v, ctx.keepouts, lidar_top, scan)
+    if scan is None:
+        ctx.note("Conveyor: LiDAR scan plane unavailable; built without scan-bars or ray check.")
+    else:
+        ctx.note("LiDAR rays blocked by conveyor (including support scan-bars): %s deg; "
+                 "front -90..90 deg clear at Z %.3f mm, 360 rays, 2000 mm range." %
+                 (_scan_sectors(plan["scan_blocked"]), scan[2]))
     _clearance_notes(ctx, plan, lidar_top)
     root = ctx.add(None, "08_Conveyor")
     frame = ctx.add(root, "Conveyor_Frame").component

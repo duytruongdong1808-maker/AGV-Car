@@ -13,6 +13,11 @@ import adsk.fusion
 from . import util
 
 
+# Supplied STEP turret top relative to native Z=0 (base top); import checks 18..20 mm.
+# Offline layout uses this nominal value; build uses the actual imported top.
+NATIVE_TURRET_TOP_Z = 19.0
+
+
 def _p(name, value, measure, unit="mm"):
     return ("UNVERIFIED_Lidar_AsBuilt_" + name, value, unit, "UNVERIFIED", measure)
 
@@ -21,6 +26,7 @@ PARAMS = [
     _p("Axis_X", 190, "Measure turret axis X ahead of wheelbase midpoint"),
     _p("Axis_Y", 0, "Measure turret axis lateral offset from centreline"),
     _p("Turret_Top_Z", 113, "Measure turret top height above ground"),
+    _p("Scan_Plane_Above_Base", 6, "Optical scan height above STEP base top; measure"),
     _p("Yaw_Deg", 0, "Measure motor-can direction; 0 = motor can rearward (front photo shows an intact box face)", "deg"),
     _p("Box_X_Min", 115, "Measure rear face X of blue box; must enclose the rearward motor can"),
     _p("Box_X_Max", 250, "Measure front face X of blue box"),
@@ -64,6 +70,7 @@ def layout(v):
     if any(_overlap(a, b) for i, a in enumerate(pairs) for b in pairs[i + 1:]):
         raise ValueError("lidar_asbuilt: box and rails must not overlap")
     return dict(boxes=boxes, turret_top=(p("Axis_X"), p("Axis_Y"), p("Turret_Top_Z")),
+                scan_z=p("Turret_Top_Z") - NATIVE_TURRET_TOP_Z + p("Scan_Plane_Above_Base"),
                 yaw=p("Yaw_Deg"))
 
 
@@ -170,5 +177,8 @@ def build(ctx):
                 (ax + radius, ay + radius, turret_bb[1][2]))
     ctx.anchor("LIDAR_TURRET_TOP", (ax, ay, turret_bb[1][2]), (0, 0, 1),
                "Actual placed STEP turret top; photo-derived mounting is UNVERIFIED")
+    scan_z = turret_bb[1][2] - native[1][2] + ctx.v["UNVERIFIED_Lidar_AsBuilt_Scan_Plane_Above_Base"]
+    ctx.anchor("LIDAR_SCAN_PLANE", (ax, ay, scan_z), (0, 0, 1),
+               "Optical scan height above actual placed STEP native base top; measure")
     ctx.note("LiDAR as-built: PRELIMINARY photo-derived box and solid-bar rails; "
              "1.5 mm expanded sensor-envelope pockets. Measure all mounting parameters before export.")
