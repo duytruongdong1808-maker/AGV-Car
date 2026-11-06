@@ -31,6 +31,7 @@ STAGES = [
     ("05_Wiring", "wiring"),
     ("06_Reference_Geometry", "reference"),
     ("07_LiDAR_Mount", "lidar_mount"),      # printed LiDAR box + fork (option A, front)
+    ("08_Conveyor", "conveyor"),
 ]
 
 
