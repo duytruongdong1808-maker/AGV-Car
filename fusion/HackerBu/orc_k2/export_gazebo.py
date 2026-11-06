@@ -1,4 +1,4 @@
-﻿"""Export the ORC K2 assembly occurrences as world-frame binary STL meshes."""
+"""Export the ORC K2 assembly occurrences as world-frame binary STL meshes."""
 
 import json
 import math
@@ -89,6 +89,21 @@ def _check_visibility(occ, parent_visible=True):
         _check_visibility(children.item(i), visible)
 
 
+def _bodies_bbox_mm(occ):
+    """Union of body boxes (tight); occurrence.boundingBox can be loose on curved parts."""
+    boxes = []
+    stack = [occ]
+    while stack:
+        o = stack.pop()
+        for i in range(o.bRepBodies.count):
+            boxes.append(_bbox_mm(o.bRepBodies.item(i).boundingBox))
+        stack.extend(o.childOccurrences.item(i) for i in range(o.childOccurrences.count))
+    if not boxes:
+        raise RuntimeError(f"No bodies to export in {occ.fullPathName}")
+    return [[min(b[0][a] for b in boxes) for a in range(3)],
+            [max(b[1][a] for b in boxes) for a in range(3)]]
+
+
 def _bbox_mm(box):
     return [[getattr(point, axis) * 10.0 for axis in ("x", "y", "z")]
             for point in (box.minPoint, box.maxPoint)]
@@ -114,7 +129,7 @@ def run(out_dir):
         for name in names[1:]:
             occ = _occurrence(occ.childOccurrences, name)
         _check_visibility(occ)
-        expected = _bbox_mm(occ.boundingBox)
+        expected = _bodies_bbox_mm(occ)
         path = os.path.join(out_dir, filename)
         options = design.exportManager.createSTLExportOptions(occ, path)
         options.isBinaryFormat = True
