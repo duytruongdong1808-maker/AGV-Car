@@ -21,15 +21,15 @@ PARAMS = [
     _p("Axis_X", 190, "Measure turret axis X ahead of wheelbase midpoint"),
     _p("Axis_Y", 0, "Measure turret axis lateral offset from centreline"),
     _p("Turret_Top_Z", 113, "Measure turret top height above ground"),
-    _p("Yaw_Deg", 180, "Measure motor-can direction and sensor yaw about turret axis", "deg"),
-    _p("Box_X_Min", 125, "Measure rear face X of blue box"),
+    _p("Yaw_Deg", 0, "Measure motor-can direction; 0 = motor can rearward (front photo shows an intact box face)", "deg"),
+    _p("Box_X_Min", 115, "Measure rear face X of blue box; must enclose the rearward motor can"),
     _p("Box_X_Max", 250, "Measure front face X of blue box"),
     _p("Box_Width", 102, "Measure blue box outside width along Y"),
     _p("Box_Top_Z", 88, "Measure blue box lid height above ground"),
     _p("Box_Height", 38, "Measure blue box front-face height"),
     _p("Rail_Outer_Half_Width", 58, "Measure rail outer Y; front photo ~116 mm across both rails"),
     _p("Rail_Width", 7, "Measure each black rail width along Y; front photo ~7 mm beside the box"),
-    _p("Rail_Z_Min", 36, "Measure underside height of black rails"),
+    _p("Rail_Z_Min", 47, "Measure underside height of black rails; default sits on Beam X top (47)"),
     _p("Rail_Z_Max", 68, "Measure top height of black rails"),
     _p("Rail_X_Start", 95, "Measure rail rear X at chassis overlap"),
     _p("Rail_X_End", 250, "Measure rail front X beside blue box"),
@@ -85,8 +85,10 @@ def _import_sensor(occ):
         for body in list(child.bRepBodies):
             if body.moveToComponent(occ) is None:
                 raise RuntimeError("lidar_asbuilt: could not flatten imported STEP body")
-    for i in range(comp.occurrences.count - 1, -1, -1):
-        comp.occurrences.item(i).deleteMe()
+    # Keep the (now empty) import wrapper: deleting it orphans the CutPasteBodies
+    # timeline features, which then fail on recompute.
+    for i in range(comp.occurrences.count):
+        comp.occurrences.item(i).isLightBulbOn = False
     bodies = list(comp.bRepBodies)
     if not bodies:
         raise RuntimeError("lidar_asbuilt: STEP imported no BRep bodies")
@@ -123,12 +125,13 @@ def build(ctx):
     radius = max(abs(native[j][i]) for j in (0, 1) for i in (0, 1))
     ax, ay, top = plan["turret_top"]
     moves = sensor.component.features.moveFeatures
-    rot = adsk.core.Matrix3D.create()
-    rot.setToRotation(plan["yaw"], util.V3(0, 0, 1), util.P3(0, 0, 0))
-    ri = moves.createInput2(util.collection(bodies))
-    if not ri.defineAsFreeMove(rot):
-        raise RuntimeError("lidar_asbuilt: yaw Move definition failed")
-    moves.add(ri).name = "LDS02RR_AsBuilt_Yaw"
+    if abs(math.remainder(plan["yaw"], 2 * math.pi)) > 1e-9:  # Fusion rejects an identity Move
+        rot = adsk.core.Matrix3D.create()
+        rot.setToRotation(plan["yaw"], util.V3(0, 0, 1), util.P3(0, 0, 0))
+        ri = moves.createInput2(util.collection(bodies))
+        if not ri.defineAsFreeMove(rot):
+            raise RuntimeError("lidar_asbuilt: yaw Move definition failed")
+        moves.add(ri).name = "LDS02RR_AsBuilt_Yaw"
     # Z is based on the actual STEP turret top, not the old optical scan plane.
     mi = moves.createInput2(util.collection(list(sensor.component.bRepBodies)))
     if not mi.defineAsTranslateXYZ(util.vin(ax), util.vin(ay), util.vin(top - native[1][2]), True):
