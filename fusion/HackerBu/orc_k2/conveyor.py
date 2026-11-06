@@ -200,6 +200,8 @@ def layout(v, keepouts=None, lidar_top=None, scan=None):
         if low < bar_top or high > top:
             raise ValueError("conveyor: scan-bar Z %.3f..%.3f overlaps bottom bar %.3f..%.3f "
                              "or exceeds upright top %.3f" % (low, high, base, bar_top, top))
+        if low > bar_top:  # Solid web: no open slot between the bottom bar and the scan-bar.
+            support_ranges.append((x0, x1, bar_top, low))
         support_ranges.append((x0, x1, low, high))
     supports = {}
     for side, sign in (("L", 1), ("R", -1)):
