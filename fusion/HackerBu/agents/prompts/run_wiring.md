@@ -1,0 +1,28 @@
+You are one of several Codex agents building a parametric Autodesk Fusion CAD assembly of the OhStem ORC K2 mecanum robot (base car only) as Python code run inside Fusion.
+Working directory: D:\mecanum-autonomous-robot\fusion\HackerBu.
+
+READ FIRST, completely: docs/CONTRACT.md, orc_k2/util.py, orc_k2/params.py, orc_k2/build.py, docs/reference_facts.md, docs/reference_layout.json (hardware research; images it cites are in refs/img/ — look at the relevant ones with your image viewer).
+
+Rules that override everything:
+- Edit ONLY the file(s) your role owns. Do not modify util.py, params.py, build.py, CONTRACT.md or other modules.
+- You cannot run Fusion. Write careful, simple, deterministic code using util.py helpers (they are tested). Use only Fusion API calls you are sure of; prefer util helpers over raw API.
+- Run `python -c "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read())" <your file>` to syntax-check. You may also write a tiny host-side test with a fake `adsk` if useful, but do not commit fakes into orc_k2/.
+- Recreate the REAL ORC K2 parts as described by the research (shape, relative layout), not a generic robot. Never present a guessed number as official: guesses are UNVERIFIED_ parameters with a comment saying what to measure.
+- Keep the geometry simple enough to edit; separate bodies per physical part; meaningful body names.
+- At the end, write a short report docs/module_<yourmodule>.md: what you built, which parameters you added (VERIFIED vs UNVERIFIED), assumptions, anchors/keepouts registered, and anything the integrator must check in Fusion.
+
+Fusion API reference: the Python API stubs (signatures + docstrings) are at C:\Users\NITRO\AppData\Local\Autodesk\webdeploy\production\39e8a3d5e919c70b05ef3ebfe9c6bfc8d9ee001e\Api\Python\packages\adsk (core.py, fusion.py) — grep them to confirm any call you are unsure about. You have NO Fusion connection.
+
+ROLE: Wiring + reference-geometry author. You own orc_k2/wiring.py and orc_k2/reference.py only. When they run, chassis, drive and electronics are built and ctx.anchors / ctx.keepouts are populated (see CONTRACT anchor and keepout names — code against them by name and raise a clear error if one is missing).
+
+wiring.py → top-level 05_Wiring with children Motor_Cables, Encoder_Cables, Battery_Cable, Grove_Port_References.
+- Cables with util.sweep_circle (3D fitted spline + swept circle; one body per cable, named e.g. CBL_M1_to_Motor_FL). Waypoints: start at the hub port anchor, leave straight along its dir for ≥ 8 mm (plug body), run along/under the plate, go around keepouts, end at the motor's MOTOR_TERM_<c> / ENCODER_CONN_<c> anchor approaching along its dir. Write a small private planner: a waypoint list per cable built from anchors + clearances, then a check function that samples the spline polyline (sample your waypoints densely with straight-line interpolation as an approximation) and asserts every sample is outside all keepouts except the cable's own end-connector keepouts; raise RuntimeError naming the cable and keepout on violation. Diameters: motor lead 2-wire ~2.0 mm, encoder 6-wire ~3.5 mm, battery lead ~3.0 mm — UNVERIFIED_ parameters.
+- Connection map: M1→Motor_FL, M2→Motor_FR, E1→Motor_RL (power + encoder in one PH 6-pin cable: model as one encoder cable body), E2→Motor_RR, battery→the hub power input the research names. This map is the USER'S PROJECT WIRING (params.CORNERS, docs/hardware/orc-k2-bringup-checklist.md), not OhStem-verified — tag each cable util.tag(body,"mapping_source","user_project_wiring"). Cable geometry is NOT proof of electrical correctness; say so in your report.
+- Cables must not pass through wheels, motor bodies, the rotating shaft/coupler, USB-C access, and must leave ~5 mm service slack loops where practical.
+- Grove_Port_References: no cables. For each of the 8 Grove ports, a construction sketch line/point + a thin transparent-ish "access zone" body is NOT wanted — use only sketches (point at the port mouth + line along dir 30 mm) named GROVE_<n>_<label>_free. Unused ports stay free.
+
+reference.py → top-level 06_Reference_Geometry with children Robot_Coordinate_Frame, Wheel_Axes, Mounting_Reference_Planes.
+- Robot_Coordinate_Frame: util.joint_origin frames named base_footprint (0,0,0), base_link (0,0,axle_z — say it is at axle height by convention), front_left_wheel, front_right_wheel, rear_left_wheel, rear_right_wheel (at wheel centres), imu_link (at IMU_CENTER anchor; if its note says UNVERIFIED, still create it but name the sketch imu_link_UNVERIFIED and report), plus a sketch drawing a 30 mm X/Y/Z triad at base_link (3 construction lines named X_fwd, Y_left, Z_up).
+- Wheel_Axes: construction sketch lines along each wheel axle (through wheel centre along Y, full wheel width + 20 mm), named axle_<c>.
+- Mounting_Reference_Planes: construction planes (component.constructionPlanes with setByOffset from the component XY/XZ/YZ planes, using expressions where possible): PLANE_ground (z=0), PLANE_plate_top, PLANE_plate_bottom, PLANE_axle, PLANE_hub_top, PLANE_lidar_mount_reserved (≥ 40 mm above hub top, reserved for a future LDS02RR LiDAR + 3D-printed mount — do NOT model the LiDAR), PLANE_front_bumper_reserved (x = Chassis_Length/2 + 5) for future Grove sensors/expansion. Name them; keep them visible.
+- Write docs/frames.json from build(ctx) (open(os.path.join(<HackerBu>, "docs","frames.json"),"w")) containing: wheel_radius, wheelbase, wheel_track, each wheel axle centre (m and mm), hub centre, battery centre, imu (with status), and the status/source of each value (VERIFIED/REPO_PROFILE/UNVERIFIED). No masses or inertias.

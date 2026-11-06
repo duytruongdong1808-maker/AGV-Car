@@ -1,0 +1,1112 @@
+{
+  "schema_version": 1,
+  "research_date": "2026-10-29",
+  "scope": "OhStem ORC K2 Starter Kit Beam X base car; older blue/black plastic gearmotor configuration. No Fusion access or changes.",
+  "status_definitions": {
+    "VERIFIED": "Explicit official text or legible numeric/label annotation; no photo scaling.",
+    "IMAGE-DERIVED": "Visible official image geometry/layout/count; never a measured dimension.",
+    "UNKNOWN": "Not established by reviewed official evidence. null means unknown; do not substitute a CAD dimension."
+  },
+  "coordinate_convention": "Top view: robot front at page top; left/right are robot left/right. Hub device edges are independent of robot edges: top means motor-port edge with CONTROL HUB text upright. Slashes describe visible top roller axes.",
+  "sources": {
+    "beam": "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+    "intro": "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+    "assembly": "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+    "hub": "https://ohstem.vn/san-pham/orc-control-hub/",
+    "encoder": "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v-encoder/",
+    "plain": "https://ohstem.vn/san-pham/dong-co-giam-toc-6v-xanh-truc-kim-loai/",
+    "yellow": "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v/",
+    "wheels": "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+    "battery": "https://ohstem.vn/san-pham/pin-sac-2s-dung-cho-robot-orc-k2/",
+    "upgrade": "https://shop.ohstem.vn/san-pham/dong-co-oh-ga25-370-6v-250rpm-encoder/",
+    "app": "https://app.ohstem.vn/#!/aib/view/cloud/a68ua8d4/"
+  },
+  "plate": {
+    "quantity": {
+      "value": 1,
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ]
+    },
+    "catalog_size_mm": {
+      "value": [
+        225,
+        160
+      ],
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "note": "Official text is 22.5 cm x 16 cm; not a flat-pattern drawing."
+    },
+    "length_axis": {
+      "value": "225 is the long fore-aft axis; 160 is the shorter transverse axis in the depicted assembly",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-6-1.png"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg",
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-6-1.png"
+      ],
+      "note": "Axis assignment is image-derived; the numeric size is separately VERIFIED. Bent/flat extent convention is unspecified."
+    },
+    "outline": {
+      "value": "Broad front and rear crosspieces joined by a narrower waist: deep opposed side recesses with sloping shoulders; broad shallow central recess in each end edge leaves four outward corner ears. X-like outline, not a large X-shaped through-hole.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg",
+        "https://ohstem.vn/wp-content/uploads/2025/08/khung-xe-robot-orc-k2-ohstem-.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg",
+        "refs/img/beam-2025-08-khung-xe-robot-orc-k2-ohstem-.jpg"
+      ]
+    },
+    "construction": {
+      "value": "Planar perforated web with four bent roughly right-angle downturned side flanges, one beside each wheel; bends stop at waist cut-outs. Not a purely flat plate.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/khung-xe-robot-orc-k2-ohstem-.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2025-08-khung-xe-robot-orc-k2-ohstem-.jpg"
+      ]
+    },
+    "colour": {
+      "value": "Black/dark grey finish",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/khung-xe-robot-orc-k2-ohstem-.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2025-08-khung-xe-robot-orc-k2-ohstem-.jpg"
+      ]
+    },
+    "material_grade_and_thickness_mm": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/khung-xe-robot-orc-k2-ohstem-.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2025-08-khung-xe-robot-orc-k2-ohstem-.jpg"
+      ],
+      "note": "Metal-sheet appearance; alloy, steel versus aluminium, coating specification, thickness and bend radii not stated."
+    },
+    "web_holes": {
+      "value": "Small round perforations; one large central round aperture; six rounded slots around it (two longitudinal and four diagonal); four transverse obround slots, one in each end ear.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ]
+    },
+    "grid": {
+      "value": "Regular staggered round-hole lattice: alternate rows offset by half a column. Each broad end has seven fully populated rows alternating 10,9,10,9,10,9,10 holes; transition/waist rows are interrupted by outline and central apertures.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "note": "Counts are read from top image, not a pitch or a complete hole inventory."
+    },
+    "flange_holes": {
+      "value": "Round mounting perforations plus larger shaft-clearance opening and elongated slots; two through-body bolts mount each depicted encoder motor to its side flange.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG",
+        "https://ohstem.vn/wp-content/uploads/2025/08/khung-xe-robot-orc-k2-ohstem-.jpg"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco1.PNG",
+        "refs/img/beam-2025-08-khung-xe-robot-orc-k2-ohstem-.jpg"
+      ]
+    },
+    "hole_pitch_diameters_coordinates_mm": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "note": "No hole pitch, hole diameter, slot lengths, flange height or exact contour coordinates found."
+    }
+  },
+  "motors": {
+    "kit_population": {
+      "value": {
+        "plain_6v": 2,
+        "encoder_6v": 2
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update"
+      ],
+      "images": []
+    },
+    "motor_form_factor": {
+      "value": "Blue rectangular plastic gearbox with black motor shroud for plain motors; black rectangular plastic gearbox plus longer rear shroud for encoder motors. Offset transverse output shaft; TT/SK11S-style plastic gearmotor family, not cylindrical GA25/JGA25 or N20.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG",
+        "https://ohstem.vn/wp-content/uploads/2025/08/dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco1.PNG",
+        "refs/img/assembly-k2-lapdongco3.PNG",
+        "refs/img/k2-plain-motor-dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg",
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg"
+      ],
+      "note": "Exact manufacturer/model of the black encoder motor not stated."
+    },
+    "yellow_tt_variant": {
+      "value": "Yellow TT plastic gearmotors appear in the older Beam X rendering and discontinued generic 6V motor listing; current assembly illustration uses blue plain and black encoder units.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-6-1.png",
+        "https://ohstem.vn/wp-content/uploads/2020/01/dong-co-dc-giam-toc-6v-1.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-6-1.png",
+        "refs/img/plain-motor-dong-co-dc-giam-toc-6v-1.jpg"
+      ],
+      "note": "Do not model all four as yellow TT motors."
+    },
+    "plain_spec": {
+      "value": {
+        "operating_voltage_v": [
+          3,
+          9
+        ],
+        "gear_ratio": "1:90",
+        "no_load_rpm_at_6v": 200,
+        "connector_title": "XH 2.54"
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-giam-toc-6v-xanh-truc-kim-loai/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg"
+      ],
+      "images": [
+        "refs/img/k2-plain-motor-dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg"
+      ],
+      "note": "Plain motor title says XH 2.54; hub text says XH 2.0. Physical mating/pitch needs checking."
+    },
+    "encoder_spec": {
+      "value": {
+        "recommended_voltage_v": 6,
+        "gear_ratio": "1:48",
+        "encoder": "Hall AB quadrature",
+        "connector_title": "6P 2.0 mm"
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v-encoder/",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg"
+      ],
+      "images": [
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg"
+      ]
+    },
+    "encoder_external_appearance": {
+      "value": "Rear black enclosure behind motor can, with white six-pin socket at the tail. Small internal parts partly visible through side opening; no exposed slotted optical encoder disc is shown.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v-encoder/",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg"
+      ],
+      "images": [
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg",
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg"
+      ]
+    },
+    "encoder_disc_pcb_geometry": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v-encoder/",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg"
+      ],
+      "images": [
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg"
+      ],
+      "note": "Exact Hall PCB, magnet/disc shape, dimensions and internal location are hidden."
+    },
+    "motor_mount": {
+      "value": "M3 x 25 through-body bolts and locking nuts",
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco1.PNG"
+      ]
+    },
+    "motor_mount_side": {
+      "value": "Motor bodies below web, inside the downturned side flanges; shaft projects outward through flange to wheel. Exploded assembly is inverted, with flanges upward.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco1.PNG",
+        "refs/img/assembly-k2-lapdongco3.PNG",
+        "refs/img/intro-orc-k2.PNG"
+      ]
+    },
+    "shaft_type": {
+      "value": "Metal output with opposed flats (double-D/flattened shaft appearance), axial hole visible; not an exposed hex shaft. Blue and black motors have similar flat-sided outputs.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-giam-toc-6v-xanh-truc-kim-loai/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg"
+      ],
+      "images": [
+        "refs/img/k2-plain-motor-dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg",
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg"
+      ],
+      "note": "Confirm actual flat profile, diameter, bore and protrusion with calipers; do not assume GA25 single-D dimensions."
+    },
+    "shaft_and_body_dimensions_mm": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v-encoder/",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg",
+        "https://ohstem.vn/wp-content/uploads/2025/08/dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg"
+      ],
+      "images": [
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-3.jpg",
+        "refs/img/k2-plain-motor-dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg"
+      ]
+    },
+    "ga25_upgrade": {
+      "value": "Official GA25-370 upgrade requires a different brass mecanum coupler when replacing old blue/black K2 motors; its dimensions must not be transferred to this kit.",
+      "status": "VERIFIED",
+      "source": [
+        "https://shop.ohstem.vn/san-pham/dong-co-oh-ga25-370-6v-250rpm-encoder/"
+      ],
+      "images": []
+    },
+    "official_encoder_corners": {
+      "value": [
+        "RL",
+        "RR"
+      ],
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapbanhxe1.PNG"
+      ],
+      "note": "Bottom pair explicitly labelled encoder left/right; top pair labelled left/right plain. Taking diagram top as front agrees with the assembled gripper-front photo. No front arrow is printed."
+    },
+    "official_port_corner_map": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapbanhxe1.PNG"
+      ],
+      "note": "Official diagram establishes motor classes at corners, not M1/M2/E1/E2 wiring."
+    },
+    "project_wiring": {
+      "value": {
+        "M1": "FL plain",
+        "M2": "FR plain",
+        "E1": "RL encoder",
+        "E2": "RR encoder"
+      },
+      "status": "UNKNOWN",
+      "source": [
+        "D:/mecanum-autonomous-robot/docs/hardware/orc-k2-bringup-checklist.md"
+      ],
+      "images": [],
+      "note": "Known user-project wiring read from canonical local checklist. UNKNOWN applies only to official corroboration of port numbers; motor-class positions agree with official images. Preserve this project map."
+    }
+  },
+  "wheels": {
+    "quantity": {
+      "value": 4,
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco3.PNG"
+      ]
+    },
+    "diameter_mm": {
+      "value": 60,
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/banh-xe-mecanum-60mm-ohstem-1.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem-1.jpg"
+      ]
+    },
+    "roller_count": {
+      "value": 9,
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/banh-xe-mecanum-60mm-ohstem.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem.jpg"
+      ],
+      "note": "Nine circumferential roller stations counted around the close-up; verify physically before detailed roller CAD."
+    },
+    "roller_angle_deg": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/banh-xe-mecanum-60mm-ohstem.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem.jpg"
+      ],
+      "note": "Oblique rollers look approximately 45 degrees, but no exact angle is stated or dimensioned; perspective does not verify 45."
+    },
+    "hub_and_colour": {
+      "value": "Red scalloped wheel side frames, black rollers and black spoked central hub with axial screw hole. Light-coloured roller end bushes visible.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/banh-xe-mecanum-60mm-ohstem.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem.jpg"
+      ]
+    },
+    "width_mm": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2025/08/banh-xe-mecanum-60mm-ohstem.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem.jpg"
+      ]
+    },
+    "coupler": {
+      "value": "Black plastic adapter, broad cylindrical inner collar with flat-sided shaft socket and external hexagonal outer section engaging wheel hub; axial screw retention. Not a flexible shaft coupling.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/banh-xe-mecanum-60mm-ohstem-1.jpg",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem-1.jpg",
+        "refs/img/assembly-k2-lapdongco3.PNG"
+      ],
+      "note": "Material plastic is stated in product title; socket exact profile/fit and hex across-flats remain unmeasured."
+    },
+    "coupler_material": {
+      "value": "Plastic adapters supplied with screws",
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/banh-xe-mecanum-60mm-ohstem-1.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem-1.jpg"
+      ]
+    },
+    "roller_rule": {
+      "value": "Roller directions must form X when viewed from above",
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapbanhxe1.PNG"
+      ]
+    },
+    "roller_slant_top_view": {
+      "FL": {
+        "value": "\\",
+        "status": "IMAGE-DERIVED",
+        "source": [
+          "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+          "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+        ],
+        "images": [
+          "refs/img/assembly-k2-lapbanhxe1.PNG"
+        ],
+        "note": "Front at image top; slash is the visible top roller axis, not roller handedness viewed from outside wheel."
+      },
+      "FR": {
+        "value": "/",
+        "status": "IMAGE-DERIVED",
+        "source": [
+          "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+          "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+        ],
+        "images": [
+          "refs/img/assembly-k2-lapbanhxe1.PNG"
+        ],
+        "note": "Front at image top; slash is the visible top roller axis, not roller handedness viewed from outside wheel."
+      },
+      "RL": {
+        "value": "/",
+        "status": "IMAGE-DERIVED",
+        "source": [
+          "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+          "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+        ],
+        "images": [
+          "refs/img/assembly-k2-lapbanhxe1.PNG"
+        ],
+        "note": "Front at image top; slash is the visible top roller axis, not roller handedness viewed from outside wheel."
+      },
+      "RR": {
+        "value": "\\",
+        "status": "IMAGE-DERIVED",
+        "source": [
+          "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+          "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+        ],
+        "images": [
+          "refs/img/assembly-k2-lapbanhxe1.PNG"
+        ],
+        "note": "Front at image top; slash is the visible top roller axis, not roller handedness viewed from outside wheel."
+      }
+    },
+    "roller_slant_description": {
+      "value": "FL: upper-left to lower-right; FR: upper-right to lower-left; RL: lower-left to upper-right; RR: lower-right to upper-left. Extending all four directions inward gives X.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapbanhxe1.PNG"
+      ]
+    }
+  },
+  "hub": {
+    "controller": {
+      "value": "ESP32-S3 ORC Control Hub",
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/"
+      ],
+      "images": []
+    },
+    "board_vs_case": {
+      "value": "Black/dark grey rounded rectangular enclosure with raised central lid, orange/white graphic and exposed recessed peripheral ports; official montage also shows separate controller and motor-driver PCBs. Model the enclosure, not a bare single PCB outline.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc_hub.png",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-1-1.png"
+      ],
+      "images": [
+        "refs/img/intro-orc_hub.png",
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-1-1.png"
+      ]
+    },
+    "mounting_holes": {
+      "value": "Four round mounting holes near outer corners, approximately rectangular pattern, visible in wiki housing photo. Some older product photos show covered/filled corners.",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc_hub.png"
+      ],
+      "images": [
+        "refs/img/intro-orc_hub.png"
+      ]
+    },
+    "dimensions_hole_spacing_mm": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc_hub.png",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-6x4-min.png"
+      ],
+      "images": [
+        "refs/img/intro-orc_hub.png",
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-6x4-min.png"
+      ],
+      "note": "No dimension drawing located. 6x4-min is a Grove-category infographic; 2/3/3 count ports, not dimensions. No mm values appear."
+    },
+    "plain_motor_ports": {
+      "value": {
+        "count": 4,
+        "connector": "XH 2.0 2P"
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ]
+    },
+    "encoder_motor_ports": {
+      "value": {
+        "count": 2,
+        "connector": "PH 2.0 6P"
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ]
+    },
+    "servo_ports": {
+      "value": {
+        "count": 4,
+        "pins_per_port": 3
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ]
+    },
+    "grove_categories": {
+      "value": {
+        "digital": 3,
+        "analog": 2,
+        "i2c": 3
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-6x4-min.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-6x4-min.png"
+      ]
+    },
+    "power_inputs": {
+      "value": [
+        "T connector",
+        "XH 2P",
+        "DC 5521"
+      ],
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-2-2.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-2-2.png"
+      ],
+      "note": "Official maximum input 12V; no inferred power pin pitch."
+    },
+    "grove_printed_labels": {
+      "value": [
+        "A0",
+        "A1",
+        "D3/D4",
+        "D5/D6",
+        "D7/D8",
+        "I2C1",
+        "I2C2",
+        "I2C3"
+      ],
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "note": "Transcribed legible labels; some earlier photos use I2C2/I2C3 instead of slash notation. D13 and RGB are indicator labels, not extra Grove ports."
+    },
+    "motor_servo_printed_labels": {
+      "value": [
+        "E2",
+        "M4",
+        "M3",
+        "M2",
+        "M1",
+        "E1",
+        "S4",
+        "S3",
+        "S2",
+        "S1"
+      ],
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "note": "Left to right along device top edge."
+    },
+    "buttons": {
+      "value": [
+        "BOOT",
+        "RESET"
+      ],
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-2-2.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-2-2.png"
+      ]
+    },
+    "power_switch": {
+      "value": "OFF/ON slide switch on top surface of device right strip, below battery sockets and above green BOOT button",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ]
+    },
+    "imu": {
+      "value": "Integrated six-axis accelerometer and gyroscope",
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/"
+      ],
+      "images": []
+    },
+    "imu_position": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc_hub.png"
+      ],
+      "images": [
+        "refs/img/intro-orc_hub.png"
+      ],
+      "note": "Hidden beneath enclosure; no identifiable physical IMU position in reviewed images."
+    }
+  },
+  "hub_edges": {
+    "device_top": {
+      "value": [
+        "E2",
+        "M4",
+        "M3",
+        "M2",
+        "M1",
+        "E1",
+        "S4",
+        "S3",
+        "S2",
+        "S1"
+      ],
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "note": "Ports open upward in recessed top surface; do not assume all insertion vectors horizontal."
+    },
+    "device_left": {
+      "value": [
+        "A0",
+        "A1",
+        "D3/D4",
+        "D5/D6",
+        "D7/D8",
+        "I2C1",
+        "I2C2",
+        "I2C3"
+      ],
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "note": "Listed top to bottom; D13 indicator above and RGB indicator below."
+    },
+    "device_right": {
+      "value": [
+        "T power input",
+        "XH 2P power input",
+        "OFF/ON switch",
+        "BOOT"
+      ],
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-4-1.png"
+      ],
+      "note": "Listed top to bottom; switch/button on upper face."
+    },
+    "device_bottom_sidewall": {
+      "value": [
+        "RESET small recessed button at left",
+        "USB-C near centre",
+        "DC 5521 barrel jack toward right"
+      ],
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/orc-control-hub/",
+        "https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-2-2.png"
+      ],
+      "images": [
+        "refs/img/hub-ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-2-2.png"
+      ],
+      "note": "Left/right stated with CONTROL HUB writing upright, motor edge at top."
+    },
+    "robot_front": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "Device-to-robot rotation not unambiguously established."
+    },
+    "robot_left": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ]
+    }
+  },
+  "hub_mount": {
+    "position": {
+      "value": "Hub sits above chassis web near centre/rear, behind the front gripper structure in the Starter photo",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "Gripper is only a front landmark; excluded from base-car CAD."
+    },
+    "front_facing_device_edge": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "Foreshortened/obscured photo is insufficient to fix exact case rotation."
+    },
+    "standoffs": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc_hub.png",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc_hub.png",
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "Four case holes do not establish four installed standoffs. Type, count, height, screw size and exact chassis holes unknown."
+    }
+  },
+  "battery": {
+    "kit_spec": {
+      "value": {
+        "series_cells": 2,
+        "listed_voltage_v": 8.4,
+        "capacity_mah": 2500
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/1.12.png"
+      ],
+      "images": [
+        "refs/img/intro-1.12.png"
+      ],
+      "note": "The illustrations 1.11/1.12 are generic cell/holder/protected-pack examples; not proof of supplied K2 holder."
+    },
+    "replacement_listing_conflict": {
+      "value": {
+        "listed_capacity_mah": 3000,
+        "listed_voltage_v": 8.4,
+        "text_colour": "green"
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/pin-sac-2s-dung-cho-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "images": [
+        "refs/img/battery-pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "note": "Different from 2500mAh kit guide; product photo is blue. Do not silently replace kit specification."
+    },
+    "form": {
+      "value": "Blue shrink-wrapped side-by-side two-cylinder pack with attached leads; not an exposed removable 2x18650 holder in dedicated K2 product photo",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/pin-sac-2s-dung-cho-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "images": [
+        "refs/img/battery-pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "note": "Exact cell format (18650 or other), BMS and applicability to user 2500mAh pack remain unconfirmed."
+    },
+    "connectors": {
+      "value": "Male DC barrel plug plus female barrel charging socket on two leads",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/pin-sac-2s-dung-cho-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "images": [
+        "refs/img/battery-pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "note": "DC 5521 is supported by hub text, but exact battery plug diameters are not stated."
+    },
+    "connector_dimensions_mm": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/pin-sac-2s-dung-cho-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ],
+      "images": [
+        "refs/img/battery-pin-sac-2s-orc-k2-1-e1730365029601.jpg"
+      ]
+    },
+    "mount_position": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "No unambiguous base-car battery location shown; cannot establish top/bottom or front/rear."
+    },
+    "retention": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "Holder, velcro, zip ties, count and orientation not established."
+    }
+  },
+  "fasteners_and_wiring": {
+    "encoder_mount_hardware": {
+      "value": {
+        "M3x25_bolts": 4,
+        "locking_nuts": 4,
+        "motors_in_step": 2
+      },
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco1.PNG"
+      ],
+      "note": "Step 1 covers encoder pair, two bolts per motor."
+    },
+    "all_four_motor_hardware_total": {
+      "value": {
+        "M3x25_bolts": 8,
+        "locking_nuts": 8
+      },
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco1.PNG",
+        "refs/img/assembly-k2-lapdongco3.PNG"
+      ],
+      "note": "Assembly-completion image repeats two body mounts for each plain motor; total inferred from pictured installation, not a published full BOM."
+    },
+    "coupler_quantity": {
+      "value": 4,
+      "status": "VERIFIED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco3.PNG"
+      ]
+    },
+    "wheel_screw_sets": {
+      "value": {
+        "long_screws": 4,
+        "short_screws": 4
+      },
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://ohstem.vn/san-pham/banh-xe-mecanum-60mm/",
+        "https://ohstem.vn/wp-content/uploads/2024/10/banh-xe-mecanum-60mm-ohstem-1.jpg"
+      ],
+      "images": [
+        "refs/img/wheels-banh-xe-mecanum-60mm-ohstem-1.jpg"
+      ],
+      "note": "Product photo inventory; sizes, thread and exact allocation not stated."
+    },
+    "encoder_pin_sequence": {
+      "value": [
+        "M-",
+        "GND",
+        "A",
+        "B",
+        "VCC",
+        "M+"
+      ],
+      "status": "VERIFIED",
+      "source": [
+        "https://ohstem.vn/san-pham/dong-co-dc-giam-toc-6v-encoder/",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-so-do-chan.jpg"
+      ],
+      "images": [
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-so-do-chan.jpg"
+      ],
+      "note": "Numbered 1..6 as in official pin diagram; connector view matters."
+    },
+    "base_motor_cables": {
+      "value": "Two ordinary two-wire motor leads plus two six-wire encoder/motor harnesses, routed to project M1/M2/E1/E2 map",
+      "status": "IMAGE-DERIVED",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG",
+        "https://ohstem.vn/wp-content/uploads/2022/10/dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg",
+        "https://ohstem.vn/wp-content/uploads/2025/08/dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg"
+      ],
+      "images": [
+        "refs/img/assembly-k2-lapdongco3.PNG",
+        "refs/img/encoder-motor-dong-co-dc-giam-toc-6v-encoder-cho-robot-orc-k2-5.jpg",
+        "refs/img/k2-plain-motor-dong-co-giam-toc-6v-xanh-cho-robot-orc-k2-4.jpg"
+      ],
+      "note": "Counts follow installed motor population; harness lengths and routing are not verified."
+    },
+    "cable_lengths_routes_and_other_fasteners": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update",
+        "https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/orc-k2.PNG"
+      ],
+      "images": [
+        "refs/img/intro-orc-k2.PNG"
+      ],
+      "note": "No reliable base-car full BOM, hub/battery mounting hardware quantities, wire gauge or cut lengths found."
+    }
+  },
+  "official_cad": {
+    "step_dxf": {
+      "value": null,
+      "status": "UNKNOWN",
+      "source": [
+        "https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/",
+        "https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "images": [
+        "refs/img/beam-2024-12-khung-xe-robot-orc-k2-ohstem-2.jpg"
+      ],
+      "note": "No official STEP/STP/DXF/CAD download found on reviewed pages or targeted official-domain searches. Absence from search is not proof none exists."
+    },
+    "online_assembly": {
+      "value": "Linked official assembly app exists but fetch exposes only loading shell; actual cloud assembly content unavailable through static fetch",
+      "status": "UNKNOWN",
+      "source": [
+        "https://app.ohstem.vn/#!/aib/view/cloud/a68ua8d4/"
+      ],
+      "images": [],
+      "note": "App URL is reachable; internal guide is not verified."
+    }
+  }
+}

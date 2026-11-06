@@ -1,0 +1,232 @@
+Động cơ OH-GA25-370 6V 250RPM - Encoder - Thiết bị giáo dục STEM
+Sản phẩm
+Thư viện
+Sách & Giáo trình STEM
+Tập huấn STEM
+Cộng đồng STEM
+Khóa học online
+Giảng dạy STEM
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Tin tức
+Robocon ORC
+Giải đấu ORC
+Chương trình hỗ trợ CLB
+Dự án STEM
+Về OhStem
+Search
+0
+Chưa có sản phẩm trong giỏ hàng.
+Home
+Robotics
+Động cơ
+Động cơ OH-GA25-370 6V 250RPM – Encoder
+Động cơ OH-GA25-370 6V 250RPM – Encoder
+Động cơ OH-GA25-370 6V 250RPM tích hợp Encoder
+là dòng động cơ giảm tốc cỡ nhỏ, hiệu suất cao, được nhiều đội thi Robocon ORC lựa chọn để làm
+hệ thống truyền động, cơ cấu cuộn bóng, nâng hạ, đẩy vật và điều khiển chuyển động chính xác
+cho robot thi đấu. Động cơ này là dòng nâng cấp, được cải tiến hơn so với động cơ 6V Encoder cũ, để đáp ứng nhu cầu thi đấu của các đội thi trong những giải Robocon ORC sắp tới.
+Lưu ý:
+Nếu bạn đang dùng động cơ xanh / đen cũ trên robot ORC K2 và muốn nâng cấp, đổi qua động cơ này, bạn vui lòng mua thêm trục đồng bánh xe mecanum.
+Giá bán đã bao gồm thuế GTGT.
+Danh mục:
+Động cơ
+Share
+Facebook
+Twitter
+Pinterest
+Copy Link
+Threads
+Bluesky
+Email
+Mô tả
+Động cơ OH-GA25-370 6V 250RPM tích hợp Encoder là dòng động cơ giảm tốc cỡ nhỏ, hiệu suất cao, được nhiều đội thi Robocon ORC lựa chọn để làm hệ thống truyền động, cơ cấu cuộn bóng, nâng hạ, đẩy vật và điều khiển chuyển động chính xác cho robot thi đấu. Động cơ này là dòng nâng cấp, được cải tiến hơn so với động cơ 6V Encoder cũ, để đáp ứng nhu cầu thi đấu của các đội thi trong những giải Robocon ORC sắp tới.
+Trong các cuộc thi Robocon ORC, động cơ không chỉ quyết định tốc độ di chuyển mà còn ảnh hưởng trực tiếp đến độ ổn định, khả năng điều khiển chính xác và hiệu quả ghi điểm của robot. Động cơ OH-GA25-370 6V 250RPM tích hợp Encoder được thiết kế nhằm đáp ứng đúng những yêu cầu đó, đặc biệt phù hợp cho robot thi đấu ORC.
+Với thiết kế gọn gàng, trục kim loại chắc chắn và encoder tích hợp, động cơ đặc biệt phù hợp cho các đội thi cần độ ổn định, khả năng kiểm soát tốc độ và vị trí trong suốt quá trình thi đấu.
+Tích hợp Encoder – kiểm soát chuyển động chính xác
+Encoder cho phép robot:
+Đo tốc độ quay thực tế
+Tính quãng đường di chuyển
+Đồng bộ chuyển động giữa các bánh hoặc cơ cấu
+Tăng độ chính xác khi lập trình các chiến thuật thi đấu
+Đây là yếu tố rất quan trọng với các bài thi ORC yêu cầu robot di chuyển ổn định, quay đúng góc và lặp lại hành vi chính xác.
+So sánh với động cơ Encoder đầu 6P 2.0mm
+Nhiều đội thi ORC trước đây từng sử dụng động cơ encoder tỉ số truyền 1:48, tốc độ 350RPM. Tuy nhiên, trong thực tế thi đấu, phiên bản OH-GA25-370 6V 250RPM cho thấy nhiều ưu điểm rõ rệt hơn.
+Tiêu chí
+OH-GA25-370 6V 250RPM (mới)
+Động cơ 6V encoder đầu 6P 2.0mm
+Độ bền
+Cao hơn
+Thấp hơn
+Tốc độ không tải
+~250 RPM
+~200 RPM
+Tốc độ khi có tải
+Ổn định ~150 RPM
+Giảm mạnh
+Khả năng chịu tải
+Tốt (2.6A)
+Thấp hơn
+Vì sao loại mới được đánh giá phù hợp hơn cho ORC?
+Tỉ số truyền thấp hơn giúp
+cân bằng lực và tốc độ
+Robot
+ít hụt lực
+khi gắn cơ cấu thực tế, giúp ổn định hơn khi có tải
+Encoder vừa đủ dùng giúp
+lập trình ổn định, ít nhiễu
+Phù hợp với
+thi đấu thực chiến
+hơn
+Thông số kỹ thuật
+Điện áp sử dụng:
+6V DC
+Đường kính động cơ:
+25 mm
+Chiều dài thân:
+Thay đổi tùy phiên bản
+Chiều dài trục:
+12 mm
+Phần vát chữ D:
+8 mm
+Đường kính trục:
+4 mm
+Phiên bản 6V – 250RPM
+Tỉ số truyền:
+1:34 (động cơ quay 34 vòng trục chính hộp giảm tốc quay 1 vòng).
+Dòng không tải:
+200 mA
+Dòng chịu tải tối đa:
+2.6 A
+Tốc độ không tải:
+~250 RPM
+Tốc độ khi có tải:
+~150 RPM
+Thông tin bổ sung
+Phân loại
+Kèm dây, Không kèm dây
+Đánh giá (0)
+Đánh giá
+Chưa có đánh giá nào.
+Hãy là người đầu tiên nhận xét “Động cơ OH-GA25-370 6V 250RPM – Encoder”
+Hủy
+Email của bạn sẽ không được hiển thị công khai.
+Các trường bắt buộc được đánh dấu
+*
+Đánh giá của bạn
+*
+Xếp hạng…
+Rất tốt
+Tốt
+Trung bình
+Không tệ
+Rất tệ
+Đánh giá của bạn
+*
+Tên
+*
+Email
+*
+Lưu tên của tôi, email, và trang web trong trình duyệt này cho lần bình luận kế tiếp của tôi.
+Δ
+Sản phẩm liên quan
+Đọc tiếp
+Quick View
+Servo Micro 12G cao cấp chống kẹt
+Đọc tiếp
+Quick View
+Động Cơ Bước – Step Nema 17 Size 42 (kèm dây 40cm)
+Đọc tiếp
+Quick View
+Động cơ Geek Servo 270 độ
+Đọc tiếp
+Quick View
+Động cơ giảm tốc OH-GA25-370 12V 350RPM – Encoder
+Động cơ OH-GA25-370 6V 250RPM – Encoder
+Bộ lọc sản phẩm
+Close
+Danh mục
+Mới ra mắt
+Robotics
+Kit Robot
+Pin và sạc
+Mạch điện tử
+Động cơ
+Phụ kiện
+Sân và sa bàn
+Thành phần lắp ráp
+STEM mầm non – tiểu học
+Bản đồ robot Rio
+STEM THCS-THPT
+Kit và module AI/IoT
+Kit và mạch lập trình
+Module cảm biến
+Module điều khiển
+Module giao tiếp
+Module hiển thị
+Thiết bị thí nghiệm
+Thiết bị dạy học tối thiểu
+Phụ kiện
+Danh mục thiết bị phòng STEM
+Đang khuyến mãi
+Lọc sản phẩm
+Đóng
+Bộ lọc
+Giá
+Đánh giá
+Đánh giá
+Trạng thái
+Trạng thái
+Còn hàng
+Áp dụng
+Close
+Tài liệu và phần mềm
+Sách và giáo trình
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Cập nhật firmware
+Thông tin
+Về OhStem
+Về ORC
+Tin tức
+Khuyến mãi
+Đối tác
+Liên hệ
+Chính sách bán hàng
+Thanh toán - Vận chuyển
+Bảo hành - đổi trả
+Bảo mật thông tin
+Chính sách chung
+Kết nối với OhStem
+Facebook
+Youtube
+Github
+Thông tin liên hệ
+Công ty TNHH OhStem Education
+44 Đường 2 KDC Vạn Phúc, phường Hiệp Bình, TP HCM
+Điện thoại: 08.6666.8168
+Email: contact@ohstem.vn
+© 2026: Bản quyền thuộc về
+OhStem Education
+Sản phẩm
+Thư viện
+Sách & Giáo trình STEM
+Tập huấn STEM
+Cộng đồng STEM
+Khóa học online
+Giảng dạy STEM
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Tin tức
+Robocon ORC
+Giải đấu ORC
+Chương trình hỗ trợ CLB
+Dự án STEM
+Về OhStem
+Thông báo
+Gọi 08.6666.8168
+Chat Zalo
+Zalo
+Messenger
+contact@ohstem.vn
+Liên hệ

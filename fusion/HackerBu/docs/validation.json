@@ -1,0 +1,2078 @@
+{
+  "errors": [
+    "8 unhealthy timeline items",
+    "6 interferences (largest <class 'adsk.fusion.BRepBody'> x <class 'adsk.fusion.BRepBody'> 11.663 mm3)"
+  ],
+  "warnings": [],
+  "tree": {
+    "01_Chassis": [
+      "Beam_X_Main_Plate",
+      "Mounting_Holes",
+      "Fasteners"
+    ],
+    "02_Motor_Assemblies": [
+      "Motor_FL",
+      "Motor_FR",
+      "Motor_RL",
+      "Motor_RR",
+      "Motor_Mounts",
+      "Shaft_Couplers"
+    ],
+    "03_Mecanum_Wheels": [
+      "Wheel_FL",
+      "Wheel_FR",
+      "Wheel_RL",
+      "Wheel_RR"
+    ],
+    "04_Electronics": [
+      "ORC_Control_Hub",
+      "Hub_Connectors",
+      "Hub_Mounting_Standoffs",
+      "Battery_2S",
+      "Battery_Holder"
+    ],
+    "05_Wiring": [
+      "Motor_Cables",
+      "Encoder_Cables",
+      "Battery_Cable",
+      "Grove_Port_References"
+    ],
+    "06_Reference_Geometry": [
+      "Robot_Coordinate_Frame",
+      "Wheel_Axes",
+      "Mounting_Reference_Planes"
+    ]
+  },
+  "component_count": 40,
+  "body_count": 340,
+  "bodies_per_component": {
+    "Beam_X_Main_Plate": 1,
+    "Mounting_Holes": 0,
+    "Fasteners": 16,
+    "01_Chassis": 0,
+    "Motor_FL": 6,
+    "Motor_FR": 6,
+    "Motor_RL": 16,
+    "Motor_RR": 16,
+    "Motor_Mounts": 0,
+    "Coupler_FR": 1,
+    "Coupler_RL": 1,
+    "Coupler_RR": 1,
+    "Shaft_Couplers": 1,
+    "02_Motor_Assemblies": 0,
+    "Wheel_FL": 41,
+    "Wheel_FR": 41,
+    "Wheel_RL": 41,
+    "Wheel_RR": 41,
+    "03_Mecanum_Wheels": 0,
+    "ORC_Control_Hub": 8,
+    "Hub_Connectors": 22,
+    "Hub_Mounting_Standoffs": 16,
+    "Battery_2S": 5,
+    "Battery_Holder": 1,
+    "04_Electronics": 0,
+    "Motor_Cables": 2,
+    "Encoder_Cables": 2,
+    "Battery_Cable": 1,
+    "Grove_Port_References": 0,
+    "05_Wiring": 0,
+    "Robot_Coordinate_Frame": 0,
+    "Wheel_Axes": 0,
+    "Mounting_Reference_Planes": 0,
+    "06_Reference_Geometry": 0,
+    "LDS02RR_LiDAR": 8,
+    "LiDAR_Box": 2,
+    "LiDAR_Fork": 1,
+    "TB6612_Board": 1,
+    "Mount_Fasteners": 42,
+    "07_LiDAR_Mount": 0
+  },
+  "mesh_bodies": 0,
+  "timeline_items": 1263,
+  "timeline_unhealthy": [
+    "CutPasteBodies1: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies1",
+    "CutPasteBodies2: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies2",
+    "CutPasteBodies3: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies3",
+    "CutPasteBodies4: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies4",
+    "CutPasteBodies5: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies5",
+    "CutPasteBodies6: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies6",
+    "CutPasteBodies7: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies7",
+    "CutPasteBodies8: Body 1 missing<b>1 Reference Failures</b><br/>The model is using cached geometry to solve. Please reselect reference geometry for failed features in the timeline.Failed to get target occurrence transform<b>1 Reference Failures</b><br/>Failed to get target occurrence transformCutPasteBodies8"
+  ],
+  "joints": [
+    {
+      "name": "J_Motor_FL_Fixed",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Motor_FL:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Motor_FR_Fixed",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Motor_FR:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Motor_RL_Fixed",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Motor_RL:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Motor_RR_Fixed",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Motor_RR:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Wheel_FL_Rev",
+      "type": "RevoluteJointMotion",
+      "one": "03_Mecanum_Wheels:1+Wheel_FL:1",
+      "two": "02_Motor_Assemblies:1+Motor_FL:1",
+      "health": "0",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "J_Coupler_FL_To_Wheel",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Shaft_Couplers:1",
+      "two": "03_Mecanum_Wheels:1+Wheel_FL:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Wheel_FR_Rev",
+      "type": "RevoluteJointMotion",
+      "one": "03_Mecanum_Wheels:1+Wheel_FR:1",
+      "two": "02_Motor_Assemblies:1+Motor_FR:1",
+      "health": "0",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "J_Coupler_FR_To_Wheel",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Shaft_Couplers:1+Coupler_FR:1",
+      "two": "03_Mecanum_Wheels:1+Wheel_FR:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Wheel_RL_Rev",
+      "type": "RevoluteJointMotion",
+      "one": "03_Mecanum_Wheels:1+Wheel_RL:1",
+      "two": "02_Motor_Assemblies:1+Motor_RL:1",
+      "health": "0",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "J_Coupler_RL_To_Wheel",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Shaft_Couplers:1+Coupler_RL:1",
+      "two": "03_Mecanum_Wheels:1+Wheel_RL:1",
+      "health": "0"
+    },
+    {
+      "name": "J_Wheel_RR_Rev",
+      "type": "RevoluteJointMotion",
+      "one": "03_Mecanum_Wheels:1+Wheel_RR:1",
+      "two": "02_Motor_Assemblies:1+Motor_RR:1",
+      "health": "0",
+      "axis": [
+        0.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "J_Coupler_RR_To_Wheel",
+      "type": "RigidJointMotion",
+      "one": "02_Motor_Assemblies:1+Shaft_Couplers:1+Coupler_RR:1",
+      "two": "03_Mecanum_Wheels:1+Wheel_RR:1",
+      "health": "0"
+    },
+    {
+      "name": "ORC_Control_Hub_To_Plate",
+      "type": "RigidJointMotion",
+      "one": "04_Electronics:1+ORC_Control_Hub:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Hub_Connectors_To_Plate",
+      "type": "RigidJointMotion",
+      "one": "04_Electronics:1+Hub_Connectors:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Hub_Mounting_Standoffs_To_Plate",
+      "type": "RigidJointMotion",
+      "one": "04_Electronics:1+Hub_Mounting_Standoffs:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Battery_2S_To_Plate",
+      "type": "RigidJointMotion",
+      "one": "04_Electronics:1+Battery_2S:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Battery_Holder_To_Plate",
+      "type": "RigidJointMotion",
+      "one": "04_Electronics:1+Battery_Holder:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Rigid_LDS02RR_LiDAR_To_Beam_X",
+      "type": "RigidJointMotion",
+      "one": "07_LiDAR_Mount:1+LDS02RR_LiDAR:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Rigid_LiDAR_Box_To_Beam_X",
+      "type": "RigidJointMotion",
+      "one": "07_LiDAR_Mount:1+LiDAR_Box:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Rigid_LiDAR_Fork_To_Beam_X",
+      "type": "RigidJointMotion",
+      "one": "07_LiDAR_Mount:1+LiDAR_Fork:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Rigid_TB6612_Board_To_Beam_X",
+      "type": "RigidJointMotion",
+      "one": "07_LiDAR_Mount:1+TB6612_Board:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Rigid_Mount_Fasteners_To_Beam_X",
+      "type": "RigidJointMotion",
+      "one": "07_LiDAR_Mount:1+Mount_Fasteners:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    },
+    {
+      "name": "Rigid_Motor_Fasteners_To_Beam_X",
+      "type": "RigidJointMotion",
+      "one": "01_Chassis:1+Fasteners:1",
+      "two": "01_Chassis:1+Beam_X_Main_Plate:1",
+      "health": "0"
+    }
+  ],
+  "joint_summary": {
+    "revolute": 4,
+    "rigid": 19
+  },
+  "grounded": [
+    "01_Chassis:1+Beam_X_Main_Plate:1"
+  ],
+  "bbox_mm": {
+    "Beam_X_Main_Plate": [
+      -112.5,
+      -80.0,
+      23.0,
+      112.5,
+      80.0,
+      47.0
+    ],
+    "ORC_Control_Hub": [
+      -55.0,
+      -35.0,
+      55.0,
+      35.0,
+      35.0,
+      73.05
+    ],
+    "Battery_2S": [
+      -37.5,
+      -47.0,
+      24.0,
+      63.5,
+      20.0,
+      64.5
+    ],
+    "Wheel_FL": [
+      55.18,
+      100.0,
+      0.0,
+      114.82,
+      140.0,
+      59.27
+    ],
+    "Wheel_FR": [
+      55.18,
+      -140.0,
+      0.0,
+      114.82,
+      -100.0,
+      59.27
+    ],
+    "Wheel_RL": [
+      -114.82,
+      100.0,
+      -0.0,
+      -55.18,
+      140.0,
+      59.27
+    ],
+    "Wheel_RR": [
+      -114.82,
+      -140.0,
+      0.0,
+      -55.18,
+      -100.0,
+      59.27
+    ],
+    "Motor_FL": [
+      28.0,
+      56.0,
+      26.0,
+      95.0,
+      98.0,
+      45.0
+    ],
+    "Motor_FR": [
+      28.0,
+      -98.0,
+      26.0,
+      95.0,
+      -56.0,
+      45.0
+    ],
+    "Motor_RL": [
+      -95.0,
+      56.0,
+      26.0,
+      -14.0,
+      98.0,
+      45.0
+    ],
+    "Motor_RR": [
+      -95.0,
+      -98.0,
+      26.0,
+      -14.0,
+      -56.0,
+      45.0
+    ]
+  },
+  "plate_extent_mm": [
+    225.0,
+    160.0,
+    24.0
+  ],
+  "roller_check": {
+    "FL": {
+      "rollers": 9,
+      "top_axis": [
+        0.664,
+        0.707,
+        0.242
+      ],
+      "method": "cylinder_face",
+      "slant": "\\",
+      "expected": "\\",
+      "angle_to_wheel_axis_deg": 45.0
+    },
+    "FR": {
+      "rollers": 9,
+      "top_axis": [
+        -0.664,
+        0.707,
+        0.242
+      ],
+      "method": "cylinder_face",
+      "slant": "/",
+      "expected": "/",
+      "angle_to_wheel_axis_deg": 45.0
+    },
+    "RL": {
+      "rollers": 9,
+      "top_axis": [
+        -0.664,
+        0.707,
+        -0.242
+      ],
+      "method": "cylinder_face",
+      "slant": "/",
+      "expected": "/",
+      "angle_to_wheel_axis_deg": 45.0
+    },
+    "RR": {
+      "rollers": 9,
+      "top_axis": [
+        0.664,
+        0.707,
+        -0.242
+      ],
+      "method": "cylinder_face",
+      "slant": "\\",
+      "expected": "\\",
+      "angle_to_wheel_axis_deg": 45.0
+    }
+  },
+  "frames": {
+    "base_footprint": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "base_link": [
+      0.0,
+      0.0,
+      30.0
+    ],
+    "front_left_wheel": [
+      85.0,
+      120.0,
+      30.0
+    ],
+    "front_right_wheel": [
+      85.0,
+      -120.0,
+      30.0
+    ],
+    "rear_left_wheel": [
+      -85.0,
+      120.0,
+      30.0
+    ],
+    "rear_right_wheel": [
+      -85.0,
+      -120.0,
+      30.0
+    ],
+    "imu_link": [
+      -10.0,
+      0.0,
+      64.0
+    ],
+    "laser": [
+      75.0,
+      0.0,
+      101.51
+    ]
+  },
+  "parameters": [
+    {
+      "name": "Chassis_Length",
+      "expression": "225.0 mm",
+      "comment": "[VERIFIED] OhStem Beam X product page: 22.5 cm x 16 cm (length along robot X)"
+    },
+    {
+      "name": "Chassis_Width",
+      "expression": "160.0 mm",
+      "comment": "[VERIFIED] OhStem Beam X product page: 22.5 cm x 16 cm (along robot Y)"
+    },
+    {
+      "name": "Wheel_Diameter",
+      "expression": "60.0 mm",
+      "comment": "[VERIFIED] OhStem ORC K2 intro: mecanum wheel 60 mm (nominal)"
+    },
+    {
+      "name": "Motor_Bolt_Length",
+      "expression": "25.0 mm",
+      "comment": "[VERIFIED] OhStem K2 assembly guide: M3x25 bolts + locking nuts for motors"
+    },
+    {
+      "name": "Motor_Bolt_Diameter",
+      "expression": "3.0 mm",
+      "comment": "[VERIFIED] M3 per assembly guide"
+    },
+    {
+      "name": "UNVERIFIED_Wheelbase",
+      "expression": "170.0 mm",
+      "comment": "[REPO_PROFILE] robot_params_real.yaml chassis_length=0.170 (front-rear axle c-c); measure"
+    },
+    {
+      "name": "UNVERIFIED_Wheel_Track",
+      "expression": "240.0 mm",
+      "comment": "[REPO_PROFILE] robot_params_real.yaml chassis_width=0.240 (left-right wheel c-c); measure"
+    },
+    {
+      "name": "UNVERIFIED_Wheel_Width",
+      "expression": "40.0 mm",
+      "comment": "[REPO_PROFILE] robot_params_real.yaml wheel_width=0.040 nominal; measure"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Thickness",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Beam X plate thickness not published; measure"
+    },
+    {
+      "name": "UNVERIFIED_Plate_Bottom_Z",
+      "expression": "45.0 mm",
+      "comment": "[UNVERIFIED] height of Beam X underside above ground; measure on assembled robot"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Body_Length",
+      "expression": "65.0 mm",
+      "comment": "[UNVERIFIED] gear motor length along shaft-normal axis; measure"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Body_Width",
+      "expression": "22.0 mm",
+      "comment": "[UNVERIFIED] gear motor width; measure"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Body_Height",
+      "expression": "19.0 mm",
+      "comment": "[UNVERIFIED] gear motor height; measure"
+    },
+    {
+      "name": "UNVERIFIED_Shaft_Diameter",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] output shaft across flats/diameter; measure"
+    },
+    {
+      "name": "UNVERIFIED_Coupler_Length",
+      "expression": "12.0 mm",
+      "comment": "[UNVERIFIED] wheel coupler (truc noi) length; measure"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Length",
+      "expression": "90.0 mm",
+      "comment": "[UNVERIFIED] ORC Control Hub length (along robot X); not published"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Width",
+      "expression": "70.0 mm",
+      "comment": "[UNVERIFIED] ORC Control Hub width (along robot Y); not published"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Height",
+      "expression": "18.0 mm",
+      "comment": "[UNVERIFIED] ORC Control Hub height incl. case/connectors; not published"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Hole_Spacing_X",
+      "expression": "80.0 mm",
+      "comment": "[UNVERIFIED] hub mounting hole pitch X; not published"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Hole_Spacing_Y",
+      "expression": "60.0 mm",
+      "comment": "[UNVERIFIED] hub mounting hole pitch Y; not published"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Standoff_Height",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] standoff height between plate top and hub underside"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Center_X",
+      "expression": "-10.0 mm",
+      "comment": "[UNVERIFIED] hub centre X on plate (robot frame)"
+    },
+    {
+      "name": "UNVERIFIED_Hub_Center_Y",
+      "expression": "0.0 mm",
+      "comment": "[UNVERIFIED] hub centre Y on plate (robot frame)"
+    },
+    {
+      "name": "UNVERIFIED_Battery_Length",
+      "expression": "75.0 mm",
+      "comment": "[UNVERIFIED] 2S 2500mAh pack length; measure"
+    },
+    {
+      "name": "UNVERIFIED_Battery_Width",
+      "expression": "40.0 mm",
+      "comment": "[UNVERIFIED] 2S pack width; measure"
+    },
+    {
+      "name": "UNVERIFIED_Battery_Height",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] 2S pack height; measure"
+    },
+    {
+      "name": "UNVERIFIED_Battery_Center_X",
+      "expression": "0.0 mm",
+      "comment": "[UNVERIFIED] battery centre X (robot frame)"
+    },
+    {
+      "name": "UNVERIFIED_Battery_Center_Y",
+      "expression": "0.0 mm",
+      "comment": "[UNVERIFIED] battery centre Y (robot frame)"
+    },
+    {
+      "name": "UNVERIFIED_Battery_Mount",
+      "expression": "0.0",
+      "comment": "[UNVERIFIED] 0 = under the plate between the axles, 1 = on top of the plate"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Waist_Half_Width",
+      "expression": "60.0 mm",
+      "comment": "[UNVERIFIED] Measure side-recess waist half-width in Y"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Waist_Half_Length",
+      "expression": "22.0 mm",
+      "comment": "[UNVERIFIED] Measure straight waist half-length in X"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Shoulder_X",
+      "expression": "38.0 mm",
+      "comment": "[UNVERIFIED] Measure X where sloping waist shoulders meet side flanges"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_End_Recess_Depth",
+      "expression": "19.0 mm",
+      "comment": "[UNVERIFIED] Measure depth of each shallow end recess along X"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_End_Recess_Half_Width",
+      "expression": "36.0 mm",
+      "comment": "[UNVERIFIED] Measure half-width of straight recessed end edge in Y"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Ear_Inner_Y",
+      "expression": "48.0 mm",
+      "comment": "[UNVERIFIED] Measure Y at inner edge of corner ear"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Ear_Shoulder_Depth",
+      "expression": "7.0 mm",
+      "comment": "[UNVERIFIED] Measure short ear-to-end-recess shoulder depth in X"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Flange_Depth",
+      "expression": "22.0 mm",
+      "comment": "[UNVERIFIED] Measure flange depth below web underside; bends approximated sharp"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Central_Diameter",
+      "expression": "16.0 mm",
+      "comment": "[UNVERIFIED] Measure large central web aperture diameter"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Grid_Diameter",
+      "expression": "4.5 mm",
+      "comment": "[UNVERIFIED] Measure general-purpose web/flange perforation diameter"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Grid_Pitch_X",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] Measure staggered web row pitch X; not official"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Grid_Pitch_Y",
+      "expression": "16.0 mm",
+      "comment": "[UNVERIFIED] Measure web column pitch Y; alternate rows offset half pitch"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Grid_Extent_X",
+      "expression": "96.0 mm",
+      "comment": "[UNVERIFIED] Measure outermost lattice row X from centre"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Edge_Clearance",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure minimum metal ligament at outline and neighbouring openings"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Centre_Slot_Width",
+      "expression": "4.5 mm",
+      "comment": "[UNVERIFIED] Measure width of six rounded slots around centre"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Long_Slot_Length",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] Measure overall length of two longitudinal centre slots"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Long_Slot_Offset_Y",
+      "expression": "24.0 mm",
+      "comment": "[UNVERIFIED] Measure Y offset of longitudinal slot centres"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Diagonal_Slot_Length",
+      "expression": "16.0 mm",
+      "comment": "[UNVERIFIED] Measure overall diagonal-slot length"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Diagonal_Slot_Centre_X",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] Measure diagonal-slot centre X offset"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Diagonal_Slot_Centre_Y",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] Measure diagonal-slot centre Y offset"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Ear_Slot_Length",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] Measure overall transverse ear slot length"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Ear_Slot_Width",
+      "expression": "4.5 mm",
+      "comment": "[UNVERIFIED] Measure transverse ear slot width"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Ear_Slot_End_Inset",
+      "expression": "7.5 mm",
+      "comment": "[UNVERIFIED] Measure ear slot centre inset from X end"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Ear_Slot_Y",
+      "expression": "64.0 mm",
+      "comment": "[UNVERIFIED] Measure ear slot centre Y offset"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Hub_Diameter",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Measure proposed hub/standoff clearance diameter and verify actual plate holes"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Battery_Diameter",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Measure holder mounting clearance diameter; retention not established"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Battery_Spacing_X",
+      "expression": "60.0 mm",
+      "comment": "[UNVERIFIED] Measure proposed battery/holder mounting pitch X"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Battery_Spacing_Y",
+      "expression": "50.0 mm",
+      "comment": "[UNVERIFIED] Measure proposed battery/holder mounting pitch Y"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Motor_Clearance",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Measure horizontal motor bolt clearance bore in flange and gearbox"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Motor_First_Inboard_X",
+      "expression": "10.0 mm",
+      "comment": "[UNVERIFIED] Measure first bolt X offset toward centre from wheel axle"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Motor_Pitch_X",
+      "expression": "14.0 mm",
+      "comment": "[UNVERIFIED] Measure spacing of two gearbox through-bolts along X"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Motor_Above_Axle_Z",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Measure motor bolt height above wheel/shaft axis"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Shaft_Clearance",
+      "expression": "10.0 mm",
+      "comment": "[UNVERIFIED] Measure large shaft/boss clearance opening in side flange"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_Row_Pitch",
+      "expression": "12.0 mm",
+      "comment": "[UNVERIFIED] Measure vertical pitch of flange general-purpose hole rows"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_Top_Inset",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Measure upper flange perforation row below web underside"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_First_X",
+      "expression": "51.0 mm",
+      "comment": "[UNVERIFIED] Measure first flange general-purpose column X offset"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_Last_X",
+      "expression": "107.0 mm",
+      "comment": "[UNVERIFIED] Measure last flange general-purpose column X offset"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_Slot_X",
+      "expression": "107.0 mm",
+      "comment": "[UNVERIFIED] Measure flange end slot X offset"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_Slot_Length",
+      "expression": "9.0 mm",
+      "comment": "[UNVERIFIED] Measure overall vertical slot length in flange"
+    },
+    {
+      "name": "UNVERIFIED_Hole_Flange_Slot_Width",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Measure flange end slot width"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Motor_Grip_Y",
+      "expression": "18.0 mm",
+      "comment": "[UNVERIFIED] Measure gearbox clamped thickness along Y; 25 mm bolt cannot clamp 65 mm motor length"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Bolt_Head_Diameter",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] Measure actual M3 bolt head diameter/type"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Bolt_Head_Height",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure actual M3 bolt head height"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Nut_Across_Flats",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] Nominal ISO M3 AF 5.5 per brief; measure supplied locking nut"
+    },
+    {
+      "name": "UNVERIFIED_Chassis_Nyloc_Height",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure locking nut total height including nylon collar"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Gearbox_Length",
+      "expression": "38.0 mm",
+      "comment": "[UNVERIFIED] Measure plastic gearbox length along motor X; included in shared body length"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Shaft_End_Offset",
+      "expression": "10.0 mm",
+      "comment": "[UNVERIFIED] Measure output shaft X offset from gearbox end away from waist"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Shaft_Top_Offset",
+      "expression": "15.0 mm",
+      "comment": "[UNVERIFIED] Measure shaft centre below gearbox top; must equal plate underside minus wheel axle height"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Can_Diameter",
+      "expression": "16.0 mm",
+      "comment": "[UNVERIFIED] Measure DC motor can diameter inside black shroud"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Shroud_Length",
+      "expression": "14.0 mm",
+      "comment": "[UNVERIFIED] Measure black shroud length at motor tail, excluding rear encoder enclosure"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Shroud_Wall",
+      "expression": "1.0 mm",
+      "comment": "[UNVERIFIED] Measure shroud end cap thickness"
+    },
+    {
+      "name": "UNVERIFIED_Motor_Nut_Relief_Radius",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Confirm existence and measure inboard nut pockets; provisional relief reconciles 22 mm body with chassis 18 mm bolt grip"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Fit_Clearance",
+      "expression": "0.15 mm",
+      "comment": "[UNVERIFIED] Measure radial sliding clearance for shaft, hub socket, motor can and reliefs"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Cut_Overrun",
+      "expression": "0.5 mm",
+      "comment": "[UNVERIFIED] Modelling cut extension beyond faces; check against small physical details"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Shaft_Length",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] Measure exposed output shaft length outward from gearbox side face"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Shaft_Across_Flats",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure opposed flats on old blue/black motor output, not GA25 single-D"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Shaft_Axial_Bore",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure axial shaft retention bore diameter; threads omitted"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Shaft_Bore_Depth",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure axial retention bore depth from shaft tip"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Coupler_Diameter",
+      "expression": "10.0 mm",
+      "comment": "[UNVERIFIED] Measure broad black plastic coupler collar diameter"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Coupler_Hex_AF",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] Measure external hex across flats on plastic wheel adapter"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Coupler_Hex_Length",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure hex section axial length, included in shared coupler length"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Coupler_Engagement",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure coupler penetration into inboard wheel hub face"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Coupler_Socket_Depth",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] Measure blind double-D socket depth from gearbox-facing collar end"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Terminal_Length",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure motor solder-tab projection at tail"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Terminal_Width",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure solder-tab width"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Terminal_Thickness",
+      "expression": "0.5 mm",
+      "comment": "[UNVERIFIED] Measure solder-tab thickness"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Terminal_Pitch",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Measure two motor terminal centre spacing"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Length",
+      "expression": "12.0 mm",
+      "comment": "[UNVERIFIED] Measure black encoder enclosure length beyond shared motor body"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Wall",
+      "expression": "1.0 mm",
+      "comment": "[UNVERIFIED] Measure encoder enclosure wall; internal shape is unknown"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_PCB_Thickness",
+      "expression": "1.0 mm",
+      "comment": "[UNVERIFIED] Measure hidden Hall PCB thickness and location; provisional internal board"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Disc_Diameter",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] Measure hidden Hall magnet/disc diameter; not a slotted optical encoder"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Disc_Thickness",
+      "expression": "1.0 mm",
+      "comment": "[UNVERIFIED] Measure hidden Hall magnet/disc axial thickness"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Connector_Length",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure white six-pin socket projection and confirm tailward opening direction"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Connector_Width",
+      "expression": "14.0 mm",
+      "comment": "[UNVERIFIED] Measure six-pin socket outside width across motor Y"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Connector_Height",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Measure white socket outside height"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Connector_Wall",
+      "expression": "0.6 mm",
+      "comment": "[UNVERIFIED] Measure six-pin socket wall and base thickness"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Encoder_Pin_Pitch",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Confirm physical six-pin pitch and connector view; official title says 6P 2.0 mm"
+    },
+    {
+      "name": "UNVERIFIED_Roller_Count",
+      "expression": "9",
+      "comment": "[UNVERIFIED] Nine stations counted in official wheel close-up; count actual wheel"
+    },
+    {
+      "name": "UNVERIFIED_Roller_Angle",
+      "expression": "45.0 deg",
+      "comment": "[UNVERIFIED] Measure roller axis angle to world Y; nominal 45 degrees is not a published dimension"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Roller_Length",
+      "expression": "32.0 mm",
+      "comment": "[UNVERIFIED] Measure rubber barrel length along inclined roller axle"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Roller_Radius",
+      "expression": "6.0 mm",
+      "comment": "[UNVERIFIED] Measure barrel middle radius; arc chosen to remain inside nominal wheel envelope"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Roller_Axle_Diameter",
+      "expression": "1.2 mm",
+      "comment": "[UNVERIFIED] Measure metal roller axle diameter"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Roller_Bush_Diameter",
+      "expression": "2.6 mm",
+      "comment": "[UNVERIFIED] Measure light-coloured roller end bush diameter"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Roller_Bush_Length",
+      "expression": "0.8 mm",
+      "comment": "[UNVERIFIED] Measure roller end bush axial length"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Roller_End_Clearance",
+      "expression": "0.2 mm",
+      "comment": "[UNVERIFIED] Measure rubber-to-bush axial clearance"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Rim_Thickness",
+      "expression": "3.5 mm",
+      "comment": "[UNVERIFIED] Measure red wheel side frame thickness, outer faces span shared wheel width"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Rim_Inner_Radius",
+      "expression": "17.0 mm",
+      "comment": "[UNVERIFIED] Measure red side frame opening around black spoke insert"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Rim_Base_Radius",
+      "expression": "21.0 mm",
+      "comment": "[UNVERIFIED] Measure scallop root radius on red side frame"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Rim_Tip_Clearance",
+      "expression": "0.1 mm",
+      "comment": "[UNVERIFIED] Measure red frame tip setback from nominal rubber contact radius"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Axle_Seat_Engagement",
+      "expression": "0.1 mm",
+      "comment": "[UNVERIFIED] Measure nominal axle contact penetration into red side frame"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Hub_Radius",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] Measure centre hub sleeve outside radius"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Hub_Insert_Thickness",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure black spoke insert depth on each outer wheel face"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Hub_Spoke_Count",
+      "expression": "6",
+      "comment": "[UNVERIFIED] Six black hub spokes approximated from photo; count actual hub"
+    },
+    {
+      "name": "UNVERIFIED_Drive_Hub_Screw_Diameter",
+      "expression": "3.0 mm",
+      "comment": "[UNVERIFIED] Measure wheel axial retention screw clearance diameter"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Case_Radius",
+      "expression": "3 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure case corner radius"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Case_Base_Height",
+      "expression": "9 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure peripheral case deck height"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Lid_Inset_X",
+      "expression": "17 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure raised lid inset from each X edge"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Lid_Inset_Front",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure raised lid inset from motor edge"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Lid_Inset_Rear",
+      "expression": "3 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure raised lid inset from USB edge"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Graphic_Thickness",
+      "expression": "0.05 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure printed lid graphic film thickness (cosmetic approximation)"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Wall",
+      "expression": "1 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure socket housing wall thickness"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Hole_Diameter",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure hub M3 clearance holes; M3 mounting is assumed"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Standoff_Diameter",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure spacer outside diameter"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Screw_Diameter",
+      "expression": "3 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure hub screw thread diameter (assumed M3)"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Screw_Head_Diameter",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure hub screw head diameter"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Screw_Head_Height",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure hub screw head height"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Nut_Height",
+      "expression": "2.4 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure underplate nut thickness"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Motor_Row_Inset",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure motor row inset from +Y case edge"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Motor_Row_Gap",
+      "expression": "1 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure gap between neighbouring top-row housings"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Motor_Width",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure XH-labelled 2-pin housing width; pitch naming conflicts with JST XH"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Encoder_Width",
+      "expression": "13 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure PH 6-pin housing width; STANDARD PH pitch is 2.0 mm"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Socket_Depth",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure motor/encoder housing depth"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Socket_Height",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure motor/encoder housing height"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Servo_Width",
+      "expression": "2.5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure servo header width"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Servo_Depth",
+      "expression": "7.5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure 3-pin servo header length"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Grove_Inset",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure Grove row inset from -X edge"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Grove_Start_Y",
+      "expression": "22 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure first Grove centre relative to hub centre"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Grove_Row_Pitch",
+      "expression": "6.5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure Grove housing centre pitch"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Grove_Width",
+      "expression": "9.5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure HY2.0 four-pin housing envelope; STANDARD nominal pin pitch 2 mm"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Grove_Depth",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure HY2.0 housing depth"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Power_Inset",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure T/XH row inset from +X edge"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Power_Start_Y",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure T power socket centre Y"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Power_Row_Pitch",
+      "expression": "10 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure T to XH power socket centre spacing"
+    },
+    {
+      "name": "UNVERIFIED_Elec_T_Width",
+      "expression": "10 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure T power socket width"
+    },
+    {
+      "name": "UNVERIFIED_Elec_T_Depth",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure T power socket depth"
+    },
+    {
+      "name": "UNVERIFIED_Elec_USB_Width",
+      "expression": "8.9 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure USB-C shell width; STANDARD approximate receptacle envelope"
+    },
+    {
+      "name": "UNVERIFIED_Elec_USB_Height",
+      "expression": "3.2 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure USB-C shell height; STANDARD approximate receptacle envelope"
+    },
+    {
+      "name": "UNVERIFIED_Elec_USB_Depth",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure USB-C receptacle depth"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Side_Port_Z",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure USB/barrel mouth height above case underside"
+    },
+    {
+      "name": "UNVERIFIED_Elec_DC_Offset_X",
+      "expression": "19 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure DC5521 jack centre X relative to hub"
+    },
+    {
+      "name": "UNVERIFIED_Elec_DC_Outer_Diameter",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure DC jack external housing diameter; STANDARD 5521 mating bore 5.5/2.1 mm"
+    },
+    {
+      "name": "UNVERIFIED_Elec_DC_Depth",
+      "expression": "9 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure DC jack housing depth"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Button_Diameter",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure BOOT/RESET cap diameter"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Button_Height",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure button cap height above deck"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Boot_Y",
+      "expression": "-17 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure BOOT centre Y relative to hub"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Reset_X",
+      "expression": "-14 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure RESET centre X relative to hub"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Access_Length",
+      "expression": "35 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure plug withdrawal clearance, minimum 35 mm for USB"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Access_Height",
+      "expression": "20 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure hand/plug access above connector rows"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Battery_Lead_Length",
+      "expression": "14 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure local pack pigtail; wiring module owns route to hub"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Battery_Lead_Diameter",
+      "expression": "3 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure sheathed battery lead outside diameter"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Battery_Plug_Length",
+      "expression": "12 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure battery barrel plug grip length"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Battery_Plug_Diameter",
+      "expression": "7 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure battery barrel plug grip diameter"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Strap_Width",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure provisional retention strap width along X"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Strap_Thickness",
+      "expression": "1 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure provisional retention strap thickness"
+    },
+    {
+      "name": "UNVERIFIED_Elec_Button_Clearance",
+      "expression": "0.2 mm",
+      "comment": "[UNVERIFIED] Preliminary; measure RESET cap radial clearance inside sidewall recess"
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Motor_Diameter",
+      "expression": "2.0 mm",
+      "comment": "[UNVERIFIED] Measure overall two-wire motor lead envelope."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Encoder_Diameter",
+      "expression": "3.5 mm",
+      "comment": "[UNVERIFIED] Measure six-wire PH harness overall envelope."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Battery_Diameter",
+      "expression": "3.0 mm",
+      "comment": "[UNVERIFIED] Measure battery two-wire lead overall envelope."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Plug_Straight",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] Measure required straight plug/strain relief length; minimum 8 mm."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Clearance",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Measure available harness routing clearance; extra allowance for spline bow."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Service_Slack",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Extra polyline length in service bow; measure installed slack requirement."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Bend_Radius",
+      "expression": "4.0 mm",
+      "comment": "[UNVERIFIED] Target cable centreline bend radius; confirm harness minimum bend radius."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Cable_Gap",
+      "expression": "0.5 mm",
+      "comment": "[UNVERIFIED] Minimum additional space between routed cable envelopes; measure installation."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Deck_Clearance",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Centreline height of low run above plate; measure under-hub room."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Upper_Separation",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Vertical spacing of distinct upper cable lanes; measure service space."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Edge_Offset",
+      "expression": "12.0 mm",
+      "comment": "[UNVERIFIED] Plain cable drop lane beyond plate Y edge; encoder lane uses twice this offset."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Plain_Lane_X",
+      "expression": "14.0 mm",
+      "comment": "[UNVERIFIED] Front-motor cable return lane X; measure waist clearance."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Battery_Low_Z",
+      "expression": "20.0 mm",
+      "comment": "[UNVERIFIED] Battery cable crossing height below flange and motors; measure ground clearance."
+    },
+    {
+      "name": "UNVERIFIED_Reference_Lidar_Rise",
+      "expression": "40.0 mm",
+      "comment": "[UNVERIFIED] Reserved LDS02RR mount plane above hub top; measure future printed mount."
+    },
+    {
+      "name": "UNVERIFIED_Reference_Bumper_Gap",
+      "expression": "5.0 mm",
+      "comment": "[UNVERIFIED] Reserved front expansion plane beyond catalogue chassis end; measure sensor mount."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Max_Z_Above_Hub",
+      "expression": "8.0 mm",
+      "comment": "[UNVERIFIED] User routing ceiling above hub top; must not exceed 8 mm."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Plate_Clearance",
+      "expression": "1.0 mm",
+      "comment": "[UNVERIFIED] Minimum cable surface clearance from actual Beam X metal, including openings; at least 1 mm."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Exit_Lane_Y",
+      "expression": "42.0 mm",
+      "comment": "[UNVERIFIED] Near-edge downward cable lane beside hub; measure available space."
+    },
+    {
+      "name": "UNVERIFIED_Wiring_Encoder_Left_Lane_Y",
+      "expression": "50.0 mm",
+      "comment": "[UNVERIFIED] Separate low left-encoder lane beside hub; measure available space."
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Axis_X",
+      "expression": "75 mm",
+      "comment": "[UNVERIFIED] Option A turret axis; measure robot placement"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Axis_Y",
+      "expression": "0 mm",
+      "comment": "[UNVERIFIED] Measure turret lateral position"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Axis_Z",
+      "expression": "0 mm",
+      "comment": "[UNVERIFIED] Minimum base-top Z; zero selects lowest safe computed position"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Yaw_Deg",
+      "expression": "180 deg",
+      "comment": "[UNVERIFIED] Model yaw only; configure measured LDS02RR zero angle in driver/TF"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Scan_Plane_Local_Z",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Measure optical scan height above supplied STEP base top"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Scan_Clearance",
+      "expression": "15 mm",
+      "comment": "[UNVERIFIED] Minimum scan height above HUB_CENTER_TOP; measure installed robot"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Underside_Clearance",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Sensor clearance to original robot; intended mounting seats excepted"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Clearance",
+      "expression": "3 mm",
+      "comment": "[UNVERIFIED] Fork clearance to robot/service keepouts; minimum 3"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_First_Row",
+      "expression": "9",
+      "comment": "[UNVERIFIED] Existing front lattice row index; measure actual Beam X"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Last_Row",
+      "expression": "11",
+      "comment": "[UNVERIFIED] Existing front lattice row index; measure actual Beam X"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Column_Pitches",
+      "expression": "2",
+      "comment": "[UNVERIFIED] Absolute Y in lattice column pitches; measure physical hole"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Tab_Top_Local_Z",
+      "expression": "-10 mm",
+      "comment": "[UNVERIFIED] Supplied STEP bore top; measure physical tab bearing plane"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Seat_Local_Z",
+      "expression": "-21.1 mm",
+      "comment": "[UNVERIFIED] Supplied base envelope bottom; measure pad underside before printing"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Seat_Diameter",
+      "expression": "10 mm",
+      "comment": "[UNVERIFIED] Measure contact diameter for integral sensor bosses"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_M3_Clearance",
+      "expression": "3.4 mm",
+      "comment": "[UNVERIFIED] Measure FDM M3 clearance fit"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_M3_Pilot",
+      "expression": "2.5 mm",
+      "comment": "[UNVERIFIED] Measure pilot for tapped lid screw bosses"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_M3_Head_D",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] Measure actual M3 screw head"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_M3_Head_H",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Measure actual M3 head height"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Nut_AF",
+      "expression": "5.5 mm",
+      "comment": "[UNVERIFIED] Measure M3 nut across flats"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Nut_H",
+      "expression": "2.4 mm",
+      "comment": "[UNVERIFIED] Measure M3 nut height"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Washer_D",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Measure washer OD covering chassis slots"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Sensor_Washer_D",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Measure small-OD M3 sensor washer; 8 mm OD hits fourth pad housing shoulder"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Mount_Washer_H",
+      "expression": "0.6 mm",
+      "comment": "[UNVERIFIED] Measure washer thickness"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Clearance",
+      "expression": "1.6 mm",
+      "comment": "[UNVERIFIED] Measure shell/rotating-part clearance; minimum 1.5"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Robot_Clearance",
+      "expression": "1.5 mm",
+      "comment": "[UNVERIFIED] Rear relieved shell clearance to hub body; fork retains 3 mm"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Rear_Housing_Local_Bottom",
+      "expression": "-15.8 mm",
+      "comment": "[UNVERIFIED] Supplied STL/STEP wide rear flange bottom; measure physical housing"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Rear_Flange_R",
+      "expression": "38 mm",
+      "comment": "[UNVERIFIED] Supplied STL rear projection reaches R38 at native -15.8; measure physical housing"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Wall",
+      "expression": "2.4 mm",
+      "comment": "[UNVERIFIED] Measure FDM enclosure/divider wall; minimum 2.4"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Floor",
+      "expression": "5.2 mm",
+      "comment": "[UNVERIFIED] Floor with 2.6-deep nut traps and >=2.4 mm retaining roofs"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Lid",
+      "expression": "4.8 mm",
+      "comment": "[UNVERIFIED] Lid with recessed heads and >=2.4 mm remaining bearing thickness"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Turret_Gap",
+      "expression": "1.5 mm",
+      "comment": "[UNVERIFIED] Lid top clearance BELOW native turret bottom -7.3; minimum 1.5"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Main_Opening_R",
+      "expression": "39.6 mm",
+      "comment": "[UNVERIFIED] STEP static base radius 38 plus clearance; measure lower housing"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Motor_Opening_R",
+      "expression": "18.15 mm",
+      "comment": "[UNVERIFIED] STEP motor base radius 16.55 plus clearance; includes pulley"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Pad_Outer_R",
+      "expression": "7.15 mm",
+      "comment": "[UNVERIFIED] STEP outer mounting-pad radius; measure actual pads"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Nut_Trap_AF",
+      "expression": "5.7 mm",
+      "comment": "[UNVERIFIED] Measure M3 hex trap fit; target 5.7 AF"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Nut_Trap_Depth",
+      "expression": "2.6 mm",
+      "comment": "[UNVERIFIED] Measure M3 trap depth; insert nuts before fork attachment"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Lid_Boss_D",
+      "expression": "11 mm",
+      "comment": "[UNVERIFIED] Measure lid screw boss diameter; retain >=2.4 mm around recessed head"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Lid_Recess_Clearance",
+      "expression": "0.2 mm",
+      "comment": "[UNVERIFIED] Measure head radial/axial recess fit"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Lid_Engagement",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Measure lid screw engagement in tapped bosses"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Rear_Lid_X",
+      "expression": "40 mm",
+      "comment": "[UNVERIFIED] Measure rear lid bolt row X and housing clearance"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Rear_Lid_Y_Neg",
+      "expression": "-43.5 mm",
+      "comment": "[UNVERIFIED] Measure rear/right lid bolt centre"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Rear_Lid_Y_Pos",
+      "expression": "48 mm",
+      "comment": "[UNVERIFIED] Measure rear/left lid bolt centre"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Front_Lid_X",
+      "expression": "174.2 mm",
+      "comment": "[UNVERIFIED] Measure front lid bolt row outside TB6612 envelope"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Front_Lid_Y_Neg",
+      "expression": "-39 mm",
+      "comment": "[UNVERIFIED] Measure front/right lid bolt centre"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Front_Lid_Y_Pos",
+      "expression": "47 mm",
+      "comment": "[UNVERIFIED] Measure front/left lid bolt centre"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Port_W",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Measure cable neck/strain relief width; lay leads in with lid removed"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Port_H",
+      "expression": "4 mm",
+      "comment": "[UNVERIFIED] Measure rear wire exit height; not a connector-through-hole claim"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Grove_Y",
+      "expression": "-18 mm",
+      "comment": "[UNVERIFIED] Measure rear-facing Grove lead exit Y"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Power_Y",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] Measure rear-facing external VM/VCC lead exit Y"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Vent_W",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Measure side ventilation width; 45-degree peaked roof"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Vent_H",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Vent straight side height below its 45-degree roof"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Vent_Pitch",
+      "expression": "12 mm",
+      "comment": "[UNVERIFIED] Measure side vent pitch; style inspired by V4"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Vent_First_X",
+      "expression": "92 mm",
+      "comment": "[UNVERIFIED] Measure side vent row first centre"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Vent_Floor_Gap",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Measure vent bottom clearance above inner floor"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Thickness",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] Flat H fork flange; minimum 3 mm"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Rise",
+      "expression": "0 mm",
+      "comment": "[UNVERIFIED] Minimum integral riser height; auto-height follows box placement"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Rail_Width",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] Measure H fork rail width; >=10 mm box overlap"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Cross_Width",
+      "expression": "10 mm",
+      "comment": "[UNVERIFIED] Measure H crossbar width; minimum 3 mm"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Rear_Margin",
+      "expression": "10 mm",
+      "comment": "[UNVERIFIED] Measure rail length behind first chassis slot"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Overlap",
+      "expression": "14 mm",
+      "comment": "[UNVERIFIED] Box attachment pad overlap length; minimum 10 mm"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Box_Bolt_X_1",
+      "expression": "105 mm",
+      "comment": "[UNVERIFIED] Measure first fork-to-box M3 bolt row"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Box_Bolt_X_2",
+      "expression": "131 mm",
+      "comment": "[UNVERIFIED] Measure second fork-to-box M3 bolt row"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Slot_Length",
+      "expression": "12 mm",
+      "comment": "[UNVERIFIED] Overall M3 chassis slot length along X; V4 adjustable-slot style"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Access_Gap",
+      "expression": "0.4 mm",
+      "comment": "[UNVERIFIED] Measure tool/head access around slots through box floor"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_L",
+      "expression": "25 mm",
+      "comment": "[UNVERIFIED] Common breakout size, measure your board"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_W",
+      "expression": "21 mm",
+      "comment": "[UNVERIFIED] Common breakout size, measure your board"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_H",
+      "expression": "4 mm",
+      "comment": "[UNVERIFIED] Common breakout height excluding headers; measure your board"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_PCB_Thickness",
+      "expression": "1.6 mm",
+      "comment": "[UNVERIFIED] Measure PCB thickness"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Header_H",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Measure header height above PCB top"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Header_W",
+      "expression": "2.5 mm",
+      "comment": "[UNVERIFIED] Measure header strip width"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_IC_L",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Measure central IC envelope length"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_IC_W",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] Measure central IC envelope width"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Screw_Head_D",
+      "expression": "4.5 mm",
+      "comment": "[UNVERIFIED] Measure chosen M2.5 screw head"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Screw_Head_H",
+      "expression": "1.7 mm",
+      "comment": "[UNVERIFIED] Measure chosen M2.5 screw head height"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_X",
+      "expression": "154.5 mm",
+      "comment": "[UNVERIFIED] Measure internal front/left compartment centre X"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_Y",
+      "expression": "36.5 mm",
+      "comment": "[UNVERIFIED] Measure internal compartment centre Y"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_Clearance",
+      "expression": "2.5 mm",
+      "comment": "[UNVERIFIED] Measure compartment clearance around board"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Standoff_H",
+      "expression": "3 mm",
+      "comment": "[UNVERIFIED] Measure PCB underside clearance"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Standoff_D",
+      "expression": "7 mm",
+      "comment": "[UNVERIFIED] Measure board boss diameter; retain >=2.4 mm around pilot"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_Hole_Pitch",
+      "expression": "18 mm",
+      "comment": "[UNVERIFIED] Assumed two mounting holes; verify breakout has this pattern"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_Hole_D",
+      "expression": "2.8 mm",
+      "comment": "[UNVERIFIED] Measure assumed M2.5 PCB clearance holes"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Board_Pilot",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Measure pilot in printed board bosses"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Bay_Rear_X",
+      "expression": "138 mm",
+      "comment": "[UNVERIFIED] Measure compartment divider X; clear sensor housing webs"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Bay_Inner_Y",
+      "expression": "21.5 mm",
+      "comment": "[UNVERIFIED] Measure divider Y; clear hanging motor"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Check_Ray_Step",
+      "expression": "0.5 mm",
+      "comment": "[UNVERIFIED] Radial point-containment sample spacing; <=0.5 mm"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Check_Window_Margin",
+      "expression": "1.3 mm",
+      "comment": "[UNVERIFIED] Measure optical window; sample inside native turret -7.3..18.5"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Check_Mesh_Tolerance",
+      "expression": "0.05 mm",
+      "comment": "[UNVERIFIED] Mesh surface tolerance for print-area report, mm"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Chassis_Screw_Length",
+      "expression": "12 mm",
+      "comment": "[UNVERIFIED] Stock M3x12 under-head length; check projected tips below chassis nuts"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Box_Screw_Length",
+      "expression": "10 mm",
+      "comment": "[UNVERIFIED] Stock M3x10 under-head length; tips remain in box clearance bores"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Sensor_Screw_Length",
+      "expression": "35 mm",
+      "comment": "[UNVERIFIED] Stock M3x35; printed fork reliefs clear the 2 mm floor projection"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Lid_Screw_Length",
+      "expression": "8 mm",
+      "comment": "[UNVERIFIED] Stock M3x8; pilot depth remains independently parameterized"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Wire_Ceiling_Local_Z",
+      "expression": "-8.8 mm",
+      "comment": "[UNVERIFIED] Added wiring/plugs near sensor must remain below complete turret band"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Bay_Vent_X",
+      "expression": "154.5 mm",
+      "comment": "[UNVERIFIED] Local 8 mm peaked vent in +Y wall directly ventilates TB6612 compartment"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Access_X_1",
+      "expression": "72 mm",
+      "comment": "[UNVERIFIED] Preserve successful box's existing tool windows independently of V4 chassis pattern"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Access_X_2",
+      "expression": "88 mm",
+      "comment": "[UNVERIFIED] Preserve successful box's existing tool windows independently of V4 chassis pattern"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Box_Access_Y",
+      "expression": "32 mm",
+      "comment": "[UNVERIFIED] Existing box tool-window Y; these are not the new chassis bolt centres"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Box_Bolt_Y",
+      "expression": "32 mm",
+      "comment": "[UNVERIFIED] Preserve the successful box-to-fork captive-nut pattern"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_Fork_Tip_Clearance",
+      "expression": "0.5 mm",
+      "comment": "[UNVERIFIED] Axial clearance under projected stock sensor screw tips"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Front_Hole_X",
+      "expression": "88 mm",
+      "comment": "[UNVERIFIED] V4 y=61.454 maps to robot X=88; three holes run rearward at 16 mm pitch"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Hole_Pitch",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] USER_V4 measured three-hole pitch; retain even if unverified lattice disagrees"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rail_Spacing",
+      "expression": "96 mm",
+      "comment": "[UNVERIFIED] USER_V4 measured chassis hole-line separation"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Hole_D",
+      "expression": "3.6 mm",
+      "comment": "[UNVERIFIED] USER_V4 chassis through-hole diameter"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Counterbore_D",
+      "expression": "6 mm",
+      "comment": "[UNVERIFIED] User-specified top counterbore diameter; STL itself has a tapered mouth"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Counterbore_Depth",
+      "expression": "2 mm",
+      "comment": "[UNVERIFIED] Measure top head recess; retain >=3 mm fork below recess"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rail_Width",
+      "expression": "24 mm",
+      "comment": "[UNVERIFIED] USER_V4 measured chassis-side rail width"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Foot_Length",
+      "expression": "61.5 mm",
+      "comment": "[UNVERIFIED] USER_V4 chassis-side rail length, native Y 53.454..114.954"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Adjust_Length",
+      "expression": "24 mm",
+      "comment": "[UNVERIFIED] User-required adjustment slot long dimension, transverse to fork"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Adjust_Width",
+      "expression": "5 mm",
+      "comment": "[UNVERIFIED] User-required adjustment slot width"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Adjust_X",
+      "expression": "40 mm",
+      "comment": "[UNVERIFIED] V4 slot region moved 3 mm forward to clear hub posts"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Adjust_Pad_Width",
+      "expression": "30 mm",
+      "comment": "[UNVERIFIED] Widened slot eyes retain 3 mm around 24 mm slots"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Cross_X",
+      "expression": "46 mm",
+      "comment": "[UNVERIFIED] Routed H crossbar ahead of hub standoffs and cable descents"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rear_Stop_X",
+      "expression": "25.5 mm",
+      "comment": "[UNVERIFIED] Shorten V4 rear arms before existing cable descents"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rear_Rail_Y",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] Route shortened rear arms inside hub post lines; original far rail lines were +/-32"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rear_Rail_Width",
+      "expression": "16 mm",
+      "comment": "[UNVERIFIED] Short routed rear arm width; leaves hub-post clearance"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rear_Slot_X",
+      "expression": "36 mm",
+      "comment": "[UNVERIFIED] Relocated far-end adjustment slot centre on shortened arms"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rear_Slot_Length",
+      "expression": "14.1714 mm",
+      "comment": "[UNVERIFIED] V4 paired 3.6 bores spaced 10.5714, joined into an adjustment slot"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Rear_Slot_Width",
+      "expression": "3.6 mm",
+      "comment": "[UNVERIFIED] Preserve V4 far-end bore width"
+    },
+    {
+      "name": "UNVERIFIED_Lidar_V4_Post_Relief_D",
+      "expression": "12 mm",
+      "comment": "[UNVERIFIED] Local clearance around actual 6 mm hub mounting posts"
+    },
+    {
+      "name": "UNVERIFIED_TB6612_Screw_Length",
+      "expression": "4 mm",
+      "comment": "[UNVERIFIED] Stock M2.5x4; 2.4 mm pilot engagement and 0.6 mm bottom allowance"
+    }
+  ],
+  "param_summary": {
+    "total": 312,
+    "unverified": 307,
+    "verified": 5
+  },
+  "interference": [
+    {
+      "a": "<class 'adsk.fusion.BRepBody'>",
+      "b": "<class 'adsk.fusion.BRepBody'>",
+      "volume_mm3": 11.663
+    },
+    {
+      "a": "<class 'adsk.fusion.BRepBody'>",
+      "b": "<class 'adsk.fusion.BRepBody'>",
+      "volume_mm3": 11.663
+    },
+    {
+      "a": "<class 'adsk.fusion.BRepBody'>",
+      "b": "<class 'adsk.fusion.BRepBody'>",
+      "volume_mm3": 11.663
+    },
+    {
+      "a": "<class 'adsk.fusion.BRepBody'>",
+      "b": "<class 'adsk.fusion.BRepBody'>",
+      "volume_mm3": 11.663
+    },
+    {
+      "a": "<class 'adsk.fusion.BRepBody'>",
+      "b": "<class 'adsk.fusion.BRepBody'>",
+      "volume_mm3": 4.241
+    },
+    {
+      "a": "<class 'adsk.fusion.BRepBody'>",
+      "b": "<class 'adsk.fusion.BRepBody'>",
+      "volume_mm3": 4.241
+    }
+  ]
+}

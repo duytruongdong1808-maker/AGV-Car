@@ -1,0 +1,195 @@
+ORC Control Hub - Bộ điều khiển robot ORC - Thiết bị giáo dục STEM
+Sản phẩm
+Thư viện
+Sách & Giáo trình STEM
+Tập huấn STEM
+Cộng đồng STEM
+Khóa học online
+Giảng dạy STEM
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Tin tức
+Robocon ORC
+Giải đấu ORC
+Chương trình hỗ trợ CLB
+Dự án STEM
+Về OhStem
+Search
+0
+Chưa có sản phẩm trong giỏ hàng.
+Home
+Robotics
+Mạch điện tử
+ORC Control Hub – Bộ điều khiển robot ORC
+Previous
+Next
+ORC Control Hub – Bộ điều khiển robot ORC
+ORC Control Hub là bộ điều khiển được dùng trong các dự án và cuộc thi Robotics, với 8 cổng mở rộng chuẩn Grove và hỗ trợ tối đa 10 động cơ, giúp bạn dễ dàng xây dựng các dự án mạnh mẽ. Sản phẩm được thiết kế cho giáo dục STEM và giải đấu ORC (Open Robotics Challenge).
+Giá bán đã bao gồm thuế GTGT.
+SKU:
+OHA0324.
+Danh mục:
+Mạch điện tử
+,
+Robotics
+Thẻ:
+Bộ điều khiển robot
+,
+Bộ điều khiển robot ORC
+,
+ORC Hub
+Share
+Facebook
+Twitter
+Pinterest
+Copy Link
+Threads
+Bluesky
+Email
+Mô tả
+ORC Control Hub là bộ điều khiển “All-in-one” (tất cả trong 1), được dùng trong các dự án và cuộc thi Robotics. Sản phẩm được thiết kế dành riêng cho giáo dục STEM và giải đấu ORC (Open Robotics Challenge).
+Gọn nhẹ hơn, ổn định hơn
+ORC Control Hub là phiên bản nâng cấp và kết hợp giữa mạch điều khiển động cơ V2 và Yolo UNO, với các ưu điểm:
+Giảm số lượng dây nối, giúp gọn hơn
+Tăng tính ổn định và nâng cấp phần nguồn cho động cơ
+Giải quyết các lỗi reset không ổn định trong quá trình robot hoạt động
+Hỗ trợ tối đa 10 động cơ
+Bộ điều khiển ORC hỗ trợ nguồn vào 12V với nhiều cổng nguồn khác nhau, cho phép bạn điều khiển tối đa 10 động cơ:
+2 động cơ DC với Encoder
+4 động cơ DC thường
+4 động cơ Servo
+8 cổng mở rộng chuẩn Grove
+ORC Control Hub có 8 cổng mở rộng chuẩn Grove giúp dễ dàng kết nối được với các module chức năng và cảm biến trong hệ sinh thái OhStem. Từ đó, bạn có thể xây dựng các dự án Robotics mạnh mẽ và linh hoạt.
+Hỗ trợ nhiều ngôn ngữ lập trình
+Bạn có thể lập trình cho ORC Control Hub bằng ngôn ngữ kéo thả khối lệnh, Python và Arduino C. Có thể nói, đây là bộ công cụ phù hợp cho những ai muốn nghiên cứu Robotics và tham gia vào sân chơi ORC lý thú cùng các CLB STEM Robotics trên toàn quốc.
+Thông số kỹ thuật ORC Control Hub
+ESP32-S3 Dual Core 240MHz, 16MB Flash, 8MB PSRAM, tích hợp native USB
+Hỗ trợ kết nối không dây WiFi 2.4GHz và Bluetooth BLE
+3 cổng nguồn vào chuẩn chữ T, XH 2P và Jack DC 5521, hỗ trợ nguồn vào tối đa 12V
+10 cổng động cơ:
+2 cổng PH 2.0 6P dành cho DC motor hỗ trợ encoder
+4 cổng XH 2.0 2P dành cho DC motor
+4 cổng 3 chân dành cho Servo motor
+Cổng mở rộng chuẩn Grove:
+3 cổng Digital input/output
+2 cổng Analog input
+3 cổng I2C
+Tích hợp cảm biến góc 6 trục (accelerometer + gyroscope)
+2 nút nhấn Onboard:
+Boot mode (có thể lập trình)
+Reset
+Hỗ trợ ngôn ngữ lập trình:
+Khối lệnh kéo thả trên OhStem App
+Python
+Arduino C
+Sản phẩm bao gồm:
+1 ORC Control Hub
+Thông tin bổ sung
+Chủ đề
+Robot
+Sản phẩm
+Robot ORC
+lua-tuoi
+12+
+Phân loại
+Kèm cáp USB – C, Không kèm cáp USB – C
+Sản phẩm liên quan
+Đọc tiếp
+Module nhận tín hiệu GamePad (Kèm dây tín hiệu 20cm)
+Đọc tiếp
+Phụ kiện xBot – Bộ Dump Truck
+Được xếp hạng
+5.00
+5 sao
+Đọc tiếp
+Bánh xe điều hướng
+Đọc tiếp
+Động cơ Servo SG90S
+ORC Control Hub – Bộ điều khiển robot ORC
+Bộ lọc sản phẩm
+Close
+Danh mục
+Mới ra mắt
+Robotics
+Kit Robot
+Pin và sạc
+Mạch điện tử
+Động cơ
+Phụ kiện
+Sân và sa bàn
+Thành phần lắp ráp
+STEM mầm non – tiểu học
+Bản đồ robot Rio
+STEM THCS-THPT
+Kit và module AI/IoT
+Kit và mạch lập trình
+Module cảm biến
+Module điều khiển
+Module giao tiếp
+Module hiển thị
+Thiết bị thí nghiệm
+Thiết bị dạy học tối thiểu
+Phụ kiện
+Danh mục thiết bị phòng STEM
+Đang khuyến mãi
+Lọc sản phẩm
+Đóng
+Bộ lọc
+Giá
+Đánh giá
+Đánh giá
+Trạng thái
+Trạng thái
+Còn hàng
+Áp dụng
+Close
+Tài liệu và phần mềm
+Sách và giáo trình
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Cập nhật firmware
+Thông tin
+Về OhStem
+Về ORC
+Tin tức
+Khuyến mãi
+Đối tác
+Liên hệ
+Chính sách bán hàng
+Thanh toán - Vận chuyển
+Bảo hành - đổi trả
+Bảo mật thông tin
+Chính sách chung
+Kết nối với OhStem
+Facebook
+Youtube
+Github
+Thông tin liên hệ
+Công ty TNHH OhStem Education
+44 Đường 2 KDC Vạn Phúc, phường Hiệp Bình, TP HCM
+Điện thoại: 08.6666.8168
+Email: contact@ohstem.vn
+© 2026: Bản quyền thuộc về
+OhStem Education
+Sản phẩm
+Thư viện
+Sách & Giáo trình STEM
+Tập huấn STEM
+Cộng đồng STEM
+Khóa học online
+Giảng dạy STEM
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Tin tức
+Robocon ORC
+Giải đấu ORC
+Chương trình hỗ trợ CLB
+Dự án STEM
+Về OhStem
+Thông báo
+Gọi 08.6666.8168
+Chat Zalo
+Zalo
+Messenger
+contact@ohstem.vn
+Liên hệ

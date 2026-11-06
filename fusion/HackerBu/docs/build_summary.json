@@ -1,0 +1,1231 @@
+{
+  "anchors": {
+    "HUB_HOLE_1": {
+      "p": [
+        -50.0,
+        -30.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "HUB_HOLE_2": {
+      "p": [
+        -50.0,
+        30.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "HUB_HOLE_3": {
+      "p": [
+        30.0,
+        -30.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "HUB_HOLE_4": {
+      "p": [
+        30.0,
+        30.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "BATTERY_HOLE_1": {
+      "p": [
+        -30.0,
+        -25.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "BATTERY_HOLE_2": {
+      "p": [
+        -30.0,
+        25.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "BATTERY_HOLE_3": {
+      "p": [
+        30.0,
+        -25.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "BATTERY_HOLE_4": {
+      "p": [
+        30.0,
+        25.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "UNVERIFIED proposed mounting hole, not an established official Beam X hole"
+    },
+    "MOTOR_BOLT_FL_1": {
+      "p": [
+        75.0,
+        79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_FL_1; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_FL_1": {
+      "p": [
+        75.0,
+        80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_BOLT_FL_2": {
+      "p": [
+        61.0,
+        79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_FL_2; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_FL_2": {
+      "p": [
+        61.0,
+        80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_FLANGE_INBOARD_FL": {
+      "p": [
+        85.0,
+        78.0,
+        45.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "Gearbox outboard face mates here; top flush web underside; clamp thickness UNVERIFIED_Chassis_Motor_Grip_Y"
+    },
+    "MOTOR_FLANGE_SHAFT_FL": {
+      "p": [
+        85.0,
+        80.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "Shaft aperture centre on flange outer surface; wheel centre from shared profile"
+    },
+    "MOTOR_BOLT_FR_1": {
+      "p": [
+        75.0,
+        -79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_FR_1; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_FR_1": {
+      "p": [
+        75.0,
+        -80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_BOLT_FR_2": {
+      "p": [
+        61.0,
+        -79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_FR_2; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_FR_2": {
+      "p": [
+        61.0,
+        -80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_FLANGE_INBOARD_FR": {
+      "p": [
+        85.0,
+        -78.0,
+        45.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "Gearbox outboard face mates here; top flush web underside; clamp thickness UNVERIFIED_Chassis_Motor_Grip_Y"
+    },
+    "MOTOR_FLANGE_SHAFT_FR": {
+      "p": [
+        85.0,
+        -80.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "Shaft aperture centre on flange outer surface; wheel centre from shared profile"
+    },
+    "MOTOR_BOLT_RL_1": {
+      "p": [
+        -75.0,
+        79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_RL_1; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_RL_1": {
+      "p": [
+        -75.0,
+        80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_BOLT_RL_2": {
+      "p": [
+        -61.0,
+        79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_RL_2; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_RL_2": {
+      "p": [
+        -61.0,
+        80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_FLANGE_INBOARD_RL": {
+      "p": [
+        -85.0,
+        78.0,
+        45.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "Gearbox outboard face mates here; top flush web underside; clamp thickness UNVERIFIED_Chassis_Motor_Grip_Y"
+    },
+    "MOTOR_FLANGE_SHAFT_RL": {
+      "p": [
+        -85.0,
+        80.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "Shaft aperture centre on flange outer surface; wheel centre from shared profile"
+    },
+    "MOTOR_BOLT_RR_1": {
+      "p": [
+        -75.0,
+        -79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_RR_1; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_RR_1": {
+      "p": [
+        -75.0,
+        -80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_BOLT_RR_2": {
+      "p": [
+        -61.0,
+        -79.0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        -1
+      ],
+      "note": "Top reference ONLY; actual horizontal bore is MOTOR_BOLT_AXIS_RR_2; no vertical web bore"
+    },
+    "MOTOR_BOLT_AXIS_RR_2": {
+      "p": [
+        -61.0,
+        -80.0,
+        35.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "UNVERIFIED horizontal through-gearbox bolt enters outside flange; drive must cut matching Y bore"
+    },
+    "MOTOR_FLANGE_INBOARD_RR": {
+      "p": [
+        -85.0,
+        -78.0,
+        45.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "Gearbox outboard face mates here; top flush web underside; clamp thickness UNVERIFIED_Chassis_Motor_Grip_Y"
+    },
+    "MOTOR_FLANGE_SHAFT_RR": {
+      "p": [
+        -85.0,
+        -80.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "Shaft aperture centre on flange outer surface; wheel centre from shared profile"
+    },
+    "PLATE_TOP_CENTER": {
+      "p": [
+        0,
+        0,
+        47.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "Datum at central aperture centre, not solid material"
+    },
+    "BATTERY_ZONE": {
+      "p": [
+        0.0,
+        0.0,
+        34.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "UNVERIFIED shared proposed battery centre; actual retention unknown"
+    },
+    "MOTOR_TERM_FL": {
+      "p": [
+        28.0,
+        67.0,
+        35.5
+      ],
+      "dir": [
+        -1,
+        0,
+        0
+      ],
+      "note": "UNVERIFIED solder-tab/lead exit toward chassis waist; project M1/M2 mapping"
+    },
+    "MOTOR_TERM_FR": {
+      "p": [
+        28.0,
+        -67.0,
+        35.5
+      ],
+      "dir": [
+        -1,
+        0,
+        0
+      ],
+      "note": "UNVERIFIED solder-tab/lead exit toward chassis waist; project M1/M2 mapping"
+    },
+    "ENCODER_CONN_RL": {
+      "p": [
+        -14.0,
+        67.0,
+        35.5
+      ],
+      "dir": [
+        1,
+        0,
+        0
+      ],
+      "note": "UNVERIFIED tail-facing 6P socket; Hall AB; M-,GND,A,B,VCC,M+ per official pin diagram"
+    },
+    "MOTOR_TERM_RL": {
+      "p": [
+        -14.0,
+        67.0,
+        35.5
+      ],
+      "dir": [
+        1,
+        0,
+        0
+      ],
+      "note": "Power shares rear 6P encoder socket M-/M+; do not add a separate two-wire harness"
+    },
+    "ENCODER_CONN_RR": {
+      "p": [
+        -14.0,
+        -67.0,
+        35.5
+      ],
+      "dir": [
+        1,
+        0,
+        0
+      ],
+      "note": "UNVERIFIED tail-facing 6P socket; Hall AB; M-,GND,A,B,VCC,M+ per official pin diagram"
+    },
+    "MOTOR_TERM_RR": {
+      "p": [
+        -14.0,
+        -67.0,
+        35.5
+      ],
+      "dir": [
+        1,
+        0,
+        0
+      ],
+      "note": "Power shares rear 6P encoder socket M-/M+; do not add a separate two-wire harness"
+    },
+    "WHEEL_CENTER_FL": {
+      "p": [
+        85.0,
+        120.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "World Y axle; nominal radius = Wheel_Diameter/2"
+    },
+    "WHEEL_CENTER_FR": {
+      "p": [
+        85.0,
+        -120.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "World Y axle; nominal radius = Wheel_Diameter/2"
+    },
+    "WHEEL_CENTER_RL": {
+      "p": [
+        -85.0,
+        120.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        1,
+        0
+      ],
+      "note": "World Y axle; nominal radius = Wheel_Diameter/2"
+    },
+    "WHEEL_CENTER_RR": {
+      "p": [
+        -85.0,
+        -120.0,
+        30.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "World Y axle; nominal radius = Wheel_Diameter/2"
+    },
+    "HUB_PORT_E2": {
+      "p": [
+        -37.0,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_M4": {
+      "p": [
+        -26.75,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_M3": {
+      "p": [
+        -20.25,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_M2": {
+      "p": [
+        -13.75,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_M1": {
+      "p": [
+        -7.25,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_E1": {
+      "p": [
+        3.0,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_S4": {
+      "p": [
+        11.75,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_S3": {
+      "p": [
+        15.25,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_S2": {
+      "p": [
+        18.75,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_S1": {
+      "p": [
+        22.25,
+        27.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Official motor XH 2.0 wording is not standard JST XH 2.50 pitch; measure actual mating part."
+    },
+    "HUB_PORT_GROVE_1": {
+      "p": [
+        -47.0,
+        22.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label A0; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_2": {
+      "p": [
+        -47.0,
+        15.5,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label A1; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_3": {
+      "p": [
+        -47.0,
+        9.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label D3/D4; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_4": {
+      "p": [
+        -47.0,
+        2.5,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label D5/D6; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_5": {
+      "p": [
+        -47.0,
+        -4.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label D7/D8; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_6": {
+      "p": [
+        -47.0,
+        -10.5,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label I2C1; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_7": {
+      "p": [
+        -47.0,
+        -17.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label I2C2; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_GROVE_8": {
+      "p": [
+        -47.0,
+        -23.5,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. Printed label I2C3; HY2.0 nominal 2 mm pin pitch (STANDARD)."
+    },
+    "HUB_PORT_PWR_T": {
+      "p": [
+        27.0,
+        16.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. "
+    },
+    "HUB_PORT_PWR_XH": {
+      "p": [
+        27.0,
+        6.0,
+        69.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "IMAGE_DERIVED upward insertion; UNVERIFIED centre. "
+    },
+    "HUB_PORT_USBC": {
+      "p": [
+        -10.0,
+        -35.0,
+        61.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "IMAGE_DERIVED bottom sidewall; UNVERIFIED robot rotation"
+    },
+    "HUB_PORT_DC5521": {
+      "p": [
+        9.0,
+        -35.0,
+        61.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "DC5521 hub power input; selected for image-derived battery barrel lead"
+    },
+    "HUB_BTN_BOOT": {
+      "p": [
+        27.0,
+        -17.0,
+        66.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "UNVERIFIED cap position"
+    },
+    "HUB_BTN_RESET": {
+      "p": [
+        -24.0,
+        -34.8,
+        61.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "UNVERIFIED recessed sidewall actuator position and dimensions"
+    },
+    "HUB_CENTER_TOP": {
+      "p": [
+        -10.0,
+        0.0,
+        73.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "Raised lid centre reference"
+    },
+    "IMU_CENTER": {
+      "p": [
+        -10.0,
+        0.0,
+        64.0
+      ],
+      "dir": [
+        0,
+        0,
+        1
+      ],
+      "note": "UNVERIFIED: IMU hidden; hub geometric centre placeholder, not sensor location"
+    },
+    "BATTERY_LEAD_EXIT": {
+      "p": [
+        51.5,
+        -7.000000000000001,
+        34.0
+      ],
+      "dir": [
+        1,
+        0,
+        0
+      ],
+      "note": "UNVERIFIED physical power-pigtail end; wiring continues to inserted hub plug"
+    },
+    "BATTERY_HUB_PLUG_LEAD": {
+      "p": [
+        9.0,
+        -47.0,
+        61.0
+      ],
+      "dir": [
+        0,
+        -1,
+        0
+      ],
+      "note": "UNVERIFIED cable exit at rear of physically inserted DC5521 plug"
+    }
+  },
+  "keepouts": {
+    "MOTOR_FL": [
+      [
+        28.0,
+        56.0,
+        26.0
+      ],
+      [
+        95.0,
+        78.0,
+        45.0
+      ]
+    ],
+    "MOTOR_FR": [
+      [
+        28.0,
+        -78.0,
+        26.0
+      ],
+      [
+        95.0,
+        -56.0,
+        45.0
+      ]
+    ],
+    "MOTOR_RL": [
+      [
+        -95.0,
+        56.0,
+        26.0
+      ],
+      [
+        -14.0,
+        78.0,
+        45.0
+      ]
+    ],
+    "MOTOR_RR": [
+      [
+        -95.0,
+        -78.0,
+        26.0
+      ],
+      [
+        -14.0,
+        -56.0,
+        45.0
+      ]
+    ],
+    "WHEEL_FL": [
+      [
+        52.0,
+        97.0,
+        -3.0
+      ],
+      [
+        118.0,
+        143.0,
+        63.0
+      ]
+    ],
+    "SHAFT_FL": [
+      [
+        80.0,
+        78.0,
+        25.0
+      ],
+      [
+        90.0,
+        104.0,
+        35.0
+      ]
+    ],
+    "WHEEL_FR": [
+      [
+        52.0,
+        -143.0,
+        -3.0
+      ],
+      [
+        118.0,
+        -97.0,
+        63.0
+      ]
+    ],
+    "SHAFT_FR": [
+      [
+        80.0,
+        -104.0,
+        25.0
+      ],
+      [
+        90.0,
+        -78.0,
+        35.0
+      ]
+    ],
+    "WHEEL_RL": [
+      [
+        -118.0,
+        97.0,
+        -3.0
+      ],
+      [
+        -52.0,
+        143.0,
+        63.0
+      ]
+    ],
+    "SHAFT_RL": [
+      [
+        -90.0,
+        78.0,
+        25.0
+      ],
+      [
+        -80.0,
+        104.0,
+        35.0
+      ]
+    ],
+    "WHEEL_RR": [
+      [
+        -118.0,
+        -143.0,
+        -3.0
+      ],
+      [
+        -52.0,
+        -97.0,
+        63.0
+      ]
+    ],
+    "SHAFT_RR": [
+      [
+        -90.0,
+        -104.0,
+        25.0
+      ],
+      [
+        -80.0,
+        -78.0,
+        35.0
+      ]
+    ],
+    "HUB_BODY": [
+      [
+        -55.0,
+        -35.0,
+        55.0
+      ],
+      [
+        35.0,
+        35.0,
+        73.05
+      ]
+    ],
+    "USBC_ACCESS": [
+      [
+        -19.450000000000003,
+        -70.0,
+        56.0
+      ],
+      [
+        -0.5499999999999989,
+        -35.0,
+        81.0
+      ]
+    ],
+    "PWR_ACCESS": [
+      [
+        1.0,
+        -70.0,
+        56.0
+      ],
+      [
+        35.0,
+        22.0,
+        89.0
+      ]
+    ],
+    "GROVE_ACCESS": [
+      [
+        -55.0,
+        -28.5,
+        69.0
+      ],
+      [
+        -39.0,
+        27.0,
+        89.0
+      ]
+    ],
+    "BATTERY_POWER_PIGTAIL": [
+      [
+        37.5,
+        -8.500000000000002,
+        32.5
+      ],
+      [
+        51.5,
+        -5.500000000000001,
+        35.5
+      ]
+    ],
+    "BATTERY_CHARGE_LEAD": [
+      [
+        37.5,
+        3.5000000000000004,
+        30.5
+      ],
+      [
+        63.5,
+        10.500000000000002,
+        37.5
+      ]
+    ],
+    "BATTERY": [
+      [
+        -37.5,
+        -20.0,
+        24.0
+      ],
+      [
+        37.5,
+        20.0,
+        44.0
+      ]
+    ]
+  },
+  "notes": [
+    "Chassis: horizontal Y motor bolts through downturned flanges; MOTOR_BOLT_* are top projections only. Drive must use MOTOR_BOLT_AXIS_* for actual bores.",
+    "Chassis: eight M3x25 bolts/eight nuts complete all four motors; rear four are verified step-1 hardware and front repetition is IMAGE_DERIVED from assembly completion.",
+    "Chassis: hub/battery holes are proposed, not official positions. Lattice clips around these and central slots. All outline/hole/bend dimensions except catalogue envelope need measurement; rebuild after parameter edits.",
+    "Drive: blue FL/FR plain motors, black RL/RR Hall encoder motors; project M1/M2/E1/E2 wiring is not an official port map.",
+    "Drive uses MOTOR_BOLT_AXIS_* horizontal Y bores, not MOTOR_BOLT_* top projections. Provisional inboard nut pockets reconcile shared 22 mm body width with chassis 18 mm grip; confirm on hardware.",
+    "Drive: arc-revolved barrels patterned nine times (UNVERIFIED photo count). Odd roller counts use half-pitch contact phase, applied equally to wheel, coupler and keyed output shaft. FL/RR projected top axes have x*y>0, FR/RL x*y<0. Rollers/axles fixed within wheel occurrence; only four wheel revolute joints.",
+    "Drive: all motor, shaft, coupler, hub and roller detail dimensions UNVERIFIED; hidden Hall internals and tail connector direction are placeholders. Rebuild after parameter edits; confirm interference and joint motion in Fusion.",
+    "Electronics: IMAGE_DERIVED intrinsic port order; UNVERIFIED robot rotation: USB-C faces -Y. All mechanical dimensions and four M3 spacer assemblies need measurement. Battery body passed conservative drivetrain, web Z-band and hub AABB checks; retention and short pigtails require Fusion interference review.",
+    "CBL_M1_to_Motor_FL: vertical plug departure 4.400 mm; short outward fan-out on connector strip; no lid overflight. Motor descent uses actual waist cut-out.",
+    "CBL_M1_to_Motor_FL: actual Beam X solid clearance certified >= 1.011 mm, including sampling allowance; waist drop is outside the metal outline.",
+    "CBL_M2_to_Motor_FR: vertical plug departure 4.400 mm; short outward fan-out on connector strip; no lid overflight. Motor descent uses actual waist cut-out.",
+    "CBL_M2_to_Motor_FR: actual Beam X solid clearance certified >= 1.011 mm, including sampling allowance; waist drop is outside the metal outline.",
+    "CBL_E1_to_Motor_RL: vertical plug departure 4.400 mm; short outward fan-out on connector strip; no lid overflight. Motor descent uses actual waist cut-out.",
+    "CBL_E1_to_Motor_RL: actual Beam X solid clearance certified >= 1.154 mm, including sampling allowance; waist drop is outside the metal outline.",
+    "CBL_E2_to_Motor_RR: vertical plug departure 4.400 mm; short outward fan-out on connector strip; no lid overflight. Motor descent uses actual waist cut-out.",
+    "CBL_E2_to_Motor_RR: actual Beam X solid clearance certified >= 1.154 mm, including sampling allowance; waist drop is outside the metal outline.",
+    "CBL_DC5521_to_Battery_2S: descends through waist beside the plate; main battery run remains below the plate and motors.",
+    "CBL_DC5521_to_Battery_2S: actual Beam X solid clearance certified >= 1.046 mm, including sampling allowance; waist drop is outside the metal outline.",
+    "Wiring Rework 2: actual maximum cable solid Z=78.750 mm; ceiling=81.050 mm; top plug exits <=10 mm; actual Beam X metal clearance >=1 mm.",
+    "Cable geometry is not proof of electrical correctness. M1/M2/E1/E2 are user project wiring; E1/E2 each carry power and encoder in one six-wire cable. Battery barrel/5521 mating is image-derived; verify actual plug. Grove ports remain free. Tangent line/arc cable solids require final Fusion interference review.",
+    "base_link is at nominal wheel axle height by convention; base_footprint is ground origin.",
+    "imu_link: UNVERIFIED: IMU hidden; hub geometric centre placeholder, not sensor location; axes world-aligned, physical IMU orientation unverified.",
+    "LiDAR plane reserves space for future LDS02RR and printed mount; no LiDAR is modelled."
+  ],
+  "occurrences": [
+    "01_Chassis",
+    "02_Motor_Assemblies",
+    "03_Mecanum_Wheels",
+    "04_Electronics",
+    "05_Wiring",
+    "06_Reference_Geometry",
+    "Battery_2S",
+    "Battery_Cable",
+    "Battery_Holder",
+    "Beam_X_Main_Plate",
+    "Coupler_FR",
+    "Coupler_RL",
+    "Coupler_RR",
+    "Encoder_Cables",
+    "Fasteners",
+    "Grove_Port_References",
+    "Hub_Connectors",
+    "Hub_Mounting_Standoffs",
+    "Motor_Cables",
+    "Motor_FL",
+    "Motor_FR",
+    "Motor_Mounts",
+    "Motor_RL",
+    "Motor_RR",
+    "Mounting_Holes",
+    "Mounting_Reference_Planes",
+    "ORC_Control_Hub",
+    "Robot_Coordinate_Frame",
+    "Shaft_Couplers",
+    "Wheel_Axes",
+    "Wheel_FL",
+    "Wheel_FR",
+    "Wheel_RL",
+    "Wheel_RR"
+  ]
+}
