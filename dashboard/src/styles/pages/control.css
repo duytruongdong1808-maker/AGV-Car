@@ -1,0 +1,480 @@
+.gesture-layout {
+  display: grid;
+  grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+  grid-template-areas:
+    "sequence sequence"
+    "rail camera"
+    "map camera";
+  align-items: start;
+  gap: var(--gap);
+}
+
+/* Step sequence */
+.control-sequence {
+  display: grid;
+  grid-area: sequence;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--gap);
+  padding: 0;
+  list-style: none;
+}
+
+.control-sequence li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.control-sequence li > span {
+  display: grid;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.control-sequence li > div {
+  display: grid;
+  min-width: 0;
+}
+
+.control-sequence strong {
+  color: var(--text-strong);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.control-sequence small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.control-sequence li.is-ready > span {
+  border-color: var(--good);
+  color: var(--good);
+  background: var(--good-soft);
+}
+
+.control-sequence li.needs-attention > span {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.control-sequence li.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.control-sequence li.is-active > span {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+
+.gesture-rail {
+  display: grid;
+  grid-area: rail;
+  gap: var(--gap);
+}
+
+.gesture-camera-panel {
+  grid-area: camera;
+}
+
+.gesture-map-panel {
+  grid-area: map;
+}
+
+/* Interlock checklist */
+.gesture-checks {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.gesture-checks > div {
+  --tone: var(--subtle);
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gesture-checks > div:last-child {
+  border-bottom: 0;
+}
+
+.gesture-checks > div.is-ready {
+  --tone: var(--good);
+}
+
+.gesture-checks > div.is-warning {
+  --tone: var(--warn);
+}
+
+.gesture-checks > div.is-error {
+  --tone: var(--bad);
+}
+
+.gesture-checks i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.gesture-checks span {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.gesture-checks strong {
+  color: var(--tone);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.gesture-mode-label {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.gesture-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.gesture-mode-switch button {
+  display: grid;
+  gap: 2px;
+  min-height: 52px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.gesture-mode-switch button strong {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.gesture-mode-switch button small {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.gesture-mode-switch button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.gesture-mode-switch button.is-selected {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  opacity: 1;
+}
+
+.gesture-hint,
+.gesture-return-note,
+.gesture-session-note,
+.gesture-error {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 11.5px;
+}
+
+.gesture-hint {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.gesture-hint.is-blocked {
+  border-left: 2px solid var(--warn);
+}
+
+.gesture-hint.is-ready {
+  border-left: 2px solid var(--good);
+}
+
+.gesture-return-note {
+  padding: 0;
+  color: var(--subtle);
+}
+
+.gesture-session-note {
+  border-left: 2px solid var(--info);
+  background: var(--info-soft);
+}
+
+.gesture-session-note.is-warning {
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.gesture-error {
+  border-left: 2px solid var(--bad);
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+/* Camera stage */
+.gesture-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.gesture-state-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--subtle);
+}
+
+.gesture-state-chip.is-armed {
+  border-color: var(--bad);
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.gesture-state-chip.is-armed i {
+  background: var(--bad);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.gesture-camera-stage {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: #05080b;
+}
+
+.gesture-video,
+.gesture-landmarks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.gesture-landmarks {
+  pointer-events: none;
+}
+
+.camera-topline,
+.camera-frame-footer {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  color: #d7dee8;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+}
+
+.camera-topline {
+  top: 0;
+  background: linear-gradient(rgba(0, 0, 0, 0.6), transparent);
+}
+
+.camera-frame-footer {
+  bottom: 0;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+}
+
+.camera-feed-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.camera-feed-tag i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0564a;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.camera-overlay-message {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  padding: 24px;
+  color: #d7dee8;
+  text-align: center;
+}
+
+.camera-overlay-icon {
+  color: #8592a3;
+}
+
+.camera-overlay-message strong {
+  font-size: 14px;
+}
+
+.camera-overlay-message small {
+  max-width: 340px;
+  color: #8592a3;
+  font-size: 11.5px;
+}
+
+.camera-command-overlay {
+  position: absolute;
+  z-index: 2;
+  top: 40px;
+  right: 10px;
+  display: grid;
+  justify-items: center;
+  min-width: 82px;
+  padding: 6px 10px;
+  border: 1px solid rgba(215, 222, 232, 0.2);
+  border-radius: var(--radius-sm);
+  color: #f1f5f9;
+  background: rgba(5, 8, 11, 0.72);
+  font-family: var(--mono);
+}
+
+.camera-command-overlay span,
+.camera-command-overlay small {
+  color: #8592a3;
+  font-size: 9.5px;
+  text-transform: uppercase;
+}
+
+.camera-command-overlay strong {
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.gesture-camera-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+/* Gesture map */
+.gesture-map-row {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  border-bottom: 1px dashed var(--line);
+  font-size: 12px;
+}
+
+.gesture-map-row strong {
+  color: var(--good);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.gesture-map-row.is-stop strong {
+  color: var(--bad);
+}
+
+.gesture-count-badge {
+  display: grid;
+  width: 24px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.gesture-speed-limit {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.gesture-speed-limit strong {
+  color: var(--text-strong);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+@media (max-width: 1160px) {
+  .gesture-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "sequence sequence"
+      "camera camera"
+      "rail map";
+  }
+}
+
+@media (max-width: 720px) {
+  .gesture-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "sequence"
+      "rail"
+      "camera"
+      "map";
+  }
+
+  .control-sequence {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

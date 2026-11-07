@@ -1,5 +1,8 @@
 import type { DataSource, Velocity } from "../types/telemetry";
 
+/** The dashboard UI is English-only; pin number formatting so it does not follow the host OS locale. */
+export const DISPLAY_LOCALE = "en-US";
+
 export interface FormatOptions {
   digits?: number;
   suffix?: string;
@@ -15,7 +18,7 @@ export function formatValue(
 
   const { digits = 2, suffix = "", grouping = false } = options;
   const displayValue = Math.abs(value) < 0.5 * 10 ** -digits ? 0 : value;
-  const formatted = displayValue.toLocaleString(undefined, {
+  const formatted = displayValue.toLocaleString(DISPLAY_LOCALE, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
     useGrouping: grouping,
@@ -26,7 +29,7 @@ export function formatValue(
 export function formatInteger(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value))
     return "-";
-  return Math.trunc(value).toLocaleString();
+  return Math.trunc(value).toLocaleString(DISPLAY_LOCALE);
 }
 
 export function formatAge(timestamp: number | null, now = Date.now()): string {

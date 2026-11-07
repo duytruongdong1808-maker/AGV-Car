@@ -18,7 +18,8 @@ enum class RuntimeFault : uint8_t {
     kImuUnavailable,
     kOdometryDegraded,
     kHeartbeatExpired,
-    kLoopWatchdogUnavailable,
+    kControlWatchdogUnavailable,
+    kControlDeadlineMissed,
 };
 
 struct RuntimeHealth {
@@ -28,7 +29,8 @@ struct RuntimeHealth {
     bool imu_ready = false;
     bool odometry_degraded = false;
     bool heartbeat_alive = true;
-    bool loop_watchdog_ready = true;
+    bool control_watchdog_ready = true;
+    bool control_deadline_ok = true;
 };
 inline const char* runtime_state_name(RuntimeState state) {
     switch (state) {
@@ -51,8 +53,11 @@ inline const char* runtime_fault_name(RuntimeFault fault) {
         case RuntimeFault::kImuUnavailable: return "imu-unavailable";
         case RuntimeFault::kOdometryDegraded: return "odometry-degraded";
         case RuntimeFault::kHeartbeatExpired: return "heartbeat-expired";
-        case RuntimeFault::kLoopWatchdogUnavailable:
+        case RuntimeFault::kControlWatchdogUnavailable:
+            // Preserve the established telemetry fault string for clients.
             return "loop-watchdog-unavailable";
+        case RuntimeFault::kControlDeadlineMissed:
+            return "control-deadline-missed";
     }
     return "unknown";
 }
@@ -74,9 +79,12 @@ public:
         } else if (!health.motor_driver_ready) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kMotorDriver;
-        } else if (!health.loop_watchdog_ready) {
+        } else if (!health.control_watchdog_ready) {
             state_ = RuntimeState::kFaultDisconnected;
-            fault_ = RuntimeFault::kLoopWatchdogUnavailable;
+            fault_ = RuntimeFault::kControlWatchdogUnavailable;
+        } else if (!health.control_deadline_ok) {
+            state_ = RuntimeState::kFaultDisconnected;
+            fault_ = RuntimeFault::kControlDeadlineMissed;
         } else if (!health.ps4_connected && !health.gesture_armed) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kCommandSourceUnavailable;

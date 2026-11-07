@@ -13,3 +13,5 @@ firmware/**/.pio/
 firmware/orc_probe/
 firmware/esp32_mecanum_controller/include/wifi_secrets.h
 .vendor-src-orc/
+.playwright-cli/
+output/playwright/

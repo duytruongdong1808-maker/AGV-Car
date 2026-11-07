@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { MotionCard } from "./Cards";
+import { MotionCard } from "./cards";
 import type { RobotTelemetry } from "../types/telemetry";
 
 function renderMotionCard(

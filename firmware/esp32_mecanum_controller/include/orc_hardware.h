@@ -8,33 +8,13 @@
 #include "OhStemRobotics.h"
 #include "control_loop/control_loop.h"
 #include "hardware_map.h"
+#include "local_motor_pwm.h"
 #include "interfaces.h"
 #include "motor_command_adapter.h"
 #include "control_loop/runtime_policy.h"
 #include "control_loop/ps4_link.h"
-
-struct OrcHardwareStatus {
-    bool motor_driver_ready = false;
-    bool motor_driver_io_ok = false;
-    bool ps4_receiver_ready = false;
-    bool ps4_connected = false;
-    uint8_t ps4_packet_bytes = 0;
-    uint8_t ps4_status_byte = 0;
-    bool imu_ready = false;
-    bool imu_sample_valid = false;
-};
-
-struct OrcHardwareSample {
-    bool gamepad_live = false;
-    ohstem::robotics::GamepadState gamepad{};
-
-    bool encoder_sample_valid = false;
-    int32_t raw_e1_ticks = 0;
-    int32_t raw_e2_ticks = 0;
-
-    bool gyro_sample_valid = false;
-    float gyro_z_sensor_radps = 0.0f;
-};
+#include "runtime_sample.h"
+#include "sensors/mpu6050_poller.h"
 
 class OrcHardware {
 public:
@@ -45,6 +25,7 @@ public:
 
     IMotors& motors() { return motors_; }
     IConveyor& conveyor() { return motors_; }
+    LocalMotorPwm& local_pwm() { return local_pwm_; }
     const OrcHardwareStatus& status() const { return status_; }
 
     bool stop_all();
@@ -68,18 +49,20 @@ private:
     void mark_imu_lost(uint32_t now_us);
 
     TwoWire* wire_;
+    LocalMotorPwm local_pwm_;
     ohstem::robotics::MotorDriverV2 driver_;
     MotorCommandAdapter<ohstem::robotics::MotorDriverV2> motors_;
     ohstem::robotics::PS4GamepadReceiver ps4_receiver_;
     ohstem::robotics::Gamepad gamepad_;
-    ohstem::robotics::MPU6050Sensor imu_;
+    Mpu6050Poller<TwoWire> imu_;
 
     OrcHardwareStatus status_{};
     ReconnectBackoff motor_retry_{kReconnectBackoffUs};
     ReconnectBackoff ps4_retry_{kReconnectBackoffUs};
-    ReconnectBackoff imu_retry_{kReconnectBackoffUs};
     Ps4PacketFreshness ps4_freshness_;
     uint8_t imu_read_failures_ = 0;
+    uint32_t last_battery_us_ = 0;
+    float battery_v_ = 0.0f;
 };
 
 #endif  // ARDUINO

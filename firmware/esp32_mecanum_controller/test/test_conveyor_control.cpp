@@ -35,7 +35,7 @@ ConveyorInterlocks live_interlocks() {
     interlocks.motor_driver_ready = true;
     interlocks.motor_driver_io_ok = true;
     interlocks.heartbeat_alive = true;
-    interlocks.loop_watchdog_ready = true;
+    interlocks.control_watchdog_ready = true;
     return interlocks;
 }
 
@@ -126,7 +126,7 @@ TEST(ConveyorControlTest, DisconnectStalePacketDriverFaultHeartbeatWatchdogAndDi
     expect_interlock_stops(heartbeat_expired);
 
     ConveyorInterlocks watchdog_failed = live;
-    watchdog_failed.loop_watchdog_ready = false;
+    watchdog_failed.control_watchdog_ready = false;
     expect_interlock_stops(watchdog_failed);
 
     ConveyorInterlocks diagnostic_mode = live;

@@ -83,6 +83,12 @@ class MotorDriverV2 : public MotorDriverBase {
   bool hasEncoderSupport() const override { return true; }
   bool hasServoSupport() const override { return true; }
   bool communicationOk() const { return lastIoOk_; }
+  // Optional checked local-PWM backend. Hub owns its channels/timers explicitly.
+  using LocalMotorWriter = bool (*)(void*, uint8_t, int, bool);
+  void setLocalMotorWriter(LocalMotorWriter writer, void* context) {
+    localWriter_ = writer;
+    localContext_ = context;
+  }
 
  private:
   static constexpr uint8_t kRegResetEnc = 0;
@@ -114,6 +120,8 @@ class MotorDriverV2 : public MotorDriverBase {
   int m4In1Pin_;
   int m4In2Pin_;
   bool localMotorsReady_ = false;
+  LocalMotorWriter localWriter_ = nullptr;
+  void* localContext_ = nullptr;
   bool lastIoOk_ = false;
 };
 

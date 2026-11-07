@@ -124,6 +124,7 @@ public:
     }
 
     bool armed() const { return armed_; }
+    uint32_t last_command_us() const { return last_command_us_; }
     ControlMode mode() const { return mode_; }
     uint8_t finger_count() const { return finger_count_; }
     const TwistCmd& command() const { return command_; }

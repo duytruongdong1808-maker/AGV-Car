@@ -3,6 +3,7 @@ import {
   fetchFirmwareStatus,
   normalizeRosSnapshot,
 } from "../services/robotTelemetry";
+import { connectRosGateway } from "../services/rosGatewayConnection";
 import type {
   DataSource,
   RobotTelemetry,
@@ -73,80 +74,64 @@ export function useRobotTelemetry(): TelemetryState {
 
     if (gatewayToken) {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
       let lastSnapshotAt = 0;
       let authenticatedAt = 0;
 
-      socket.addEventListener("open", () => {
-        socket.send(
-          JSON.stringify({ type: "authenticate", token: gatewayToken }),
-        );
-      });
-      socket.addEventListener("message", (event) => {
-        const markInvalid = (error: string) => {
-          lastSnapshotAt = 0;
-          authenticatedAt = 0;
-          if (!active) return;
-          setState((previous) => markRosTelemetryStale(previous, error));
-        };
-        try {
-          const message = JSON.parse(String(event.data)) as {
-            type?: string;
-            requestId?: string;
-            ok?: boolean;
-            error?: string;
-            payload?: unknown;
-          };
-          if (message.type === "ack" && message.requestId === "authenticate") {
-            if (message.ok) {
-              authenticatedAt = Date.now();
-              setState((previous) => ({
-                ...previous,
-                connection: "connected",
-                error: null,
-              }));
-            } else {
-              setState((previous) => ({
-                ...previous,
-                connection: "disconnected",
-                telemetry: null,
-                error: message.error || "ROS gateway authentication failed",
-              }));
+      const markInvalid = (error: string) => {
+        lastSnapshotAt = 0;
+        authenticatedAt = 0;
+        if (!active) return;
+        setState((previous) => markRosTelemetryStale(previous, error));
+      };
+      const disconnect = connectRosGateway({
+        url: `${protocol}//${window.location.host}/ws`,
+        token: gatewayToken,
+        handlers: {
+          onAuthenticated: () => {
+            authenticatedAt = Date.now();
+            if (!active) return;
+            setState((previous) => ({
+              ...previous,
+              connection: "connected",
+              telemetry: null,
+              lastPacketAt: null,
+              error: null,
+            }));
+          },
+          onMessage: (data) => {
+            let message: { type?: string; payload?: unknown };
+            try {
+              message = JSON.parse(String(data)) as typeof message;
+            } catch {
+              markInvalid("Invalid message from ROS gateway");
+              return;
             }
-            return;
-          }
-          if (message.type === "snapshot") {
+            if (message.type !== "snapshot") return;
             const snapshot = normalizeRosSnapshot(message.payload);
             if (snapshot) {
               lastSnapshotAt = Date.now();
-              acceptSnapshot(snapshot);
+              if (active) acceptSnapshot(snapshot);
             } else {
               markInvalid(
                 "Invalid ROS snapshot. Waiting for valid pose, velocity, and occupancy map data.",
               );
             }
-          }
-        } catch {
-          markInvalid("Invalid message from ROS gateway");
-        }
-      });
-      socket.addEventListener("error", () => {
-        if (active)
-          setState((previous) => ({
-            ...previous,
-            connection: "disconnected",
-            telemetry: null,
-            error: "ROS gateway connection failed",
-          }));
-      });
-      socket.addEventListener("close", () => {
-        if (active)
-          setState((previous) => ({
-            ...previous,
-            connection: "disconnected",
-            telemetry: null,
-            error: "ROS gateway disconnected",
-          }));
+          },
+          onDisconnected: (error) => {
+            // Reset freshness so the stale timer cannot relabel a closed
+            // socket as merely "stale".
+            lastSnapshotAt = 0;
+            authenticatedAt = 0;
+            if (!active) return;
+            setState((previous) => ({
+              ...previous,
+              connection: "disconnected",
+              telemetry: null,
+              lastPacketAt: null,
+              error,
+            }));
+          },
+        },
       });
       staleTimer = setInterval(() => {
         const latest = lastSnapshotAt || authenticatedAt;
@@ -158,6 +143,7 @@ export function useRobotTelemetry(): TelemetryState {
           ...previous,
           connection: "stale",
           telemetry: null,
+          lastPacketAt: null,
           error: "No fresh ROS telemetry",
         }));
       }, 300);
@@ -165,7 +151,7 @@ export function useRobotTelemetry(): TelemetryState {
       return () => {
         active = false;
         if (staleTimer) clearInterval(staleTimer);
-        socket.close();
+        disconnect();
       };
     }
 

@@ -2,7 +2,9 @@
 #include <Wire.h>
 
 #include "OhStemRobotics.h"
+#include "firmware_build.h"
 #include "hardware_map.h"
+#include "local_motor_pwm.h"
 
 using namespace ohstem::robotics;
 
@@ -35,7 +37,9 @@ void pulse_wheel(int index) {
 }  // namespace
 
 void setup() {
+    force_hub_motor_pins_low();
     Serial.begin(115200);
+    firmware_build::print_boot_identity(Serial);
     Wire.begin(orc_profile::kI2cSdaPin, orc_profile::kI2cSclPin,
                orc_profile::kI2cFrequencyHz);
     Serial.println("\n=== ORC wheel mapping test ===");

@@ -36,7 +36,7 @@ void DiagnosticConsole::dispatch(DiagnosticCommand command) {
             actions_.diagnostic_save_calibration(stream_);
             break;
         case DiagnosticCommand::kWatchdogStall:
-            actions_.diagnostic_stall_loop_for_watchdog(stream_);
+            actions_.diagnostic_stall_control_for_watchdog(stream_);
             break;
         case DiagnosticCommand::kInvalid:
             stream_.println("Unknown or incomplete command; type HELP.");

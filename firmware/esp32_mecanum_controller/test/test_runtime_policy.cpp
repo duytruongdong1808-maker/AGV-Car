@@ -38,27 +38,22 @@ TEST(RuntimePolicyTest, TaskStartRetryDeadlineSurvivesMillisecondWrap) {
     EXPECT_TRUE(retry.due(0x000002E8u));
 }
 
-TEST(RuntimePolicyTest, SchedulerRunsOnDeadlineAndSkipsMissedPeriods) {
-    ControlTickScheduler scheduler(20000);
-    scheduler.reset(100000);
-
-    EXPECT_TRUE(scheduler.due_and_advance(100000));
-    EXPECT_EQ(scheduler.next_tick_us(), 120000u);
-    EXPECT_FALSE(scheduler.due_and_advance(119999));
-    EXPECT_TRUE(scheduler.due_and_advance(120000));
-
-    EXPECT_TRUE(scheduler.due_and_advance(181000));
-    EXPECT_EQ(scheduler.next_tick_us(), 200000u);
-    EXPECT_FALSE(scheduler.due_and_advance(181000));
+TEST(RuntimePolicyTest, TaskDelaySkipsMissedPeriodsWithoutCatchup) {
+    uint32_t previous_wake = 100;
+    EXPECT_EQ(skip_missed_task_periods(previous_wake, 119u, 20u), 0u);
+    EXPECT_EQ(previous_wake, 100u);
+    EXPECT_EQ(skip_missed_task_periods(previous_wake, 120u, 20u), 1u);
+    EXPECT_EQ(previous_wake, 120u);
+    EXPECT_EQ(skip_missed_task_periods(previous_wake, 181u, 20u), 3u);
+    EXPECT_EQ(previous_wake, 180u);
+    EXPECT_GT(previous_wake + 20u, 181u);
 }
 
-TEST(RuntimePolicyTest, SchedulerDeadlineSurvivesMicrosecondWrap) {
-    ControlTickScheduler scheduler(20);
-    scheduler.reset(0xFFFFFFF0u);
-
-    EXPECT_TRUE(scheduler.due_and_advance(0xFFFFFFF0u));
-    EXPECT_EQ(scheduler.next_tick_us(), 4u);
-    EXPECT_FALSE(scheduler.due_and_advance(0xFFFFFFFAu));
-    EXPECT_TRUE(scheduler.due_and_advance(4u));
-    EXPECT_EQ(scheduler.next_tick_us(), 24u);
+TEST(RuntimePolicyTest, TaskDelayRebaseSurvivesTickWrap) {
+    uint32_t previous_wake = 0xFFFFFFF0u;
+    EXPECT_EQ(skip_missed_task_periods(previous_wake, 3u, 20u), 0u);
+    EXPECT_EQ(skip_missed_task_periods(previous_wake, 4u, 20u), 1u);
+    EXPECT_EQ(previous_wake, 4u);
+    EXPECT_EQ(skip_missed_task_periods(previous_wake, 65u, 20u), 3u);
+    EXPECT_EQ(previous_wake, 64u);
 }

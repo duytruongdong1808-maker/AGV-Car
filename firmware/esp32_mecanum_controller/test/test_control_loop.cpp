@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 #include "control_loop/control_loop.h"
 #include "interfaces.h"
@@ -245,6 +246,140 @@ TEST_F(ControlLoopTest, SaturatesLargeTwistBeforeReachingMotors) {
         EXPECT_LE(motors_.get_commanded_duty(i), 1.0f) << "wheel " << i;
         EXPECT_GE(motors_.get_commanded_duty(i), -1.0f) << "wheel " << i;
     }
+}
+
+TEST_F(ControlLoopTest, RejectsNonFiniteTwistWithoutPartialWritesAndNeedsNewCommand) {
+    FaultInjectingMotors motors;
+    ControlLoop loop(motors, kinematics_, kMaxWheel, /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+    loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop.update(1000), StopReason::kNone);
+    ASSERT_EQ(motors.set_calls, 4);
+
+    const float invalid_values[] = {
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity(),
+    };
+    int stop_calls = 0;
+    uint32_t now_us = 1001;
+    for (float value : invalid_values) {
+        const TwistCmd invalid_twists[] = {
+            {value, 0.0f, 0.0f},
+            {0.0f, value, 0.0f},
+            {0.0f, 0.0f, value},
+        };
+        for (const TwistCmd& invalid : invalid_twists) {
+            loop.on_command(invalid, now_us);
+            EXPECT_EQ(loop.update(now_us), StopReason::kInvalidCommand);
+            EXPECT_EQ(motors.set_calls, 4);
+            EXPECT_EQ(motors.stop_calls, ++stop_calls);
+            for (int wheel = 0; wheel < 4; ++wheel) {
+                EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+            }
+            ++now_us;
+        }
+    }
+
+    loop.on_command({0.30f, 0.0f, 0.0f}, now_us);
+    EXPECT_EQ(loop.update(now_us), StopReason::kNone);
+    EXPECT_EQ(motors.set_calls, 8);
+}
+
+TEST_F(ControlLoopTest, RejectsFiniteTwistWhoseInverseKinematicsOverflows) {
+    const float largest = std::numeric_limits<float>::max();
+    const TwistCmd finite_but_overflowing{largest, largest, 0.0f};
+    ASSERT_TRUE(twist_is_finite(finite_but_overflowing));
+
+    FaultInjectingMotors motors;
+    ControlLoop loop(motors, kinematics_, kMaxWheel, /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+    loop.on_command(finite_but_overflowing, 1000);
+
+    EXPECT_EQ(loop.update(1000), StopReason::kInvalidCommand);
+    EXPECT_EQ(motors.set_calls, 0);
+    EXPECT_EQ(motors.stop_calls, 1);
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+    }
+}
+
+TEST_F(ControlLoopTest, InvalidCommandStopFailureReportsMotorIoFailure) {
+    FaultInjectingMotors motors;
+    motors.fail_stop = true;
+    ControlLoop loop(motors, kinematics_, kMaxWheel, /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+    loop.on_command({std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f},
+                    1000);
+
+    EXPECT_EQ(loop.update(1000), StopReason::kMotorIoFailure);
+    EXPECT_EQ(motors.set_calls, 0);
+    EXPECT_EQ(motors.stop_calls, 1);
+}
+
+TEST_F(ControlLoopTest, InvalidWheelSpeedConfigurationReportsUnmeasuredHardware) {
+    const float invalid_limits[] = {
+        0.0f,
+        -1.0f,
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+    };
+
+    for (float max_wheel_velocity : invalid_limits) {
+        SCOPED_TRACE(max_wheel_velocity);
+        FakeMotors motors;
+        ControlLoop loop(motors, kinematics_, max_wheel_velocity,
+                         /*hardware_measured=*/true);
+        loop.set_agent_connected(true);
+        loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+
+        EXPECT_EQ(loop.update(1000), StopReason::kHardwareNotMeasured);
+        for (int wheel = 0; wheel < 4; ++wheel) {
+            EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+        }
+    }
+}
+
+TEST_F(ControlLoopTest, InvalidKinematicsGeometryReportsUnmeasuredHardware) {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float largest = std::numeric_limits<float>::max();
+    const struct {
+        float lx;
+        float ly;
+    } invalid_geometry[] = {
+        {0.0f, 0.0f},
+        {-0.1f, 0.5f},
+        {0.5f, -0.1f},
+        {nan, 0.5f},
+        {0.5f, nan},
+        {largest, largest},  // Finite sides whose cached sum overflows.
+    };
+
+    for (const auto& dimensions : invalid_geometry) {
+        SCOPED_TRACE(::testing::Message() << "Lx=" << dimensions.lx
+                                          << ", Ly=" << dimensions.ly);
+        FakeMotors motors;
+        MecanumKinematics kinematics(dimensions.lx, dimensions.ly);
+        ControlLoop loop(motors, kinematics, kMaxWheel,
+                         /*hardware_measured=*/true);
+        loop.set_agent_connected(true);
+        loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+
+        EXPECT_EQ(loop.update(1000), StopReason::kHardwareNotMeasured);
+        for (int wheel = 0; wheel < 4; ++wheel) {
+            EXPECT_FLOAT_EQ(motors.get_commanded_duty(wheel), 0.0f);
+        }
+    }
+
+    // The contract permits a zero half-span on either axis as long as the
+    // total kinematic scale remains positive.
+    FakeMotors motors;
+    MecanumKinematics one_zero_axis(0.0f, kLy);
+    ControlLoop loop(motors, one_zero_axis, kMaxWheel,
+                     /*hardware_measured=*/true);
+    loop.set_agent_connected(true);
+    loop.on_command({0.30f, 0.0f, 0.0f}, 1000);
+    EXPECT_EQ(loop.update(1000), StopReason::kNone);
 }
 
 TEST_F(ControlLoopTest, DesaturatesCombinedCommandWithOneUniformScale) {

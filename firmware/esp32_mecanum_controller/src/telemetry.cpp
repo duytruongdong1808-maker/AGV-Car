@@ -13,6 +13,8 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kHardwareNotMeasured: return "calibration required";
         case StopReason::kDiagnosticMode: return "diagnostic mode";
         case StopReason::kMotorIoFailure: return "motor driver I/O failure";
+        case StopReason::kControlDeadlineMissed: return "control deadline missed";
+        case StopReason::kInvalidCommand: return "invalid motor command";
     }
     return "unknown";
 }
@@ -79,6 +81,27 @@ void print_resources(Print& out, const ResourceTelemetry& resources) {
 
     print_memory_pool(out, "RAM INTERNAL", resources.internal_memory);
     print_memory_pool(out, "RAM PSRAM  ", resources.psram_memory);
+    out.print("STACK MIN : ");
+    for (unsigned index = 0; index < 3; ++index) {
+        if (index) out.print(" | ");
+        out.print(resource_metrics::kTaskNames[index]);
+        out.print("=");
+        if (resources.task_stacks[index].available)
+            out.print(resources.task_stacks[index].minimum_free_bytes);
+        else out.print("N/A");
+    }
+    out.println(" B");
+    out.print("SERVICE MAX GAP us: USB=");
+    if (resources.usb_service_gap.available) out.print(resources.usb_service_gap.maximum_us);
+    else out.print("N/A");
+    out.print(" | HTTP=");
+    if (resources.wifi_service_gap.available) out.print(resources.wifi_service_gap.maximum_us);
+    else out.print("N/A");
+    out.println();
+    out.print("LOG DROPS : full=");
+    out.print(resources.output_queue_full_drops);
+    out.print(" | oversized=");
+    out.println(resources.output_oversized_line_drops);
 }
 
 }  // namespace
@@ -96,6 +119,15 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(" | STOP: ");
     out_.print(stop_reason_name(snapshot.stop_reason));
     out_.println();
+
+    out_.print("CONTROL   : cycle=");
+    out_.print(snapshot.control_cycle_us);
+    out_.print(" us | max=");
+    out_.print(snapshot.control_max_cycle_us);
+    out_.print(" us | deadline misses=");
+    out_.print(snapshot.control_deadline_misses);
+    out_.print(" | snapshot=");
+    out_.println(snapshot.stale ? "STALE" : "FRESH");
 
     out_.print("CALIBRATION: drive=");
     out_.print(snapshot.drive_calibration_ready ? "READY" : "REQUIRED");
@@ -118,8 +150,8 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(snapshot.ps4_status_byte, HEX);
     out_.print(" | HEARTBEAT=");
     out_.print(status_name(snapshot.heartbeat_alive));
-    out_.print(" | LOOP_WDT=");
-    out_.println(status_name(snapshot.loop_watchdog_ready));
+    out_.print(" | CONTROL_WDT=");
+    out_.println(status_name(snapshot.control_watchdog_ready));
     print_battery(out_, snapshot.battery_v);
 
     out_.print("COMMAND   : ");

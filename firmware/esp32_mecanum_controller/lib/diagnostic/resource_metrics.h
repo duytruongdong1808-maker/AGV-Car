@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 struct CpuCoreUsage {
@@ -19,14 +20,67 @@ struct MemoryPoolUsage {
     uint8_t used_percent = 0;
 };
 
+struct TaskStackMargin {
+    bool available = false;
+    uint32_t minimum_free_bytes = 0;
+};
+
+struct ServiceGapSample {
+    bool available = false;
+    uint32_t maximum_us = 0;
+};
+
 struct ResourceTelemetry {
     CpuCoreUsage cpu[2]{};
     uint32_t cpu_window_ms = 0;
     MemoryPoolUsage internal_memory{};
     MemoryPoolUsage psram_memory{};
+    TaskStackMargin task_stacks[3]{};
+    ServiceGapSample usb_service_gap{};
+    ServiceGapSample wifi_service_gap{};
+    uint32_t output_queue_full_drops = 0;
+    uint32_t output_oversized_line_drops = 0;
 };
 
 namespace resource_metrics {
+
+inline constexpr const char* kTaskNames[3] = {
+    "orc_control", "orc_usb_io", "orc_wifi_http",
+};
+
+// One task observes its own loop; the resource task may read the published
+// maximum concurrently. The first observation establishes a timestamp only.
+class ServiceGapMaximum {
+public:
+    void observe(uint32_t now_us) {
+        if (have_previous_) {
+            const uint32_t gap = now_us - previous_us_;
+            if (gap > maximum_us_.load(std::memory_order_relaxed))
+                maximum_us_.store(gap, std::memory_order_relaxed);
+            available_.store(1, std::memory_order_release);
+        }
+        previous_us_ = now_us;
+        have_previous_ = true;
+    }
+
+    ServiceGapSample snapshot() const {
+        return {available_.load(std::memory_order_acquire) != 0,
+                maximum_us_.load(std::memory_order_relaxed)};
+    }
+
+private:
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+    uint32_t previous_us_ = 0;
+    bool have_previous_ = false;
+    std::atomic<uint32_t> maximum_us_{0};
+    std::atomic<uint32_t> available_{0};
+};
+
+inline uint32_t saturating_drop_sum(uint32_t a, uint32_t b,
+                                    uint32_t c, uint32_t d) {
+    const uint64_t sum = static_cast<uint64_t>(a) + b + c + d;
+    return sum > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(sum);
+}
 
 inline uint32_t continuous_idle_span_us(uint64_t previous_us,
                                         uint64_t current_us,

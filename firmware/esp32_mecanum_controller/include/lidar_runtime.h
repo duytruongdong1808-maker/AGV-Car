@@ -1,0 +1,137 @@
+#pragma once
+#ifdef ARDUINO
+
+#include <atomic>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <LDS_LDS02RR.h>
+#include "local_motor_pwm.h"
+#include "orc_hardware.h"
+#include "telemetry.h"
+#include "lidar/packet_diagnostics.h"
+#include "lidar/ps4_control.h"
+#include "lidar/ros_scan.h"
+
+struct LidarStatus {
+    uint32_t boot_id = 0, rx_bytes = 0;
+    uint32_t valid_packets = 0, measurement_packets = 0, checksum_errors = 0;
+    uint32_t zero_speed_packets = 0;
+    uint32_t packet_invalid_data_readings = 0, packet_strength_warnings = 0;
+    uint32_t packet_zero_distances = 0, packet_usable_readings = 0;
+    uint32_t index_transitions = 0;
+    uint32_t index_invalid = 0, index_duplicates = 0, index_backwards = 0;
+    uint32_t scans = 0, dropped = 0, duty_raw = 0;
+    uint32_t last_run_duty_raw = 0;
+    float hz = 0, target = 5, pwm_hz = 0;
+    float last_run_pwm_hz = 0;
+    bool active = false, pwm_ready = false, pwm_fault = false, streaming = false;
+    bool rx_gpio_level = false;
+    const char* control_source = "none";
+    const char* reason = "boot_stop";
+};
+struct LidarReply {
+    bench::CommandType type = bench::CommandType::Invalid;
+    bool ok = false;
+    LidarStatus status{};
+};
+struct LidarFrame {
+    RosScan::Frame scan{};
+    uint32_t boot_id = 0, dropped = 0;
+};
+
+// Only the control task owns UART/PWM/decoder. The USB task owns Serial TX.
+// Single-slot scan/status queues hold the latest whole value without heap use.
+class LidarChannels {
+public:
+    void begin();
+    bool command(const bench::Command& command);
+    bool receive(bench::Command& command) { return xQueueReceive(commands_, &command, 0) == pdTRUE; }
+    bool take_stop() { return stop_.exchange(false); }
+    void clear_commands() { xQueueReset(commands_); }
+    void reply(const LidarReply& reply) { xQueueSend(replies_, &reply, 0); }
+    bool reply(LidarReply& reply) { return xQueueReceive(replies_, &reply, 0) == pdTRUE; }
+    void status(const LidarStatus& status) { xQueueOverwrite(status_, &status); }
+    bool status(LidarStatus& status) { return xQueuePeek(status_, &status, 0) == pdTRUE; }
+    bool frame_pending() const { return uxQueueMessagesWaiting(frames_) != 0; }
+    void frame(const LidarFrame& frame) { xQueueOverwrite(frames_, &frame); }
+    bool frame(LidarFrame& frame) { return xQueueReceive(frames_, &frame, 0) == pdTRUE; }
+    void clear_frames() { xQueueReset(frames_); }
+private:
+    QueueHandle_t commands_ = nullptr, replies_ = nullptr, status_ = nullptr, frames_ = nullptr;
+    StaticQueue_t command_info_{}, reply_info_{}, status_info_{}, frame_info_{};
+    uint8_t command_bytes_[16 * sizeof(bench::Command)]{};
+    uint8_t reply_bytes_[16 * sizeof(LidarReply)]{};
+    uint8_t status_bytes_[sizeof(LidarStatus)]{};
+    uint8_t frame_bytes_[sizeof(LidarFrame)]{};
+    std::atomic<bool> stop_{false};
+};
+
+class LidarRuntime {
+public:
+    LidarRuntime(OrcHardware& hardware, LidarChannels& channels)
+        : hardware_(hardware), pwm_(hardware.local_pwm()), channels_(channels), policy_(lidar::effective_max_duty(
+              orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride)) {}
+    void begin(bool diagnostic);
+    void step(bool hardware_healthy, const OrcHardwareSample& sample);
+    void emergency_stop(const char* reason);
+private:
+    static LidarRuntime* instance_;
+    static int read_byte();
+    static size_t write_bytes(const uint8_t*, size_t) { return 0; }  // RX-only
+    static void motor(float value, LDS::lds_pin_t pin);
+    static void packet(uint8_t* data, uint16_t length, bool);
+    static void point(float angle, float distance, float quality, bool);
+    static void error(LDS::result_t code, String);
+    bool start(lidar::ControlSource source);
+    void execute(const bench::Command& command, lidar::ControlSource source,
+                 bool allow_start = true);
+    void publish_status();
+    bool setup_counter();
+    void update_counter();
+    OrcHardware& hardware_;
+    LocalMotorPwm& pwm_;
+    LidarChannels& channels_;
+    lidar::Policy policy_;
+    HardwareSerial uart_{1};
+    LDS_LDS02RR decoder_;
+    RosScan scan_;
+    LidarFrame pending_{};
+    LidarStatus status_{};
+    lidar::PacketDiagnostics packet_diagnostics_{};
+    lidar::PacketCallbackGate packet_gate_{};
+    lidar::ControlSource control_source_ = lidar::ControlSource::None;
+    lidar::CircleToggle circle_toggle_;
+    uint16_t read_budget_ = 0;
+    uint32_t stop_epoch_ = 0, next_sequence_ = 1, started_ = 0, counter_at_ = 0;
+    uint32_t pwm_mode_since_ = 0;
+    uint32_t partial_feedback_pending_ms_ = 0;
+    float accepted_scan_hz_ = 0.0f;
+    bool healthy_ = false, diagnostic_ = false, counter_ready_ = false;
+    bool pwm_frequency_valid_ = false;
+    lidar::PwmOutputMode pwm_output_mode_ = lidar::PwmOutputMode::Off;
+};
+
+class LidarConsole {
+public:
+    explicit LidarConsole(LidarChannels& channels, Print& human_output,
+                          const ITelemetrySource& telemetry)
+        : channels_(channels), human_output_(human_output), telemetry_(telemetry) {}
+    // Keep receive work responsive even while a prior complete output line is
+    // being resumed; only poll_tx writes protocol JSON to Serial.
+    void poll_rx();
+    void poll_tx();
+private:
+    void emit(const LidarReply& reply);
+    void emit_frame(const LidarFrame& frame);
+    bool send(size_t length);
+    LidarChannels& channels_;
+    Print& human_output_;
+    const ITelemetrySource& telemetry_;
+    char input_[64]{}, output_[8192]{};
+    size_t used_ = 0;
+    bool overflow_ = false;
+    uint32_t tx_dropped_ = 0;
+    LidarReply reply_{};
+    LidarFrame frame_{};
+};
+#endif

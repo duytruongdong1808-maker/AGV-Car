@@ -1,0 +1,304 @@
+#pragma once
+
+#include <cmath>
+
+#include "control_loop/ps4_link.h"
+#include "control_loop/runtime_policy.h"
+#include "runtime_sample.h"
+#include "telemetry.h"
+#include "teleop/conveyor_control.h"
+#include "teleop/gesture_events.h"
+
+using ControlClock = uint32_t (*)();
+
+struct ControlCycleInput {
+    uint32_t started_us;
+    uint32_t now_us;
+    const OrcHardwareSample& sample;
+    const OrcHardwareStatus& hardware;
+    bool control_watchdog_ready;
+    bool wake_late = false;
+    ControlClock clock_us = nullptr;
+
+    uint32_t current_us() const { return clock_us != nullptr ? clock_us() : now_us; }
+};
+
+struct ControlCycleEnd {
+    uint32_t now_us;
+    uint32_t skipped_periods = 0;
+    bool motor_io_faulted = false;
+    ControlClock clock_us = nullptr;
+
+    uint32_t current_us() const { return clock_us != nullptr ? clock_us() : now_us; }
+};
+
+// One host-testable control cycle. The caller owns hardware sampling and
+// scheduling; this controller owns arbitration, stop policy and snapshots.
+class RuntimeController {
+public:
+    static constexpr uint32_t kPeriodUs =
+        1000000u / orc_profile::kControlLoopFrequencyHz;
+
+    RuntimeController(IMotors& motors, IConveyor& conveyor,
+                      ControlLoop& control, Odometry& odometry,
+                      Ps4Mapper& mapper, GestureLease& gesture,
+                      bool calibration_ready, bool diagnostic)
+        : motors_(motors), conveyor_(conveyor), control_(control),
+          odometry_(odometry), mapper_(mapper), gesture_(gesture),
+          conveyor_control_(conveyor, mapper),
+          calibration_ready_(calibration_ready), diagnostic_(diagnostic) {}
+
+    void begin(uint32_t now_us) { heartbeat_.feed(now_us); }
+
+    void step(const ControlCycleInput& input, IGestureEventSource& events) {
+        begin_cycle(input);
+        update_odometry(input.sample);
+        process_gesture_events(input, events);
+        const uint32_t command_us = input.current_us();
+        recheck_command_health(input.sample, command_us);
+        select_command(input.sample, command_us);
+        update_actuators(input.sample, command_us);
+        refresh_snapshot(input.current_us());
+    }
+
+    // External adapter faults are reconciled here, once, before measuring
+    // completion. New faults during an overrun stop use the same stop policy.
+    void finish(const ControlCycleEnd& end) {
+        if (end.motor_io_faulted && !motor_faulted_) handle_motor_failure();
+        uint32_t now_us = end.current_us();
+        if (!health_.control_deadline_ok || now_us - cycle_started_us_ >= kPeriodUs ||
+            end.skipped_periods != 0) {
+            health_.control_deadline_ok = false;
+            if (!deadline_counted_) {
+                ++deadline_misses_;
+                deadline_counted_ = true;
+            }
+            if (!diagnostic_) request_stop(StopReason::kControlDeadlineMissed);
+        }
+        if (motor_faulted_) mark_motor_fault();
+        now_us = end.current_us();
+        const uint32_t elapsed = now_us - cycle_started_us_;
+        if (elapsed > max_cycle_us_) max_cycle_us_ = elapsed;
+        latest_.control_cycle_us = elapsed;
+        latest_.control_max_cycle_us = max_cycle_us_;
+        latest_.control_deadline_misses = deadline_misses_;
+        refresh_snapshot(now_us);
+    }
+
+    void watchdog_failure(uint32_t now_us, ControlClock clock_us = nullptr) {
+        health_.control_watchdog_ready = false;
+        latest_.control_watchdog_ready = false;
+        request_stop(StopReason::kAgentDisconnected);
+        if (motor_faulted_) mark_motor_fault();
+        refresh_snapshot(clock_us != nullptr ? clock_us() : now_us);
+    }
+
+    void set_sensor_baseline_time(uint32_t now_us) {
+        last_sensor_us_ = now_us;
+        have_sensor_time_ = true;
+    }
+    const TelemetrySnapshot& snapshot() const { return latest_; }
+
+private:
+    void begin_cycle(const ControlCycleInput& input) {
+        cycle_started_us_ = input.started_us;
+        wheel_stop_attempted_ = false;
+        conveyor_stop_attempted_ = false;
+        motor_faulted_ = false;
+        deadline_counted_ = false;
+        latest_ = TelemetrySnapshot{};
+        latest_.stale = false;
+        latest_.drive_calibration_ready = calibration_ready_;
+        latest_.control_watchdog_ready = input.control_watchdog_ready;
+        latest_.battery_v = input.sample.battery_v;
+        last_hw_ = input.hardware;
+        health_ = RuntimeHealth{};
+        health_.heartbeat_alive = heartbeat_.alive(input.now_us);
+        heartbeat_.feed(input.now_us);
+        health_.control_deadline_ok = !input.wake_late &&
+            input.now_us - input.started_us < kPeriodUs;
+        health_.control_watchdog_ready = input.control_watchdog_ready;
+        health_.motor_driver_ready = last_hw_.motor_driver_ready &&
+                                     last_hw_.motor_driver_io_ok;
+        health_.imu_ready = last_hw_.imu_ready;
+        health_.ps4_connected = ps4_live(input.sample, input.now_us);
+    }
+
+    void update_odometry(const OrcHardwareSample& sample) {
+        if (!sample.encoder_sample_valid) {
+            odometry_.invalidate_sample();
+        } else {
+            const float dt = have_sensor_time_
+                ? static_cast<float>(sample.encoder_sample_us - last_sensor_us_) /
+                    1000000.0f : 0.0f;
+            last_sensor_us_ = sample.encoder_sample_us;
+            have_sensor_time_ = true;
+            odometry_.update_from_ticks(sample.raw_e1_ticks, sample.raw_e2_ticks,
+                                       sample.gyro_z_sensor_radps, dt,
+                                       sample.gyro_sample_valid);
+        }
+        health_.odometry_degraded = !odometry_.is_ready();
+    }
+
+    bool outputs_safe() const {
+        return health_.motor_driver_ready && health_.control_watchdog_ready &&
+               health_.heartbeat_alive && health_.control_deadline_ok && !diagnostic_;
+    }
+
+    static bool ps4_live(const OrcHardwareSample& sample, uint32_t now_us) {
+        return sample.gamepad_live &&
+               now_us - sample.gamepad_packet_us <= Ps4PacketFreshness::kGraceUs;
+    }
+
+    void process_gesture_events(const ControlCycleInput& input,
+                                IGestureEventSource& events) {
+        if (!outputs_safe() || !calibration_ready_) gesture_.stop();
+        GestureInterlocks interlocks;
+        interlocks.calibration_ready = calibration_ready_;
+        interlocks.motor_ready = health_.motor_driver_ready;
+        interlocks.heartbeat_alive = health_.heartbeat_alive &&
+                                    health_.control_deadline_ok;
+        interlocks.watchdog_ready = health_.control_watchdog_ready;
+        interlocks.ps4_live = health_.ps4_connected;
+        interlocks.diagnostic = diagnostic_;
+        GestureEventProcessor::process(events, gesture_, interlocks,
+                                        input.now_us, input.clock_us);
+        GestureEventProcessor::stop_if_requested(events, gesture_);
+    }
+
+    void recheck_command_health(const OrcHardwareSample& sample, uint32_t now_us) {
+        health_.control_deadline_ok = health_.control_deadline_ok &&
+                                      now_us - cycle_started_us_ < kPeriodUs;
+        health_.ps4_connected = ps4_live(sample, now_us);
+        if (!outputs_safe()) gesture_.stop();
+    }
+
+    void select_command(const OrcHardwareSample& sample, uint32_t now_us) {
+        const bool gesture_live = gesture_.update(now_us, health_.ps4_connected);
+        const bool ps4_command_live = outputs_safe() && health_.ps4_connected;
+        const bool gesture_command_live = outputs_safe() && gesture_live;
+        control_.set_agent_connected(ps4_command_live || gesture_command_live);
+        if (ps4_command_live) {
+            latest_.teleop = mapper_.map_with_details(
+                sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
+            control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
+        } else if (gesture_command_live) {
+            latest_.teleop.twist = gesture_.command();
+            latest_.teleop.translation_speed_mps = std::fabs(gesture_.command().vx);
+            if (gesture_.command().vx > 0) latest_.teleop.direction = Ps4Direction::kForward;
+            else if (gesture_.command().vx < 0) latest_.teleop.direction = Ps4Direction::kRear;
+            control_.on_command(gesture_.command(), gesture_.last_command_us());
+        }
+    }
+
+    void update_actuators(const OrcHardwareSample& sample, uint32_t now_us) {
+        if (diagnostic_) {
+            request_stop(StopReason::kDiagnosticMode);
+        } else {
+            latest_.stop_reason = control_.update(now_us);
+            wheel_stop_attempted_ = control_.stop_attempted();
+            motor_faulted_ = latest_.stop_reason == StopReason::kMotorIoFailure;
+            update_conveyor(sample);
+            if (!health_.control_deadline_ok) {
+                request_stop(StopReason::kControlDeadlineMissed);
+            }
+        }
+        if (motor_faulted_) handle_motor_failure();
+    }
+
+    void update_conveyor(const OrcHardwareSample& sample) {
+        ConveyorInterlocks interlocks;
+        interlocks.ps4_live = health_.ps4_connected;
+        interlocks.motor_driver_ready = health_.motor_driver_ready;
+        interlocks.motor_driver_io_ok = last_hw_.motor_driver_io_ok;
+        interlocks.heartbeat_alive = health_.heartbeat_alive && health_.control_deadline_ok;
+        interlocks.control_watchdog_ready = health_.control_watchdog_ready;
+        interlocks.motor_io_faulted = motor_faulted_;
+        if (!conveyor_control_.update(sample.gamepad.leftTriggerAnalog,
+                                      sample.gamepad.rightTriggerAnalog, interlocks)) {
+            motor_faulted_ = true;
+        }
+        conveyor_stop_attempted_ = conveyor_control_.stop_attempted();
+    }
+
+    // The only full-stop policy in this controller. Lower-level stop attempts
+    // are recorded, including failures; retry is on the next control cycle.
+    void request_stop(StopReason reason) {
+        gesture_.stop();
+        control_.set_agent_connected(false);
+        if (!wheel_stop_attempted_) {
+            wheel_stop_attempted_ = true;
+            if (!motors_.stop_all()) motor_faulted_ = true;
+        }
+        if (!conveyor_stop_attempted_) {
+            conveyor_stop_attempted_ = true;
+            if (!conveyor_.stop()) motor_faulted_ = true;
+        }
+        latest_.stop_reason = motor_faulted_ ? StopReason::kMotorIoFailure : reason;
+    }
+
+    void handle_motor_failure() {
+        motor_faulted_ = true;
+        request_stop(StopReason::kMotorIoFailure);
+        mark_motor_fault();
+    }
+
+    void mark_motor_fault() {
+        health_.motor_driver_ready = false;
+        last_hw_.motor_driver_ready = false;
+        last_hw_.motor_driver_io_ok = false;
+        latest_.stop_reason = StopReason::kMotorIoFailure;
+    }
+
+    void refresh_snapshot(uint32_t now_us) {
+        health_.gesture_armed = gesture_.armed();
+        const TwistCmd& command = latest_.teleop.twist;
+        const bool active = std::fabs(command.vx) > 1e-4f ||
+            std::fabs(command.vy) > 1e-4f || std::fabs(command.wz) > 1e-4f;
+        latest_.state = state_machine_.update(diagnostic_, calibration_ready_,
+            health_, active && latest_.stop_reason == StopReason::kNone);
+        latest_.fault = state_machine_.fault();
+        latest_.captured_at_us = now_us;
+        latest_.heartbeat_alive = health_.heartbeat_alive && heartbeat_.alive(now_us);
+        latest_.control_deadline_ok = health_.control_deadline_ok;
+        latest_.ps4_connected = health_.ps4_connected;
+        latest_.motor_driver_ready = last_hw_.motor_driver_ready;
+        latest_.motor_driver_io_ok = last_hw_.motor_driver_io_ok;
+        latest_.ps4_receiver_ready = last_hw_.ps4_receiver_ready;
+        latest_.ps4_packet_bytes = last_hw_.ps4_packet_bytes;
+        latest_.ps4_status_byte = last_hw_.ps4_status_byte;
+        latest_.imu_ready = last_hw_.imu_ready;
+        latest_.gesture_armed = gesture_.armed();
+        latest_.gesture_camera_mode = gesture_.mode() == GestureLease::ControlMode::kCamera;
+        latest_.gesture_finger_count = gesture_.finger_count();
+        latest_.gesture_vx = gesture_.command().vx;
+        latest_.odometry_calibration_ready = odometry_.calibration_valid();
+        latest_.odometry = odometry_.telemetry();
+        for (int i = 0; i < 4; ++i) latest_.motor_duty[i] = motors_.get_commanded_duty(i);
+        latest_.conveyor_percent = conveyor_.get_commanded_percent();
+    }
+
+    IMotors& motors_;
+    IConveyor& conveyor_;
+    ControlLoop& control_;
+    Odometry& odometry_;
+    Ps4Mapper& mapper_;
+    GestureLease& gesture_;
+    ConveyorControl conveyor_control_;
+    const bool calibration_ready_;
+    const bool diagnostic_;
+    RuntimeHeartbeat heartbeat_{250000};
+    RuntimeStateMachine state_machine_;
+    RuntimeHealth health_{};
+    OrcHardwareStatus last_hw_{};
+    TelemetrySnapshot latest_{};
+    uint32_t cycle_started_us_ = 0;
+    uint32_t last_sensor_us_ = 0;
+    bool have_sensor_time_ = false;
+    bool wheel_stop_attempted_ = false;
+    bool conveyor_stop_attempted_ = false;
+    bool motor_faulted_ = false;
+    bool deadline_counted_ = false;
+    uint32_t max_cycle_us_ = 0;
+    uint32_t deadline_misses_ = 0;
+};

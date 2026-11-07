@@ -55,33 +55,19 @@ private:
     bool started_ = false;
 };
 
-// Runs one control update when due and advances past every missed period.
-// The caller uses this instead of replaying stale ticks after a long stall.
-class ControlTickScheduler {
-public:
-    explicit ControlTickScheduler(uint32_t period_us)
-        : period_us_(period_us == 0 ? 1 : period_us) {}
+// Rebase vTaskDelayUntil's previous-wake stamp past missed periods. The next
+// delay always targets a future tick rather than replaying old deadlines.
+template <typename Tick>
+Tick skip_missed_task_periods(Tick& previous_wake, Tick now, Tick period) {
+    if (period == 0) return 0;
+    const Tick elapsed = static_cast<Tick>(now - previous_wake);
+    const Tick skipped = elapsed / period;
+    previous_wake += skipped * period;
+    return skipped;
+}
 
-    void reset(uint32_t now_us) { next_tick_us_ = now_us; }
-
-    bool due_and_advance(uint32_t now_us) {
-        if (static_cast<int32_t>(now_us - next_tick_us_) < 0) return false;
-        const uint32_t elapsed_us = now_us - next_tick_us_;
-        const uint32_t elapsed_periods = elapsed_us / period_us_ + 1;
-        next_tick_us_ += elapsed_periods * period_us_;
-        return true;
-    }
-
-    uint32_t next_tick_us() const { return next_tick_us_; }
-
-private:
-    const uint32_t period_us_;
-    uint32_t next_tick_us_ = 0;
-};
-// Software liveness guard.  This is deliberately not advertised as an ESP32
-// hardware watchdog: the hardware watchdog API is platform/toolchain-specific
-// and remains a separate bring-up item.  The runtime uses this guard to stop
-// motors if the cooperative loop returns after a long stall.
+// Detects a stall only when the control task returns. The independently
+// registered ESP32 TWDT remains responsible for detecting a hung task.
 class RuntimeHeartbeat {
 public:
     explicit RuntimeHeartbeat(uint32_t timeout_us) : timeout_us_(timeout_us) {}

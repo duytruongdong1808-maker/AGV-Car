@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { describeMotion, formatValue } from "../lib/format";
 import {
+  isFirmwareStatusEnvelope,
   normalizeFirmwareStatus,
   normalizeRosSnapshot,
 } from "./robotTelemetry";
@@ -187,6 +188,34 @@ describe("firmware status normalization", () => {
     expect(telemetry.pose).toBeNull();
     expect(telemetry.velocity).toBeNull();
     expect(telemetry.hardware.heartbeatAlive).toBeNull();
+  });
+});
+
+describe("firmware status envelope", () => {
+  it("accepts a status document with state, fault, and hardware", () => {
+    expect(
+      isFirmwareStatusEnvelope({
+        state: "ready",
+        fault: "none",
+        hardware: { motor_driver: true },
+      }),
+    ).toBe(true);
+  });
+
+  it("rejects empty, wrongly typed, or unrelated JSON", () => {
+    for (const payload of [
+      {},
+      [],
+      null,
+      "ok",
+      { status: "ok" },
+      { state: "ready", fault: "none" },
+      { state: "", fault: "none", hardware: {} },
+      { state: "ready", fault: "none", hardware: [] },
+      { state: 1, fault: "none", hardware: {} },
+    ]) {
+      expect(isFirmwareStatusEnvelope(payload)).toBe(false);
+    }
   });
 });
 

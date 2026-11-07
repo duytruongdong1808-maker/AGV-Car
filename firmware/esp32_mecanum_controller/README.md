@@ -1,5 +1,25 @@
 # ESP32 mecanum controller
 
+LDS02RR uses **an external TB6612FNG on the Grove D5/D6 port**: the yellow wire
+(D5, GPIO8) drives PWMA and UART1 receives TX on the white wire (D6, GPIO9) at
+115200 baud. On this hub the D3/D4 port did not carry GPIO6/GPIO7. A0/A1 and the hub M4
+motor outputs are no longer used for LiDAR. The sensor and TB6612 VM use a
+separate regulated 5 V supply; TB6612 VCC/STBY/AIN1 use 3.3 V, with AIN2 at GND.
+All grounds are common. The Grove red power wire is left disconnected.
+
+Firmware `orc-lds02rr-8` / control revision 3 retains PID at 5 Hz (target
+5–6 Hz), the existing bench duty ceiling, checksum/packet validation, PS4
+controls and stop/watchdog interlocks. Boot/reconnect remain STOP. No new
+motor calibration or hardware verification is claimed. ROS2 and dashboard are
+unchanged: the existing bridge still expects v7/M4/A1 and cannot START this v8
+profile until a later host update. The existing USB console and PS4 controls
+remain available. UART throughput can still produce partial scans near 6 Hz.
+
+See [wiring and bench checks](docs/hardware/lidar-specification.md).
+The old DHT20/light sensor power-benchmark targets have been retired.
+The imported radar and ROS/RViz instructions are in
+[`vehicle_lidar`](../../ros2_ws/src/vehicle_lidar/README.md).
+
 PlatformIO firmware for the physical ORC K2 control hub based on the OhStem
 Yolo Uno ESP32-S3. This firmware is intentionally kept separate from the ROS 2
 simulation stack.
@@ -10,6 +30,7 @@ The firmware currently owns:
 
 - physical PS4 teleoperation;
 - independent PS4 L2/R2 trigger control of the M3 conveyor;
+- PS4 Circle toggle for the M4 LiDAR, independent of USB/dashboard;
 - OhStem Motor Driver V2 control over I2C;
 - encoder and IMU acquisition;
 - mecanum kinematics and local odometry support;
@@ -48,7 +69,7 @@ Important defaults include:
 - PS4 receiver address: `0x55`
 - MPU6050 address: `0x68` or `0x69`
 - M3 PWM inputs: GPIO5 (D2) and GPIO4 (A3)
-- M4 PWM inputs: GPIO8 (A7) and GPIO7 (A6), initialized at zero speed
+- M4 PWM inputs: GPIO14 (A7) and GPIO13 (A6), initialized at zero speed
 - control loop: 50 Hz
 
 Wheel ports and direction signs must be verified on the real chassis before
@@ -120,17 +141,110 @@ pio device monitor
 
 The serial monitor runs at 115200 baud.
 
-Boot output includes the ESP reset reason and loop task watchdog registration.
+Boot output includes the ESP reset reason and control task watchdog registration.
 The firmware requires the existing 5-second ESP32 task watchdog with panic
-enabled; if loop-task registration or feeding fails, motor commands stay
-disabled. In the `s3_diagnostic` image, `WDT_STALL` blocks the loop task for
-6 seconds so the expected task-watchdog reset and next boot's reset reason can
-be checked with the chassis wheels lifted.
+enabled; the `orc_control` task registers and feeds it. Registration or feed
+failure locks both drive and conveyor outputs. In the `s3_diagnostic` image,
+`WDT_STALL` blocks the control task for 6 seconds so the expected reset and
+next boot's reset reason can be checked with the chassis wheels lifted.
+
+## Task ownership and timing
+
+Application tasks and the statically allocated eight-event gesture queue are
+created in `src/main.cpp`. Failed task creation is retried once per second.
+
+| Task | Core | Priority | Stack | Ownership |
+| --- | --- | --- | --- | --- |
+| `orc_control` | 1 | 3 | 8192 bytes | 50 Hz control, all I2C, motor/conveyor writes, odometry and diagnostic actions |
+| `orc_usb_io` | 0 | 2 | 8192 bytes | USB RX/TX, resource sampling, normal Serial telemetry and status LED |
+| `orc_wifi_http` | 0 | 1 | 8192 bytes | Wi-Fi lifecycle and HTTP; complete log lines are queued to the USB owner |
+| Arduino `loopTask` | framework default | framework default | framework default | Startup retries only; no hardware I/O |
+
+The control task uses `vTaskDelayUntil()` with a 20 ms period. Missed periods
+are skipped instead of replayed. `FirmwareRuntime::step()` samples hardware
+and calls the Arduino-independent `RuntimeController`; the runtime no longer
+owns a second scheduler. Current time is checked after sampling and again
+before actuation. A late wake or cycle taking 20 ms or longer requests a stop
+and reports `control-deadline-missed`. The next healthy cycle can resume PS4;
+gesture remains disarmed and requires a new arm request. `finish_cycle()` also
+checks for overruns during motor writes before the task goes to sleep.
+
+Each I2C transaction has a 5 ms timeout. This accommodates the 30-byte PS4
+packet (about 2.8 ms at 100 kHz); it does not guarantee a complete cycle under
+20 ms when multiple transactions fail. IMU initialization advances at most
+one register action per cycle and waits 200 ms using timestamps, without
+calling the vendor's blocking `begin()`. Failed initialization backs off for
+one second. Battery voltage is sampled once per second in hardware polling;
+creating a telemetry snapshot performs no bus reads.
+
+The control cycle is split into named steps for health, odometry, gesture
+processing, command selection, actuator updates and snapshot publication.
+`ControlCycleInput` carries current samples and timing; `ControlCycleEnd`
+reconciles adapter faults and overruns. Full-stop handling belongs to the
+controller. Wheel/conveyor modules report their own stop attempts, so the
+controller does not repeat them during completion or watchdog failure in the
+same cycle. Failed stops can be retried on the next control cycle; low-level
+hardware discovery and diagnostic actions retain their own immediate stops.
+
+HTTP sends validated events through the queue and never accesses motor state
+or `GestureLease` directly. Each control cycle processes at most eight events
+using current hardware interlocks. Stop/PS4 mode requests use atomic flags to
+bypass the queue; queue overflow forces PS4 mode, disarms gesture and discards
+up to eight pending events. A gesture stop preserves Camera mode. Events keep
+their original receive timestamp, so queue delays cannot extend the lease.
+
+`GestureCommandQueue` owns the FIFO and atomic stop flags; `TelemetryMailbox`
+owns snapshot synchronization and aging. Their FreeRTOS adapters are in
+`include/task_channels.h`, and main supplies the queue storage before task
+creation. HTTP depends only on a command sink and a telemetry source.
+The USB task samples resources separately. `/status` adds `control`
+with `cycle_us`, `max_cycle_us`, `deadline_misses`, and `snapshot_stale`. Serial
+reports the same timing counters. Internal watchdog names use
+`control_watchdog_ready` and `kControlWatchdogUnavailable`; the existing
+`hardware.loop_task_watchdog` JSON key and `loop-watchdog-unavailable` fault
+string are retained for dashboard compatibility. Serial uses `CONTROL_WDT`.
+Snapshots older than 250 ms advertise an
+expired heartbeat; their cached motor duties are command history, not proof
+that the physical motors stopped.
+
+### Hardware verification still required
+
+A software heartbeat only detects a stall when the control task returns. TWDT
+resets the ESP32 after 5 seconds, but neither proves that an external motor
+driver stops independently when I2C or the MCU fails. An independent driver
+command timeout or a physical enable/power cutoff must be verified on the
+installed hardware; no such capability is assumed by this firmware.
+
+With wheels lifted and a physical power cutoff available:
+
+1. Run `s3_serial`; confirm control cycle timings stay below 20 ms during
+   normal PS4/conveyor operation and repeated `/status` requests.
+2. Disconnect/reconnect only the IMU. Confirm teleop continues during the
+   timestamp-based initialization and odometry reports degradation until ready.
+3. Stop PS4 packets and separately stop gesture refreshes. Measure physical
+   motor stop time; the software thresholds are 125 ms PS4 packet freshness
+   and 500 ms gesture lease, plus the control cycle and I/O latency.
+4. Fill the gesture queue or request stop while sending commands. Confirm
+   disarm and zero commanded duty without replaying queued movement.
+5. In diagnostic firmware, issue `WDT_STALL`. Confirm a reset attributed to
+   task-watchdog; this test intentionally stops outputs before stalling.
+6. Verify the external driver timeout/cutoff using an isolated, supervised
+   low-speed bench test for MCU halt and bus loss. Record actual output-stop
+   latency, not only the ESP32's cached zero duty. If it cannot stop independently,
+   add hardware protection before relying on the robot's fault response.
+
+Native integration tests cover arbitration, queue limits, event age, stale
+snapshots, deadline overruns, motor failures, watchdog failure, calibration
+lock, diagnostic non-actuation, stop-attempt deduplication and retries,
+queue overflow, and concurrent snapshot updates. They do not replace the bench
+tests above.
 
 ## Runtime CPU and RAM telemetry
 
-The `s3_serial` image adds a `CPU` and two `RAM` lines to the one-second
-Serial Monitor status report. CPU percentages estimate busy time per ESP32-S3
+The `s3_serial` image adds CPU, RAM, stack-margin, service-gap and dropped-log
+lines to the one-second Serial Monitor status report when scans are not streaming.
+USB `hello/status` also includes the resource JSON during scan streaming.
+CPU percentages estimate busy time per ESP32-S3
 core from microsecond idle-time samples; they are not per-task profiles.
 Internal RAM usage combines linked `.data`/`.bss` with the
 byte-addressable internal heap. PSRAM usage reports the PSRAM heap; the current
@@ -140,6 +254,11 @@ Each memory percentage uses the application-managed static data/BSS plus heap
 as its capacity. System-reserved and instruction-only memory are excluded.
 `GET /status` includes the same readings under `resources`; the dashboard shows
 them on Diagnostics when connected directly to ESP32 telemetry.
+`resources.runtime` reports minimum free stack bytes for the three application
+tasks, maximum USB/HTTP service gaps, and complete-line log drops. Unknown
+measurements are `null`. The local radar forwards these fields through
+`/api/state`; see [resource acceptance](../../../docs/firmware/resource-verification.md)
+for capture instructions and the remaining physical measurements.
 
 ## Calibration and safety
 
@@ -200,7 +319,7 @@ finger counts to the physical ESP32:
 | --- | --- | --- |
 | `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, loop watchdog, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
 | `POST /gesture/arm` | empty | Arms at zero speed while Camera mode is selected and all firmware interlocks are clear. |
-| `POST /gesture/cmd` | `0`–`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
+| `POST /gesture/cmd` | `0`Ã¢â‚¬â€œ`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
 | `POST /gesture/stop` | empty | Immediately stops and disarms while leaving the selected mode unchanged. |
 
 The firmware chooses the speed and caps it at half the configured PS4 linear
@@ -213,9 +332,9 @@ armed gesture state, selected mode, and active command source.
 HTTP parsing runs on a separate FreeRTOS task; validated gesture events enter a
 bounded queue and the 50 Hz motor loop rechecks calibration, driver I/O,
 heartbeat, loop watchdog, PS4 priority, and event age before applying them.
-Queue overflow requests a stop. If HTTP task creation fails, the firmware
-retries once per second; gesture availability is reported only after the task
-and event queue are ready.
+Queue overflow forces a stop and PS4 mode. Main retries failed task creation
+once per second; gesture availability is reported only after the communications
+task starts the server and the event queue is ready.
 
 ## Key source files
 
@@ -223,10 +342,15 @@ and event queue are ready.
 include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
 include/robot_config.h          generated geometry (do not edit by hand)
-include/telemetry.h             telemetry snapshot contract
+include/telemetry.h             telemetry snapshot and reader contracts
+include/task_channels.h         FreeRTOS queue and critical-section adapters
 include/resource_monitor.h      CPU and RAM sampling interface
 include/wifi_telemetry.h        Wi-Fi status and mode-gated gesture service
-src/main.cpp                    normal firmware entry point
+src/main.cpp                    task configuration, creation and scheduling
+lib/control_loop/runtime_controller.h  host-testable integrated control cycle
+lib/teleop/gesture_command_queue.h  command channel and priority stop flags
+lib/telemetry/telemetry_mailbox.h   synchronized snapshot publication
+lib/sensors/mpu6050_poller.h     nonblocking MPU6050 initialization and gyro read
 src/resource_monitor.cpp        per-core CPU and heap resource sampling
 src/wheel_test.cpp              guarded wheel-port mapping utility
 lib/<module>/                    reusable project-owned modules

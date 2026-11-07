@@ -5,74 +5,52 @@
 #include <Arduino.h>
 
 #include "calibration/calibration.h"
-#include "control_loop/control_loop.h"
+#include "control_loop/runtime_controller.h"
 #include "diagnostic_console.h"
-#include "odometry/odometry.h"
 #include "orc_hardware.h"
-#include "resource_monitor.h"
-#include "control_loop/runtime_state.h"
-#include "control_loop/runtime_policy.h"
-#include "telemetry.h"
-#include "teleop/conveyor_control.h"
-#include "teleop/gesture_lease.h"
-#include "teleop/ps4_mapper.h"
 
+// Platform integration. Normal steps do not print or manage scheduling.
+// Diagnostic actions stay in the control task with outputs disabled.
 class FirmwareRuntime final : public IDiagnosticActions {
 public:
     FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                     Odometry& odometry, Ps4Mapper& mapper,
-                    GestureLease& gesture_lease,
-                    TelemetryReporter& telemetry, ICalibrationStore& store,
-                    Stream& serial, bool drive_calibration_valid,
-                    bool diagnostic_mode,
-                    uint32_t control_frequency_hz);
+                    GestureLease& gesture_lease, const ITelemetrySource& telemetry,
+                    ICalibrationStore& store, Stream& serial,
+                    bool drive_calibration_valid, bool diagnostic_mode);
 
     void setup();
-    void loop();
-    void set_loop_watchdog_ready(bool ready) { loop_watchdog_ready_ = ready; }
-    const TelemetrySnapshot& latest_snapshot() const { return latest_snapshot_; }
+    void step(IGestureEventSource& events, bool wake_late = false);
+    void finish_cycle(uint32_t skipped_periods);
+    void set_control_watchdog_ready(bool ready) { control_watchdog_ready_ = ready; }
+    void watchdog_feed_failed();
+    const TelemetrySnapshot& latest_snapshot() const { return controller_.snapshot(); }
+    const OrcHardwareSample& latest_hardware_sample() const {
+        return latest_hardware_sample_;
+    }
 
-    // IDiagnosticActions
     void diagnostic_help(Print& out) override;
     void diagnostic_status(Print& out) override;
     void diagnostic_reset_encoders(Print& out) override;
     void diagnostic_accept_baseline(Print& out) override;
     void diagnostic_sample_gyro_bias(Print& out) override;
     void diagnostic_save_calibration(Print& out) override;
-    void diagnostic_stall_loop_for_watchdog(Print& out) override;
+    void diagnostic_stall_control_for_watchdog(Print& out) override;
 
 private:
-    void update_odometry(uint32_t now_us, const OrcHardwareSample& sample);
-    TelemetrySnapshot make_snapshot(StopReason reason) const;
     void print_boot_status();
-
     OrcHardware& hardware_;
-    ControlLoop& control_loop_;
     Odometry& odometry_;
-    Ps4Mapper& mapper_;
-    ConveyorControl conveyor_control_;
-    GestureLease& gesture_lease_;
-    TelemetryReporter& telemetry_;
+    const ITelemetrySource& telemetry_;
     ICalibrationStore& calibration_store_;
     Stream& serial_;
     DiagnosticConsole diagnostic_console_;
-    ResourceMonitor resource_monitor_;
-
     const bool drive_calibration_valid_;
     const bool diagnostic_mode_;
-    ControlTickScheduler tick_scheduler_;
-
-    RuntimeStateMachine state_machine_;
-    RuntimeState state_ = RuntimeState::kCalibrationLocked;
-    RuntimeFault fault_ = RuntimeFault::kCalibration;
-    RuntimeHeartbeat heartbeat_{250000};
-    Ps4MapResult last_teleop_{};
-    OrcHardwareSample last_sample_{};
-    uint32_t last_sensor_us_ = 0;
-    uint32_t last_status_us_ = 0;
-    bool last_heartbeat_alive_ = true;
-    bool loop_watchdog_ready_ = false;
-    TelemetrySnapshot latest_snapshot_{};
+    RuntimeController controller_;
+    OrcHardwareSample latest_hardware_sample_{};
+    uint32_t cycle_started_us_ = 0;
+    bool control_watchdog_ready_ = false;
 };
 
 #endif  // ARDUINO

@@ -170,9 +170,7 @@ function memoryPoolFrom(value: unknown): MemoryPoolResourceUsage | null {
     heapTotalBytes: nonNegativeInteger(source.heap_total_bytes),
     heapFreeBytes: nonNegativeInteger(source.heap_free_bytes),
     minFreeBytes: nonNegativeInteger(source.min_free_bytes),
-    largestFreeBlockBytes: nonNegativeInteger(
-      source.largest_free_block_bytes,
-    ),
+    largestFreeBlockBytes: nonNegativeInteger(source.largest_free_block_bytes),
     usedBytes: nonNegativeInteger(source.used_bytes),
     capacityBytes: nonNegativeInteger(source.capacity_bytes),
     usedPct: percentage(source.used_pct),
@@ -320,11 +318,12 @@ export function normalizeRosSnapshot(
     source: "ros2",
     receivedAt,
     mode: string(payload.mode),
-    state: !pose || !velocity
-      ? "fault/disconnected"
-      : Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
-        ? "driving"
-        : "ready",
+    state:
+      !pose || !velocity
+        ? "fault/disconnected"
+        : Math.hypot(velocity.vx, velocity.vy, velocity.wz) > 0.01
+          ? "driving"
+          : "ready",
     fault: boolean(health.ros) === false ? "teleop-inputs-unavailable" : null,
     stopReason: null,
     driveCalibrationReady: null,
@@ -383,5 +382,22 @@ export async function fetchFirmwareStatus(
   });
   if (!response.ok) throw new Error(`Robot returned HTTP ${response.status}`);
   const payload: unknown = await response.json();
+  if (!isFirmwareStatusEnvelope(payload))
+    throw new Error("Robot response is not a firmware status document");
   return normalizeFirmwareStatus(payload);
+}
+
+/**
+ * Minimum shape of a firmware `/status` document. Individual fields stay
+ * optional, but an empty object, array, or another service's JSON must not
+ * count as a fresh robot sample.
+ */
+export function isFirmwareStatusEnvelope(input: unknown): boolean {
+  const payload = record(input);
+  return (
+    payload !== null &&
+    string(payload.state) !== null &&
+    string(payload.fault) !== null &&
+    record(payload.hardware) !== null
+  );
 }
