@@ -249,9 +249,10 @@ class CdcPort:
         result = self.lib.libusb_bulk_transfer(
             self.handle, self.bulk_in, buffer, len(buffer), C.byref(received), timeout_ms
         )
-        if result == USB_TIMEOUT:
-            return []
-        self._check(result)
+        # A timed-out bulk read can still contain bytes already received.
+        # Preserve them so the next read can complete the same NDJSON record.
+        if result != USB_TIMEOUT:
+            self._check(result)
         return self.pending.feed(buffer.raw[:received.value])
 
     def close(self) -> None:
@@ -1015,7 +1016,8 @@ def run_serve(args) -> int:
             stack.callback(_stop_and_disable_stream, link)
             print(
                 f"Listening 127.0.0.1:{args.port_tcp}; board={hello['target_board']} "
-                f"firmware={hello['firmware']}; motor={'explicit start requested' if args.start else 'STOP'}"
+                f"firmware={hello['firmware']}; motor={'explicit start requested' if args.start else 'STOP'}",
+                flush=True,
             )
             if args.start:
                 _start_motor(link)
@@ -1055,7 +1057,7 @@ def run_serve(args) -> int:
                         next_report = now + 1.0
             except KeyboardInterrupt:
                 print("Ctrl-C: stopping bridge and leaving motor STOP.")
-            print(f"Bridge ended: scans_received={frames}; final_motor_state=STOP")
+            print(f"Bridge ended: scans_received={frames}", flush=True)
             if frames == 0:
                 result = 2
     finally:
