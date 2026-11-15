@@ -4,6 +4,7 @@ import { useRobotTelemetry } from "../hooks/useRobotTelemetry";
 import { NoticeStack } from "../layout/NoticeStack";
 import { Sidebar } from "../layout/Sidebar";
 import { StatusBar } from "../layout/StatusBar";
+import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
 import { HardwarePage } from "../pages/HardwarePage";
 import { LidarPage } from "../pages/LidarPage";
@@ -66,6 +67,12 @@ export default function App() {
     lastPacketAt: telemetryState.lastPacketAt,
     now: Date.now(),
   });
+  const health = buildHealthPanel({
+    status: operatorStatus,
+    telemetry: telemetryState.telemetry,
+    connection: telemetryState.connection,
+    source: telemetryState.source,
+  });
 
   const selectPage = (next: PageKey) => {
     if (next === "lidar") setLidarVisited(true);
@@ -88,12 +95,13 @@ export default function App() {
       <main className="main-column">
         <StatusBar
           page={navItem(page)}
-          status={operatorStatus}
+          health={health}
           lidarPage={lidarPage}
           theme={theme}
           menuOpen={menuOpen}
           onMenu={() => setMenuOpen(true)}
           onThemeCycle={cycleTheme}
+          onShowOverview={() => selectPage("overview")}
         />
         <div className="content-area" id="page-content">
           <NoticeStack
@@ -111,6 +119,7 @@ export default function App() {
             connection={telemetryState.connection}
             endpoint={endpoint}
             history={telemetryState.history}
+            health={health}
             theme={effectiveTheme}
           />
         </div>

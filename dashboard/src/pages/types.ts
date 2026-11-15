@@ -1,4 +1,5 @@
 import type { EffectiveTheme } from "../app/useTheme";
+import type { HealthPanelModel } from "../lib/healthPanel";
 import type {
   ConnectionState,
   DataSource,
@@ -14,4 +15,5 @@ export interface PageProps {
   endpoint: string;
   history: TrendSample[];
   theme: EffectiveTheme;
+  health: HealthPanelModel;
 }
