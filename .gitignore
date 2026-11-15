@@ -15,3 +15,4 @@ firmware/esp32_mecanum_controller/include/wifi_secrets.h
 .vendor-src-orc/
 .playwright-cli/
 output/playwright/
+.superpowers/
