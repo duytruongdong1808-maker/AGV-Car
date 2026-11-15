@@ -123,23 +123,22 @@ the existing embed protocol.
 
 ## Layout
 
-The UI is a dark-by-default control room (Light and Auto themes are available
-from the status bar). A sticky status bar shows link, data freshness, robot
-state, fault/stop and motion on every page except LiDAR, whose status lives in
-the radar itself.
+The UI is a dark-by-default glass control room (Light and Auto themes are
+available from the status bar). A sticky status bar shows one health pill
+(link, data freshness and health checks combined) on every page except LiDAR,
+whose status lives in the radar itself; the pill opens Overview.
 
-| Page           | Contents                                                                     |
-| -------------- | ---------------------------------------------------------------------------- |
-| Overview       | Hardware status tiles, map/odometry, 3D motion, velocity, trend, diagnostics |
-| Manual control | Interlocks, PS4/Camera mode switch, gesture camera and map                   |
-| Telemetry      | Body velocity, commands, speed trend, odometry pose                          |
-| Hardware       | Status tiles, diagnostics, IMU, motor duty, encoders, ESP32 resources        |
-| LiDAR          | Embedded LDS02RR radar (kept mounted after the first visit)                  |
-| Settings       | Robot endpoint and polling limits                                            |
+| Page           | Contents                                                              |
+| -------------- | --------------------------------------------------------------------- |
+| Overview       | System health (checks, battery, PS4), map/odometry, motion strip      |
+| Manual control | Interlocks, PS4/Camera mode switch, gesture camera and map            |
+| Details        | Motion (3D view, velocity, commands, trend, pose) and Hardware groups |
+| LiDAR          | Embedded LDS02RR radar (kept mounted after the first visit)           |
+| Settings       | Robot endpoint and polling limits                                     |
 
 Source layout: `src/app` (shell, navigation, theme), `src/layout` (sidebar,
 status bar, notices), `src/pages`, `src/components/ui` (Panel, Metric,
-DataRow, StatusTile), `src/components/cards`, and `src/styles` (`tokens.css`
+DataRow), `src/components/cards`, and `src/styles` (`tokens.css`
 holds every colour; components reference tokens only).
 
 ## Data handling
@@ -152,7 +151,7 @@ holds every colour; components reference tokens only).
 - Trend history stores at most 90 valid odometry samples and is not persisted.
 - Battery voltage is shown when the motor driver reports a positive reading;
   firmware uses zero for unavailable voltage. No battery percentage is estimated.
-- Hardware shows the ESP32-S3's per-core CPU busy estimate and separate
+- Details shows the ESP32-S3's per-core CPU busy estimate and separate
   Internal RAM/PSRAM use from the firmware `resources` status object. RAM use
   includes linked static data/BSS and application heap; system-reserved and
   instruction-only memory are excluded. The resource card is hidden for ROS 2

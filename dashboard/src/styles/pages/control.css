@@ -290,6 +290,12 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface-solid);
+  /* A camera viewport stays dark in both themes, so pin the tokens used inside it. */
+  --surface-solid: rgba(5, 8, 11, 0.94);
+  --text: #dde4ee;
+  --text-strong: #f4f7fb;
+  --muted: #aab5c4;
+  --line-strong: rgba(255, 255, 255, 0.22);
 }
 
 .gesture-video,
