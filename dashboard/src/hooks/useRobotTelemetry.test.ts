@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import {
-  DiagnosticsCard,
-  MotionCard,
-  OdometryCard,
-  StatusCards,
-  TelemetryCard,
-} from "../components/cards";
+import { MotionCard, OdometryCard, TelemetryCard } from "../components/cards";
+import { HealthPanel } from "../components/HealthPanel";
+import { buildHealthPanel } from "../lib/healthPanel";
+import { buildOperatorStatus } from "../lib/operatorStatus";
 import { markRosTelemetryStale } from "./useRobotTelemetry";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 import type { TelemetryState } from "../types/telemetry";
@@ -55,11 +52,17 @@ describe("ROS stale-data transition", () => {
 
     const cards = [
       renderToStaticMarkup(
-        createElement(StatusCards, {
-          source: stale.source,
-          telemetry: stale.telemetry,
-          connection: stale.connection,
-          endpoint: "orc-k2.local",
+        createElement(HealthPanel, {
+          health: buildHealthPanel({
+            status: buildOperatorStatus({
+              ...stale,
+              endpoint: "orc-k2.local",
+              now: 1234,
+            }),
+            source: stale.source,
+            telemetry: stale.telemetry,
+            connection: stale.connection,
+          }),
         }),
       ),
       renderToStaticMarkup(
@@ -80,16 +83,9 @@ describe("ROS stale-data transition", () => {
           telemetry: stale.telemetry,
         }),
       ),
-      renderToStaticMarkup(
-        createElement(DiagnosticsCard, {
-          source: stale.source,
-          telemetry: stale.telemetry,
-          connection: stale.connection,
-        }),
-      ),
     ].join(" ");
 
-    expect(cards).toContain("ROS gateway");
+    expect(cards).toContain("Data stale");
     expect(cards).toContain("Waiting for valid ROS motion data");
     expect(cards).toContain("Current motion · Waiting for motion data");
     expect(cards).toContain('src="/models/orc-k2-poster.png"');

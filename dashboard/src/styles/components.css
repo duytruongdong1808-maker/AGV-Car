@@ -265,57 +265,6 @@ button:disabled {
   font-size: 10.5px;
 }
 
-/* Status tiles */
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--gap);
-}
-
-.status-tile {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  border-top: 2px solid var(--tone);
-  background: var(--surface);
-}
-
-.status-tile-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-
-.status-tile-value {
-  overflow: hidden;
-  color: var(--tone);
-  font-family: var(--mono);
-  font-size: 15px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-tile.tone-neutral .status-tile-value {
-  color: var(--text);
-}
-
-.status-tile-detail {
-  overflow: hidden;
-  color: var(--subtle);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Notices */
 .notice-stack {
   display: grid;
@@ -358,41 +307,6 @@ button:disabled {
   cursor: pointer;
   font-size: 11.5px;
   font-weight: 600;
-}
-
-/* Diagnostics summary */
-.diagnostics-summary {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--tone-soft);
-}
-
-.diagnostics-summary > svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
-  color: var(--tone);
-}
-
-.diagnostics-summary div {
-  display: grid;
-}
-
-.diagnostics-summary strong {
-  color: var(--tone);
-  font-size: 12.5px;
-  font-weight: 650;
-}
-
-.diagnostics-summary.tone-neutral strong {
-  color: var(--text);
-}
-
-.diagnostics-summary span {
-  color: var(--muted);
-  font-size: 11.5px;
 }
 
 .empty-state {
@@ -463,17 +377,7 @@ button:disabled {
   );
 }
 
-@media (max-width: 1160px) {
-  .status-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 720px) {
-  .status-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .metric-grid.cols-3,
   .metric-grid.cols-4 {
     grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
