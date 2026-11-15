@@ -10,9 +10,12 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px var(--pad);
-  border: 1px solid var(--line);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .lidar-toolbar strong {
@@ -34,9 +37,12 @@
 }
 
 .lidar-help {
-  border: 1px solid var(--line);
+  border: 1px solid var(--glass-border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .lidar-help summary {
@@ -75,6 +81,8 @@
 .lidar-radar-shell {
   position: relative;
   min-width: 0;
+  border-radius: var(--radius);
+  background: var(--surface-solid);
 }
 
 .lidar-radar-frame {
@@ -83,7 +91,7 @@
   height: max(820px, calc(100vh - 230px));
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #0c171c;
+  background: var(--surface-solid);
 }
 
 .lidar-radar-shell.is-pending .lidar-radar-frame {
@@ -105,7 +113,7 @@
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
   color: var(--muted);
-  background: var(--surface);
+  background: var(--surface-solid);
   font-size: 12px;
   line-height: 1.6;
 }
