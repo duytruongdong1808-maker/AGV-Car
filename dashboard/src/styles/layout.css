@@ -14,8 +14,10 @@
   flex-direction: column;
   gap: 14px;
   padding: 12px 10px;
-  border-right: 1px solid var(--line);
-  background: var(--surface);
+  border-right: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .brand {
@@ -163,9 +165,10 @@
   gap: 16px;
   min-height: var(--statusbar-height);
   padding: 6px 16px;
-  border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .statusbar-title {
@@ -345,6 +348,7 @@
     inset: 0 auto 0 0;
     width: 240px;
     padding: 12px 10px;
+    background: var(--surface-solid);
     transform: translateX(-100%);
     transition: transform 160ms ease;
   }

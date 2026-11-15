@@ -1,11 +1,26 @@
+/* Glass surface: one blur layer per surface, never nested and never above a
+   continuously painted area (map, 3D model, camera, radar). */
+.glass,
+.panel {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.surface-solid {
+  background: var(--surface-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 /* Panel */
 .panel {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--surface);
 }
 
 .panel-heading {
@@ -318,6 +333,8 @@ button:disabled {
   border-radius: var(--radius-sm);
   color: var(--text);
   background: var(--tone-soft);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
   font-size: 12px;
 }
 

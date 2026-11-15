@@ -271,7 +271,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  background: var(--surface-solid);
   cursor: grab;
   isolation: isolate;
   touch-action: none;
@@ -295,7 +295,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-solid);
 }
 
 .robot-model-fallback > img {
@@ -312,7 +312,7 @@
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-solid);
 }
 
 .robot-model-fallback-copy > span {
@@ -352,7 +352,7 @@
   border: 1px solid var(--line);
   border-radius: 3px;
   color: var(--muted);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: var(--surface-solid);
   font-family: var(--mono);
   font-size: 10px;
 }
@@ -529,7 +529,7 @@
   border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
   border-radius: 3px;
   color: var(--warn);
-  background: var(--surface);
+  background: var(--surface-solid);
   font-family: var(--mono);
   font-size: 11px;
 }
