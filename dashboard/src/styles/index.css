@@ -3,6 +3,7 @@
 @import "./layout.css";
 @import "./components.css";
 @import "./visuals.css";
+@import "./pages/overview.css";
 @import "./pages/pages.css";
 @import "./pages/control.css";
 @import "./pages/lidar.css";

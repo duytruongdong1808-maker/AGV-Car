@@ -1,51 +1,26 @@
-import {
-  DiagnosticsCard,
-  MapLocationCard,
-  MotionCard,
-  SpeedTrendCard,
-  StatusCards,
-  TelemetryCard,
-} from "../components/cards";
+import { MapLocationCard } from "../components/cards";
+import { HealthPanel } from "../components/HealthPanel";
+import { MotionStrip } from "../components/MotionStrip";
 import type { PageProps } from "./types";
 
 export function OverviewPage({
   source,
   telemetry,
   connection,
-  endpoint,
-  history,
   theme,
+  health,
 }: PageProps) {
   return (
     <div className="page overview-page">
-      <StatusCards
-        source={source}
-        telemetry={telemetry}
-        connection={connection}
-        endpoint={endpoint}
-      />
-      <div className="overview-main">
+      <HealthPanel health={health} />
+      <div className="overview-drive">
         <MapLocationCard
           source={source}
           telemetry={telemetry}
           connection={connection}
           theme={theme}
         />
-        <MotionCard source={source} telemetry={telemetry} />
-      </div>
-      <div className="overview-secondary">
-        <TelemetryCard source={source} telemetry={telemetry} />
-        <SpeedTrendCard
-          source={source}
-          history={history}
-          connection={connection}
-          telemetry={telemetry}
-        />
-        <DiagnosticsCard
-          source={source}
-          telemetry={telemetry}
-          connection={connection}
-        />
+        <MotionStrip source={source} telemetry={telemetry} />
       </div>
     </div>
   );
