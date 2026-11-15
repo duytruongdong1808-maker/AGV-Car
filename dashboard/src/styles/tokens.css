@@ -6,21 +6,23 @@
   --font-sans: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  --bg: #090c13;
+  --bg: #070a1c;
   --backdrop:
-    radial-gradient(60% 70% at 8% 0%, rgba(63, 184, 216, 0.26), transparent 62%),
-    radial-gradient(55% 70% at 96% 100%, rgba(140, 110, 255, 0.26), transparent 62%),
-    radial-gradient(40% 50% at 68% 4%, rgba(60, 207, 142, 0.12), transparent 62%),
-    #090c13;
-  --glass-bg: rgba(16, 22, 32, 0.52);
-  --glass-border: rgba(255, 255, 255, 0.16);
-  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
-  --glass-blur: blur(18px) saturate(150%);
+    linear-gradient(118deg, transparent 38%, rgba(170, 140, 255, 0.18) 50%, transparent 62%),
+    radial-gradient(55% 60% at 52% 30%, rgba(124, 77, 255, 0.58), transparent 65%),
+    radial-gradient(45% 60% at 0% 62%, rgba(40, 120, 255, 0.6), transparent 65%),
+    radial-gradient(40% 50% at 100% 12%, rgba(60, 190, 255, 0.45), transparent 65%),
+    radial-gradient(60% 45% at 62% 100%, rgba(150, 80, 255, 0.5), transparent 65%),
+    #070a1c;
+  --glass-bg: rgba(20, 22, 52, 0.54);
+  --glass-border: rgba(190, 200, 255, 0.24);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --glass-shadow: 0 12px 36px rgba(4, 6, 24, 0.42);
+  --glass-blur: blur(22px) saturate(160%);
   --surface: var(--glass-bg);
   --surface-2: rgba(255, 255, 255, 0.04);
   --surface-3: rgba(255, 255, 255, 0.08);
-  --surface-solid: rgba(13, 18, 26, 0.94);
+  --surface-solid: rgba(12, 14, 34, 0.94);
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.22);
   --text: #dde4ee;
@@ -56,8 +58,8 @@
   --map-robot: #3fb8d8;
   --map-robot-outline: #0b0f14;
 
-  --radius: 12px;
-  --radius-sm: 8px;
+  --radius: 16px;
+  --radius-sm: 10px;
   --gap: 10px;
   --pad: 14px;
   --sidebar-width: 208px;
