@@ -6,11 +6,10 @@ import { Sidebar } from "../layout/Sidebar";
 import { StatusBar } from "../layout/StatusBar";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
-import { HardwarePage } from "../pages/HardwarePage";
+import { DetailsPage } from "../pages/DetailsPage";
 import { LidarPage } from "../pages/LidarPage";
 import { OverviewPage } from "../pages/OverviewPage";
 import { SettingsPage } from "../pages/SettingsPage";
-import { TelemetryPage } from "../pages/TelemetryPage";
 import type { PageProps } from "../pages/types";
 import { navItem, type PageKey } from "./navigation";
 import { useTheme } from "./useTheme";
@@ -39,10 +38,8 @@ function PageContent({ page, ...props }: PageProps & { page: PageKey }) {
           connection={props.connection}
         />
       );
-    case "telemetry":
-      return <TelemetryPage {...props} />;
-    case "hardware":
-      return <HardwarePage {...props} />;
+    case "details":
+      return <DetailsPage {...props} />;
     case "settings":
       return <SettingsPage source={props.source} />;
     case "lidar":
