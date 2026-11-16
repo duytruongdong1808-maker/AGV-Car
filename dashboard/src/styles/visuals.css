@@ -131,7 +131,7 @@
   gap: 8px;
   color: var(--subtle);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* Motor duty */
@@ -318,7 +318,7 @@
 .robot-model-fallback-copy > span {
   color: var(--warn);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
 }
 
@@ -330,7 +330,7 @@
 
 .robot-model-fallback-copy small {
   color: var(--subtle);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .robot-model-3d:has(.robot-model-fallback) .robot-camera-controls,
@@ -354,7 +354,7 @@
   color: var(--muted);
   background: var(--surface-solid);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .robot-model-badge {
@@ -411,7 +411,7 @@
 .robot-model-instructions {
   color: var(--subtle);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
 }
 
@@ -608,7 +608,7 @@
   gap: 2px;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .map-scale i {
@@ -621,7 +621,7 @@
 .map-frame-note {
   color: var(--subtle);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 @media (max-width: 920px) {

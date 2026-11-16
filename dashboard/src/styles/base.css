@@ -105,6 +105,15 @@ code {
   transform: translateY(1px);
 }
 
+/* Fingers need bigger targets than a mouse pointer. */
+@media (pointer: coarse) {
+  :is(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
+    .map-toolbar-actions button, .gesture-mode-switch button,
+    .robot-camera-button, .notice button, .lidar-help summary) {
+    min-height: 44px;
+  }
+}
+
 [hidden] {
   display: none !important;
 }
