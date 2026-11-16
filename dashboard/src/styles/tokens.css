@@ -83,11 +83,7 @@
 
 :root[data-theme="light"] {
   --bg: #e9edf8;
-  --backdrop:
-    radial-gradient(60% 65% at 50% 28%, rgba(150, 168, 255, 0.55), transparent 68%),
-    radial-gradient(48% 60% at 0% 70%, rgba(150, 168, 255, 0.4), transparent 68%),
-    radial-gradient(45% 55% at 100% 100%, rgba(150, 168, 255, 0.32), transparent 68%),
-    #e9edf8;
+  --backdrop: #e9edf8;
   --glass-bg: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(99, 119, 153, 0.24);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
