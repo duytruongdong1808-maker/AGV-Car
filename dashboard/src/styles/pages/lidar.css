@@ -64,7 +64,7 @@
 .lidar-help code,
 .lidar-radar-placeholder code {
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--accent);
   background: var(--surface-3);
 }
@@ -74,7 +74,7 @@
   border-left: 2px solid var(--warn);
   border-radius: var(--radius-sm);
   color: var(--text);
-  background: var(--warn-soft);
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--glass-bg);
   font-size: 11.5px;
 }
 

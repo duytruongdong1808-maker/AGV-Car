@@ -2,6 +2,27 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--scrollbar);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-hover);
+}
+
+::selection {
+  color: var(--accent-ink);
+  background: var(--accent);
 }
 
 html {
@@ -13,6 +34,7 @@ html {
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
+  font-variant-numeric: tabular-nums;
   text-rendering: optimizeLegibility;
   -webkit-text-size-adjust: 100%;
 }
@@ -56,6 +78,31 @@ code {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* Shared feedback; selected controls keep their semantic fill and text. */
+:where(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
+  .map-toolbar-actions button, .gesture-mode-switch button,
+  .robot-camera-button, .notice button, .lidar-help summary) {
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+:where(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
+  .map-toolbar-actions button, .gesture-mode-switch button,
+  .robot-camera-button, .notice button, .lidar-help summary):hover:not(:disabled) {
+  box-shadow: var(--control-hover-shadow);
+}
+
+:where(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
+  .map-toolbar-actions button, .gesture-mode-switch button,
+  .robot-camera-button, .notice button, .lidar-help summary):active:not(:disabled) {
+  box-shadow: var(--control-active-shadow);
+  transform: translateY(1px);
 }
 
 [hidden] {

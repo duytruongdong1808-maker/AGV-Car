@@ -110,7 +110,7 @@
   height: 20px;
   padding: 0 7px;
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--muted);
   font-family: var(--mono);
   font-size: 10.5px;
@@ -147,15 +147,16 @@
   padding: 0;
 }
 
-.icon-button:hover,
-.button:hover {
+.icon-button:hover:not(:disabled),
+.button:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--text-strong);
 }
 
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.45;
+  color: var(--muted);
+  border-style: dashed;
 }
 
 /* Metrics */
@@ -281,7 +282,8 @@ button:disabled {
   border-left: 3px solid var(--tone);
   border-radius: var(--radius-sm);
   color: var(--text);
-  background: var(--tone-soft);
+  background: linear-gradient(var(--tone-soft), var(--tone-soft)), var(--glass-bg);
+  box-shadow: var(--glass-highlight), var(--glass-shadow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   font-size: 12px;

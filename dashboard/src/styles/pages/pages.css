@@ -5,7 +5,11 @@
 }
 
 .details-group h2 {
+  justify-self: start;
+  padding: 3px 8px;
   color: var(--muted);
+  background: var(--glass-bg);
+  border-radius: var(--radius-xs);
   font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.1em;
