@@ -6,14 +6,8 @@
   --font-sans: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  --bg: #070a1c;
-  /* One hue only: the same indigo at different strengths, so glass has depth
-     to sample without competing colours. */
-  --backdrop:
-    radial-gradient(60% 65% at 50% 28%, rgba(92, 104, 255, 0.5), transparent 68%),
-    radial-gradient(48% 60% at 0% 70%, rgba(92, 104, 255, 0.38), transparent 68%),
-    radial-gradient(45% 55% at 100% 100%, rgba(92, 104, 255, 0.3), transparent 68%),
-    #070a1c;
+  --bg: #000000;
+  --backdrop: #000000;
   --glass-bg: rgba(18, 22, 43, 0.78);
   --glass-border: rgba(190, 202, 232, 0.20);
   --glass-highlight: inset 0 1px 0 rgba(230, 238, 255, 0.10);
