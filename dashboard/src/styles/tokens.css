@@ -7,12 +7,12 @@
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
   --bg: #070a1c;
+  /* One hue only: the same indigo at different strengths, so glass has depth
+     to sample without competing colours. */
   --backdrop:
-    linear-gradient(118deg, transparent 38%, rgba(170, 140, 255, 0.18) 50%, transparent 62%),
-    radial-gradient(55% 60% at 52% 30%, rgba(124, 77, 255, 0.58), transparent 65%),
-    radial-gradient(45% 60% at 0% 62%, rgba(40, 120, 255, 0.6), transparent 65%),
-    radial-gradient(40% 50% at 100% 12%, rgba(60, 190, 255, 0.45), transparent 65%),
-    radial-gradient(60% 45% at 62% 100%, rgba(150, 80, 255, 0.5), transparent 65%),
+    radial-gradient(60% 65% at 50% 28%, rgba(92, 104, 255, 0.5), transparent 68%),
+    radial-gradient(48% 60% at 0% 70%, rgba(92, 104, 255, 0.38), transparent 68%),
+    radial-gradient(45% 55% at 100% 100%, rgba(92, 104, 255, 0.3), transparent 68%),
     #070a1c;
   --glass-bg: rgba(18, 22, 43, 0.78);
   --glass-border: rgba(190, 202, 232, 0.20);
@@ -88,12 +88,12 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #e9eef5;
+  --bg: #e9edf8;
   --backdrop:
-    radial-gradient(60% 70% at 8% 0%, rgba(120, 200, 235, 0.6), transparent 62%),
-    radial-gradient(55% 70% at 96% 100%, rgba(190, 170, 255, 0.55), transparent 62%),
-    radial-gradient(40% 50% at 68% 4%, rgba(150, 225, 190, 0.35), transparent 62%),
-    #e9eef5;
+    radial-gradient(60% 65% at 50% 28%, rgba(150, 168, 255, 0.55), transparent 68%),
+    radial-gradient(48% 60% at 0% 70%, rgba(150, 168, 255, 0.4), transparent 68%),
+    radial-gradient(45% 55% at 100% 100%, rgba(150, 168, 255, 0.32), transparent 68%),
+    #e9edf8;
   --glass-bg: rgba(255, 255, 255, 0.78);
   --glass-border: rgba(99, 119, 153, 0.24);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
