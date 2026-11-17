@@ -104,7 +104,7 @@ include paths such as `app/telemetry.h` and `drivers/orc_hardware.h`.
 | `lib/<module>/` | Project-owned pure logic, tested natively (`control_loop`, `mecanum`, `odometry`, `lidar`, `teleop`, `telemetry`, etc.). |
 | `src/drivers/` | Hardware adapters, local motor PWM, interfaces and resource monitoring. |
 | `src/app/` | Entry point, FreeRTOS task wiring, firmware runtime and telemetry contracts. |
-| `src/net/` | Wi-Fi lifecycle and read-only HTTP status. |
+| `src/net/` | Wi-Fi lifecycle, read-only HTTP status, and the one-client LiDAR TCP link (port 8770). |
 | `src/console/` | Diagnostic console and bounded line output. |
 | `src/lidar_io/` | LiDAR UART/PWM runtime and USB console I/O. |
 | `src/tools/` | Single-purpose wheel test and I2C scan entry points, selected by their build environments. |

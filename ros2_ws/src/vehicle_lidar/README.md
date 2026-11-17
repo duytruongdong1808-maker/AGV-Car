@@ -184,6 +184,32 @@ can run headless without an open browser. Runs started over Wi-Fi still receive
 the existing STOP request after 4 seconds without a UI client. Explicit STOP or
 disconnect also requests STOP. Reconnecting never sends START.
 
+On the firmware side the TCP link accepts one client at a time and never blocks
+USB or LiDAR service: a frame that arrives while the previous line is still
+being sent is dropped and counted in status `wifi_dropped`. A run started over
+Wi-Fi is owned by `control_source: "wifi"` and stops with
+`wifi_heartbeat_timeout` after 10 s without `ping`; USB and PS4 keep 4 s. A TCP
+disconnect on its own does not stop the motor.
+
+## Map a room over Wi-Fi
+
+Measure the LiDAR mount relative to `base_footprint` first (x, y, z in metres,
+yaw in radians). Then, on the ROS machine:
+
+```bash
+ros2 launch vehicle_bringup robot_mapping.launch.py \
+  robot_host:=orc-k2.local lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0"
+```
+
+This starts radar (robot link, headless), `scan_node`, `odom_node`, the mount
+TF, `slam_toolbox` on wall-clock time, the dashboard gateway and RViz. Press the
+PS4 **Circle** button to start the LiDAR, drive the room, and watch the map in
+RViz or on the dashboard Overview (ROS 2 source). Save it with:
+
+```bash
+ros2 run nav2_map_server map_saver_cli -f ~/maps/room
+```
+
 ## Geometry and timing
 
 - `/scan`: `sensor_msgs/LaserScan`, sensor data / Best Effort QoS; frame `lidar_link`.
