@@ -110,8 +110,9 @@ queued_output::QueuedSerialStream g_control_stream(Serial, g_control_output);
 queued_output::PrintByteWriter g_serial_line_writer(Serial);
 queued_output::BoundedLineDrainer g_output_drainer;
 TelemetryMailbox<TaskCriticalSection> g_telemetry_mailbox;
+LidarTcpLink g_lidar_tcp;
 LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output,
-                            g_telemetry_mailbox);
+                            g_telemetry_mailbox, g_lidar_tcp);
 WifiTelemetryServer g_wifi_telemetry(g_telemetry_mailbox);
 ResourceMonitor g_resource_monitor;
 resource_metrics::ServiceGapMaximum g_usb_service_gap;
