@@ -1,6 +1,6 @@
 import type { IconName } from "../components/Icon";
 
-export type PageKey = "overview" | "control" | "details" | "lidar" | "settings";
+export type PageKey = "overview" | "details" | "lidar" | "settings";
 
 export interface NavItem {
   key: PageKey;
@@ -15,13 +15,6 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Overview",
     icon: "overview",
     description: "Live status, map, motion and health at a glance.",
-  },
-  {
-    key: "control",
-    label: "Manual control",
-    icon: "control",
-    description:
-      "Check each interlock, select Camera when ready, monitor the drive lease, or return to PS4.",
   },
   {
     key: "details",

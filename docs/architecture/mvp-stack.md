@@ -19,7 +19,7 @@ teleop -> /cmd_vel_teleop
                     \
                      twist_mux -> /cmd_vel -> TwistStamped adapter -> controller
 
-Dashboard camera -> mode-gated Wi-Fi gesture lease -> ESP32 firmware -> Motor Driver V2
+PS4 controller -> ESP32 firmware -> Motor Driver V2
 ```
 
 The top-level launch starts the simulator and command path immediately, then
@@ -36,11 +36,9 @@ Nav2.
 
 The ROS workspace is a physics and navigation MVP, not a hardware abstraction
 layer. The physical ORC K2 firmware lives separately in
-`firmware/esp32_mecanum_controller` and owns PS4 teleoperation, status
-telemetry, and the dashboard's mode-gated low-speed gesture demo. That demo
-starts in PS4 mode, switches to Camera explicitly, uses a 500 ms command lease,
-and yields to a live PS4 connection. The direct Wi-Fi demo does not bridge ROS `/cmd_vel` to
-the physical drivetrain; a general ROS-to-ESP32 transport remains roadmap work.
+`firmware/esp32_mecanum_controller` and owns PS4 teleoperation and read-only
+status telemetry. Nothing bridges ROS `/cmd_vel` to the physical drivetrain; a
+general ROS-to-ESP32 transport remains roadmap work.
 
 ## Simulation clock ownership
 

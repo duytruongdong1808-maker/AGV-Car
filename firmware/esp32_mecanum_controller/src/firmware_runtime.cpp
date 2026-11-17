@@ -6,7 +6,6 @@
 
 FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                                  Odometry& odometry, Ps4Mapper& mapper,
-                                 GestureLease& gesture_lease,
                                  const ITelemetrySource& telemetry,
                                  ICalibrationStore& store, Stream& serial,
                                  bool drive_calibration_valid, bool diagnostic_mode)
@@ -14,7 +13,7 @@ FirmwareRuntime::FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loo
       calibration_store_(store), serial_(serial), diagnostic_console_(serial, *this),
       drive_calibration_valid_(drive_calibration_valid), diagnostic_mode_(diagnostic_mode),
       controller_(hardware.motors(), hardware.conveyor(), control_loop, odometry,
-                  mapper, gesture_lease, drive_calibration_valid, diagnostic_mode) {}
+                  mapper, drive_calibration_valid, diagnostic_mode) {}
 
 void FirmwareRuntime::setup() {
     hardware_.begin(micros());
@@ -23,13 +22,13 @@ void FirmwareRuntime::setup() {
     if (diagnostic_mode_) diagnostic_console_.print_help();
 }
 
-void FirmwareRuntime::step(IGestureEventSource& events, bool wake_late) {
+void FirmwareRuntime::step(bool wake_late) {
     cycle_started_us_ = micros();
     latest_hardware_sample_ = hardware_.poll(cycle_started_us_);
     const ControlCycleInput input{
         cycle_started_us_, micros(), latest_hardware_sample_, hardware_.status(),
         control_watchdog_ready_, wake_late, []() -> uint32_t { return micros(); }};
-    controller_.step(input, events);
+    controller_.step(input);
     if (diagnostic_mode_) diagnostic_console_.poll();
 }
 

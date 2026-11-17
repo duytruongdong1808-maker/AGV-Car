@@ -82,7 +82,7 @@ code {
 
 /* Shared feedback; selected controls keep their semantic fill and text. */
 :where(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
-  .map-toolbar-actions button, .gesture-mode-switch button,
+  .map-toolbar-actions button,
   .robot-camera-button, .notice button, .lidar-help summary) {
   transition:
     color var(--duration-fast) var(--ease-out),
@@ -93,13 +93,13 @@ code {
 }
 
 :where(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
-  .map-toolbar-actions button, .gesture-mode-switch button,
+  .map-toolbar-actions button,
   .robot-camera-button, .notice button, .lidar-help summary):hover:not(:disabled) {
   box-shadow: var(--control-hover-shadow);
 }
 
 :where(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
-  .map-toolbar-actions button, .gesture-mode-switch button,
+  .map-toolbar-actions button,
   .robot-camera-button, .notice button, .lidar-help summary):active:not(:disabled) {
   box-shadow: var(--control-active-shadow);
   transform: translateY(1px);
@@ -108,7 +108,7 @@ code {
 /* Fingers need bigger targets than a mouse pointer. */
 @media (pointer: coarse) {
   :is(.nav-item, .button, .icon-button, .theme-toggle, button.status-pill,
-    .map-toolbar-actions button, .gesture-mode-switch button,
+    .map-toolbar-actions button,
     .robot-camera-button, .notice button, .lidar-help summary) {
     min-height: 44px;
   }

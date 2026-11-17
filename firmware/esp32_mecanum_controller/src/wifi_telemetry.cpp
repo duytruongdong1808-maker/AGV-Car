@@ -14,19 +14,13 @@
 #else
 #define ORC_WIFI_SSID ""
 #define ORC_WIFI_PASSWORD ""
-#define ORC_GESTURE_API_TOKEN ""
 #endif
 #else
 #include "wifi_secrets.h"
 #endif
 #include "firmware_build.h"
-#include "security/bearer_token.h"
 #include "diagnostic/json_writer.h"
 #include "diagnostic/resource_json.h"
-
-#ifndef ORC_GESTURE_API_TOKEN
-#define ORC_GESTURE_API_TOKEN ""
-#endif
 
 namespace {
 
@@ -95,14 +89,9 @@ void WifiTelemetryServer::begin(Print& log) {
     log_ = &log;
     next_link_report_ms_ = millis() + kLinkReportPeriodMs;
     configured_ = has_credentials();
-    gesture_available_ = false;
     if (!configured_) {
         log_->println("Wi-Fi service disabled: set wifi_secrets.h before upload.");
         return;
-    }
-    if (!bearer_token::configured(ORC_GESTURE_API_TOKEN)) {
-        log_->println(
-            "Wi-Fi gesture control disabled: configure a 32+ character API token.");
     }
 
     WiFi.persistent(false);
@@ -111,18 +100,7 @@ void WifiTelemetryServer::begin(Print& log) {
 
     server_.on("/healthz", HTTP_GET, [this] { handle_healthz(); });
     server_.on("/status", HTTP_GET, [this] { handle_status(); });
-    server_.on("/gesture/mode", HTTP_POST, [this] { handle_gesture_mode(); });
-    server_.on("/gesture/arm", HTTP_POST, [this] { handle_gesture_arm(); });
-    server_.on("/gesture/cmd", HTTP_POST, [this] { handle_gesture_command(); });
-    server_.on("/gesture/stop", HTTP_POST, [this] { handle_gesture_stop(); });
     server_.onNotFound([this] { handle_not_found(); });
-    const char* header_keys[] = {"Authorization"};
-    server_.collectHeaders(header_keys, 1);
-
-    if (!commands_.ready()) {
-        log_->println(
-            "Gesture control disabled: unable to allocate the command queue.");
-    }
 
     start_connection(millis());
 }
@@ -294,31 +272,13 @@ void WifiTelemetryServer::handle_status() {
     append_json_float(body, odom.pose.y, 4);
     body += F(",\"yaw\":");
     append_json_float(body, odom.pose.theta, 4);
-    body += F("},\"gesture\":{\"available\":");
-    body += (gesture_available_
-                 ? F("true")
-                 : F("false"));
-    body += F(",\"mode\":");
-    append_json_string(body, snapshot_.gesture_camera_mode ? "camera" : "ps4");
-    body += F(",\"armed\":");
-    body += (snapshot_.gesture_armed ? F("true") : F("false"));
-    body += F(",\"finger_count\":");
-    body += String(snapshot_.gesture_finger_count);
-    body += F(",\"vx\":");
-    append_json_float(body, snapshot_.gesture_vx, 4);
-    body += F(",\"speed_limit_mps\":");
-    append_json_float(body, GestureLease::kMaxLinearMps, 4);
-    body += F(",\"lease_ms\":500}");
+    body += '}';
 
     body += F(",\"active_control\":{\"source\":");
     if (snapshot_.ps4_connected) {
         append_json_string(body, "ps4");
         body += F(",\"vx\":");
         append_json_float(body, snapshot_.teleop.twist.vx, 4);
-    } else if (snapshot_.gesture_armed) {
-        append_json_string(body, "gesture");
-        body += F(",\"vx\":");
-        append_json_float(body, snapshot_.gesture_vx, 4);
     } else {
         append_json_string(body, "none");
         body += F(",\"vx\":0");
@@ -335,203 +295,11 @@ void WifiTelemetryServer::start_http_server() {
     if (http_started_) return;
     server_.begin();
     http_started_ = true;
-    const bool available = configured_ && commands_.ready() &&
-                           bearer_token::configured(ORC_GESTURE_API_TOKEN);
-    gesture_available_ = available;
-}
-
-bool WifiTelemetryServer::queue_gesture_event(uint8_t kind, uint8_t finger_count) {
-    return commands_.enqueue(GestureEvent{micros(), kind, finger_count});
-}
-
-void WifiTelemetryServer::send_gesture_error(int status, const char* message) {
-    server_.sendHeader("Cache-Control", "no-store");
-    String body = F("{\"error\":\"");
-    body += message;
-    body += F("\"}");
-    server_.send(status, "application/json", body);
-}
-
-bool WifiTelemetryServer::authorize_gesture_request() {
-    if (!bearer_token::configured(ORC_GESTURE_API_TOKEN)) {
-        send_gesture_error(503, "gesture API token is not configured");
-        return false;
-    }
-    if (!bearer_token::matches(server_.header("Authorization").c_str(),
-                               ORC_GESTURE_API_TOKEN)) {
-        send_gesture_error(401, "valid bearer token required");
-        return false;
-    }
-    return true;
-}
-
-void WifiTelemetryServer::handle_gesture_mode() {
-    if (!authorize_gesture_request()) return;
-    const String body = server_.arg("plain");
-    if (body == "ps4") {
-        if (!queue_gesture_event(GestureEvent::kPs4Mode)) {
-            send_gesture_error(503, "gesture queue full; PS4 mode forced");
-            return;
-        }
-        server_.sendHeader("Cache-Control", "no-store");
-        server_.send(202, "application/json", "{\"accepted\":true,\"mode\":\"ps4\"}");
-        return;
-    }
-    if (body != "camera") {
-        queue_gesture_event(GestureEvent::kPs4Mode);
-        send_gesture_error(400, "mode body must be ps4 or camera");
-        return;
-    }
-    if (!gesture_available_) {
-        send_gesture_error(503, "gesture control is not available on this network");
-        return;
-    }
-
-    const TelemetrySnapshot snapshot = telemetry_.read_snapshot(micros());
-    if (!snapshot.drive_calibration_ready ||
-        snapshot.state == RuntimeState::kDiagnostic) {
-        send_gesture_error(423, "drive calibration is locked");
-        return;
-    }
-    if (!snapshot.motor_driver_ready || !snapshot.motor_driver_io_ok) {
-        send_gesture_error(503, "motor driver is unavailable");
-        return;
-    }
-    if (!snapshot.heartbeat_alive) {
-        send_gesture_error(503, "firmware heartbeat is unavailable");
-        return;
-    }
-    if (!snapshot.control_watchdog_ready) {
-        send_gesture_error(503, "loop task watchdog is unavailable");
-        return;
-    }
-    if (snapshot.ps4_connected) {
-        send_gesture_error(409, "PS4 control has priority");
-        return;
-    }
-    if (!queue_gesture_event(GestureEvent::kCameraMode)) {
-        send_gesture_error(503, "gesture queue full; stop requested");
-        return;
-    }
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(202, "application/json", "{\"accepted\":true,\"mode\":\"camera\"}");
-}
-
-void WifiTelemetryServer::handle_gesture_arm() {
-    if (!authorize_gesture_request()) return;
-    if (!gesture_available_) {
-        send_gesture_error(503, "gesture control is not available on this network");
-        return;
-    }
-    if (server_.arg("plain").length() != 0) {
-        queue_gesture_event(GestureEvent::kStop);
-        send_gesture_error(400, "arm request body must be empty");
-        return;
-    }
-
-    const TelemetrySnapshot snapshot = telemetry_.read_snapshot(micros());
-    if (!snapshot.gesture_camera_mode) {
-        send_gesture_error(409, "select Camera mode before arming");
-        return;
-    }
-    if (!snapshot.drive_calibration_ready ||
-        snapshot.state == RuntimeState::kDiagnostic) {
-        send_gesture_error(423, "drive calibration is locked");
-        return;
-    }
-    if (!snapshot.motor_driver_ready || !snapshot.motor_driver_io_ok) {
-        send_gesture_error(503, "motor driver is unavailable");
-        return;
-    }
-    if (!snapshot.heartbeat_alive) {
-        send_gesture_error(503, "firmware heartbeat is unavailable");
-        return;
-    }
-    if (!snapshot.control_watchdog_ready) {
-        send_gesture_error(503, "loop task watchdog is unavailable");
-        return;
-    }
-    if (snapshot.ps4_connected) {
-        send_gesture_error(409, "PS4 control has priority");
-        return;
-    }
-    if (!queue_gesture_event(GestureEvent::kArm)) {
-        send_gesture_error(503, "gesture queue full; stop requested");
-        return;
-    }
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(202, "application/json", "{\"accepted\":true,\"arming\":true}");
-}
-
-void WifiTelemetryServer::handle_gesture_command() {
-    if (!authorize_gesture_request()) return;
-    if (!gesture_available_) {
-        send_gesture_error(503, "gesture control is not available on this network");
-        return;
-    }
-    const TelemetrySnapshot snapshot = telemetry_.read_snapshot(micros());
-    if (!snapshot.gesture_camera_mode || !snapshot.gesture_armed) {
-        send_gesture_error(409, "Camera mode is not armed");
-        return;
-    }
-    if (!snapshot.drive_calibration_ready ||
-        snapshot.state == RuntimeState::kDiagnostic) {
-        queue_gesture_event(GestureEvent::kStop);
-        send_gesture_error(423, "drive is not enabled for gesture control");
-        return;
-    }
-    if (!snapshot.motor_driver_ready || !snapshot.motor_driver_io_ok ||
-        !snapshot.heartbeat_alive || !snapshot.control_watchdog_ready) {
-        queue_gesture_event(GestureEvent::kStop);
-        send_gesture_error(503, "motor driver, heartbeat, or watchdog unavailable");
-        return;
-    }
-    if (snapshot.ps4_connected) {
-        queue_gesture_event(GestureEvent::kPs4Mode);
-        send_gesture_error(409, "PS4 control has priority");
-        return;
-    }
-    if (!snapshot.gesture_armed) {
-        send_gesture_error(409, "gesture control is not armed");
-        return;
-    }
-
-    const String body = server_.arg("plain");
-    if (body.length() != 1 || body[0] < '0' || body[0] > '9') {
-        queue_gesture_event(GestureEvent::kStop);
-        send_gesture_error(400, "command body must be one finger-count digit");
-        return;
-    }
-
-    const int finger_count = body[0] - '0';
-    if (!queue_gesture_event(GestureEvent::kCommand,
-                             static_cast<uint8_t>(finger_count))) {
-        send_gesture_error(503, "gesture queue full; stop requested");
-        return;
-    }
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(202, "application/json", "{\"accepted\":true}");
-}
-
-void WifiTelemetryServer::handle_gesture_stop() {
-    // An unauthenticated stop is safe and lets the dashboard always drop its
-    // lease immediately.
-    if (!queue_gesture_event(GestureEvent::kStop)) {
-        send_gesture_error(503, "gesture queue full; stop requested");
-        return;
-    }
-    server_.sendHeader("Cache-Control", "no-store");
-    server_.send(202, "application/json", "{\"accepted\":true,\"stopping\":true}");
 }
 
 void WifiTelemetryServer::handle_not_found() {
-    const bool known = server_.uri() == "/status" ||
-                       server_.uri() == "/healthz" ||
-                       server_.uri() == "/gesture/mode" ||
-                       server_.uri() == "/gesture/arm" ||
-                       server_.uri() == "/gesture/cmd" ||
-                       server_.uri() == "/gesture/stop";
-    server_.sendHeader("Allow", "GET, POST");
+    const bool known = server_.uri() == "/status" || server_.uri() == "/healthz";
+    server_.sendHeader("Allow", "GET");
     server_.send(known ? 405 : 404, "application/json",
                  "{\"error\":\"method or route not allowed\"}");
 }

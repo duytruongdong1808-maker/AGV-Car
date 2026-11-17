@@ -15,7 +15,6 @@
 #include "orc_hardware.h"
 #include "telemetry.h"
 #include "resource_monitor.h"
-#include "teleop/gesture_lease.h"
 #include "teleop/ps4_mapper.h"
 #include "wifi_telemetry.h"
 #include "task_channels.h"
@@ -68,8 +67,6 @@ TaskStartRetry g_control_retry{1000};
 TaskStartRetry g_usb_retry{1000};
 TaskStartRetry g_wifi_retry{1000};
 std::atomic<bool> g_control_initialized{false};
-StaticQueue_t g_gesture_queue_storage;
-uint8_t g_gesture_queue_bytes[IGestureEventSource::kCapacity * sizeof(GestureEvent)];
 StaticQueue_t g_output_queue_storage;
 uint8_t g_output_queue_bytes[kOutputQueueDepth * sizeof(queued_output::CompleteLine)];
 
@@ -85,7 +82,6 @@ Ps4Mapper g_mapper(Ps4MapperConfig{
     orc_profile::kTeleopMaxYawRadps,
     orc_profile::kTeleopTurnDirection,
 });
-GestureLease g_gesture_lease;
 const OdometryCalibration g_odometry_calibration{
     orc_profile::kMeasuredWheelBaseXM,
     orc_profile::kMeasuredWheelBaseYM,
@@ -113,12 +109,10 @@ queued_output::QueuePrint g_lidar_help_output(g_output_queue);
 queued_output::QueuedSerialStream g_control_stream(Serial, g_control_output);
 queued_output::PrintByteWriter g_serial_line_writer(Serial);
 queued_output::BoundedLineDrainer g_output_drainer;
-FreeRtosGestureQueue g_gesture_queue_backend;
-GestureCommandQueue<FreeRtosGestureQueue> g_gesture_commands(g_gesture_queue_backend);
 TelemetryMailbox<TaskCriticalSection> g_telemetry_mailbox;
 LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output,
                             g_telemetry_mailbox);
-WifiTelemetryServer g_wifi_telemetry(g_gesture_commands, g_telemetry_mailbox);
+WifiTelemetryServer g_wifi_telemetry(g_telemetry_mailbox);
 ResourceMonitor g_resource_monitor;
 resource_metrics::ServiceGapMaximum g_usb_service_gap;
 resource_metrics::ServiceGapMaximum g_wifi_service_gap;
@@ -173,7 +167,6 @@ StatusLedColor status_led_color(const TelemetrySnapshot& snapshot) {
         snapshot.fault == RuntimeFault::kOdometryDegraded) {
         return {16, 8, 0};
     }
-    if (snapshot.gesture_camera_mode) return {8, 0, 16};
     if (snapshot.state == RuntimeState::kDriving) return {0, 12, 12};
     return {0, 16, 0};
 }
@@ -192,7 +185,7 @@ void update_status_led(const TelemetrySnapshot& snapshot) {
 }
 
 FirmwareRuntime g_runtime(
-    g_hardware, g_control_loop, g_odometry, g_mapper, g_gesture_lease,
+    g_hardware, g_control_loop, g_odometry, g_mapper,
     g_telemetry_mailbox,
     g_calibration_store, g_control_stream, orc_profile::hardware_map_is_valid(),
     kDiagnosticMode);
@@ -217,7 +210,7 @@ void control_task(void*) {
     while (true) {
         const bool wake_late =
             static_cast<TickType_t>(xTaskGetTickCount() - previous_wake) >= period;
-        g_runtime.step(g_gesture_commands, wake_late);
+        g_runtime.step(wake_late);
         g_lidar.step(lidar_hardware_ready(g_runtime.latest_snapshot()) && !wake_late,
                      g_runtime.latest_hardware_sample());
         // Stop on overrun before feeding the watchdog and publishing state.
@@ -376,12 +369,6 @@ void setup() {
     Serial.print(" (");
     Serial.print(static_cast<int>(reset_reason));
     Serial.println(")");
-
-    const QueueHandle_t queue = xQueueCreateStatic(
-        IGestureEventSource::kCapacity, sizeof(GestureEvent),
-        g_gesture_queue_bytes, &g_gesture_queue_storage);
-    g_gesture_queue_backend.configure(queue);
-    if (queue == nullptr) Serial.println("Gesture queue unavailable; gesture disabled.");
 
     const QueueHandle_t output_queue = xQueueCreateStatic(
         kOutputQueueDepth, sizeof(queued_output::CompleteLine),

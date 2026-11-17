@@ -29,12 +29,8 @@ struct TelemetrySnapshot {
     bool imu_ready = false;
     bool heartbeat_alive = false;
     bool control_watchdog_ready = false;
-    bool gesture_armed = false;
-    bool gesture_camera_mode = false;
-    uint8_t gesture_finger_count = 0;
 
     float battery_v = 0.0f;
-    float gesture_vx = 0.0f;
     Ps4MapResult teleop{};
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int conveyor_percent = 0;

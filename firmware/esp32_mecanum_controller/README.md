@@ -35,7 +35,7 @@ The firmware currently owns:
 - encoder and IMU acquisition;
 - mecanum kinematics and local odometry support;
 - serial diagnostics and telemetry;
-- optional Wi-Fi status and mode-gated, low-speed gesture control.
+- optional read-only Wi-Fi status.
 
 ## Hub status LED
 
@@ -46,14 +46,12 @@ LED. The firmware updates the RGB LED only when its status color changes.
 | --- | --- |
 | Green | Ready |
 | Cyan | Driving |
-| Purple | Camera control mode |
 | Yellow | Calibration locked, no controller, or degraded IMU/odometry |
 | Red | Motor driver fault, expired heartbeat, or unavailable loop watchdog |
 | Blue | Read-only diagnostic mode |
 
-The Wi-Fi service exposes read-only status plus low-speed hand gesture commands
-for the dashboard demo. PS4 is the default mode and remains the higher-priority
-local controller. The service does not bridge ROS 2 `/cmd_vel` to the physical
+The Wi-Fi service is read-only status; the PS4 controller is the only drive
+source. The service does not bridge ROS 2 `/cmd_vel` to the physical
 drivetrain.
 
 ## Hardware profile
@@ -150,8 +148,7 @@ next boot's reset reason can be checked with the chassis wheels lifted.
 
 ## Task ownership and timing
 
-Application tasks and the statically allocated eight-event gesture queue are
-created in `src/main.cpp`. Failed task creation is retried once per second.
+Application tasks are created in `src/main.cpp`. Failed task creation is retried once per second.
 
 | Task | Core | Priority | Stack | Ownership |
 | --- | --- | --- | --- | --- |
@@ -165,8 +162,8 @@ are skipped instead of replayed. `FirmwareRuntime::step()` samples hardware
 and calls the Arduino-independent `RuntimeController`; the runtime no longer
 owns a second scheduler. Current time is checked after sampling and again
 before actuation. A late wake or cycle taking 20 ms or longer requests a stop
-and reports `control-deadline-missed`. The next healthy cycle can resume PS4;
-gesture remains disarmed and requires a new arm request. `finish_cycle()` also
+and reports `control-deadline-missed`. The next healthy cycle can resume PS4.
+`finish_cycle()` also
 checks for overruns during motor writes before the task goes to sleep.
 
 Each I2C transaction has a 5 ms timeout. This accommodates the 30-byte PS4
@@ -177,8 +174,8 @@ calling the vendor's blocking `begin()`. Failed initialization backs off for
 one second. Battery voltage is sampled once per second in hardware polling;
 creating a telemetry snapshot performs no bus reads.
 
-The control cycle is split into named steps for health, odometry, gesture
-processing, command selection, actuator updates and snapshot publication.
+The control cycle is split into named steps for health, odometry,
+command selection, actuator updates and snapshot publication.
 `ControlCycleInput` carries current samples and timing; `ControlCycleEnd`
 reconciles adapter faults and overruns. Full-stop handling belongs to the
 controller. Wheel/conveyor modules report their own stop attempts, so the
@@ -186,17 +183,9 @@ controller does not repeat them during completion or watchdog failure in the
 same cycle. Failed stops can be retried on the next control cycle; low-level
 hardware discovery and diagnostic actions retain their own immediate stops.
 
-HTTP sends validated events through the queue and never accesses motor state
-or `GestureLease` directly. Each control cycle processes at most eight events
-using current hardware interlocks. Stop/PS4 mode requests use atomic flags to
-bypass the queue; queue overflow forces PS4 mode, disarms gesture and discards
-up to eight pending events. A gesture stop preserves Camera mode. Events keep
-their original receive timestamp, so queue delays cannot extend the lease.
-
-`GestureCommandQueue` owns the FIFO and atomic stop flags; `TelemetryMailbox`
-owns snapshot synchronization and aging. Their FreeRTOS adapters are in
-`include/task_channels.h`, and main supplies the queue storage before task
-creation. HTTP depends only on a command sink and a telemetry source.
+HTTP never accesses motor state; it only reads telemetry. `TelemetryMailbox`
+owns snapshot synchronization and aging, and its FreeRTOS critical-section
+adapter is in `include/task_channels.h`.
 The USB task samples resources separately. `/status` adds `control`
 with `cycle_us`, `max_cycle_us`, `deadline_misses`, and `snapshot_stale`. Serial
 reports the same timing counters. Internal watchdog names use
@@ -221,22 +210,19 @@ With wheels lifted and a physical power cutoff available:
    normal PS4/conveyor operation and repeated `/status` requests.
 2. Disconnect/reconnect only the IMU. Confirm teleop continues during the
    timestamp-based initialization and odometry reports degradation until ready.
-3. Stop PS4 packets and separately stop gesture refreshes. Measure physical
-   motor stop time; the software thresholds are 125 ms PS4 packet freshness
-   and 500 ms gesture lease, plus the control cycle and I/O latency.
-4. Fill the gesture queue or request stop while sending commands. Confirm
-   disarm and zero commanded duty without replaying queued movement.
-5. In diagnostic firmware, issue `WDT_STALL`. Confirm a reset attributed to
+3. Stop PS4 packets. Measure physical motor stop time; the software threshold
+   is 125 ms PS4 packet freshness, plus the control cycle and I/O latency.
+4. In diagnostic firmware, issue `WDT_STALL`. Confirm a reset attributed to
    task-watchdog; this test intentionally stops outputs before stalling.
-6. Verify the external driver timeout/cutoff using an isolated, supervised
+5. Verify the external driver timeout/cutoff using an isolated, supervised
    low-speed bench test for MCU halt and bus loss. Record actual output-stop
    latency, not only the ESP32's cached zero duty. If it cannot stop independently,
    add hardware protection before relying on the robot's fault response.
 
-Native integration tests cover arbitration, queue limits, event age, stale
-snapshots, deadline overruns, motor failures, watchdog failure, calibration
-lock, diagnostic non-actuation, stop-attempt deduplication and retries,
-queue overflow, and concurrent snapshot updates. They do not replace the bench
+Native integration tests cover PS4 command freshness, stale snapshots, deadline
+overruns, task stalls, motor failures, watchdog failure, calibration lock,
+diagnostic non-actuation, stop-attempt deduplication and retries, and concurrent
+snapshot updates. They do not replace the bench
 tests above.
 
 ## Runtime CPU and RAM telemetry
@@ -290,7 +276,7 @@ The wheel mapping image is deliberately conservative: lift the chassis, type
 `ARM`, then select one port (`1` to `4`). Each command produces only a
 short low-speed pulse and disarms afterwards.
 
-## Wi-Fi status and gesture drive
+## Wi-Fi status
 
 To enable optional Wi-Fi status:
 
@@ -299,42 +285,12 @@ cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
 Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
-may be empty for temporary bench testing. Generate a private token with
-`openssl rand -hex 32` and set it as `ORC_GESTURE_API_TOKEN` in that ignored
-header. Gesture mode, arm, and command routes stay disabled if the token is
-missing or shorter than 32 characters. `/gesture/stop` remains unauthenticated.
-Set the same token as `ROBOT_GESTURE_API_TOKEN` in `dashboard/.env.local`; the
-Vite server proxy adds it to upstream requests, so it is not compiled into the
-browser bundle. Use secured or isolated Wi-Fi because the bearer token travels
-over plain HTTP; keep the robot stationary or lift its wheels during testing.
+may be empty for temporary bench testing. Wi-Fi serves only `GET /status` and
+`GET /healthz`; it accepts no drive commands.
 
 The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
 `orc-k2.local` does not resolve on the PC, then restart the dashboard.
-
-The local Vite dashboard's Manual Control camera view can send authenticated
-finger counts to the physical ESP32:
-
-| Request | Body | Effect |
-| --- | --- | --- |
-| `POST /gesture/mode` | `ps4` or `camera` as `text/plain` | PS4 is default. Camera mode is accepted only when calibration, motor I/O, heartbeat, loop watchdog, and PS4 interlocks are clear. Selecting PS4 immediately disarms gesture drive. |
-| `POST /gesture/arm` | empty | Arms at zero speed while Camera mode is selected and all firmware interlocks are clear. |
-| `POST /gesture/cmd` | `0`Ã¢â‚¬â€œ`9` as `text/plain` | Accepted only while Camera mode is armed. `1` moves forward, `2` moves backward, every other count stops. |
-| `POST /gesture/stop` | empty | Immediately stops and disarms while leaving the selected mode unchanged. |
-
-The firmware chooses the speed and caps it at half the configured PS4 linear
-speed (0.175 m/s with the current 0.35 m/s setting); clients cannot send a
-speed value. Commands must refresh the 500 ms lease. A camera, browser, model,
-or Wi-Fi failure therefore stops the gesture source when its lease expires.
-Any live PS4 connection has priority and disarms gesture control. The existing
-`GET /status` and `/healthz` routes remain available; `/status` reports the
-armed gesture state, selected mode, and active command source.
-HTTP parsing runs on a separate FreeRTOS task; validated gesture events enter a
-bounded queue and the 50 Hz motor loop rechecks calibration, driver I/O,
-heartbeat, loop watchdog, PS4 priority, and event age before applying them.
-Queue overflow forces a stop and PS4 mode. Main retries failed task creation
-once per second; gesture availability is reported only after the communications
-task starts the server and the event queue is ready.
 
 ## Key source files
 
@@ -343,12 +299,11 @@ include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
 include/robot_config.h          generated geometry (do not edit by hand)
 include/telemetry.h             telemetry snapshot and reader contracts
-include/task_channels.h         FreeRTOS queue and critical-section adapters
+include/task_channels.h         FreeRTOS critical-section adapter
 include/resource_monitor.h      CPU and RAM sampling interface
-include/wifi_telemetry.h        Wi-Fi status and mode-gated gesture service
+include/wifi_telemetry.h        read-only Wi-Fi status service
 src/main.cpp                    task configuration, creation and scheduling
 lib/control_loop/runtime_controller.h  host-testable integrated control cycle
-lib/teleop/gesture_command_queue.h  command channel and priority stop flags
 lib/telemetry/telemetry_mailbox.h   synchronized snapshot publication
 lib/sensors/mpu6050_poller.h     nonblocking MPU6050 initialization and gyro read
 src/resource_monitor.cpp        per-core CPU and heap resource sampling

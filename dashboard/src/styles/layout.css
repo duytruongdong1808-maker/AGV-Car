@@ -306,7 +306,6 @@ button.status-pill:hover {
 
 /* Transform only: opacity/filter on a glass ancestor would change its backdrop root. */
 .page,
-.gesture-layout,
 .lidar-page {
   animation: page-enter var(--duration-normal) var(--ease-out);
 }

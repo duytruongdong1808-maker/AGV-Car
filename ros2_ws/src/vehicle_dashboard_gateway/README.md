@@ -104,10 +104,8 @@ WebSocket. This dashboard view is read-only and sends no gateway commands.
 `robot_mode:=robot` changes the gateway mode label; it does not create the
 missing ROS-to-ESP32 transport.
 
-The ESP32 `GET /status` endpoint remains read-only. The separate local Vite
-dashboard can use mode-gated gesture routes to drive at low speed, but this
-gateway does not proxy those routes, bridge Wi-Fi commands into ROS, or send
-physical drivetrain commands to the ORC K2.
+The ESP32 `GET /status` endpoint is read-only. This gateway does not bridge
+Wi-Fi commands into ROS or send physical drivetrain commands to the ORC K2.
 
 For the repository-wide architecture and current implementation status, see the
 root `README.md`.

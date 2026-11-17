@@ -13,7 +13,7 @@ The identity fields are `source_revision` (Git HEAD or `unknown`),
 sources, board and variant files, PlatformIO configuration, build generators,
 and the two robot parameter YAML files used by firmware generation. It excludes
 secrets, documentation, tests, and build outputs. No timestamp, Wi-Fi
-credential, password, or gesture token is read, hashed, or printed.
+credential or password is read, hashed, or printed.
 
 The fingerprint identifies these selected source inputs; it is not a byte-for-byte
 digest of the final binary. It does not include installed external toolchains or
@@ -32,6 +32,6 @@ The checked-in `include/firmware_build.h` exposes that generated header to
 firmware code. This keeps concurrent environment builds from sharing generated
 identity data.
 
-If `include/wifi_secrets.h` is absent, the firmware builds with empty Wi-Fi and
-gesture credentials. Wi-Fi telemetry stays disabled and gesture control stays
-locked; the build does not create or modify a secrets file.
+If `include/wifi_secrets.h` is absent, the firmware builds with empty Wi-Fi
+credentials. Wi-Fi telemetry stays disabled; the build does not create or modify
+a secrets file.

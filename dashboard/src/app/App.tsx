@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { GestureControlPanel } from "../components/GestureControlPanel";
 import { useRobotTelemetry } from "../hooks/useRobotTelemetry";
 import { NoticeStack } from "../layout/NoticeStack";
 import { Sidebar } from "../layout/Sidebar";
@@ -30,14 +29,6 @@ function PageContent({ page, ...props }: PageProps & { page: PageKey }) {
   switch (page) {
     case "overview":
       return <OverviewPage {...props} />;
-    case "control":
-      return (
-        <GestureControlPanel
-          source={props.source}
-          telemetry={props.telemetry}
-          connection={props.connection}
-        />
-      );
     case "details":
       return <DetailsPage {...props} />;
     case "settings":

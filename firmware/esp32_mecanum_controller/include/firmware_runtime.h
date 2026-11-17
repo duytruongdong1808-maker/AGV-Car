@@ -15,12 +15,12 @@ class FirmwareRuntime final : public IDiagnosticActions {
 public:
     FirmwareRuntime(OrcHardware& hardware, ControlLoop& control_loop,
                     Odometry& odometry, Ps4Mapper& mapper,
-                    GestureLease& gesture_lease, const ITelemetrySource& telemetry,
+                    const ITelemetrySource& telemetry,
                     ICalibrationStore& store, Stream& serial,
                     bool drive_calibration_valid, bool diagnostic_mode);
 
     void setup();
-    void step(IGestureEventSource& events, bool wake_late = false);
+    void step(bool wake_late = false);
     void finish_cycle(uint32_t skipped_periods);
     void set_control_watchdog_ready(bool ready) { control_watchdog_ready_ = ready; }
     void watchdog_feed_failed();

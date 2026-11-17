@@ -3,7 +3,7 @@
 This repository contains the ORC K2 / OhStem Yolo Uno ESP32-S3 firmware and a
 reproducible ROS 2 Jazzy simulation for a holonomic mecanum robot. The firmware
 owns physical PS4 teleoperation, Motor Driver V2 I2C, encoder/IMU telemetry,
-serial diagnostics, Wi-Fi status, and mode-gated low-speed gesture input.
+serial diagnostics, and read-only Wi-Fi status.
 The ROS workspace owns Gazebo Harmonic, `gz_ros2_control`, SLAM, localization,
 Nav2, acceptance tests, and a separate read-only dashboard gateway.
 
@@ -16,9 +16,9 @@ launch placeholder.
 
 | Path | Responsibility |
 | --- | --- |
-| [`firmware/esp32_mecanum_controller/`](firmware/esp32_mecanum_controller/README.md) | ESP32-S3 PS4 control, Wi-Fi gesture commands, hardware access, odometry, and diagnostics. |
+| [`firmware/esp32_mecanum_controller/`](firmware/esp32_mecanum_controller/README.md) | ESP32-S3 PS4 control, read-only Wi-Fi status, hardware access, odometry, and diagnostics. |
 | [`ros2_ws/src/`](ros2_ws/src/) | ROS packages for description, control, simulation, localization, navigation, bringup, and the dashboard gateway. |
-| [`dashboard/`](dashboard/README.md) | Local React/Vite telemetry dashboard with camera gesture control for the physical robot. |
+| [`dashboard/`](dashboard/README.md) | Local React/Vite telemetry dashboard for the physical robot. |
 | [`config/robot/`](config/robot/) | Shared simulation and real-vehicle parameter sources. |
 | [`scripts/`](scripts/README.md) | Environment setup, gateway startup, and acceptance runners. |
 | [`tools/`](tools/README.md) | Offline simulation and map-generation utilities. |
@@ -68,11 +68,9 @@ pio run -e s3_diagnostic
 
 Copy `include/wifi_secrets.example.h` to the ignored
 `include/wifi_secrets.h` and set the 2.4 GHz Wi-Fi SSID before uploading. The
-password may be empty for temporary testing. The firmware keeps `/healthz` and `/status` read-only and
-accepts gesture motion only after the explicit Camera mode switch and arm flow.
-The dedicated gesture protocol caps speed at half the configured PS4 linear
-maximum, stops on a 500 ms lease timeout, and gives a live PS4 connection
-priority. See the
+password may be empty for temporary testing. Wi-Fi serves only the read-only
+`/healthz` and `/status` endpoints; the PS4 controller is the only drive
+source. See the
 [`firmware/esp32_mecanum_controller/README.md`](firmware/esp32_mecanum_controller/README.md)
 for setup and network limits.
 
@@ -95,8 +93,7 @@ colcon test-result --verbose
 ## Dashboard and ROS gateway
 
 The dashboard is a local React/Vite app in `dashboard/`. It reads the ESP32's
-read-only `/status` endpoint through a local development proxy and includes a
-Manual Control camera view for the physical gesture demo:
+read-only `/status` endpoint through a local development proxy:
 
 ```bash
 cd dashboard
@@ -105,14 +102,8 @@ npm run dev
 ```
 
 Set `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to change the default
-`http://orc-k2.local` endpoint. Manual Control starts in PS4 mode. Selecting
-Camera switches and arms gesture drive after camera, model, and robot readiness
-checks; selecting PS4 revokes the gesture lease. One raised finger moves
-forward, two move backward, and no hand or any other count stops. Run the Vite
-app on the laptop for camera access and the same-origin robot proxy. An open
-network works for temporary testing; any host on that LAN can request Camera
-mode and send commands after the firmware interlocks allow it. Use an isolated
-test network.
+`http://orc-k2.local` endpoint. The dashboard only reads telemetry; it sends no
+drive commands.
 
 The dashboard can also be built to `dashboard/dist` and served by
 `vehicle_dashboard_gateway`; that gateway session remains read-only ROS
@@ -246,7 +237,6 @@ map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
 Gazebo/Nav2 and dynamic-obstacle acceptance jobs run only when the workflow is
 manually dispatched. No workflow pushes to a remote.
 
-The direct Wi-Fi gesture demo and ROS simulation use separate command paths.
 General ROS-to-ESP32 transport and LiDAR integration remain future work.
 
 See [`docs/simulation/mvp-acceptance.md`](docs/simulation/mvp-acceptance.md)

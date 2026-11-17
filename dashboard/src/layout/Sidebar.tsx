@@ -74,13 +74,7 @@ export function Sidebar({
           </div>
           <div>
             <dt>Access</dt>
-            <dd>
-              {source === "ros2"
-                ? "Read-only"
-                : active === "control"
-                  ? "Gesture lease"
-                  : "Telemetry"}
-            </dd>
+            <dd>{source === "ros2" ? "Read-only" : "Telemetry"}</dd>
           </div>
         </dl>
       </aside>

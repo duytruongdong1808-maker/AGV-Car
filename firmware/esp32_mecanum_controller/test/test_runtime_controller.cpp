@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <deque>
-
 #include "control_loop/runtime_controller.h"
 #include "motor_command_adapter.h"
 
@@ -22,36 +20,6 @@ public:
     unsigned stops = 0;
 };
 
-class Events : public IGestureEventSource {
-public:
-    bool receive(GestureEvent& out) override {
-        ++receives;
-        if (refill) {
-            out = {received_at_us, GestureEvent::kCommand, 1};
-            return true;
-        }
-        if (queue.empty()) return false;
-        out = queue.front();
-        queue.pop_front();
-        return true;
-    }
-    uint32_t take_stop_requests() override {
-        const uint32_t result = flags;
-        flags = 0;
-        return result;
-    }
-    void camera(uint32_t now) {
-        queue.push_back({now, GestureEvent::kCameraMode, 0});
-        queue.push_back({now, GestureEvent::kArm, 0});
-        queue.push_back({now, GestureEvent::kCommand, 1});
-    }
-    std::deque<GestureEvent> queue;
-    uint32_t flags = 0;
-    unsigned receives = 0;
-    bool refill = false;
-    uint32_t received_at_us = 0;
-};
-
 class RuntimeControllerTest : public ::testing::Test {
 protected:
     RuntimeControllerTest()
@@ -59,7 +27,7 @@ protected:
           control(motors, kinematics, 0.35f, true),
           odometry(OdometryCalibration{0.085f, 0.120f, 0.03f, 1498.0f,
                                        1, 1, 1, 0.0f, true, 3.0f, 8.0f}),
-          runtime(motors, motors, control, odometry, mapper, gesture, true, false) {
+          runtime(motors, motors, control, odometry, mapper, true, false) {
         runtime.begin(100000);
         hw.motor_driver_ready = true;
         hw.motor_driver_io_ok = true;
@@ -73,7 +41,7 @@ protected:
         sample.gamepad_live = ps4;
         sample.gamepad_packet_us = now;
         sample.encoder_sample_us = now;
-        runtime.step(ControlCycleInput{now, now + 1000, sample, hw, true}, events);
+        runtime.step(ControlCycleInput{now, now + 1000, sample, hw, true});
         runtime.finish(ControlCycleEnd{now + 2000, 0});
     }
     void expect_stopped() {
@@ -86,126 +54,28 @@ protected:
     ControlLoop control;
     Odometry odometry;
     Ps4Mapper mapper;
-    GestureLease gesture;
     RuntimeController runtime;
-    Events events;
     OrcHardwareStatus hw{};
     OrcHardwareSample sample{};
 };
 
-TEST_F(RuntimeControllerTest, CameraEventsApplyBeforeMotorUpdateAndPs4Preempts) {
-    events.camera(100000);
-    tick(100000);
-    EXPECT_TRUE(gesture.armed());
-    EXPECT_EQ(runtime.snapshot().state, RuntimeState::kDriving);
-    EXPECT_GT(motors.get_commanded_duty(0), 0.0f);
-    EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.vx, GestureLease::kMaxLinearMps);
-    sample.gamepad.leftY = -100;
-    tick(120000, true);
-    EXPECT_FALSE(gesture.armed());
-    EXPECT_EQ(gesture.mode(), GestureLease::ControlMode::kPs4);
-    EXPECT_LT(motors.get_commanded_duty(0), 0.0f);
-}
 
-TEST_F(RuntimeControllerTest, StopBypassesQueuedCameraCommandsAndPreservesMode) {
-    events.camera(100000);
-    tick(100000);
-    events.camera(120000);
-    events.flags = IGestureEventSource::kStopRequested;
-    tick(120000);
-    expect_stopped();
-    EXPECT_FALSE(gesture.armed());
-    EXPECT_EQ(gesture.mode(), GestureLease::ControlMode::kCamera);
-    EXPECT_TRUE(events.queue.empty());
-}
 
-TEST_F(RuntimeControllerTest, OverflowForcesPs4AndBoundedDrainEvenWithProducer) {
-    events.camera(100000);
-    tick(100000);
-    events.refill = true;
-    events.received_at_us = 120000;
-    events.receives = 0;
-    events.flags = IGestureEventSource::kStopRequested | IGestureEventSource::kPs4Requested;
-    tick(120000);
-    expect_stopped();
-    EXPECT_EQ(gesture.mode(), GestureLease::ControlMode::kPs4);
-    EXPECT_EQ(events.receives, IGestureEventSource::kCapacity);
-}
 
-TEST_F(RuntimeControllerTest, NormalQueueProcessingIsBoundedWithContinuousProducer) {
-    events.camera(100000);
-    tick(100000);
-    events.refill = true;
-    events.received_at_us = 120000;
-    events.receives = 0;
-    tick(120000);
-    EXPECT_EQ(events.receives, IGestureEventSource::kCapacity);
-    EXPECT_TRUE(gesture.armed());
-}
 
-TEST_F(RuntimeControllerTest, ExpiredQueueEventsCannotArmOrRefreshLease) {
-    events.camera(100000);
-    tick(100000);
-    for (uint32_t now = 120000; now < 600000; now += 20000) tick(now);
-    events.camera(100000);
-    tick(600000);
-    expect_stopped();
-    EXPECT_FALSE(gesture.armed());
-}
 
-TEST_F(RuntimeControllerTest, QueuedCommandRetainsOriginalLeaseTime) {
-    events.camera(100000);
-    tick(100000);
-    for (uint32_t now = 120000; now < 580000; now += 20000) tick(now);
-    events.queue.push_back({100000, GestureEvent::kCommand, 1});
-    tick(580000);
-    EXPECT_TRUE(gesture.armed());
-    EXPECT_EQ(gesture.last_command_us(), 100000u);
-    tick(600000);
-    expect_stopped();
-    EXPECT_FALSE(gesture.armed());
-}
 
-TEST_F(RuntimeControllerTest, CommandAfterLeaseGapCannotRearm) {
-    events.camera(100000);
-    tick(100000);
-    for (uint32_t now = 120000; now < 600000; now += 20000) tick(now);
-    events.queue.push_back({600000, GestureEvent::kCommand, 1});
-    tick(600000);
-    expect_stopped();
-    EXPECT_FALSE(gesture.armed());
-}
 
-TEST_F(RuntimeControllerTest, QueueDelayAllowsCommandReceivedBeforeLeaseExpiry) {
-    events.camera(100000);
-    tick(100000);
-    for (uint32_t now = 120000; now < 600000; now += 20000) tick(now);
-    events.queue.push_back({599000, GestureEvent::kCommand, 1});
-    tick(600000);
-    EXPECT_TRUE(gesture.armed());
-    EXPECT_EQ(gesture.last_command_us(), 599000u);
-    EXPECT_EQ(runtime.snapshot().state, RuntimeState::kDriving);
-}
 
-uint32_t clock_after_enqueue() { return 102000; }
-
-TEST_F(RuntimeControllerTest, EventEnqueuedDuringDrainUsesFreshClock) {
-    events.camera(101500);  // Received after the cycle's initial time stamp.
-    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true, false, clock_after_enqueue}, events);
-    EXPECT_TRUE(gesture.armed());
-    EXPECT_EQ(runtime.snapshot().state, RuntimeState::kDriving);
-}
 
 TEST_F(RuntimeControllerTest, MissingWatchdogRegistrationBlocksAllActuation) {
-    events.camera(100000);
     sample.gamepad_live = true;
     sample.gamepad_packet_us = 100000;
     sample.gamepad.leftY = 100;
     sample.gamepad.rightTriggerAnalog = 1023;
-    runtime.step(ControlCycleInput{100000, 101000, sample, hw, false}, events);
+    runtime.step(ControlCycleInput{100000, 101000, sample, hw, false});
     expect_stopped();
     EXPECT_EQ(driver.writes, 0u);
-    EXPECT_FALSE(gesture.armed());
     EXPECT_EQ(runtime.snapshot().fault, RuntimeFault::kControlWatchdogUnavailable);
 }
 
@@ -215,7 +85,7 @@ TEST_F(RuntimeControllerTest, Ps4PacketAgeUsesCurrentTimeAfterPolling) {
     sample.gamepad.rightTriggerAnalog = 1023;
     sample.gamepad_packet_us = 0;
     runtime.begin(126000);
-    runtime.step(ControlCycleInput{126000, 127000, sample, hw, true}, events);
+    runtime.step(ControlCycleInput{126000, 127000, sample, hw, true});
     expect_stopped();
     EXPECT_FALSE(runtime.snapshot().ps4_connected);
 }
@@ -235,7 +105,7 @@ TEST_F(RuntimeControllerTest, PollOverrunPreventsAnyNonzeroWriteAndRecoversNextC
     sample.gamepad_live = true;
     sample.gamepad.leftY = 100;
     sample.gamepad_packet_us = 100000;
-    runtime.step(ControlCycleInput{100000, 120000, sample, hw, true}, events);
+    runtime.step(ControlCycleInput{100000, 120000, sample, hw, true});
     runtime.finish(ControlCycleEnd{121000, 1});
     expect_stopped();
     EXPECT_EQ(driver.writes, 0u);
@@ -251,11 +121,11 @@ TEST_F(RuntimeControllerTest, PollOverrunPreventsAnyNonzeroWriteAndRecoversNextC
 TEST_F(RuntimeControllerTest, DeadlineHealthRecoversEvenWhenCalibrationFaultMasksState) {
     ControlLoop locked_control(motors, kinematics, 0.35f, false);
     RuntimeController locked(motors, motors, locked_control, odometry, mapper,
-                             gesture, false, false);
+                             false, false);
     locked.begin(100000);
     sample.gamepad_live = true;
     sample.gamepad_packet_us = 100000;
-    locked.step(ControlCycleInput{100000, 120000, sample, hw, true}, events);
+    locked.step(ControlCycleInput{100000, 120000, sample, hw, true});
     locked.finish(ControlCycleEnd{121000, 1});
     EXPECT_EQ(locked.snapshot().fault, RuntimeFault::kCalibration);
     EXPECT_FALSE(locked.snapshot().control_deadline_ok);
@@ -263,7 +133,7 @@ TEST_F(RuntimeControllerTest, DeadlineHealthRecoversEvenWhenCalibrationFaultMask
 
     sample.gamepad_packet_us = 140000;
     sample.encoder_sample_us = 140000;
-    locked.step(ControlCycleInput{140000, 141000, sample, hw, true}, events);
+    locked.step(ControlCycleInput{140000, 141000, sample, hw, true});
     locked.finish(ControlCycleEnd{142000, 0});
     EXPECT_EQ(locked.snapshot().fault, RuntimeFault::kCalibration);
     EXPECT_TRUE(locked.snapshot().control_deadline_ok);
@@ -273,11 +143,12 @@ TEST_F(RuntimeControllerTest, DeadlineHealthRecoversEvenWhenCalibrationFaultMask
 uint32_t late_clock() { return 120000; }
 
 TEST_F(RuntimeControllerTest, ClockIsRecheckedBeforeWritingMotors) {
-    events.camera(100000);
-    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true, false, late_clock}, events);
+    sample.gamepad_live = true;
+    sample.gamepad_packet_us = 100000;
+    sample.gamepad.leftY = 100;
+    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true, false, late_clock});
     expect_stopped();
     EXPECT_EQ(driver.writes, 0u);
-    EXPECT_FALSE(gesture.armed());
 }
 
 TEST_F(RuntimeControllerTest, WriteOverrunStopsOutputsBeforeNextSleep) {
@@ -301,13 +172,12 @@ TEST_F(RuntimeControllerTest, TimingIncludesStopTransactionsAfterOverrun) {
     EXPECT_EQ(runtime.snapshot().captured_at_us, 130000u);
 }
 
-TEST_F(RuntimeControllerTest, TaskStallDisarmsCameraRatherThanReplayingIt) {
-    events.camera(100000);
-    tick(100000);
-    events.camera(360000);
-    tick(360000);
+TEST_F(RuntimeControllerTest, TaskStallStopsDriveEvenWithLivePs4) {
+    sample.gamepad.leftY = 100;
+    tick(100000, true);
+    EXPECT_GT(motors.get_commanded_duty(0), 0.0f);
+    tick(360000, true);
     expect_stopped();
-    EXPECT_FALSE(gesture.armed());
     EXPECT_FALSE(runtime.snapshot().heartbeat_alive);
 }
 
@@ -335,7 +205,7 @@ TEST_F(RuntimeControllerTest, MotorFailureStopsEachActuatorOnceAcrossAllCycleSta
     sample.gamepad_packet_us = 100000;
     sample.gamepad.leftY = 100;
     sample.gamepad.rightTriggerAnalog = 1023;
-    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true}, events);
+    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true});
     EXPECT_EQ(driver.stops, 2u);
     runtime.finish(ControlCycleEnd{125000, 1, true});
     runtime.watchdog_failure(126000);
@@ -374,7 +244,7 @@ TEST_F(RuntimeControllerTest, ConveyorWriteFailureAlsoStopsWheelsWithoutDuplicat
 TEST_F(RuntimeControllerTest, ExternalFaultReconciliationDoesNotRepeatCompletedStops) {
     hw.motor_driver_ready = false;
     hw.motor_driver_io_ok = false;
-    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true}, events);
+    runtime.step(ControlCycleInput{100000, 101000, sample, hw, true});
     EXPECT_EQ(driver.stops, 2u);
     runtime.finish(ControlCycleEnd{102000, 0, true});
     EXPECT_EQ(driver.stops, 2u);
@@ -424,28 +294,27 @@ TEST_F(RuntimeControllerTest, SnapshotReadIsPureAndAgeIsWrapSafe) {
 TEST_F(RuntimeControllerTest, CalibrationLockLeavesConveyorIndependent) {
     ControlLoop locked_control(motors, kinematics, 0.35f, false);
     RuntimeController locked(motors, motors, locked_control, odometry, mapper,
-                             gesture, false, false);
+                             false, false);
     locked.begin(100000);
     sample.gamepad_live = true;
     sample.gamepad_packet_us = 100000;
     sample.gamepad.leftY = 100;
     sample.gamepad.rightTriggerAnalog = 1023;
-    locked.step(ControlCycleInput{100000, 101000, sample, hw, true}, events);
+    locked.step(ControlCycleInput{100000, 101000, sample, hw, true});
     EXPECT_FLOAT_EQ(motors.get_commanded_duty(0), 0.0f);
     EXPECT_EQ(motors.get_commanded_percent(), 100);
     EXPECT_EQ(locked.snapshot().state, RuntimeState::kCalibrationLocked);
 }
 
-TEST_F(RuntimeControllerTest, DiagnosticImageNeverAppliesQueuedActuation) {
+TEST_F(RuntimeControllerTest, DiagnosticImageNeverAppliesActuation) {
     RuntimeController diagnostic(motors, motors, control, odometry, mapper,
-                                 gesture, true, true);
+                                 true, true);
     diagnostic.begin(100000);
-    events.camera(100000);
     sample.gamepad_live = true;
     sample.gamepad_packet_us = 100000;
     sample.gamepad.leftY = 100;
     sample.gamepad.rightTriggerAnalog = 1023;
-    diagnostic.step(ControlCycleInput{100000, 101000, sample, hw, true}, events);
+    diagnostic.step(ControlCycleInput{100000, 101000, sample, hw, true});
     expect_stopped();
     EXPECT_EQ(driver.writes, 0u);
     EXPECT_EQ(diagnostic.snapshot().state, RuntimeState::kDiagnostic);

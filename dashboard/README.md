@@ -1,8 +1,7 @@
 # Mecanum AGV Control Room
 
 Local dashboard for the AGV car mecanum robot. It reads the ESP32-S3 `GET /status`
-endpoint and provides camera-based gesture control through the
-authenticated ESP32 routes. When served by the existing ROS 2 gateway with its
+endpoint and sends no drive commands. When served by the existing ROS 2 gateway with its
 private `#token=...` session URL, the dashboard reads read-only gateway
 WebSocket snapshots instead.
 
@@ -15,31 +14,18 @@ npm run dev
 ```
 
 Open the local URL printed by Vite. The dev server binds to `127.0.0.1` and
-proxies robot API requests through the local server. This keeps camera access
-on a secure localhost origin and avoids browser cross-origin requests to the
-ESP32.
+proxies robot API requests through the local server, which avoids browser
+cross-origin requests to the ESP32.
 
 Set a different robot hostname or address in `dashboard/.env.local`:
 
 ```env
 VITE_ROBOT_BASE_URL=http://192.168.x.x
-ROBOT_GESTURE_API_TOKEN=paste-the-robot-token-here
 ```
 
 Copy `dashboard/.env.example` to `dashboard/.env.local` as a starting point.
-The proxy accepts motion requests only from the same loopback dashboard origin.
-
-Create a random token with `openssl rand -hex 32` and set the same value in the
-ignored ESP32 `include/wifi_secrets.h` as `ORC_GESTURE_API_TOKEN`. Keep the
-`ROBOT_` variable server-side; do not rename it with a `VITE_` prefix. The Vite
-proxy adds it to robot API requests without placing it in the browser bundle.
-An unset token leaves gesture mode, arm, and command routes disabled. The
-unauthenticated stop route remains available.
-
 The default endpoint is `http://orc-k2.local`. Restart Vite after changing the
-endpoint or token. Use secured or isolated Wi-Fi: the bearer token travels over
-plain HTTP and can be observed on an open or untrusted network.
-If the `.local` name does not resolve, use the `WiFi telemetry IP` printed on
+endpoint. If the `.local` name does not resolve, use the `WiFi telemetry IP` printed on
 the robot's 115200 baud serial console as the base URL.
 
 ## LiDAR tab
@@ -130,8 +116,7 @@ whose status lives in the radar itself; the pill opens Overview.
 
 | Page           | Contents                                                              |
 | -------------- | --------------------------------------------------------------------- |
-| Overview       | System health (checks, battery, PS4), map/odometry, motion strip      |
-| Manual control | Interlocks, PS4/Camera mode switch, gesture camera and map            |
+| Overview       | Robot health view (checks on each part), map/odometry, motion         |
 | Details        | Motion (3D view, velocity, commands, trend, pose) and Hardware groups |
 | LiDAR          | Embedded LDS02RR radar (kept mounted after the first visit)           |
 | Settings       | Robot endpoint and polling limits                                     |
@@ -158,23 +143,8 @@ holds every colour; components reference tokens only).
   gateway telemetry.
 - Firmware does not expose Wi-Fi RSSI or uptime. The status bar shows the active
   connection and configured endpoint.
-- Manual Control previews the laptop camera and detected finger count. One
-  finger drives forward, two drive backward, and no hand or any other count
-  sends a stop command. The firmware enforces half the configured PS4 linear
-  speed and a 500 ms lease.
-- MediaPipe hand detection and its model are bundled under `public/mediapipe`,
-  so camera inference does not require internet after dependencies are installed.
-- PS4 is the default control mode. Selecting Camera switches firmware mode,
-  then arms after camera, model, and robot interlocks are ready; the UI waits for
-  firmware status confirmation before sending counts. Selecting PS4 immediately
-  stops and revokes gesture control. Camera, model, tab visibility, or Wi-Fi
-  failures return to PS4 when possible; the firmware lease stops motion if the
-  browser cannot reach the robot.
-- Gesture mode, arm, and command requests require the configured bearer token.
-  `/gesture/stop` remains unauthenticated so the dashboard can always request
-  a stop. Keep the token private and use secured or isolated Wi-Fi.
-- A live PS4 connection has priority and disarms gesture control. The ROS 2
-  gateway remains read-only and does not send physical motor commands.
+- The PS4 controller is the only drive source. Neither the dashboard nor the
+  ROS 2 gateway sends physical motor commands.
 
 ## 3D motion view
 
@@ -190,8 +160,8 @@ remain visible.
 Build static files with `npm run build`, then pass `dashboard/dist` to
 `vehicle_dashboard_gateway` as `static_directory`. Open the gateway's private
 session URL to use ROS telemetry. The client authenticates with the URL token
-and only consumes snapshots; it does not send ROS teleop or physical gesture
-commands. Use the local Vite UI for the laptop-camera demo.
+and only consumes snapshots; it does not send ROS teleop or physical motor
+commands.
 
 ## Quality checks
 

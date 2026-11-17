@@ -38,21 +38,6 @@ export interface HardwareState {
   heartbeatAlive: boolean | null;
 }
 
-export interface GestureDriveState {
-  available: boolean | null;
-  mode: "ps4" | "camera" | null;
-  armed: boolean | null;
-  fingerCount: number | null;
-  vx: number | null;
-  speedLimitMps: number | null;
-  leaseMs: number | null;
-}
-
-export interface ActiveControlState {
-  source: "ps4" | "gesture" | "none" | null;
-  vx: number | null;
-}
-
 export interface RosHealth {
   ros: boolean | null;
   controller: boolean | null;
@@ -106,8 +91,6 @@ export interface RobotTelemetry {
   lidarStatus: RosDataStatus;
   odometryStatus: string | null;
   hardware: HardwareState;
-  gesture: GestureDriveState | null;
-  activeControl: ActiveControlState | null;
   resources: HardwareResources | null;
   motorDuty: Array<number | null>;
   encoders: {

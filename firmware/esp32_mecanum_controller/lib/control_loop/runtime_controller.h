@@ -3,11 +3,11 @@
 #include <cmath>
 
 #include "control_loop/ps4_link.h"
+#include "hardware_map.h"
 #include "control_loop/runtime_policy.h"
 #include "runtime_sample.h"
 #include "telemetry.h"
 #include "teleop/conveyor_control.h"
-#include "teleop/gesture_events.h"
 
 using ControlClock = uint32_t (*)();
 
@@ -41,22 +41,20 @@ public:
 
     RuntimeController(IMotors& motors, IConveyor& conveyor,
                       ControlLoop& control, Odometry& odometry,
-                      Ps4Mapper& mapper, GestureLease& gesture,
-                      bool calibration_ready, bool diagnostic)
+                      Ps4Mapper& mapper, bool calibration_ready, bool diagnostic)
         : motors_(motors), conveyor_(conveyor), control_(control),
-          odometry_(odometry), mapper_(mapper), gesture_(gesture),
+          odometry_(odometry), mapper_(mapper),
           conveyor_control_(conveyor, mapper),
           calibration_ready_(calibration_ready), diagnostic_(diagnostic) {}
 
     void begin(uint32_t now_us) { heartbeat_.feed(now_us); }
 
-    void step(const ControlCycleInput& input, IGestureEventSource& events) {
+    void step(const ControlCycleInput& input) {
         begin_cycle(input);
         update_odometry(input.sample);
-        process_gesture_events(input, events);
         const uint32_t command_us = input.current_us();
         recheck_command_health(input.sample, command_us);
-        select_command(input.sample, command_us);
+        select_command(input.sample);
         update_actuators(input.sample, command_us);
         refresh_snapshot(input.current_us());
     }
@@ -150,44 +148,19 @@ private:
                now_us - sample.gamepad_packet_us <= Ps4PacketFreshness::kGraceUs;
     }
 
-    void process_gesture_events(const ControlCycleInput& input,
-                                IGestureEventSource& events) {
-        if (!outputs_safe() || !calibration_ready_) gesture_.stop();
-        GestureInterlocks interlocks;
-        interlocks.calibration_ready = calibration_ready_;
-        interlocks.motor_ready = health_.motor_driver_ready;
-        interlocks.heartbeat_alive = health_.heartbeat_alive &&
-                                    health_.control_deadline_ok;
-        interlocks.watchdog_ready = health_.control_watchdog_ready;
-        interlocks.ps4_live = health_.ps4_connected;
-        interlocks.diagnostic = diagnostic_;
-        GestureEventProcessor::process(events, gesture_, interlocks,
-                                        input.now_us, input.clock_us);
-        GestureEventProcessor::stop_if_requested(events, gesture_);
-    }
-
     void recheck_command_health(const OrcHardwareSample& sample, uint32_t now_us) {
         health_.control_deadline_ok = health_.control_deadline_ok &&
                                       now_us - cycle_started_us_ < kPeriodUs;
         health_.ps4_connected = ps4_live(sample, now_us);
-        if (!outputs_safe()) gesture_.stop();
     }
 
-    void select_command(const OrcHardwareSample& sample, uint32_t now_us) {
-        const bool gesture_live = gesture_.update(now_us, health_.ps4_connected);
+    void select_command(const OrcHardwareSample& sample) {
         const bool ps4_command_live = outputs_safe() && health_.ps4_connected;
-        const bool gesture_command_live = outputs_safe() && gesture_live;
-        control_.set_agent_connected(ps4_command_live || gesture_command_live);
+        control_.set_agent_connected(ps4_command_live);
         if (ps4_command_live) {
             latest_.teleop = mapper_.map_with_details(
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
-        } else if (gesture_command_live) {
-            latest_.teleop.twist = gesture_.command();
-            latest_.teleop.translation_speed_mps = std::fabs(gesture_.command().vx);
-            if (gesture_.command().vx > 0) latest_.teleop.direction = Ps4Direction::kForward;
-            else if (gesture_.command().vx < 0) latest_.teleop.direction = Ps4Direction::kRear;
-            control_.on_command(gesture_.command(), gesture_.last_command_us());
         }
     }
 
@@ -224,7 +197,6 @@ private:
     // The only full-stop policy in this controller. Lower-level stop attempts
     // are recorded, including failures; retry is on the next control cycle.
     void request_stop(StopReason reason) {
-        gesture_.stop();
         control_.set_agent_connected(false);
         if (!wheel_stop_attempted_) {
             wheel_stop_attempted_ = true;
@@ -251,7 +223,6 @@ private:
     }
 
     void refresh_snapshot(uint32_t now_us) {
-        health_.gesture_armed = gesture_.armed();
         const TwistCmd& command = latest_.teleop.twist;
         const bool active = std::fabs(command.vx) > 1e-4f ||
             std::fabs(command.vy) > 1e-4f || std::fabs(command.wz) > 1e-4f;
@@ -268,10 +239,6 @@ private:
         latest_.ps4_packet_bytes = last_hw_.ps4_packet_bytes;
         latest_.ps4_status_byte = last_hw_.ps4_status_byte;
         latest_.imu_ready = last_hw_.imu_ready;
-        latest_.gesture_armed = gesture_.armed();
-        latest_.gesture_camera_mode = gesture_.mode() == GestureLease::ControlMode::kCamera;
-        latest_.gesture_finger_count = gesture_.finger_count();
-        latest_.gesture_vx = gesture_.command().vx;
         latest_.odometry_calibration_ready = odometry_.calibration_valid();
         latest_.odometry = odometry_.telemetry();
         for (int i = 0; i < 4; ++i) latest_.motor_duty[i] = motors_.get_commanded_duty(i);
@@ -283,7 +250,6 @@ private:
     ControlLoop& control_;
     Odometry& odometry_;
     Ps4Mapper& mapper_;
-    GestureLease& gesture_;
     ConveyorControl conveyor_control_;
     const bool calibration_ready_;
     const bool diagnostic_;
