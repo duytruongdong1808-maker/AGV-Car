@@ -1,0 +1,84 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import math
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def _mapping_actions(context):
+    value = lambda name: LaunchConfiguration(name).perform(context)
+    xyz, rpy = value('lidar_xyz').split(), value('lidar_rpy').split()
+    try:
+        valid_mount = len(xyz) == 3 and len(rpy) == 3 and all(
+            math.isfinite(float(item)) for item in xyz + rpy
+        )
+    except ValueError:
+        valid_mount = False
+    if not valid_mount:
+        raise ValueError('Provide measured lidar_xyz and lidar_rpy as three numbers each')
+
+    host = value('robot_host')
+    localization = Path(get_package_share_directory('vehicle_localization'))
+    gateway = Path(get_package_share_directory('vehicle_dashboard_gateway'))
+    bringup = Path(get_package_share_directory('vehicle_bringup'))
+    return [
+        ExecuteProcess(
+            cmd=['ros2', 'run', 'vehicle_lidar', 'radar', '--robot-host', host,
+                 '--robot-port', value('robot_port')], output='screen',
+        ),
+        Node(package='vehicle_lidar', executable='scan_node', output='screen',
+             parameters=[{'host': '127.0.0.1', 'port': 8769,
+                          'frame_id': 'lidar_link', 'use_sim_time': False}]),
+        Node(package='vehicle_lidar', executable='odom_node', output='screen',
+             parameters=[{'telemetry_url': f'http://{host}/status', 'use_sim_time': False}]),
+        Node(package='tf2_ros', executable='static_transform_publisher',
+             name='measured_lidar_mount', output='screen',
+             arguments=['--x', xyz[0], '--y', xyz[1], '--z', xyz[2],
+                        '--roll', rpy[0], '--pitch', rpy[1], '--yaw', rpy[2],
+                        '--frame-id', 'base_footprint', '--child-frame-id', 'lidar_link'],
+             parameters=[{'use_sim_time': False}]),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(localization / 'launch' / 'slam.launch.py')),
+            launch_arguments={'use_sim_time': 'false'}.items(),
+        ),
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(gateway / 'launch' / 'dashboard_gateway.launch.py')),
+            condition=IfCondition(LaunchConfiguration('gateway')),
+            launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot'}.items(),
+        ),
+        Node(package='rviz2', executable='rviz2',
+             condition=IfCondition(LaunchConfiguration('rviz')),
+             arguments=['-d', str(bringup / 'rviz' / 'robot_mapping.rviz')],
+             parameters=[{'use_sim_time': False}]),
+    ]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
+        DeclareLaunchArgument('robot_port', default_value='8770'),
+        DeclareLaunchArgument('lidar_xyz', default_value='', description='Measured mount xyz in metres'),
+        DeclareLaunchArgument('lidar_rpy', default_value='', description='Measured mount roll pitch yaw in radians'),
+        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('gateway', default_value='true'),
+        OpaqueFunction(function=_mapping_actions),
+    ])
