@@ -66,7 +66,7 @@ conveyor_offset_x: 0.0  # [m] CẦN ĐO
 conveyor_offset_z: 0.0  # [m] CẦN ĐO
 conveyor_support_height: 0.0  # [m] CẦN ĐO
 
-# LiDAR mounting: LD19/LD06 module can be mounted on top of ORC hub.
+# LiDAR mounting: LDS02RR module can be mounted on top of ORC hub.
 # Phase 3: measure from hub center (x, y) and height (z) above ground.
 lidar_offset_x: 0.0  # [m] CẦN ĐO
 lidar_offset_y: 0.0  # [m] CẦN ĐO
@@ -76,5 +76,5 @@ lidar_offset_z: 0.0  # [m] CẦN ĐO (typically ~0.12-0.15 from base link to LiD
 # Phase 3: use scale to measure total mass, then estimate component breakdown.
 mass_base_link: 0.0  # [kg] CẦN ĐO; ORC hub + frame + battery, expect ~0.8-1.2 kg
 mass_wheel_link: 0.0  # [kg] CẦN ĐO; one wheel + motor, expect ~0.05-0.08 kg
-mass_lidar_link: 0.0  # [kg] CẦN ĐO; LD19 module, spec ~0.18 kg
+mass_lidar_link: 0.0  # [kg] CẦN ĐO; LDS02RR module, spec ~0.18 kg
 mass_conveyor_link: 0.0  # [kg] CẦN ĐO
