@@ -167,7 +167,11 @@ Rules:
   the transport (validation, identity checks, local TCP 8769 forward, web UI)
   is unchanged. Transport is chosen on the CLI; the radar UI shows which one
   is active, and serial-only features (port list, rediscovery) stay for USB
-  mode. The radar server stays the single client of the robot link;
+  mode. In robot mode radar reconnects every 2 s after a drop, and on
+  (re)connect sends `hello`/`status` first and `stop` only if the motor is
+  RUN and not owned by PS4 — otherwise a Wi-Fi blip would kill a PS4 mapping
+  run (today's USB connect always sends `stop` first).
+  The radar server stays the single client of the robot link;
   `scan_node` keeps reading `127.0.0.1:8769`.
   *Call made in this design:* this keeps one robot client and one protocol
   owner, instead of letting `scan_node` and the radar UI both connect to the
