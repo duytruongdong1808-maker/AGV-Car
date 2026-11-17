@@ -6,7 +6,6 @@ export interface NavItem {
   key: PageKey;
   label: string;
   icon: IconName;
-  description: string;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -14,27 +13,21 @@ export const NAV_ITEMS: NavItem[] = [
     key: "overview",
     label: "Overview",
     icon: "overview",
-    description: "Live status, map, motion and health at a glance.",
   },
   {
     key: "details",
     label: "Details",
     icon: "telemetry",
-    description:
-      "Motion readings, pose, trends, sensors, drive hardware and ESP32 resources.",
   },
   {
     key: "lidar",
     label: "LiDAR",
     icon: "lidar",
-    description:
-      "LDS02RR radar · dedicated USB · TB6612 PWM on Grove D5 / GPIO8, TX on D6 / GPIO9.",
   },
   {
     key: "settings",
     label: "Settings",
     icon: "settings",
-    description: "Robot endpoint and polling configuration.",
   },
 ];
 

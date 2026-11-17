@@ -41,10 +41,7 @@ export function StatusBar({
         >
           <Icon name="menu" size={18} />
         </button>
-        <div>
-          <h1>{page.label}</h1>
-          <p>{page.description}</p>
-        </div>
+        <h1>{page.label}</h1>
       </div>
       <section className="statusbar-status" aria-label="Robot operating status">
         {lidarPage ? (

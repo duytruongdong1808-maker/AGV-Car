@@ -110,12 +110,6 @@ export function motionDirectionState(
   };
 }
 
-export function describeMotion(
-  velocity: { vx: number; vy: number; wz: number } | null,
-): string {
-  return motionDirectionState(velocity).label;
-}
-
 export type MotionType = "commanded" | "measured";
 
 export interface MotionDisplayState extends MotionDirectionState {

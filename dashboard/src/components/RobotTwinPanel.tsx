@@ -203,10 +203,7 @@ export function RobotTwinPanel({
           </p>
         </div>
         <p className="twin-summary">
-          <span>
-            {twin.passing} {twin.passing === 1 ? "check" : "checks"} passing
-          </span>
-          {twin.battery && <span>Battery {twin.battery}</span>}
+          {twin.passing} {twin.passing === 1 ? "check" : "checks"} passing
         </p>
       </header>
       <div className="twin-body">

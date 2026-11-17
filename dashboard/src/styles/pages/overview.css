@@ -414,6 +414,7 @@
     min-height: 0;
     flex: 1;
     grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
   }
 

@@ -27,7 +27,6 @@ export interface TwinPart {
 export interface RobotTwinModel {
   parts: TwinPart[];
   passing: number;
-  battery: string | null;
 }
 
 /** Health row keys per part and source; a row key is its check label. */
@@ -161,6 +160,5 @@ export function buildRobotTwin(
     passing: health.rows.filter(
       (row) => row.group === "check" && row.tone === "good",
     ).length,
-    battery: byKey.get("battery")?.value ?? null,
   };
 }

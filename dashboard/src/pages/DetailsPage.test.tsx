@@ -54,4 +54,25 @@ describe("details page", () => {
     expect(markup).not.toContain("status-grid");
     expect(markup).not.toContain("Diagnostics / Alerts");
   });
+
+  it("hides the PS4 command card on the ROS source, which never reports one", () => {
+    const markup = renderToStaticMarkup(
+      <DetailsPage
+        source="ros2"
+        telemetry={null}
+        connection="connected"
+        endpoint="localhost:8080"
+        history={[]}
+        theme="dark"
+        health={{
+          tone: "neutral",
+          headline: "Waiting for data",
+          pillLabel: "Waiting for data",
+          rows: [],
+        }}
+      />,
+    );
+    expect(markup).not.toContain("command-panel");
+    expect(markup).toContain("telemetry-panel");
+  });
 });

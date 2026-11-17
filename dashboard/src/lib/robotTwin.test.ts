@@ -127,6 +127,5 @@ describe("robot twin", () => {
       value: "11.80 V",
     });
     expect(twin.passing).toBe(4);
-    expect(twin.battery).toBe("11.80 V");
   });
 });

@@ -114,38 +114,6 @@
   color: var(--accent);
 }
 
-.sidebar-session {
-  display: grid;
-  gap: 8px;
-  margin-top: auto;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-
-.sidebar-session div {
-  display: grid;
-  min-width: 0;
-}
-
-.sidebar-session dt {
-  color: var(--subtle);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.sidebar-session dd {
-  overflow: hidden;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .sidebar-scrim {
   display: none;
 }
@@ -181,23 +149,11 @@
   flex: 0 1 300px;
 }
 
-.statusbar-title > div {
-  min-width: 0;
-}
-
 .statusbar-title h1 {
   color: var(--text-strong);
   font-size: 15px;
   font-weight: 650;
   line-height: 1.25;
-}
-
-.statusbar-title p {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .statusbar .mobile-menu {
@@ -335,8 +291,7 @@ button.status-pill:hover {
   }
 
   .brand-copy,
-  .nav-item span,
-  .sidebar-session {
+  .nav-item span {
     display: none;
   }
 
@@ -378,10 +333,6 @@ button.status-pill:hover {
     display: grid;
   }
 
-  .sidebar-session {
-    display: grid;
-  }
-
   .nav-item {
     justify-content: flex-start;
     padding: 0 10px;
@@ -413,10 +364,6 @@ button.status-pill:hover {
   .statusbar {
     position: relative;
     padding: 6px 12px 8px;
-  }
-
-  .statusbar-title p {
-    display: none;
   }
 
   .theme-toggle span:last-child {

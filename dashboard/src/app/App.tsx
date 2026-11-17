@@ -74,8 +74,6 @@ export default function App() {
       </a>
       <Sidebar
         active={page}
-        source={telemetryState.source}
-        endpoint={endpoint}
         onSelect={selectPage}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}

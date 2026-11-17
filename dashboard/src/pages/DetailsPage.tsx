@@ -24,7 +24,7 @@ export function DetailsPage({
         <div className="details-grid">
           <MotionCard source={source} telemetry={telemetry} />
           <TelemetryCard source={source} telemetry={telemetry} />
-          <CommandCard source={source} telemetry={telemetry} />
+          {source === "esp32" && <CommandCard telemetry={telemetry} />}
           <SpeedTrendCard
             source={source}
             history={history}

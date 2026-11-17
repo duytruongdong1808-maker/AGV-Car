@@ -9,12 +9,6 @@
   backdrop-filter: var(--glass-blur);
 }
 
-.surface-solid {
-  background: var(--surface-solid);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
 /* Panel */
 .panel {
   display: flex;
@@ -309,23 +303,6 @@ button:disabled {
   cursor: pointer;
   font-size: 11.5px;
   font-weight: 600;
-}
-
-.empty-state {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-  animation: pulse 1.4s ease-in-out infinite;
 }
 
 /* Legend + meters */

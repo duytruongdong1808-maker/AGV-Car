@@ -71,11 +71,6 @@
   gap: 8px;
 }
 
-.odometry-content {
-  display: grid;
-  gap: 10px;
-}
-
 .pose-detail-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr);

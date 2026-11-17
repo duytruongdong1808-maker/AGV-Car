@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MotionCard, OdometryCard, TelemetryCard } from "../components/cards";
+import { MotionCard, PoseDetailCard, TelemetryCard } from "../components/cards";
 import { RobotTwinPanel } from "../components/RobotTwinPanel";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
@@ -79,7 +79,7 @@ describe("ROS stale-data transition", () => {
         }),
       ),
       renderToStaticMarkup(
-        createElement(OdometryCard, {
+        createElement(PoseDetailCard, {
           source: stale.source,
           telemetry: stale.telemetry,
         }),
@@ -91,7 +91,7 @@ describe("ROS stale-data transition", () => {
     expect(cards).toContain("Current motion · Waiting for motion data");
     expect(cards).toContain('src="/models/orc-k2-poster.png"');
     expect(cards).toContain("ROS odometry · body velocity");
-    expect(cards).toContain("ROS map frame");
+    expect(cards).toContain("ROS map-frame pose");
     expect(cards).not.toContain("Wi-Fi link");
     expect(cards).not.toContain("ESP32 odometry frame");
   });

@@ -1,18 +1,13 @@
 import { NAV_ITEMS, type PageKey } from "../app/navigation";
 import { Icon } from "../components/Icon";
-import type { DataSource } from "../types/telemetry";
 
 export function Sidebar({
   active,
-  source,
-  endpoint,
   onSelect,
   open,
   onClose,
 }: {
   active: PageKey;
-  source: DataSource;
-  endpoint: string;
   onSelect: (page: PageKey) => void;
   open: boolean;
   onClose: () => void;
@@ -63,20 +58,6 @@ export function Sidebar({
             </button>
           ))}
         </nav>
-        <dl className="sidebar-session">
-          <div>
-            <dt>Source</dt>
-            <dd>{source === "ros2" ? "ROS 2 gateway" : "ESP32 direct"}</dd>
-          </div>
-          <div>
-            <dt>Endpoint</dt>
-            <dd title={endpoint}>{endpoint}</dd>
-          </div>
-          <div>
-            <dt>Access</dt>
-            <dd>{source === "ros2" ? "Read-only" : "Telemetry"}</dd>
-          </div>
-        </dl>
       </aside>
     </>
   );

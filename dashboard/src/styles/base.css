@@ -186,12 +186,6 @@ code {
   --series: var(--series-4);
 }
 
-@keyframes pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

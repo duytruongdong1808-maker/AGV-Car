@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeMotion, formatValue } from "../lib/format";
+import { formatValue, motionDirectionState } from "../lib/format";
 import {
   isFirmwareStatusEnvelope,
   normalizeFirmwareStatus,
@@ -17,8 +17,10 @@ describe("missing-value formatting", () => {
   });
 
   it("describes a measured zero as stationary, not missing", () => {
-    expect(describeMotion(null)).toBe("-");
-    expect(describeMotion({ vx: 0, vy: 0, wz: 0 })).toBe("Stationary");
+    expect(motionDirectionState(null).label).toBe("-");
+    expect(motionDirectionState({ vx: 0, vy: 0, wz: 0 }).label).toBe(
+      "Stationary",
+    );
   });
 });
 
