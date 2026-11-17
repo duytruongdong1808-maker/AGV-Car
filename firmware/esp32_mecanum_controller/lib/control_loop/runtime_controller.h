@@ -5,8 +5,8 @@
 #include "control_loop/ps4_link.h"
 #include "hardware_map.h"
 #include "control_loop/runtime_policy.h"
-#include "runtime_sample.h"
-#include "telemetry.h"
+#include "app/runtime_sample.h"
+#include "app/telemetry.h"
 #include "teleop/conveyor_control.h"
 
 using ControlClock = uint32_t (*)();

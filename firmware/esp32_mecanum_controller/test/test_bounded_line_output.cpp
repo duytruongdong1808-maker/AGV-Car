@@ -4,7 +4,7 @@
 
 #include <gtest/gtest.h>
 
-#include "bounded_line_output.h"
+#include "console/bounded_line_output.h"
 
 namespace {
 

@@ -5,11 +5,11 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <LDS_LDS02RR.h>
-#include "local_motor_pwm.h"
-#include "orc_hardware.h"
-#include "telemetry.h"
+#include "drivers/local_motor_pwm.h"
+#include "drivers/orc_hardware.h"
+#include "app/telemetry.h"
 #include "lidar/packet_diagnostics.h"
-#include "lidar/ps4_control.h"
+#include "lidar/control_owner.h"
 #include "lidar/ros_scan.h"
 
 struct LidarStatus {

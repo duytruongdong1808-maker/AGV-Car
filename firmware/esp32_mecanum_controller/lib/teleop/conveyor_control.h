@@ -1,6 +1,6 @@
 #pragma once
 
-#include "interfaces.h"
+#include "drivers/interfaces.h"
 #include "teleop/ps4_mapper.h"
 
 struct ConveyorInterlocks {

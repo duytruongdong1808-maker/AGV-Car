@@ -9,17 +9,17 @@
 #include <esp_task_wdt.h>
 
 #include "control_loop/control_loop.h"
-#include "firmware_runtime.h"
+#include "app/firmware_runtime.h"
 #include "hardware_map.h"
 #include "odometry/odometry.h"
-#include "orc_hardware.h"
-#include "telemetry.h"
-#include "resource_monitor.h"
+#include "drivers/orc_hardware.h"
+#include "app/telemetry.h"
+#include "drivers/resource_monitor.h"
 #include "teleop/ps4_mapper.h"
-#include "wifi_telemetry.h"
-#include "task_channels.h"
-#include "lidar_runtime.h"
-#include "bounded_line_output.h"
+#include "net/wifi_telemetry.h"
+#include "app/task_channels.h"
+#include "lidar_io/lidar_runtime.h"
+#include "console/bounded_line_output.h"
 #include "firmware_build.h"
 
 namespace {

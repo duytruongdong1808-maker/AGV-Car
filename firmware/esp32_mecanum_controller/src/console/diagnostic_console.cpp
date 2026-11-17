@@ -1,6 +1,6 @@
 #ifdef ARDUINO
 
-#include "diagnostic_console.h"
+#include "console/diagnostic_console.h"
 
 void DiagnosticConsole::poll() {
     constexpr int kMaxBytesPerPoll = 32;

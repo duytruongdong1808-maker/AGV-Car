@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "control_loop/runtime_controller.h"
-#include "motor_command_adapter.h"
+#include "drivers/motor_command_adapter.h"
 
 namespace {
 class RuntimeDriver {

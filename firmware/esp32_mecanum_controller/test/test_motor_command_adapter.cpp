@@ -7,7 +7,7 @@
 #include "control_loop/control_loop.h"
 #include "hardware_map.h"
 #include "mecanum/mecanum.h"
-#include "motor_command_adapter.h"
+#include "drivers/motor_command_adapter.h"
 
 namespace {
 

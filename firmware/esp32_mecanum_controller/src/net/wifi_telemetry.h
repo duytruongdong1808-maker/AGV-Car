@@ -5,7 +5,7 @@
 #include <Arduino.h>
 #include <WebServer.h>
 
-#include "telemetry.h"
+#include "app/telemetry.h"
 
 // Exposes read-only telemetry over Wi-Fi; it accepts no drive commands.
 class WifiTelemetryServer {

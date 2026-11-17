@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "control_loop/ps4_link.h"
-#include "lidar/ps4_control.h"
+#include "lidar/control_owner.h"
 
 TEST(LidarPs4Control, CircleRequiresReleaseThenTogglesOncePerPress) {
     lidar::CircleToggle toggle;

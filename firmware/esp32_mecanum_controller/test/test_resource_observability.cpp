@@ -5,7 +5,7 @@
 #include <string>
 #include <thread>
 
-#include "bounded_line_output.h"
+#include "console/bounded_line_output.h"
 #include "diagnostic/json_writer.h"
 #include "diagnostic/resource_json.h"
 

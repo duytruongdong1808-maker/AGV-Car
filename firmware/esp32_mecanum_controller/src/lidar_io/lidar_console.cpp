@@ -1,5 +1,5 @@
 #ifdef ARDUINO
-#include "lidar_runtime.h"
+#include "lidar_io/lidar_runtime.h"
 #include <cstdarg>
 #include <cstdio>
 #include <esp_system.h>

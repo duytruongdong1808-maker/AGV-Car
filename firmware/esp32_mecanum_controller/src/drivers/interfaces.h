@@ -119,35 +119,6 @@ public:
 };
 
 // ============================================================================
-// LiDAR Parser Interface (for LD19/LD06)
-// ============================================================================
-
-struct LidarPoint {
-    float range;    // [m]
-    float angle;    // [rad] in frame [0, 2π]
-    uint8_t quality;  // confidence 0-15
-};
-
-struct LidarScan {
-    static constexpr int MAX_POINTS = 12;  // LD19 yields 12 points per frame
-    LidarPoint points[MAX_POINTS];
-    int num_points;
-    float timestamp;  // [s]
-};
-
-class ILidar {
-public:
-    virtual ~ILidar() = default;
-
-    // Feed one byte to the parser state machine.
-    // If a complete frame is decoded, returns true and fills scan.
-    virtual bool feed_byte(uint8_t byte, LidarScan& out_scan) = 0;
-
-    // Optional: reset parser (e.g., if connection drops).
-    virtual void reset() = 0;
-};
-
-// ============================================================================
 // Fake Implementations (for testing on host machine)
 // ============================================================================
 
@@ -235,18 +206,4 @@ public:
 private:
     ImuData last_data_ = {0, 0, 0, 0, 0, 0, 0, 0};
     bool has_new_sample_ = false;
-};
-
-class FakeLidar : public ILidar {
-public:
-    // Simple frame: 0x54 0x2C [12 points] CRC8
-    // Points are 2 bytes each: [angle_lsb | range_lsb]
-    // This is a STUB; real parsing is in lib/ld19.
-    bool feed_byte(uint8_t byte, LidarScan& out_scan) override {
-        (void)byte;
-        (void)out_scan;
-        return false;  // Not implemented in fake for now
-    }
-
-    void reset() override {}
 };
