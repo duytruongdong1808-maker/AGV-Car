@@ -29,6 +29,8 @@ struct LidarStatus {
     bool rx_gpio_level = false;
     const char* control_source = "none";
     const char* reason = "boot_stop";
+    // Link that enabled streaming; scan frames go only there.
+    lidar::ControlSource stream_target = lidar::ControlSource::None;
 };
 struct LidarReply {
     bench::CommandType type = bench::CommandType::Invalid;
@@ -154,7 +156,9 @@ private:
     LineInput usb_input_{}, tcp_input_{};
     char output_[8192]{};
     uint32_t tx_dropped_ = 0;
-    lidar::ControlSource frame_target_ = lidar::ControlSource::None;
+    static constexpr uint32_t kWifiReplyWaitMs = 500;
+    bool reply_waiting_ = false;
+    uint32_t reply_wait_started_ = 0;
     LidarReply reply_{};
     LidarFrame frame_{};
 };

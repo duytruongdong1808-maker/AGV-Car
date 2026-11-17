@@ -190,9 +190,11 @@ void LidarRuntime::execute(const bench::Command& command,
             break;
         case bench::CommandType::StreamRos:
             status_.streaming = true;
+            status_.stream_target = source;
             scan_.reset(); channels_.clear_frames(); break;
         case bench::CommandType::StreamOff:
             status_.streaming = false;
+            status_.stream_target = lidar::ControlSource::None;
             emergency_stop("stream_off"); break;
         case bench::CommandType::Hello:
         case bench::CommandType::Status:

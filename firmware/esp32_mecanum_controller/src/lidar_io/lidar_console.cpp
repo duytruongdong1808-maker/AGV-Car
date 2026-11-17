@@ -193,13 +193,8 @@ void LidarConsole::poll_rx() {
     for (unsigned i = 0; i < 128 && Serial.available(); ++i)
         accept(usb_input_, static_cast<char>(Serial.read()), lidar::ControlSource::Usb);
     tcp_.poll();
-    if (tcp_.take_disconnected()) {
-        tcp_input_ = LineInput{};
-        // The motor keeps its owner; only the scan destination is lost. A
-        // reconnecting host re-enables streaming.
-        if (frame_target_ == lidar::ControlSource::Wifi)
-            frame_target_ = lidar::ControlSource::None;
-    }
+    // The motor keeps its owner and streaming stays on; only the client is gone.
+    if (tcp_.take_disconnected()) tcp_input_ = LineInput{};
     for (unsigned i = 0; i < 128; ++i) {
         const int c = tcp_.read();
         if (c < 0) break;
@@ -211,22 +206,28 @@ void LidarConsole::poll_tx() {
     for (unsigned i = 0; i < 4 && channels_.peek_reply(reply_); ++i) {
         const bool to_usb = reply_.source != lidar::ControlSource::Wifi;
         const bool to_tcp = reply_.source != lidar::ControlSource::Usb;
-        // A reply for the Wi-Fi host waits for its line slot instead of being
-        // dropped; it stays queued until the previous line is on the wire.
-        if (reply_.source == lidar::ControlSource::Wifi && tcp_.connected() && tcp_.busy())
-            break;
+        // A reply for the Wi-Fi host waits for its line slot, but only briefly:
+        // it heads the shared queue, so a stalled link would otherwise block
+        // every USB reply behind it.
+        if (reply_.source == lidar::ControlSource::Wifi && tcp_.connected() && tcp_.busy()) {
+            const uint32_t now = millis();
+            if (!reply_waiting_) {
+                reply_waiting_ = true;
+                reply_wait_started_ = now;
+            }
+            if (now - reply_wait_started_ < kWifiReplyWaitMs) break;
+            reply_waiting_ = false;
+            channels_.reply(reply_);
+            tcp_.count_drop();
+            continue;
+        }
+        reply_waiting_ = false;
         channels_.reply(reply_);
         if (reply_.type == bench::CommandType::Help) {
             human_output_.println(
                 "hello | status | ping | start | stop | target 5..6 | stream ros | stream off");
             continue;
         }
-        if (reply_.ok && reply_.type == bench::CommandType::StreamRos &&
-            (reply_.source == lidar::ControlSource::Usb ||
-             reply_.source == lidar::ControlSource::Wifi))
-            frame_target_ = reply_.source;
-        if (reply_.type == bench::CommandType::StreamOff)
-            frame_target_ = lidar::ControlSource::None;
         const size_t length = format_reply(reply_);
         if (to_usb) send_usb(length);
         if (to_tcp) send_tcp(length);
@@ -234,12 +235,13 @@ void LidarConsole::poll_tx() {
     if (channels_.frame(frame_)) {
         LidarStatus status;
         if (!channels_.status(status) || !status.active || !status.streaming) return;
-        if (frame_target_ == lidar::ControlSource::Usb) {
+        if (status.stream_target == lidar::ControlSource::Usb) {
             send_usb(format_frame(frame_));
-        } else if (frame_target_ == lidar::ControlSource::Wifi) {
+        } else if (status.stream_target == lidar::ControlSource::Wifi && tcp_.connected()) {
             // Never queue more than one frame: drop this one while the link
-            // is still sending the previous line.
-            if (tcp_.connected() && !tcp_.busy()) send_tcp(format_frame(frame_));
+            // is still sending the previous line. With no client, frames are
+            // discarded until a reconnecting host asks for them again.
+            if (!tcp_.busy()) send_tcp(format_frame(frame_));
             else tcp_.count_drop();
         }
     }

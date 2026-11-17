@@ -186,7 +186,10 @@ disconnect also requests STOP. Reconnecting never sends START.
 
 On the firmware side the TCP link accepts one client at a time and never blocks
 USB or LiDAR service: a frame that arrives while the previous line is still
-being sent is dropped and counted in status `wifi_dropped`. A run started over
+being sent is dropped and counted in status `wifi_dropped`. A reply waits up to
+0.5 s for the link, then is dropped and counted too, so a stalled Wi-Fi client
+cannot hold up USB replies. Scan frames go to the link that sent the latest
+`stream ros`. A run started over
 Wi-Fi is owned by `control_source: "wifi"` and stops with
 `wifi_heartbeat_timeout` after 10 s without `ping`; USB and PS4 keep 4 s. A TCP
 disconnect on its own does not stop the motor.
