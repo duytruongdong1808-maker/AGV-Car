@@ -8,12 +8,12 @@
 #include "OhStemRobotics.h"
 #include "control_loop/control_loop.h"
 #include "hardware_map.h"
-#include "local_motor_pwm.h"
-#include "interfaces.h"
-#include "motor_command_adapter.h"
+#include "drivers/local_motor_pwm.h"
+#include "drivers/interfaces.h"
+#include "drivers/motor_command_adapter.h"
 #include "control_loop/runtime_policy.h"
 #include "control_loop/ps4_link.h"
-#include "runtime_sample.h"
+#include "app/runtime_sample.h"
 #include "sensors/mpu6050_poller.h"
 
 class OrcHardware {

@@ -9,17 +9,17 @@
 #include <esp_task_wdt.h>
 
 #include "control_loop/control_loop.h"
-#include "firmware_runtime.h"
+#include "app/firmware_runtime.h"
 #include "hardware_map.h"
 #include "odometry/odometry.h"
-#include "orc_hardware.h"
-#include "telemetry.h"
-#include "resource_monitor.h"
+#include "drivers/orc_hardware.h"
+#include "app/telemetry.h"
+#include "drivers/resource_monitor.h"
 #include "teleop/ps4_mapper.h"
-#include "wifi_telemetry.h"
-#include "task_channels.h"
-#include "lidar_runtime.h"
-#include "bounded_line_output.h"
+#include "net/wifi_telemetry.h"
+#include "app/task_channels.h"
+#include "lidar_io/lidar_runtime.h"
+#include "console/bounded_line_output.h"
 #include "firmware_build.h"
 
 namespace {
@@ -110,8 +110,9 @@ queued_output::QueuedSerialStream g_control_stream(Serial, g_control_output);
 queued_output::PrintByteWriter g_serial_line_writer(Serial);
 queued_output::BoundedLineDrainer g_output_drainer;
 TelemetryMailbox<TaskCriticalSection> g_telemetry_mailbox;
+LidarTcpLink g_lidar_tcp;
 LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output,
-                            g_telemetry_mailbox);
+                            g_telemetry_mailbox, g_lidar_tcp);
 WifiTelemetryServer g_wifi_telemetry(g_telemetry_mailbox);
 ResourceMonitor g_resource_monitor;
 resource_metrics::ServiceGapMaximum g_usb_service_gap;

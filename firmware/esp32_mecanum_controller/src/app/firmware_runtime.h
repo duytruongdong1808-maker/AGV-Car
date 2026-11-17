@@ -6,8 +6,8 @@
 
 #include "calibration/calibration.h"
 #include "control_loop/runtime_controller.h"
-#include "diagnostic_console.h"
-#include "orc_hardware.h"
+#include "console/diagnostic_console.h"
+#include "drivers/orc_hardware.h"
 
 // Platform integration. Normal steps do not print or manage scheduling.
 // Diagnostic actions stay in the control task with outputs disabled.

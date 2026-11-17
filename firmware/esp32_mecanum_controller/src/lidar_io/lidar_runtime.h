@@ -5,11 +5,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <LDS_LDS02RR.h>
-#include "local_motor_pwm.h"
-#include "orc_hardware.h"
-#include "telemetry.h"
+#include "drivers/local_motor_pwm.h"
+#include "drivers/orc_hardware.h"
+#include "app/telemetry.h"
 #include "lidar/packet_diagnostics.h"
-#include "lidar/ps4_control.h"
+#include "lidar/control_owner.h"
+#include "net/lidar_tcp_link.h"
 #include "lidar/ros_scan.h"
 
 struct LidarStatus {
@@ -33,6 +34,12 @@ struct LidarReply {
     bench::CommandType type = bench::CommandType::Invalid;
     bool ok = false;
     LidarStatus status{};
+    // Which link sent the command; None/Ps4 replies go to every link.
+    lidar::ControlSource source = lidar::ControlSource::None;
+};
+struct SourcedCommand {
+    bench::Command command{};
+    lidar::ControlSource source = lidar::ControlSource::Usb;
 };
 struct LidarFrame {
     RosScan::Frame scan{};
@@ -44,12 +51,16 @@ struct LidarFrame {
 class LidarChannels {
 public:
     void begin();
-    bool command(const bench::Command& command);
-    bool receive(bench::Command& command) { return xQueueReceive(commands_, &command, 0) == pdTRUE; }
+    bool command(const bench::Command& command, lidar::ControlSource source);
+    bool receive(SourcedCommand& command) { return xQueueReceive(commands_, &command, 0) == pdTRUE; }
     bool take_stop() { return stop_.exchange(false); }
+    lidar::ControlSource stop_source() const {
+        return static_cast<lidar::ControlSource>(stop_source_.load());
+    }
     void clear_commands() { xQueueReset(commands_); }
     void reply(const LidarReply& reply) { xQueueSend(replies_, &reply, 0); }
     bool reply(LidarReply& reply) { return xQueueReceive(replies_, &reply, 0) == pdTRUE; }
+    bool peek_reply(LidarReply& reply) { return xQueuePeek(replies_, &reply, 0) == pdTRUE; }
     void status(const LidarStatus& status) { xQueueOverwrite(status_, &status); }
     bool status(LidarStatus& status) { return xQueuePeek(status_, &status, 0) == pdTRUE; }
     bool frame_pending() const { return uxQueueMessagesWaiting(frames_) != 0; }
@@ -59,11 +70,12 @@ public:
 private:
     QueueHandle_t commands_ = nullptr, replies_ = nullptr, status_ = nullptr, frames_ = nullptr;
     StaticQueue_t command_info_{}, reply_info_{}, status_info_{}, frame_info_{};
-    uint8_t command_bytes_[16 * sizeof(bench::Command)]{};
+    uint8_t command_bytes_[16 * sizeof(SourcedCommand)]{};
     uint8_t reply_bytes_[16 * sizeof(LidarReply)]{};
     uint8_t status_bytes_[sizeof(LidarStatus)]{};
     uint8_t frame_bytes_[sizeof(LidarFrame)]{};
     std::atomic<bool> stop_{false};
+    std::atomic<uint8_t> stop_source_{static_cast<uint8_t>(lidar::ControlSource::Usb)};
 };
 
 class LidarRuntime {
@@ -111,26 +123,38 @@ private:
     lidar::PwmOutputMode pwm_output_mode_ = lidar::PwmOutputMode::Off;
 };
 
+// Speaks the LiDAR line protocol on USB and on the Wi-Fi TCP link. Replies go
+// back to the link that sent the command; scan frames go to the link that
+// enabled streaming.
 class LidarConsole {
 public:
-    explicit LidarConsole(LidarChannels& channels, Print& human_output,
-                          const ITelemetrySource& telemetry)
-        : channels_(channels), human_output_(human_output), telemetry_(telemetry) {}
+    LidarConsole(LidarChannels& channels, Print& human_output,
+                 const ITelemetrySource& telemetry, LidarTcpLink& tcp)
+        : channels_(channels), human_output_(human_output), telemetry_(telemetry), tcp_(tcp) {}
     // Keep receive work responsive even while a prior complete output line is
-    // being resumed; only poll_tx writes protocol JSON to Serial.
+    // being resumed; only poll_tx writes protocol JSON.
     void poll_rx();
     void poll_tx();
 private:
-    void emit(const LidarReply& reply);
-    void emit_frame(const LidarFrame& frame);
-    bool send(size_t length);
+    struct LineInput {
+        char text[64]{};
+        size_t used = 0;
+        bool overflow = false;
+    };
+    void accept(LineInput& input, char c, lidar::ControlSource source);
+    void handle_line(LineInput& input, lidar::ControlSource source);
+    size_t format_reply(const LidarReply& reply);
+    size_t format_frame(const LidarFrame& frame);
+    bool send_usb(size_t length);
+    void send_tcp(size_t length);
     LidarChannels& channels_;
     Print& human_output_;
     const ITelemetrySource& telemetry_;
-    char input_[64]{}, output_[8192]{};
-    size_t used_ = 0;
-    bool overflow_ = false;
+    LidarTcpLink& tcp_;
+    LineInput usb_input_{}, tcp_input_{};
+    char output_[8192]{};
     uint32_t tx_dropped_ = 0;
+    lidar::ControlSource frame_target_ = lidar::ControlSource::None;
     LidarReply reply_{};
     LidarFrame frame_{};
 };

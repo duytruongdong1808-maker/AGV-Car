@@ -3,7 +3,7 @@
 #include <mutex>
 #include <type_traits>
 
-#include "telemetry.h"
+#include "app/telemetry.h"
 
 // A short lock protects copies only. Control and resource producers own
 // different fields, so either update preserves the other producer's data.

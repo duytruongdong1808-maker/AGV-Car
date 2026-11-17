@@ -17,6 +17,7 @@ project(vehicle_bringup)
 find_package(ament_cmake REQUIRED)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY rviz DESTINATION share/${PROJECT_NAME})
 install(
   PROGRAMS
     scripts/readiness_gate.py
@@ -33,6 +34,10 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
+  ament_add_pytest_test(
+    test_robot_mapping_launch
+    test/test_robot_mapping_launch.py
+  )
   ament_add_pytest_test(
     test_bringup_validation
     test/test_bringup_validation.py

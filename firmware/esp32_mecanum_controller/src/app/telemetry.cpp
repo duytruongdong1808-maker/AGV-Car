@@ -1,6 +1,6 @@
 #ifdef ARDUINO
 
-#include "telemetry.h"
+#include "app/telemetry.h"
 
 namespace {
 

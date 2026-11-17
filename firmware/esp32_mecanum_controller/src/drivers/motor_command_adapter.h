@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include "hardware_map.h"
-#include "interfaces.h"
+#include "drivers/interfaces.h"
 
 // Host-testable bridge from the motor-driver API to the control-loop contract.
 // Driver must provide setMotors(), stop(), and communicationOk().

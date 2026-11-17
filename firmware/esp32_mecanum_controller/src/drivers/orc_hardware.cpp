@@ -1,6 +1,6 @@
 #ifdef ARDUINO
 
-#include "orc_hardware.h"
+#include "drivers/orc_hardware.h"
 
 using namespace ohstem::robotics;
 

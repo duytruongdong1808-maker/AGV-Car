@@ -1,5 +1,5 @@
 #ifdef ARDUINO
-#include "lidar_runtime.h"
+#include "lidar_io/lidar_runtime.h"
 #include <cstdarg>
 #include <cstdio>
 #include <esp_system.h>
@@ -25,14 +25,18 @@ const char* command_name(bench::CommandType type) {
 using JsonWriter = diagnostic::BoundedJsonWriter;
 }
 
-bool LidarConsole::send(size_t length) {
+bool LidarConsole::send_usb(size_t length) {
     if (length == 0 || !Serial || Serial.availableForWrite() < static_cast<int>(length + 256)) {
         ++tx_dropped_;
         return false;
     }
     return Serial.write(reinterpret_cast<const uint8_t*>(output_), length) == length;
 }
-void LidarConsole::emit(const LidarReply& reply) {
+void LidarConsole::send_tcp(size_t length) {
+    if (!tcp_.connected()) return;
+    if (!tcp_.send_line(output_, length)) tcp_.count_drop();
+}
+size_t LidarConsole::format_reply(const LidarReply& reply) {
     const auto& s = reply.status;
     const bool hello = reply.type == bench::CommandType::Hello;
     const bool status = reply.type == bench::CommandType::Status;
@@ -73,6 +77,9 @@ void LidarConsole::emit(const LidarReply& reply) {
     out.append(",\"speed_duty_ceiling\":%.3f,\"startup_duty\":%.3f,\"startup_ramp_ms\":%lu",
                orc_profile::kLidarSpeedDutyCeiling, orc_profile::kLidarStartupDuty,
                static_cast<unsigned long>(orc_profile::kLidarStartupRampMs));
+    out.append(",\"wifi_client\":%s,\"wifi_dropped\":%lu",
+               tcp_.connected() ? "true" : "false",
+               static_cast<unsigned long>(tcp_.dropped()));
     if (hello) {
         uint8_t mac[6]{};
         esp_read_mac(mac, ESP_MAC_WIFI_STA);
@@ -121,9 +128,9 @@ void LidarConsole::emit(const LidarReply& reply) {
         resource_metrics::append_resource_json(out, system.resources);
     }
     out.append("}\n");
-    send(out.size());
+    return out.size();
 }
-void LidarConsole::emit_frame(const LidarFrame& frame) {
+size_t LidarConsole::format_frame(const LidarFrame& frame) {
     const auto& f = frame.scan;
     JsonWriter out(output_, sizeof(output_));
     out.append("{\"type\":\"scan\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-8\","
@@ -146,57 +153,95 @@ void LidarConsole::emit_frame(const LidarFrame& frame) {
     out.append("],\"quality\":[");
     for (size_t i = 0; i < 360; ++i) out.append(i ? ",%u" : "%u", f.quality[i]);
     out.append("]}\n");
-    send(out.size());
+    return out.size();
+}
+void LidarConsole::handle_line(LineInput& input, lidar::ControlSource source) {
+    input.text[input.used] = '\0';
+    bench::Command command;
+    LidarReply rejected{};
+    rejected.source = source;
+    if (!input.overflow && bench::parseCommand(input.text, command) &&
+        command.type != bench::CommandType::Probe &&
+        command.type != bench::CommandType::StreamOn &&
+        command.type != bench::CommandType::StreamRadar) {
+        if (command.type == bench::CommandType::Help) {
+            rejected.type = bench::CommandType::Help;
+            rejected.ok = true;
+            channels_.status(rejected.status);
+            channels_.reply(static_cast<const LidarReply&>(rejected));
+        } else if (!channels_.command(command, source)) {
+            rejected.type = command.type;
+            channels_.status(rejected.status);
+            channels_.reply(static_cast<const LidarReply&>(rejected));
+        }
+    } else {
+        channels_.status(rejected.status);
+        channels_.reply(static_cast<const LidarReply&>(rejected));
+    }
+}
+void LidarConsole::accept(LineInput& input, char c, lidar::ControlSource source) {
+    if (c == '\r' || c == '\n') {
+        if (input.used || input.overflow) handle_line(input, source);
+        input.used = 0;
+        input.overflow = false;
+    } else if (c >= 32 && c <= 126) {
+        if (input.used + 1 < sizeof(input.text)) input.text[input.used++] = c;
+        else input.overflow = true;
+    }
 }
 void LidarConsole::poll_rx() {
-    for (unsigned i = 0; i < 128 && Serial.available(); ++i) {
-        const char c = static_cast<char>(Serial.read());
-        if (c == '\r' || c == '\n') {
-            if (used_ || overflow_) {
-                input_[used_] = '\0';
-                bench::Command command;
-                if (!overflow_ && bench::parseCommand(input_, command) &&
-                    command.type != bench::CommandType::Probe &&
-                    command.type != bench::CommandType::StreamOn &&
-                    command.type != bench::CommandType::StreamRadar) {
-                    if (command.type == bench::CommandType::Help) {
-                        LidarReply help{};
-                        help.type = bench::CommandType::Help;
-                        help.ok = true;
-                        channels_.status(help.status);
-                        channels_.reply(static_cast<const LidarReply&>(help));
-                    } else if (!channels_.command(command)) {
-                        LidarReply rejected{};
-                        rejected.type = command.type;
-                        channels_.status(rejected.status);
-                        channels_.reply(static_cast<const LidarReply&>(rejected));
-                    }
-                } else {
-                    LidarReply rejected{};
-                    channels_.status(rejected.status);
-                    channels_.reply(static_cast<const LidarReply&>(rejected));
-                }
-            }
-            used_ = 0; overflow_ = false;
-        } else if (c >= 32 && c <= 126) {
-            if (used_ + 1 < sizeof(input_)) input_[used_++] = c;
-            else overflow_ = true;
-        }
+    for (unsigned i = 0; i < 128 && Serial.available(); ++i)
+        accept(usb_input_, static_cast<char>(Serial.read()), lidar::ControlSource::Usb);
+    tcp_.poll();
+    if (tcp_.take_disconnected()) {
+        tcp_input_ = LineInput{};
+        // The motor keeps its owner; only the scan destination is lost. A
+        // reconnecting host re-enables streaming.
+        if (frame_target_ == lidar::ControlSource::Wifi)
+            frame_target_ = lidar::ControlSource::None;
+    }
+    for (unsigned i = 0; i < 128; ++i) {
+        const int c = tcp_.read();
+        if (c < 0) break;
+        accept(tcp_input_, static_cast<char>(c), lidar::ControlSource::Wifi);
     }
 }
 
 void LidarConsole::poll_tx() {
-    for (unsigned i = 0; i < 4 && channels_.reply(reply_); ++i) {
+    for (unsigned i = 0; i < 4 && channels_.peek_reply(reply_); ++i) {
+        const bool to_usb = reply_.source != lidar::ControlSource::Wifi;
+        const bool to_tcp = reply_.source != lidar::ControlSource::Usb;
+        // A reply for the Wi-Fi host waits for its line slot instead of being
+        // dropped; it stays queued until the previous line is on the wire.
+        if (reply_.source == lidar::ControlSource::Wifi && tcp_.connected() && tcp_.busy())
+            break;
+        channels_.reply(reply_);
         if (reply_.type == bench::CommandType::Help) {
             human_output_.println(
                 "hello | status | ping | start | stop | target 5..6 | stream ros | stream off");
-        } else {
-            emit(reply_);
+            continue;
         }
+        if (reply_.ok && reply_.type == bench::CommandType::StreamRos &&
+            (reply_.source == lidar::ControlSource::Usb ||
+             reply_.source == lidar::ControlSource::Wifi))
+            frame_target_ = reply_.source;
+        if (reply_.type == bench::CommandType::StreamOff)
+            frame_target_ = lidar::ControlSource::None;
+        const size_t length = format_reply(reply_);
+        if (to_usb) send_usb(length);
+        if (to_tcp) send_tcp(length);
     }
     if (channels_.frame(frame_)) {
         LidarStatus status;
-        if (channels_.status(status) && status.active && status.streaming) emit_frame(frame_);
+        if (!channels_.status(status) || !status.active || !status.streaming) return;
+        if (frame_target_ == lidar::ControlSource::Usb) {
+            send_usb(format_frame(frame_));
+        } else if (frame_target_ == lidar::ControlSource::Wifi) {
+            // Never queue more than one frame: drop this one while the link
+            // is still sending the previous line.
+            if (tcp_.connected() && !tcp_.busy()) send_tcp(format_frame(frame_));
+            else tcp_.count_drop();
+        }
     }
 }
 #endif

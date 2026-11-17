@@ -93,24 +93,37 @@ remains `(+,+,+,+)` and left yaw remains `(-,+,-,+)`. This corrects mirrored
 horizontal and diagonal travel without changing the PS4 axis conventions;
 encoder odometry uses the matching lateral sign.
 
-## Source layout
+## Project layout
 
-The PlatformIO project keeps ownership boundaries explicit:
+The firmware has three layers: pure logic, hardware drivers, and application
+tasks and I/O. Headers live beside their implementations and use qualified
+include paths such as `app/telemetry.h` and `drivers/orc_hardware.h`.
 
 | Path | Contents and ownership |
 | --- | --- |
-| `src/` | Firmware entry points and hardware/runtime integration. |
-| `include/` | Project-wide public headers, board mappings, and generated configuration. |
-| `lib/<module>/` | Project-owned reusable headers grouped by module (`mecanum`, `odometry`, `control_loop`, etc.). |
-| `test/` | Host-side GoogleTest cases for project-owned modules. |
-| `lib/OhStemRobotics/` | Vendored OhStemRobotics implementation; do not edit during normal firmware work. |
+| `lib/<module>/` | Project-owned pure logic, tested natively (`control_loop`, `mecanum`, `odometry`, `lidar`, `teleop`, `telemetry`, etc.). |
+| `src/drivers/` | Hardware adapters, local motor PWM, interfaces and resource monitoring. |
+| `src/app/` | Entry point, FreeRTOS task wiring, firmware runtime and telemetry contracts. |
+| `src/net/` | Wi-Fi lifecycle, read-only HTTP status, and the one-client LiDAR TCP link (port 8770). |
+| `src/console/` | Diagnostic console and bounded line output. |
+| `src/lidar_io/` | LiDAR UART/PWM runtime and USB console I/O. |
+| `src/tools/` | Single-purpose wheel test and I2C scan entry points, selected by their build environments. |
+| `include/` | Generated configuration/build headers, `hardware_map.h`, and the secrets template and optional ignored local secrets. |
+| `test/` | Flat, domain-prefixed GoogleTest files compiled as one PlatformIO native suite. |
+| `lib/LDS02RR/` and `lib/OhStemRobotics/` | Vendored hardware libraries, separate from project-owned pure logic. |
 | `variants/` and `boards/` | Board definition and Arduino pin variant. |
 | `scripts/build/` | Build-time generation helpers. |
-| `.pio/` | PlatformIO build/dependency output; generated and not source. |
+| `.pio/` | Generated PlatformIO build/dependency output. |
 
-Project-owned module headers use qualified include paths such as
-`mecanum/mecanum.h` to make the owning module clear. The vendored library keeps
-its upstream-style includes.
+Dependencies point from app/tasks to drivers and pure logic. Project-owned
+`lib/` logic has no Arduino or FreeRTOS dependency; its existing telemetry
+and interface contracts are shared through qualified headers. Vendored
+libraries retain their upstream-style includes.
+
+LiDAR run ownership lives in `lib/lidar/control_owner.h`; the unused LD19
+parser and its tests have been removed. Tests stay directly in `test/`
+because PlatformIO compiles root-level test files as one suite; filenames
+are prefixed by domain rather than split into subdirectories.
 
 ## Build environments
 
@@ -148,7 +161,7 @@ next boot's reset reason can be checked with the chassis wheels lifted.
 
 ## Task ownership and timing
 
-Application tasks are created in `src/main.cpp`. Failed task creation is retried once per second.
+Application tasks are created in `src/app/main.cpp`. Failed task creation is retried once per second.
 
 | Task | Core | Priority | Stack | Ownership |
 | --- | --- | --- | --- | --- |
@@ -185,7 +198,7 @@ hardware discovery and diagnostic actions retain their own immediate stops.
 
 HTTP never accesses motor state; it only reads telemetry. `TelemetryMailbox`
 owns snapshot synchronization and aging, and its FreeRTOS critical-section
-adapter is in `include/task_channels.h`.
+adapter is in `src/app/task_channels.h`.
 The USB task samples resources separately. `/status` adds `control`
 with `cycle_us`, `max_cycle_us`, `deadline_misses`, and `snapshot_stale`. Serial
 reports the same timing counters. Internal watchdog names use
@@ -298,16 +311,16 @@ The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 include/hardware_map.h          I2C addresses, wheel ports and safety limits
 include/vehicle_measurements.h  measured encoder/IMU calibration
 include/robot_config.h          generated geometry (do not edit by hand)
-include/telemetry.h             telemetry snapshot and reader contracts
-include/task_channels.h         FreeRTOS critical-section adapter
-include/resource_monitor.h      CPU and RAM sampling interface
-include/wifi_telemetry.h        read-only Wi-Fi status service
-src/main.cpp                    task configuration, creation and scheduling
+src/app/telemetry.h             telemetry snapshot and reader contracts
+src/app/task_channels.h         FreeRTOS critical-section adapter
+src/drivers/resource_monitor.h      CPU and RAM sampling interface
+src/net/wifi_telemetry.h        read-only Wi-Fi status service
+src/app/main.cpp                    task configuration, creation and scheduling
 lib/control_loop/runtime_controller.h  host-testable integrated control cycle
 lib/telemetry/telemetry_mailbox.h   synchronized snapshot publication
 lib/sensors/mpu6050_poller.h     nonblocking MPU6050 initialization and gyro read
-src/resource_monitor.cpp        per-core CPU and heap resource sampling
-src/wheel_test.cpp              guarded wheel-port mapping utility
+src/drivers/resource_monitor.cpp        per-core CPU and heap resource sampling
+src/tools/wheel_test.cpp              guarded wheel-port mapping utility
 lib/<module>/                    reusable project-owned modules
 test/                            host-side unit tests
 platformio.ini                  build environments

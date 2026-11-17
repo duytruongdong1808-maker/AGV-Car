@@ -4,7 +4,7 @@
 #include <Wire.h>
 
 #include "hardware_map.h"
-#include "local_motor_pwm.h"
+#include "drivers/local_motor_pwm.h"
 
 namespace {
 

@@ -1,6 +1,6 @@
 #ifdef ARDUINO
 
-#include "wifi_telemetry.h"
+#include "net/wifi_telemetry.h"
 
 #include <ESPmDNS.h>
 #include <WiFi.h>

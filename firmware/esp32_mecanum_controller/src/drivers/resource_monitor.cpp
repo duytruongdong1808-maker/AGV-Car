@@ -1,6 +1,6 @@
 #ifdef ARDUINO
 
-#include "resource_monitor.h"
+#include "drivers/resource_monitor.h"
 
 #include <atomic>
 #include <cstdint>
