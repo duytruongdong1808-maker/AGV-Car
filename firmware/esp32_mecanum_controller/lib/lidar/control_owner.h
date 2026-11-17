@@ -10,14 +10,24 @@ enum class ControlSource : uint8_t {
     None,
     Ps4,
     Usb,
+    Wifi,
 };
 
 inline const char* control_source_name(ControlSource source) {
     switch (source) {
         case ControlSource::Ps4: return "ps4";
         case ControlSource::Usb: return "usb";
+        case ControlSource::Wifi: return "wifi";
         default: return "none";
     }
+}
+
+inline uint32_t heartbeat_timeout_ms(ControlSource source) {
+    return source == ControlSource::Wifi ? kWifiHeartbeatTimeoutMs : kHostHeartbeatTimeoutMs;
+}
+
+inline const char* heartbeat_reason(ControlSource source) {
+    return source == ControlSource::Wifi ? "wifi_heartbeat_timeout" : "host_heartbeat_timeout";
 }
 
 inline bool owns_heartbeat(ControlSource owner, ControlSource source) {

@@ -21,6 +21,10 @@ constexpr uint32_t kLidarFullDutyRaw = 1u << kLidarPwmBits;
 constexpr float kLidarOverspeedHz = 6.5f;
 constexpr uint32_t kLidarOverspeedDwellMs = 300;
 constexpr uint8_t kLidarOverspeedMinimumSamples = 3;
+// Host heartbeat (`ping`) deadlines. Wi-Fi runs tolerate short link drops;
+// tune kWifiHeartbeatTimeoutMs on the real robot.
+constexpr uint32_t kHostHeartbeatTimeoutMs = 4000;
+constexpr uint32_t kWifiHeartbeatTimeoutMs = 10000;
 
 inline bool duty_limit_valid(float maximum) {
     return std::isfinite(maximum) && maximum > 0.0f && maximum <= 1.0f;
@@ -106,10 +110,14 @@ inline bool feedback_healthy(uint32_t raw, float hz, bool positive_high,
 class Policy {
 public:
     explicit Policy(float maximum) : maximum_(maximum) {}
-    bool start(uint32_t now, bool hardware_ready, bool diagnostic) {
+    bool start(uint32_t now, bool hardware_ready, bool diagnostic,
+               uint32_t heartbeat_timeout_ms = kHostHeartbeatTimeoutMs,
+               const char* heartbeat_reason = "host_heartbeat_timeout") {
         if (!duty_limit_valid(maximum_)) { stop("motor_power_unverified"); return false; }
         if (!hardware_ready || diagnostic) { stop("hardware_interlock"); return false; }
         active_ = true;
+        heartbeat_timeout_ms_ = heartbeat_timeout_ms;
+        heartbeat_reason_ = heartbeat_reason;
         started_ = heartbeat_ = now;
         have_packet_ = false;
         reset_overspeed();
@@ -141,7 +149,7 @@ public:
     void check(uint32_t now, bool healthy, float hz, float target) {
         if (!active_) return;
         if (!healthy) { stop("hardware_interlock"); return; }
-        if (now - heartbeat_ >= 4000) { stop("host_heartbeat_timeout"); return; }
+        if (now - heartbeat_ >= heartbeat_timeout_ms_) { stop(heartbeat_reason_); return; }
         switch (bench::evaluateStop(true, have_packet_, now, started_, last_packet_, hz, target)) {
             case bench::StopReason::StartupTimeout: stop("startup_timeout"); break;
             case bench::StopReason::FeedbackLost: stop("packet_timeout"); break;
@@ -165,5 +173,7 @@ private:
     uint32_t started_ = 0, heartbeat_ = 0, last_packet_ = 0;
     uint32_t overspeed_started_ = 0;
     const char* reason_ = "boot_stop";
+    uint32_t heartbeat_timeout_ms_ = kHostHeartbeatTimeoutMs;
+    const char* heartbeat_reason_ = "host_heartbeat_timeout";
 };
 }  // namespace lidar

@@ -189,3 +189,26 @@ TEST(LidarPs4Control, CircleHeldThroughSuppressedStartDoesNotRestartLater) {
         nullptr, 0);
     EXPECT_FALSE(next_cycle.start_from_ps4);
 }
+
+TEST(LidarControlOwner, WifiIsANamedSource) {
+    EXPECT_STREQ(lidar::control_source_name(lidar::ControlSource::Wifi), "wifi");
+}
+
+TEST(LidarControlOwner, HeartbeatTimeoutAndReasonDependOnSource) {
+    EXPECT_EQ(lidar::heartbeat_timeout_ms(lidar::ControlSource::Usb), 4000u);
+    EXPECT_EQ(lidar::heartbeat_timeout_ms(lidar::ControlSource::Ps4), 4000u);
+    EXPECT_EQ(lidar::heartbeat_timeout_ms(lidar::ControlSource::Wifi), 10000u);
+    EXPECT_STREQ(lidar::heartbeat_reason(lidar::ControlSource::Usb), "host_heartbeat_timeout");
+    EXPECT_STREQ(lidar::heartbeat_reason(lidar::ControlSource::Wifi), "wifi_heartbeat_timeout");
+}
+
+TEST(LidarControlOwner, OnlyTheWifiOwnerRefreshesAWifiRun) {
+    lidar::Policy policy(lidar::effective_max_duty(0, true));
+    ASSERT_TRUE(policy.start(0, true, false));
+    EXPECT_FALSE(lidar::refresh_heartbeat_if_owned(
+        policy, lidar::ControlSource::Wifi, lidar::ControlSource::Usb, 100));
+    EXPECT_TRUE(lidar::refresh_heartbeat_if_owned(
+        policy, lidar::ControlSource::Wifi, lidar::ControlSource::Wifi, 100));
+    EXPECT_FALSE(lidar::start_permitted(true, lidar::ControlSource::Wifi,
+                                        lidar::ControlSource::Ps4));
+}

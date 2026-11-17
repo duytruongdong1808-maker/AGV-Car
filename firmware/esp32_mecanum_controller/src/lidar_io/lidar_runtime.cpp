@@ -124,7 +124,9 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     if (!lidar::start_permitted(policy_.active(), control_source_, source))
         return false;
     if (policy_.active()) return true;
-    if (!policy_.start(millis(), healthy_ && pwm_.ready() && counter_ready_, diagnostic_)) return false;
+    if (!policy_.start(millis(), healthy_ && pwm_.ready() && counter_ready_, diagnostic_,
+                       lidar::heartbeat_timeout_ms(source), lidar::heartbeat_reason(source)))
+        return false;
     decoder_.init();
     packet_diagnostics_.reset_sequence();
     scan_.reset();

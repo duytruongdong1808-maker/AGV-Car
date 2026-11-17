@@ -362,3 +362,31 @@ TEST(LidarSafety, DuplicateOnlyStreamDoesNotRefreshPacketWatchdog) {
     EXPECT_TRUE(diagnostics.observe_checksum_valid(packet, sizeof(packet)));
     EXPECT_EQ(diagnostics.duplicate_indices, 75u); // Run baseline resets, diagnostics do not.
 }
+TEST(LidarSafety, WifiRunSurvivesNineSecondsWithoutPing) {
+    lidar::Policy policy(lidar::effective_max_duty(0, true));
+    ASSERT_TRUE(policy.start(0, true, false, lidar::kWifiHeartbeatTimeoutMs,
+                             "wifi_heartbeat_timeout"));
+    policy.packet(9999);
+    policy.check(9999, true, 5, 5);
+    EXPECT_TRUE(policy.active());
+}
+TEST(LidarSafety, WifiRunStopsAtTenSecondsWithWifiReason) {
+    lidar::Policy policy(lidar::effective_max_duty(0, true));
+    ASSERT_TRUE(policy.start(0, true, false, lidar::kWifiHeartbeatTimeoutMs,
+                             "wifi_heartbeat_timeout"));
+    policy.packet(9999);
+    policy.check(10000, true, 5, 5);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "wifi_heartbeat_timeout");
+}
+TEST(LidarSafety, RestartAfterWifiRunUsesDefaultHostTimeout) {
+    lidar::Policy policy(lidar::effective_max_duty(0, true));
+    ASSERT_TRUE(policy.start(0, true, false, lidar::kWifiHeartbeatTimeoutMs,
+                             "wifi_heartbeat_timeout"));
+    policy.stop("host_stop");
+    ASSERT_TRUE(policy.start(20000, true, false));
+    policy.packet(23999);
+    policy.check(24000, true, 5, 5);
+    EXPECT_FALSE(policy.active());
+    EXPECT_STREQ(policy.reason(), "host_heartbeat_timeout");
+}
