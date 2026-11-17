@@ -1,0 +1,419 @@
+<!-- 04-minimal-soft
+Calm graphite and chalk glass over pale blue and sage light fields.
+The oversized health sentence and open left column retain the quiet hierarchy.
+An inset SLAM surface brings cell detail and a scaled mecanum footprint into focus.
+Large motion numerals and fine calibrated tracks sit below the map, without extra cards.
+-->
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04-minimal-soft · Mecanum Overview</title>
+<style>
+
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#121b20;--text:#f1f5f3;--muted:#b9c7cc;--accent:#b2d3f5;--accent-soft:#2b4052;--good:#a0dfbe;--warn:#ffd291;--warn-soft:rgba(119,77,27,.21);--line:rgba(204,225,232,.16);--glass:rgba(24,34,39,.62);--solid:#202e35;--edge:rgba(224,242,244,.21);--shine:rgba(255,255,255,.055);--shadow:rgba(0,10,16,.24);--map-bg:#17242b;--free:#2e4048;--wall:#b6c6c9;--wall-hi:#e9f2ef;--occupied:#758b94;--grid:#5a727b;--cell:#9bafb4;--cost:#a6c9c1;--robot-hi:#eef9ff;--orb-a:rgba(85,128,154,.34);--orb-b:rgba(82,126,110,.19);--orb-c:rgba(130,146,142,.12)}
+:root[data-theme="light"]{color-scheme:light;--bg:#eaf0ed;--text:#20312e;--muted:#4c6262;--accent:#315d83;--accent-soft:#deebf3;--good:#256746;--warn:#774a10;--warn-soft:rgba(242,184,89,.18);--line:rgba(65,92,88,.17);--glass:rgba(255,255,255,.57);--solid:#f2f7f5;--edge:rgba(255,255,255,.86);--shine:rgba(255,255,255,.36);--shadow:rgba(47,78,78,.10);--map-bg:#d5dfdc;--free:#eef2e9;--wall:#566c71;--wall-hi:#adc0bb;--occupied:#81948f;--grid:#bdcdc5;--cell:#97ada3;--cost:#4e9c84;--robot-hi:#f4fbff;--orb-a:rgba(128,178,210,.35);--orb-b:rgba(137,193,171,.31);--orb-c:rgba(255,255,255,.75)}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 'Segoe UI',Arial,sans-serif}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(ellipse at 78% 22%,var(--orb-a),transparent 53%),radial-gradient(ellipse at 24% 86%,var(--orb-b),transparent 55%),radial-gradient(ellipse at 95% 88%,var(--orb-c),transparent 40%);pointer-events:none}
+h1,h2,p,dl,dd{margin:0}h2{font-size:16px;font-weight:600}button{font:inherit;color:inherit;cursor:pointer}.icon{width:20px;height:20px;flex:none;vertical-align:middle}
+.glass{background:linear-gradient(135deg,var(--shine),transparent 44%),var(--glass);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--shine),inset 0 -1px 0 var(--line),0 4px 9px var(--shadow),0 22px 52px -24px var(--shadow);backdrop-filter:blur(20px) saturate(135%);-webkit-backdrop-filter:blur(20px) saturate(135%)}
+.app{display:grid;grid-template-columns:196px minmax(0,1fr);min-height:100vh}.workspace{min-width:0}.sidebar{display:flex;flex-direction:column;padding:32px 20px;border-width:0 1px 0 0}.brand{display:flex;gap:12px;align-items:center;font-size:20px;font-weight:650;letter-spacing:-.5px}.brand>.icon{width:30px;height:30px;color:var(--accent)}.brand small{display:block;font-size:11px;font-weight:400;letter-spacing:.3px;color:var(--muted)}nav{margin-top:52px}nav ul{list-style:none;margin:0;padding:0}.nav-item{display:flex;align-items:center;gap:12px;padding:14px 12px;margin:6px 0;color:var(--muted);font-size:13px;border-radius:12px;white-space:nowrap}.nav-item.selected{background:linear-gradient(125deg,var(--accent-soft),transparent);color:var(--accent);box-shadow:inset 0 1px 0 var(--edge);font-weight:600}.sidebar-foot{margin-top:auto;padding:30px 12px 0;font-size:12px;color:var(--muted)}.sidebar-foot span{font-size:11px}
+.topbar{display:flex;align-items:center;gap:20px;min-height:78px;padding:16px 36px;border-width:0 0 1px}.pill{display:flex;align-items:center;gap:8px;padding:8px 13px;border:1px solid color-mix(in srgb,var(--warn) 28%,transparent);box-shadow:inset 0 1px 0 var(--shine),0 2px 8px var(--shadow);border-radius:100px;background:var(--warn-soft);font-size:12px;font-weight:600;white-space:nowrap}.pill .icon{width:17px;height:17px}.warn{color:var(--warn)}.source{color:var(--muted);font-size:12px}.live-dot{display:inline-block;width:6px;height:6px;margin-right:9px;border-radius:50%;background:var(--good);box-shadow:0 0 0 4px color-mix(in srgb,var(--good) 10%,transparent);animation:heartbeat 3s ease-in-out infinite}
+@keyframes heartbeat{50%{box-shadow:0 0 0 6px transparent}}
+.theme-toggle{margin-left:auto;display:flex;align-items:center;justify-content:center;gap:9px;min-height:44px;border:1px solid var(--line);border-radius:24px;background:var(--shine);padding:8px 14px;font-size:12px;white-space:nowrap;transition:background 180ms,box-shadow 180ms,border-color 180ms}.theme-toggle:hover{background:var(--accent-soft);border-color:var(--accent)}.theme-toggle:active{box-shadow:inset 0 2px 5px var(--shadow)}button:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+.eyebrow{display:block;font-size:12px;letter-spacing:1.3px;text-transform:uppercase;color:var(--muted)}.measured{font-size:11px;letter-spacing:0;text-transform:none;margin-left:8px}.page-title{font-size:28px;font-weight:500;letter-spacing:-1px;margin-bottom:24px}.health-row{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;font-size:14px}.health-row dt{display:flex;align-items:center;gap:10px;white-space:nowrap}.health-row dt .icon{width:25px;height:25px;color:var(--good);padding:5px;border:1px solid color-mix(in srgb,var(--good) 24%,transparent);border-radius:50%;background:color-mix(in srgb,var(--good) 7%,transparent);box-shadow:inset 0 1px 0 var(--shine),0 0 10px color-mix(in srgb,var(--good) 5%,transparent)}.health-row dd{color:var(--muted);text-align:right;font-size:12px}.health-row.warn{position:relative;background:var(--warn-soft);padding:15px 14px 21px;border-radius:14px;margin-bottom:10px;overflow:hidden}.health-row.warn dt,.health-row.warn dd,.health-row.warn .icon{color:var(--warn)}.health-row.warn .icon{border-color:color-mix(in srgb,var(--warn) 35%,transparent);background:color-mix(in srgb,var(--warn) 9%,transparent);box-shadow:0 0 13px color-mix(in srgb,var(--warn) 10%,transparent)}.age-meter{position:absolute;bottom:0;left:14px;right:14px;height:3px;background:color-mix(in srgb,var(--warn) 12%,transparent);border-radius:2px;overflow:hidden}.age-meter::before{content:"";display:block;width:90%;height:100%;background:linear-gradient(90deg,color-mix(in srgb,var(--warn) 30%,transparent),var(--warn));border-radius:inherit}.health-row.info{margin-top:12px;border-top:1px solid var(--line)}.health-row.info .icon{color:var(--muted);border-color:var(--line);background:var(--shine)}
+.panel-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px}.panel-heading span{font-size:12px;color:var(--muted)}.map-panel{min-width:0;border-radius:22px;overflow:hidden}.map-viewport{position:relative;min-height:0;aspect-ratio:760/460;background:var(--map-bg);overflow:hidden;isolation:isolate}.map{display:block;width:100%;height:100%}.map-scale{position:absolute;bottom:13px;right:17px;text-align:center;color:var(--muted);font-size:11px;line-height:1.4}.map-scale i{display:block;height:6px;width:var(--map-unit,60px);border:1px solid currentColor;border-top:0}.axis-label{position:absolute;color:var(--muted);font-size:11px;line-height:1.4;background:var(--map-bg);padding:2px}.axis-x{left:var(--axis-x);top:var(--axis-bottom)}.axis-y{left:var(--axis-left);top:var(--axis-y)}.map-legend{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;padding:14px 12px;font-size:11px;color:var(--muted)}.map-legend>span{display:flex;align-items:center;gap:7px}.key{display:inline-block;width:7px;height:7px;border-radius:50%}.robot-key{background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 10%,transparent)}.scan-key{background:var(--warn);opacity:.7}.wall-key{background:var(--wall);border-radius:1px}.reading{min-width:0}.reading h2{font-size:12px;color:var(--muted);font-weight:400}.number{font-variant-numeric:tabular-nums;letter-spacing:-2px;font-size:44px;line-height:1.2;font-weight:400}.number small{font-size:13px;letter-spacing:0;margin-left:6px;color:var(--muted)}.mini-instrument{display:block;width:100%;height:22px;margin-top:10px;color:var(--accent)}.direction{color:var(--accent);width:29px;height:29px}.subtle{color:var(--muted)}
+@supports not (backdrop-filter:blur(1px)){.glass{background:var(--solid)!important;backdrop-filter:none;-webkit-backdrop-filter:none}}
+@media(prefers-reduced-transparency:reduce){.glass{background:var(--solid)!important;backdrop-filter:none;-webkit-backdrop-filter:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media(max-width:1100px){.app{grid-template-columns:166px minmax(0,1fr)}.sidebar{padding:25px 12px}.topbar{padding:14px 22px;gap:12px}.fresh{display:block}.source{font-size:11px}}
+@media(max-width:760px){.app{display:block}.sidebar{padding:18px 16px;border-width:0 0 1px}.brand{font-size:18px}.brand small,.sidebar-foot{display:none}nav{margin-top:18px}nav ul{display:flex;flex-wrap:wrap;gap:5px}.nav-item{padding:9px 10px;margin:0;gap:7px;font-size:12px;border-radius:8px}.nav-item .icon{width:16px;height:16px}.topbar{padding:14px 16px;flex-wrap:wrap;gap:10px}.source{order:3;width:100%}.fresh{display:inline}.theme-toggle{padding:8px 11px}.pill{font-size:11px}.map-legend{gap:12px;padding:12px 6px}.panel-heading{padding:16px}.number small{font-size:12px}.map-scale{bottom:8px;right:12px}.map-panel{border-radius:18px}}
+
+@media(min-width:761px){.map-viewport{height:390px;aspect-ratio:auto}}
+main{padding:28px 38px}.overview-grid{display:grid;grid-template-columns:320px minmax(0,1fr);gap:44px}.health-headline{font-size:46px;line-height:1.13;letter-spacing:-1.9px;font-weight:350;margin:18px 0 30px;max-width:300px}.health-headline span{color:var(--warn)}.health-list{margin-top:0}.health-row:nth-child(2){flex-wrap:wrap;gap:2px}.health-row:nth-child(2) dd{padding-left:35px;width:100%;text-align:left}.map-panel{padding:0 10px}.map-viewport{border:1px solid var(--line);border-radius:15px}.panel-heading{padding:19px 12px}.map-legend{padding:14px 0}.motion-strip{display:grid;grid-template-columns:1.45fr repeat(3,minmax(0,1fr));gap:20px;padding:24px 4px 0;margin-top:26px;border-top:1px solid var(--line)}.motion-state h2{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:500;letter-spacing:-.6px;margin-top:12px;white-space:nowrap}.motion-state .direction{width:22px;height:22px}.reading .number{margin-top:7px;font-size:44px}.reading .number small{display:block;margin:2px 0 0}.mini-instrument{opacity:.8}.health-row.warn{border-color:color-mix(in srgb,var(--warn) 22%,transparent);box-shadow:inset 0 1px 0 var(--shine),0 12px 30px -20px var(--shadow)}
+@media(min-width:761px) and (max-width:1200px){main{padding:28px}.overview-grid{grid-template-columns:270px minmax(0,1fr);gap:24px}.motion-strip{grid-template-columns:repeat(3,minmax(0,1fr))}.motion-state{grid-column:1/-1}.reading .number{font-size:36px}.health-headline{font-size:40px}}
+@media(max-width:760px){main{padding:26px 20px}.overview-grid{display:block}.health-headline{font-size:42px;max-width:280px}.health-list{margin-bottom:32px}.reading .number{font-size:35px}.page-title{font-size:25px}.motion-strip{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 15px;margin-top:22px;padding:24px 0}.motion-state{grid-column:1/-1}.map-panel{padding:0 7px}.panel-heading{padding:16px 9px}}
+
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar glass">
+<div class="brand">
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M8 3h8 M12 3v4 M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M8 13h.01 M16 13h.01 M9 17h6"/>
+</svg>
+<span>Mecanum<small>Robot dashboard</small>
+</span>
+</div>
+<nav aria-label="Main navigation">
+<ul>
+<li class="nav-item selected" aria-current=page>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3h7v7H3z M14 3h7v4h-7z M14 10h7v11h-7z M3 14h7v7H3z"/>
+</svg>
+<span>Overview</span>
+</li>
+<li class="nav-item " >
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M6 12h.01 M18 12h.01 M12 8v8 M8 12h8 M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3l-3-3h-2l-3 3H5a2 2 0 0 1-2-2z"/>
+</svg>
+<span>Manual control</span>
+</li>
+<li class="nav-item " >
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 19V9 M10 19V4 M16 19v-7 M22 19H2"/>
+</svg>
+<span>Details</span>
+</li>
+<li class="nav-item " >
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 12 19 5 M12 3a9 9 0 1 0 9 9 M12 7a5 5 0 1 0 5 5 M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/>
+</svg>
+<span>LiDAR</span>
+</li>
+<li class="nav-item " >
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 6h16 M4 12h16 M4 18h16 M8 3v6 M16 9v6 M10 15v6"/>
+</svg>
+<span>Settings</span>
+</li>
+</ul>
+</nav>
+<div class="sidebar-foot">ROS 2 + ESP32<br>
+<span>Overview / design study</span>
+</div>
+</aside>
+<div class="workspace">
+<header class="topbar glass">
+<div class="pill warn">
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 3 2.8 20h18.4L12 3z M12 9v5 M12 17h.01"/>
+</svg>
+<span>1 need attention</span>
+</div>
+<div class="source">
+<span class="live-dot">
+</span>ROS gateway<span class="fresh"> · Data fresh · Updated 0.3 s ago</span>
+</div>
+<button class="theme-toggle" type="button" aria-label="Switch to light theme">
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 2v20"/>
+</svg>
+<span>Light theme</span>
+</button>
+</header>
+<main>
+<h1 class="page-title">Overview</h1>
+<div class="overview-grid">
+<section aria-labelledby="health-title">
+<h2 class="eyebrow" id="health-title">System health</h2>
+<p class="health-headline">
+<span>1 of 7</span>
+<br>need attention.</p>
+<dl class="health-list">
+<div class="health-row warn glass">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 3 2.8 20h18.4L12 3z M12 9v5 M12 17h.01"/>
+</svg>LiDAR</dt>
+<dd>Scan stale (1.8 s)<span class="age-meter" aria-hidden="true">
+</span>
+</dd>
+</div>
+<div class="health-row good">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m5 12 4 4L19 6"/>
+</svg>Link</dt>
+<dd>Connected · 127.0.0.1:8765</dd>
+</div>
+<div class="health-row good">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m5 12 4 4L19 6"/>
+</svg>Odometry</dt>
+<dd>Live</dd>
+</div>
+<div class="health-row good">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m5 12 4 4L19 6"/>
+</svg>IMU</dt>
+<dd>Ready</dd>
+</div>
+<div class="health-row good">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m5 12 4 4L19 6"/>
+</svg>Motors</dt>
+<dd>4/4 enabled</dd>
+</div>
+<div class="health-row good">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m5 12 4 4L19 6"/>
+</svg>Localization</dt>
+<dd>Live</dd>
+</div>
+<div class="health-row good">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="m5 12 4 4L19 6"/>
+</svg>E-stop</dt>
+<dd>Released</dd>
+</div>
+<div class="health-row info">
+<dt>
+<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<path d="M12 16v-4 M12 8h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z"/>
+</svg>Battery</dt>
+<dd>11.8 V · 72%</dd>
+</div>
+</dl>
+</section>
+<div class="drive">
+<section class="map-panel glass" aria-labelledby="map-title">
+<div class="panel-heading">
+<h2 id="map-title">Map</h2>
+<span>Robot position</span>
+</div>
+<div class="map-viewport">
+<svg class="map" viewBox="0 0 760 460" role="img" aria-label="SLAM occupancy map. Fine cells show free space; pale walls and cost halos bound a room with two obstacles. A 0.4 metre mecanum chassis heads 87 degrees from positive X, with a fading trail to the right. Dim amber rays and returns are the stale LiDAR scan. Grid spacing and scale bar are one metre.">
+<defs>
+<pattern id="cells" width="160" height="124" patternUnits="userSpaceOnUse">
+<path d="M40 52h4v4h-4z M104 80h4v4h-4z M72 60h4v4h-4z M52 100h4v4h-4z M120 100h4v4h-4z M128 20h4v4h-4z M128 64h4v4h-4z M60 100h4v4h-4z M0 0h4v4h-4z M92 116h4v4h-4z M148 52h4v4h-4z M16 16h4v4h-4z M56 116h4v4h-4z M56 88h4v4h-4z M8 52h4v4h-4z M104 76h4v4h-4z M112 4h4v4h-4z M84 68h4v4h-4z M124 88h4v4h-4z M28 80h4v4h-4z M92 0h4v4h-4z M36 92h4v4h-4z M20 12h4v4h-4z M4 56h4v4h-4z M40 68h4v4h-4z M84 48h4v4h-4z M124 16h4v4h-4z M44 84h4v4h-4z M8 60h4v4h-4z M60 8h4v4h-4z M48 24h4v4h-4z M148 92h4v4h-4z M16 12h4v4h-4z M140 60h4v4h-4z M140 104h4v4h-4z M96 24h4v4h-4z M84 116h4v4h-4z M36 112h4v4h-4z M136 52h4v4h-4z M72 44h4v4h-4z M112 64h4v4h-4z M96 40h4v4h-4z M124 48h4v4h-4z M68 0h4v4h-4z M20 20h4v4h-4z M124 0h4v4h-4z M124 8h4v4h-4z M140 76h4v4h-4z M132 28h4v4h-4z M144 76h4v4h-4z M80 68h4v4h-4z M156 12h4v4h-4z M44 84h4v4h-4z M40 80h4v4h-4z M88 104h4v4h-4z M84 44h4v4h-4z M152 116h4v4h-4z M76 28h4v4h-4z M24 20h4v4h-4z M16 116h4v4h-4z M44 96h4v4h-4z M108 44h4v4h-4z M40 84h4v4h-4z M8 84h4v4h-4z M132 112h4v4h-4z M60 52h4v4h-4z M40 120h4v4h-4z M148 0h4v4h-4z M88 60h4v4h-4z M128 48h4v4h-4z M60 116h4v4h-4z M60 20h4v4h-4z M140 8h4v4h-4z M112 100h4v4h-4z M104 96h4v4h-4z M120 4h4v4h-4z M72 4h4v4h-4z M64 84h4v4h-4z M72 4h4v4h-4z M104 28h4v4h-4z M40 48h4v4h-4z M16 108h4v4h-4z M84 80h4v4h-4z M36 16h4v4h-4z M120 4h4v4h-4z M64 16h4v4h-4z M132 116h4v4h-4z M120 0h4v4h-4z M52 112h4v4h-4z M92 100h4v4h-4z M36 112h4v4h-4z M92 76h4v4h-4z M108 60h4v4h-4z M148 112h4v4h-4z M120 36h4v4h-4z M32 68h4v4h-4z M148 32h4v4h-4z M32 96h4v4h-4z M0 48h4v4h-4z M32 120h4v4h-4z M4 32h4v4h-4z M148 40h4v4h-4z M60 108h4v4h-4z M148 52h4v4h-4z M64 84h4v4h-4z M100 96h4v4h-4z M32 16h4v4h-4z M36 12h4v4h-4z M100 12h4v4h-4z M44 0h4v4h-4z M112 100h4v4h-4z M36 8h4v4h-4z M28 80h4v4h-4z M72 16h4v4h-4z M76 68h4v4h-4z M80 48h4v4h-4z M124 112h4v4h-4z M56 76h4v4h-4z M40 20h4v4h-4z M44 108h4v4h-4z M96 24h4v4h-4z M140 96h4v4h-4z M8 76h4v4h-4z M128 108h4v4h-4z M12 100h4v4h-4z M0 48h4v4h-4z M116 108h4v4h-4z M16 48h4v4h-4z M144 20h4v4h-4z M56 32h4v4h-4z" fill="var(--cell)" opacity=".16"/>
+</pattern>
+<pattern id="metric-grid" width="80" height="80" x="100" y="70" patternUnits="userSpaceOnUse">
+<path d="M80 0H0V80" fill="none" stroke="var(--grid)" stroke-width=".8"/>
+</pattern>
+<pattern id="unknown" width="12" height="12" patternUnits="userSpaceOnUse">
+<path d="M2 2h1" stroke="var(--grid)" stroke-width="1" opacity=".5"/>
+</pattern>
+<linearGradient id="trail" x1="550" y1="180" x2="380" y2="240" gradientUnits="userSpaceOnUse">
+<stop stop-color="var(--accent)" stop-opacity="0"/>
+<stop offset="1" stop-color="var(--accent)"/>
+</linearGradient>
+<linearGradient id="cone" x1="0" y1="0" x2="0" y2="-95" gradientUnits="userSpaceOnUse">
+<stop stop-color="var(--accent)" stop-opacity=".25"/>
+<stop offset="1" stop-color="var(--accent)" stop-opacity="0"/>
+</linearGradient>
+<linearGradient id="chassis" x2="1" y2="1">
+<stop stop-color="var(--robot-hi)"/>
+<stop offset="1" stop-color="var(--accent)"/>
+</linearGradient>
+<clipPath id="room">
+<path d="M100 70H660V390H440V350H300V390H100Z"/>
+</clipPath>
+<g id="wheel">
+<rect x="-3" y="-6" width="6" height="12" rx="1.5" fill="var(--map-bg)" stroke="var(--robot-hi)" stroke-width="1"/>
+<path d="m-2-4 4 3m-4 1 4 3m-4 1 3 2" stroke="var(--accent)" stroke-width="1"/>
+</g>
+</defs>
+<rect width="760" height="460" fill="var(--map-bg)"/>
+<rect width="760" height="460" fill="url(#unknown)"/>
+<path d="M100 70H660V390H440V350H300V390H100Z" fill="var(--free)"/>
+<g clip-path="url(#room)">
+<rect width="760" height="460" fill="url(#cells)"/>
+<rect width="760" height="460" fill="url(#metric-grid)"/>
+<g fill="none" stroke="var(--cost)" stroke-linejoin="round">
+<path d="M300 390H100V70H660V390H440V350M300 350v40 M200 130h100v80H200z M490 255h90v65H490z" stroke-width="38" opacity=".07"/>
+<path d="M300 390H100V70H660V390H440V350M300 350v40 M200 130h100v80H200z M490 255h90v65H490z" stroke-width="24" opacity=".12"/>
+<path d="M300 390H100V70H660V390H440V350M300 350v40 M200 130h100v80H200z M490 255h90v65H490z" stroke-width="14" opacity=".16"/>
+</g>
+</g>
+<path d="M300 390H100V70H660V390H440V350M300 350v40" fill="none" stroke="var(--wall)" stroke-width="7" stroke-linecap="square"/>
+<path d="M200 130h100v80H200z M490 255h90v65H490z" fill="var(--occupied)" stroke="var(--wall)" stroke-width="4"/>
+<path d="M106 78h548M108 78v304M205 136h90M495 261h80" fill="none" stroke="var(--wall-hi)" stroke-width="1" opacity=".65"/>
+<path d="M108 66h24v4m36-4h32v4m100-4h16v4m88-4h20v4m152 314h40v4M96 122v24h4m-4 112v36h4M656 98v16h8v36h-4m-4 132v28h8v36h-4" stroke="var(--wall)" stroke-width="3" fill="none" opacity=".5"/>
+<path d="M380 240L104.1 215.9 M380 240L268.0 210.0 M380 240L299.3 202.4 M380 240L299.7 183.8 M380 240L299.4 159.4 M380 240L264.1 74.5 M380 240L302.7 74.1 M380 240L335.7 74.8 M380 240L365.5 74.6 M380 240L394.5 74.6 M380 240L424.3 74.8 M380 240L457.3 74.1 M380 240L495.9 74.5 M380 240L545.5 74.5 M380 240L615.9 74.8 M380 240L655.5 111.5 M380 240L655.3 166.2 M380 240L655.9 215.9 M380 240L552.3 255.1 M380 240L490.1 269.5 M380 240L490.6 291.6 M380 240L490.6 317.4 M380 240L525.7 385.7 M380 240L482.1 385.8 M380 240L447.6 385.0 M380 240L277.9 385.8 M380 240L234.3 385.7 M380 240L172.8 385.1" fill="none" stroke="var(--warn)" stroke-width=".8" opacity=".11"/>
+<g fill="var(--warn)" opacity=".52">
+<circle cx="104.1" cy="215.9" r="2.2"/>
+<circle cx="209.6" cy="210.0" r="2.2"/>
+<circle cx="268.0" cy="210.0" r="2.2"/>
+<circle cx="297.3" cy="209.9" r="2.2"/>
+<circle cx="299.3" cy="202.4" r="2.2"/>
+<circle cx="299.5" cy="193.5" r="2.2"/>
+<circle cx="299.7" cy="183.8" r="2.2"/>
+<circle cx="299.6" cy="172.5" r="2.2"/>
+<circle cx="299.4" cy="159.4" r="2.2"/>
+<circle cx="299.7" cy="144.2" r="2.2"/>
+<circle cx="264.1" cy="74.5" r="2.2"/>
+<circle cx="284.5" cy="74.6" r="2.2"/>
+<circle cx="302.7" cy="74.1" r="2.2"/>
+<circle cx="319.8" cy="74.6" r="2.2"/>
+<circle cx="335.7" cy="74.8" r="2.2"/>
+<circle cx="350.8" cy="74.6" r="2.2"/>
+<circle cx="365.5" cy="74.6" r="2.2"/>
+<circle cx="380.0" cy="75.0" r="2.2"/>
+<circle cx="394.5" cy="74.6" r="2.2"/>
+<circle cx="409.2" cy="74.6" r="2.2"/>
+<circle cx="424.3" cy="74.8" r="2.2"/>
+<circle cx="440.2" cy="74.6" r="2.2"/>
+<circle cx="457.3" cy="74.1" r="2.2"/>
+<circle cx="475.5" cy="74.6" r="2.2"/>
+<circle cx="495.9" cy="74.5" r="2.2"/>
+<circle cx="518.8" cy="74.5" r="2.2"/>
+<circle cx="545.5" cy="74.5" r="2.2"/>
+<circle cx="576.9" cy="74.8" r="2.2"/>
+<circle cx="615.9" cy="74.8" r="2.2"/>
+<circle cx="655.4" cy="81.0" r="2.2"/>
+<circle cx="655.5" cy="111.5" r="2.2"/>
+<circle cx="655.3" cy="139.8" r="2.2"/>
+<circle cx="655.3" cy="166.2" r="2.2"/>
+<circle cx="655.7" cy="191.4" r="2.2"/>
+<circle cx="655.9" cy="215.9" r="2.2"/>
+<circle cx="655.0" cy="240.0" r="2.2"/>
+<circle cx="552.3" cy="255.1" r="2.2"/>
+<circle cx="490.3" cy="259.4" r="2.2"/>
+<circle cx="490.1" cy="269.5" r="2.2"/>
+<circle cx="490.9" cy="280.4" r="2.2"/>
+<circle cx="490.6" cy="291.6" r="2.2"/>
+<circle cx="490.9" cy="304.0" r="2.2"/>
+<circle cx="490.6" cy="317.4" r="2.2"/>
+<circle cx="553.1" cy="385.3" r="2.2"/>
+<circle cx="525.7" cy="385.7" r="2.2"/>
+<circle cx="502.1" cy="385.5" r="2.2"/>
+<circle cx="482.1" cy="385.8" r="2.2"/>
+<circle cx="464.0" cy="385.5" r="2.2"/>
+<circle cx="447.6" cy="385.0" r="2.2"/>
+<circle cx="296.0" cy="385.5" r="2.2"/>
+<circle cx="277.9" cy="385.8" r="2.2"/>
+<circle cx="257.9" cy="385.5" r="2.2"/>
+<circle cx="234.3" cy="385.7" r="2.2"/>
+<circle cx="206.9" cy="385.3" r="2.2"/>
+<circle cx="172.8" cy="385.1" r="2.2"/>
+</g>
+<path d="M550 180C520 180 500 200 470 210S420 235 380 240" fill="none" stroke="url(#trail)" stroke-width="11" opacity=".09"/>
+<path d="M550 180C520 180 500 200 470 210S420 235 380 240" fill="none" stroke="url(#trail)" stroke-width="2.5" stroke-linecap="round"/>
+<g transform="translate(380 240) rotate(3)">
+<path d="M0 0-48-84Q0-114 48-84Z" fill="url(#cone)"/>
+<circle r="29" fill="none" stroke="var(--accent)" stroke-width="1" opacity=".22"/>
+<path d="M-35 0h8m54 0h8M0 27v8" stroke="var(--accent)" stroke-width="1" opacity=".55"/>
+<rect x="-11" y="-16" width="22" height="32" rx="4" fill="url(#chassis)" stroke="var(--robot-hi)" stroke-width="1.2"/>
+<rect x="-7" y="-10" width="14" height="20" rx="2" fill="var(--map-bg)" opacity=".7"/>
+<path d="M-6-12h12M-6 12h12" stroke="var(--robot-hi)" stroke-width="1"/>
+<circle r="4" fill="var(--accent)" stroke="var(--robot-hi)" stroke-width="1"/>
+<use href="#wheel" x="-13" y="-10"/>
+<use href="#wheel" x="13" y="10"/>
+<g transform="scale(-1 1)">
+<use href="#wheel" x="-13" y="-10"/>
+<use href="#wheel" x="13" y="10"/>
+</g>
+<path d="M0-25-4-19h8Z" fill="var(--robot-hi)"/>
+</g>
+<g stroke="var(--muted)" stroke-width="1.5" fill="none">
+<path d="M100 390v-30m-4 5 4-5 4 5M100 390h30m-5-4 5 4-5 4"/>
+<circle cx="100" cy="390" r="2" fill="var(--muted)"/>
+</g>
+</svg>
+<span class="axis-label axis-y" aria-hidden="true">+Y</span>
+<span class="axis-label axis-x" aria-hidden="true">+X</span>
+<div class="map-scale" aria-label="Scale: one metre">
+<span>1 m</span>
+<i>
+</i>
+</div>
+</div>
+<div class="map-legend">
+<span>
+<i class="key robot-key">
+</i>Robot / trail</span>
+<span>
+<i class="key scan-key">
+</i>LiDAR · stale</span>
+<span>
+<i class="key wall-key">
+</i>Occupied</span>
+</div>
+</section>
+<section class="motion-strip" aria-label="Current motion">
+<div class="motion-state">
+<span class="eyebrow">Motion <span class="measured">measured</span>
+</span>
+<h2>
+<svg class="direction" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M20 12H4m6-6-6 6 6 6M20 7v10"/>
+</svg>Strafe left</h2>
+</div>
+<section class="reading " aria-label="Speed">
+<h2>Speed</h2>
+<div class="number">0.32<small>m/s</small>
+</div>
+<svg class="mini-instrument" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="bar-speed">
+<stop stop-color="var(--accent)" stop-opacity=".2"/>
+<stop offset="1" stop-color="var(--accent)"/>
+</linearGradient>
+</defs>
+<path d="M0 9H100 M0 15v5 M5 15v3 M10 15v3 M15 15v3 M20 15v3 M25 15v5 M30 15v3 M35 15v3 M40 15v3 M45 15v3 M50 15v5 M55 15v3 M60 15v3 M65 15v3 M70 15v3 M75 15v5 M80 15v3 M85 15v3 M90 15v3 M95 15v3 M100 15v5" fill="none" stroke="var(--line)" stroke-width="1"/>
+<path d="M0 9H32" stroke="url(#bar-speed)" stroke-width="3"/>
+<circle cx="32" cy="9" r="2.4" fill="var(--accent)"/>
+</svg>
+</section>
+<section class="reading " aria-label="Heading">
+<h2>Heading</h2>
+<div class="number">87<small>&deg;</small>
+</div>
+<svg class="mini-instrument" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="bar-heading">
+<stop stop-color="var(--accent)" stop-opacity=".2"/>
+<stop offset="1" stop-color="var(--accent)"/>
+</linearGradient>
+</defs>
+<path d="M0 9H100 M0 15v5 M5 15v3 M10 15v3 M15 15v3 M20 15v3 M25 15v5 M30 15v3 M35 15v3 M40 15v3 M45 15v3 M50 15v5 M55 15v3 M60 15v3 M65 15v3 M70 15v3 M75 15v5 M80 15v3 M85 15v3 M90 15v3 M95 15v3 M100 15v5" fill="none" stroke="var(--line)" stroke-width="1"/>
+<path d="M0 9H24" stroke="url(#bar-heading)" stroke-width="3"/>
+<circle cx="24" cy="9" r="2.4" fill="var(--accent)"/>
+</svg>
+</section>
+<section class="reading " aria-label="Turn">
+<h2>Turn</h2>
+<div class="number">0.05<small>rad/s</small>
+</div>
+<svg class="mini-instrument" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true">
+<defs>
+<linearGradient id="bar-turn">
+<stop stop-color="var(--accent)" stop-opacity=".2"/>
+<stop offset="1" stop-color="var(--accent)"/>
+</linearGradient>
+</defs>
+<path d="M0 9H100 M0 15v5 M5 15v3 M10 15v3 M15 15v3 M20 15v3 M25 15v5 M30 15v3 M35 15v3 M40 15v3 M45 15v3 M50 15v5 M55 15v3 M60 15v3 M65 15v3 M70 15v3 M75 15v5 M80 15v3 M85 15v3 M90 15v3 M95 15v3 M100 15v5" fill="none" stroke="var(--line)" stroke-width="1"/>
+<path d="M50 9H45" stroke="url(#bar-turn)" stroke-width="3"/>
+<circle cx="45" cy="9" r="2.4" fill="var(--accent)"/>
+</svg>
+</section>
+</section>
+</div>
+</div>
+</main>
+</div>
+</div>
+<script>
+const toggle = document.querySelector('.theme-toggle');
+toggle.addEventListener('click', () => {
+  const light = document.documentElement.dataset.theme !== 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  toggle.setAttribute('aria-label', `Switch to ${light ? 'dark' : 'light'} theme`);
+  toggle.querySelector('span').textContent = light ? 'Dark theme' : 'Light theme';
+});
+
+// Keep HTML map labels at 11 px even when the SVG is scaled on a phone.
+const viewport = document.querySelector('.map-viewport');
+new ResizeObserver(() => {
+  const { width, height } = viewport.getBoundingClientRect();
+  const scale = Math.min(width / 760, height / 460);
+  const left = (width - 760 * scale) / 2;
+  const top = (height - 460 * scale) / 2;
+  viewport.style.setProperty('--map-unit', `${80 * scale}px`);
+  viewport.style.setProperty('--axis-x', `${left + 135 * scale}px`);
+  viewport.style.setProperty('--axis-bottom', `${top + 390 * scale - 7}px`);
+  viewport.style.setProperty('--axis-left', `${left + 100 * scale - 10}px`);
+  viewport.style.setProperty('--axis-y', `${top + 350 * scale - 15}px`);
+}).observe(viewport);
+</script>
+</body>
+</html>

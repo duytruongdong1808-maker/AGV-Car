@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard templates</title>
+<style>
+  :root {
+    --bg: #0b0c0e;
+    --card: #15171a;
+    --line: rgba(255, 255, 255, 0.10);
+    --text: #e6e8eb;
+    --muted: #aeb4bc;
+    --accent: #4fd1e8;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 16px 48px;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  header, main { max-width: 1400px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  header p { margin: 0 0 24px; color: var(--muted); }
+  main {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+    gap: 20px;
+  }
+  .card {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--card);
+  }
+  .frame {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 1440 / 900;
+    border-bottom: 1px solid var(--line);
+  }
+  .frame iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1440px;
+    height: 900px;
+    border: 0;
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+  .meta { padding: 14px 16px 16px; }
+  .meta h2 { margin: 0; font-size: 16px; }
+  .meta p { margin: 4px 0 12px; color: var(--muted); font-size: 14px; }
+  .meta a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .meta a:hover { border-color: var(--accent); }
+  .meta a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Overview dashboard templates</h1>
+  <p>Six directions with the same data. Open one full screen to try its dark and light themes.</p>
+</header>
+<main id="grid"></main>
+<script>
+  const templates = [
+    ["01-graphite-glass", "01 · Graphite glass", "Refined version of the current look: graphite frosted glass, cyan accent."],
+    ["02-mission-control", "02 · Mission control", "Dense operations console: monospace numbers, hairline grid."],
+    ["03-industrial-hmi", "03 · Industrial HMI", "Grayscale and flat; colour only for abnormal states."],
+    ["04-minimal-soft", "04 · Minimal soft", "Calm and airy: large type, lots of whitespace."],
+    ["05-bento-grid", "05 · Bento grid", "Asymmetric tiles of different sizes, modern product polish."],
+    ["06-cockpit", "06 · Cockpit", "Instrument cluster: driving state is the hero, warning-light strip."],
+    ["07-liquid-glass", "07 · Liquid glass", "Very translucent glass with specular edges over soft colour light."],
+    ["08-map-hud", "08 · Map HUD", "Full-screen map with floating glass HUD cards, like a ground station."],
+    ["09-digital-twin", "09 · Digital twin", "Health shown on a top-down drawing of the robot, part by part."],
+  ];
+  const grid = document.getElementById("grid");
+  for (const [file, name, desc] of templates) {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.innerHTML =
+      `<div class="frame"><iframe src="${file}.html" title="${name} preview" loading="lazy" tabindex="-1"></iframe></div>` +
+      `<div class="meta"><h2>${name}</h2><p>${desc}</p><a href="${file}.html" target="_blank" rel="noopener">Open full screen</a></div>`;
+    grid.append(card);
+  }
+  const fit = () => {
+    for (const frame of document.querySelectorAll(".frame")) {
+      frame.querySelector("iframe").style.transform = `scale(${frame.clientWidth / 1440})`;
+    }
+  };
+  addEventListener("resize", fit);
+  fit();
+</script>
+</body>
+</html>
