@@ -1,119 +1,324 @@
-/* Overview: health column on the left, map above the motion strip on the right. */
+/* Overview: the robot health view on the left, map above motion on the right. */
 .overview-page {
-  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  align-items: stretch;
 }
 
 .overview-drive {
   display: grid;
   min-width: 0;
+  align-content: start;
   gap: var(--gap);
 }
 
-/* System health */
-.health-headline {
+/* Robot health view */
+.twin-panel {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 20px 22px;
+}
+
+.twin-head {
   display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.twin-eyebrow {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.twin-headline {
+  margin: 6px 0 0;
+  color: var(--text-strong);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.twin-headline em {
+  color: var(--tone);
+  font-style: normal;
+}
+
+.twin-headline.tone-good,
+.twin-headline.tone-bad {
+  color: var(--tone);
+}
+
+.twin-summary {
+  display: grid;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  justify-items: end;
+}
+
+.twin-body {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 300px) minmax(0, 1fr);
   align-items: center;
+  gap: 12px;
+}
+
+.twin-figure {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  place-items: center;
+}
+
+.twin-robot {
+  width: 100%;
+  height: 100%;
+  max-height: 520px;
+}
+
+.twin-callouts {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  gap: 10px;
+  list-style: none;
+}
+
+.twin-callout {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
   border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.twin-callout.tone-warn,
+.twin-callout.tone-bad {
+  background: var(--tone-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 38%, transparent);
+}
+
+.twin-callout.is-unavailable {
+  opacity: 0.62;
+}
+
+/* Leader toward the robot. */
+.twin-callout::after {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 1px;
+  background: color-mix(in srgb, var(--tone) 70%, transparent);
+  content: "";
+}
+
+.is-left .twin-callout::after {
+  right: -14px;
+}
+
+.is-right .twin-callout::after {
+  left: -14px;
+}
+
+.twin-number {
+  position: absolute;
+  top: -7px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--bg);
+  background: var(--tone);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.is-left .twin-number {
+  right: -7px;
+}
+
+.is-right .twin-number {
+  left: -7px;
+}
+
+.twin-badge {
+  display: grid;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
   color: var(--tone);
   background: var(--tone-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 40%, transparent);
 }
 
-.health-headline.tone-neutral {
-  color: var(--text);
-}
-
-.health-headline svg {
-  flex: 0 0 auto;
-}
-
-.health-headline strong {
-  font-size: 16px;
-  font-weight: 650;
-  line-height: 1.25;
-}
-
-.health-list {
+.twin-callout-copy {
   display: grid;
+  min-width: 0;
 }
 
-.health-info {
-  padding-top: 8px;
-  border-top: 1px solid var(--line-strong);
-}
-
-.health-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 30px;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.health-row:last-child {
-  border-bottom: 0;
-}
-
-.health-row dt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.twin-callout-copy strong {
   color: var(--text-strong);
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.health-row dt i {
-  flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--tone);
-}
-
-.health-row dd {
-  color: var(--tone);
-  font-family: var(--mono);
-  font-size: 12px;
-  text-align: right;
-}
-
-.health-row.tone-neutral dd {
+.twin-callout-copy span {
+  overflow: hidden;
   color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Passing rows step back so the eye lands on what needs attention. */
-.health-row.is-ok {
-  --tone: var(--good);
+.twin-callout.tone-warn .twin-callout-copy span,
+.twin-callout.tone-bad .twin-callout-copy span,
+.twin-callout.tone-warn strong,
+.twin-callout.tone-bad strong {
+  color: var(--tone);
 }
 
-.health-row.is-ok dt {
+.twin-callout-copy small {
   color: var(--muted);
-  font-weight: 400;
+  font-size: 11px;
 }
 
-.health-row.is-ok dd {
-  color: var(--muted);
+/* Robot drawing */
+.twin-front {
+  fill: var(--accent);
 }
 
-/* Motion strip */
+.twin-wheel {
+  fill: var(--twin-wheel);
+  stroke: var(--twin-edge);
+  stroke-width: 1.2;
+}
+
+.twin-roller {
+  stroke: var(--twin-roller);
+  stroke-linecap: round;
+  stroke-width: 2.4;
+}
+
+.twin-plate {
+  fill: url(#twin-plate);
+  stroke: var(--twin-edge);
+  stroke-width: 1.5;
+}
+
+.twin-plate-edge {
+  fill: none;
+  stroke: var(--twin-edge);
+  stroke-dasharray: 2 6;
+  stroke-opacity: 0.5;
+}
+
+.twin-part {
+  fill: var(--twin-part);
+  stroke: var(--twin-edge);
+  stroke-width: 1.2;
+}
+
+.twin-part-inner {
+  fill: var(--twin-plate-b);
+  stroke: var(--twin-edge);
+}
+
+.twin-part-line,
+.twin-antenna {
+  stroke: var(--twin-edge);
+  stroke-linecap: round;
+}
+
+.twin-antenna {
+  stroke-width: 2.5;
+}
+
+.twin-marker-dot {
+  fill: var(--tone);
+  stroke: var(--bg);
+  stroke-width: 2.5;
+}
+
+.twin-marker-halo {
+  fill: var(--tone);
+  opacity: 0.18;
+}
+
+.twin-marker text {
+  fill: var(--bg);
+  font: 700 14px var(--font-sans);
+  dominant-baseline: central;
+  text-anchor: middle;
+}
+
+.twin-marker.is-unavailable {
+  opacity: 0.55;
+}
+
+.twin-marker.tone-warn .twin-marker-halo,
+.twin-marker.tone-bad .twin-marker-halo {
+  animation: twin-attention 1.8s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes twin-attention {
+  from {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.2);
+  }
+}
+
+/* Motion */
 .motion-strip {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
-  align-items: end;
-  gap: 16px;
-  padding: 12px var(--pad);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
   border-radius: var(--radius);
 }
 
 .motion-strip > div {
   display: grid;
   min-width: 0;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.motion-strip-state,
+.motion-strip > .motion-strip-heading {
+  grid-column: 1 / -1;
+}
+
+.motion-strip > .motion-strip-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.motion-strip-heading .motion-strip-reading {
+  display: grid;
   gap: 2px;
 }
 
@@ -135,7 +340,7 @@
 }
 
 .motion-strip-state strong {
-  font-size: 17px;
+  font-size: 18px;
 }
 
 .motion-strip small {
@@ -143,6 +348,27 @@
   color: var(--muted);
   font-size: 11px;
   font-weight: 400;
+}
+
+.heading-dial {
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
+}
+
+.heading-dial-ring {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 2;
+}
+
+.heading-dial-ticks {
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.heading-dial-needle {
+  fill: var(--accent);
 }
 
 /* Desktop: the page fits the viewport, so the map takes the leftover height. */
@@ -198,18 +424,42 @@
   }
 }
 
-@media (max-width: 920px) {
+@media (max-width: 1160px) {
   .overview-page {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .twin-robot {
+    max-height: 440px;
   }
 }
 
 @media (max-width: 720px) {
-  .motion-strip {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .twin-panel {
+    padding: 16px;
   }
 
-  .motion-strip-state {
-    grid-column: 1 / -1;
+  .twin-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .twin-summary {
+    justify-items: start;
+  }
+
+  .twin-body {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .twin-figure {
+    order: -1;
+    height: 320px;
+  }
+
+  .twin-callout::after {
+    display: none;
   }
 }

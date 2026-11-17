@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MotionCard, OdometryCard, TelemetryCard } from "../components/cards";
-import { HealthPanel } from "../components/HealthPanel";
+import { RobotTwinPanel } from "../components/RobotTwinPanel";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
 import { markRosTelemetryStale } from "./useRobotTelemetry";
@@ -52,7 +52,8 @@ describe("ROS stale-data transition", () => {
 
     const cards = [
       renderToStaticMarkup(
-        createElement(HealthPanel, {
+        createElement(RobotTwinPanel, {
+          source: stale.source,
           health: buildHealthPanel({
             status: buildOperatorStatus({
               ...stale,

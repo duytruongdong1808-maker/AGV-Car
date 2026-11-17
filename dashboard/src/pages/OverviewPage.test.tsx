@@ -8,10 +8,34 @@ const ATTENTION: HealthPanelModel = {
   headline: "2 of 10 need attention",
   pillLabel: "2 need attention",
   rows: [
-    { key: "link", label: "Link", value: "Connected", tone: "good", group: "link" },
-    { key: "IMU", label: "IMU", value: "Missing", tone: "warn", group: "check" },
-    { key: "Heartbeat", label: "Heartbeat", value: "Alive", tone: "good", group: "check" },
-    { key: "battery", label: "Battery", value: "12.40 V", tone: "neutral", group: "info" },
+    {
+      key: "link",
+      label: "Link",
+      value: "Connected",
+      tone: "good",
+      group: "link",
+    },
+    {
+      key: "IMU",
+      label: "IMU",
+      value: "Missing",
+      tone: "warn",
+      group: "check",
+    },
+    {
+      key: "Heartbeat",
+      label: "Heartbeat",
+      value: "Alive",
+      tone: "good",
+      group: "check",
+    },
+    {
+      key: "battery",
+      label: "Battery",
+      value: "12.40 V",
+      tone: "neutral",
+      group: "info",
+    },
   ],
 };
 
@@ -30,28 +54,32 @@ function renderOverview(health: HealthPanelModel = ATTENTION) {
 }
 
 describe("overview page", () => {
-  it("shows health, map and motion and nothing else", () => {
+  it("shows the robot health view, map and motion and nothing else", () => {
     const markup = renderOverview();
-    expect(markup).toContain("System health");
-    expect(markup).toContain("2 of 10 need attention");
+    expect(markup).toContain("System health · robot view");
+    expect(markup).toContain("<em>2 of 10</em> need attention");
+    expect(markup).toContain("twin-robot");
     expect(markup).toContain("map-panel");
     expect(markup).toContain("motion-strip");
     expect(markup).not.toContain("status-grid");
     expect(markup).not.toContain("Body velocity");
-    expect(markup).not.toContain("Diagnostics / Alerts");
     expect(markup).not.toContain("Speed trend");
   });
 
-  it("renders rows in model order and keeps the info group last", () => {
+  it("puts each check on its robot part with the part's tone", () => {
     const markup = renderOverview();
-    expect(markup.indexOf("IMU")).toBeLessThan(markup.indexOf("Heartbeat"));
-    expect(markup.indexOf("Heartbeat")).toBeLessThan(markup.indexOf("Battery"));
-    expect(markup).toContain("12.40 V");
+    expect(markup).toMatch(/twin-callout tone-warn[^>]*>.*?IMU.*?Missing/s);
+    expect(markup).toMatch(/twin-callout tone-good[^>]*>.*?Link/s);
+    expect(markup).toMatch(
+      /twin-callout tone-info[^>]*>.*?Battery.*?12\.40 V/s,
+    );
   });
 
-  it("dims passing rows and colours failing ones", () => {
+  it("dims parts the source does not report instead of calling them OK", () => {
     const markup = renderOverview();
-    expect(markup).toMatch(/health-row is-ok[^>]*>.*?Heartbeat/s);
-    expect(markup).toMatch(/health-row tone-warn[^>]*>.*?IMU/s);
+    expect(markup).toMatch(
+      /twin-callout tone-neutral is-unavailable[^>]*>.*?LiDAR.*?Not on this source/s,
+    );
+    expect(markup).toContain("1 check passing");
   });
 });

@@ -1,6 +1,6 @@
 import { MapLocationCard } from "../components/cards";
-import { HealthPanel } from "../components/HealthPanel";
 import { MotionStrip } from "../components/MotionStrip";
+import { RobotTwinPanel } from "../components/RobotTwinPanel";
 import type { PageProps } from "./types";
 
 export function OverviewPage({
@@ -12,7 +12,7 @@ export function OverviewPage({
 }: PageProps) {
   return (
     <div className="page overview-page">
-      <HealthPanel health={health} />
+      <RobotTwinPanel health={health} source={source} />
       <div className="overview-drive">
         <MapLocationCard
           source={source}
