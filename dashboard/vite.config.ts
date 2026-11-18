@@ -1,4 +1,5 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, searchForWorkspaceRoot } from "vite";
+import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { lidarRadarUrl } from "./src/lib/lidarConfig";
 import { lidarBridgePlugin } from "./lidarBridgePlugin";
@@ -21,11 +22,24 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), lidarBridgePlugin(radarUrl)],
+    build: {
+      assetsInlineLimit: (filePath) =>
+        filePath.endsWith(".stl") ? false : undefined,
+    },
     define: {
       __ROBOT_BASE_URL__: JSON.stringify(robotBaseUrl),
       __LIDAR_RADAR_URL__: JSON.stringify(radarUrl),
     },
     server: {
+      fs: {
+        allow: [
+          searchForWorkspaceRoot(process.cwd()),
+          resolve(
+            process.cwd(),
+            "../ros2_ws/src/vehicle_description/meshes/orc_k2",
+          ),
+        ],
+      },
       host: "127.0.0.1",
       strictPort: true,
       proxy: {
