@@ -6,7 +6,6 @@ import type {
   RosSessionMode,
 } from "../types/telemetry";
 import { formatValue } from "./format";
-import { lidarHealthRow, type LidarSummary } from "./lidarSummary";
 import type {
   OperatorStatusSnapshot,
   OperatorStatusTone,
@@ -37,8 +36,6 @@ export interface HealthPanelInput {
   mode?: RosSessionMode;
   connection: ConnectionState;
   source: DataSource;
-  /** ESP32 only: radar bridge summary; `undefined` when not polled. */
-  lidar?: LidarSummary | null;
 }
 
 function checkValues(telemetry: RobotTelemetry): Record<string, string> {
@@ -124,7 +121,6 @@ export function buildHealthPanel({
   mode,
   connection,
   source,
-  lidar,
 }: HealthPanelInput): HealthPanelModel {
   const linkRows: HealthRow[] = [
     {
@@ -172,14 +168,9 @@ export function buildHealthPanel({
       tone: checkTone(check),
       group: "check",
     }));
-  // The radar is an optional bench peripheral, so its row is shown on the
-  // twin but kept out of the robot headline counts below.
-  const lidarRows =
-    source === "esp32" && lidar !== undefined ? [lidarHealthRow(lidar)] : [];
   const rows = [
     ...linkRows,
     ...checkRows,
-    ...lidarRows,
     ...(firmware
       ? infoRows(firmware, "esp32")
       : telemetry && (source === "esp32" || mode === undefined)

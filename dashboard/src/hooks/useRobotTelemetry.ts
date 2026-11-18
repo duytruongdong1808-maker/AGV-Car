@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  fetchFirmwareStatus,
   normalizeFirmwareStatus,
   normalizeRosSnapshot,
 } from "../services/robotTelemetry";
@@ -13,19 +12,17 @@ import {
   type RosGatewayController,
 } from "../services/rosGatewayConnection";
 import type {
-  DataSource,
   RobotTelemetry,
   RosSessionMode,
   TelemetryState,
   TrendSample,
 } from "../types/telemetry";
 
-const POLL_INTERVAL_MS = 400;
-const REQUEST_TIMEOUT_MS = 1_200;
 const STALE_AFTER_MS = 1_600;
 const MAX_SAMPLES = 90;
 const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
-const SAVE_MAP_TIMEOUT_MS = 10_000;
+// Longer than the gateway's 15 s save_map deadline so its error text arrives first.
+const SAVE_MAP_TIMEOUT_MS = 16_000;
 
 export function applyHardwareMessage(
   state: TelemetryState,
@@ -58,14 +55,16 @@ export function markRosTelemetryStale(
 export const MISSING_GATEWAY_TOKEN =
   "This is the ROS gateway, but the link has no session token. Open the private URL printed by the running gateway (http://127.0.0.1:8765/#token=…).";
 
-/** The gateway port always means ROS; only its private link carries the token. */
+export const MISSING_GATEWAY_URL =
+  "Open the private gateway URL printed by the running gateway (http://127.0.0.1:8765/#token=...).";
+
+/** Only the private gateway link carries the token. */
 export function gatewaySession(
   port: string,
   hash: string,
-): { source: DataSource; token: string | null } {
-  if (port !== "8765") return { source: "esp32", token: null };
+): { token: string | null } {
+  if (port !== "8765") return { token: null };
   return {
-    source: "ros2",
     token: new URLSearchParams(hash.slice(1)).get("token"),
   };
 }
@@ -77,7 +76,7 @@ export interface RobotTelemetryControls {
 }
 
 export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
-  const { source, token: gatewayToken } = gatewaySession(
+  const { token: gatewayToken } = gatewaySession(
     window.location.port,
     window.location.hash,
   );
@@ -86,19 +85,17 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
   const pendingAcks = useRef(new Map<string, (error: string | null) => void>());
   const nextRequest = useRef(0);
   const [state, setState] = useState<TelemetryState>({
-    connection: "connecting",
-    source,
+    connection: window.location.port === "8765" ? "connecting" : "disconnected",
+    source: "ros2",
     telemetry: null,
     history: [],
     lastPacketAt: null,
-    error: null,
+    error: window.location.port === "8765" ? null : MISSING_GATEWAY_URL,
   });
 
   useEffect(() => {
     let active = true;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let staleTimer: ReturnType<typeof setInterval> | undefined;
-    let controller: AbortController | undefined;
 
     const acceptSnapshot = (telemetry: RobotTelemetry, mode?: RosSessionMode) => {
       const receivedAt = Date.now();
@@ -120,9 +117,8 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       }));
     };
 
-    if (source === "ros2" && !gatewayToken) {
-      // The gateway serves this page for any path; polling the Vite-only
-      // robot API here would only parse HTML as JSON.
+    if (window.location.port !== "8765") return;
+    if (!gatewayToken) {
       setState((previous) => ({
         ...previous,
         connection: "disconnected",
@@ -260,44 +256,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       };
     }
 
-    const poll = async () => {
-      if (!active) return;
-      controller = new AbortController();
-      const requestController = controller;
-      const requestTimeout = setTimeout(
-        () => requestController.abort(),
-        REQUEST_TIMEOUT_MS,
-      );
-      try {
-        const telemetry = await fetchFirmwareStatus(requestController.signal);
-        if (active) acceptSnapshot(telemetry);
-      } catch (error) {
-        if (active) {
-          const message = requestController.signal.aborted
-            ? "Robot status request timed out"
-            : error instanceof Error
-              ? error.message
-              : "Unable to read robot status";
-          setState((previous) => ({
-            ...previous,
-            connection: "disconnected",
-            telemetry: null,
-            error: message,
-          }));
-        }
-      } finally {
-        clearTimeout(requestTimeout);
-        if (active) timeoutId = setTimeout(poll, POLL_INTERVAL_MS);
-      }
-    };
-
-    void poll();
-    return () => {
-      active = false;
-      if (timeoutId) clearTimeout(timeoutId);
-      controller?.abort();
-    };
-  }, [gatewayToken, source]);
+  }, [gatewayToken]);
 
   const sendCommand = useCallback(
     (type: "lidar_motor" | "save_map", action?: LidarMotorAction) =>
