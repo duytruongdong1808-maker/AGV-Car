@@ -167,9 +167,15 @@ private:
         const auto& sample = input.sample;
         const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
         latest_.ps4_active = health_.ps4_connected && sample.gamepad.active();
+        const bool cross_live = health_.ps4_connected && sample.gamepad_connected;
+        const bool cross_edge = cross_live && sample.gamepad.cross && cross_released_;
+        // A held button on connection/lock engagement is not a press edge.
+        cross_released_ = cross_live && !sample.gamepad.cross;
         remote_.update(input.remote, now_ms, outputs_safe() && calibration_ready_,
-                       latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000);
-        const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced;
+                       latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000,
+                       cross_edge);
+        const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
+            (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop);
         const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected && !force_stop;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
@@ -182,7 +188,7 @@ private:
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
         }
-        suppress_conveyor_ = force_stop;
+        suppress_conveyor_ = force_stop || remote_.status().auto_locked;
     }
 
     void update_actuators(const OrcHardwareSample& sample, uint32_t now_us) {
@@ -281,6 +287,7 @@ private:
     ConveyorControl conveyor_control_;
     RemoteLease remote_;
     bool suppress_conveyor_ = false;
+    bool cross_released_ = false;
     const bool calibration_ready_;
     const bool diagnostic_;
     RuntimeHeartbeat heartbeat_{250000};

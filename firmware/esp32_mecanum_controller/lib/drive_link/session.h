@@ -17,6 +17,7 @@ struct Command {
     uint32_t seq = 0;
     uint64_t received_ms = 0;
     TwistCmd twist{};
+    bool auto_mode = false;
 };
 
 struct Counters {
@@ -61,7 +62,7 @@ public:
             // Only a signed, identifiable CMD from the current owner can
             // revoke authority. Never inspect a missing header or tag.
             if (size >= kHeaderSize + kTagSize && size <= kMaxDatagram &&
-                std::memcmp(data, "ORCD", 4) == 0 && data[4] == 1 &&
+                std::memcmp(data, "ORCD", 4) == 0 && data[4] == 2 &&
                 data[5] == static_cast<uint8_t>(Type::Cmd) && id_ &&
                 read_u32(data + 8) == id_ && source.ip == peer_.ip && source.port == peer_.port &&
                 read_u32(data + 12) > rx_seq_ &&
@@ -110,7 +111,9 @@ public:
         Command command{type, id_, seq, now_ms, {}};
         if (type == Type::Cmd) {
             command.twist = {read_float(payload), read_float(payload + 4), read_float(payload + 8)};
-            if (!twist_is_finite(command.twist)) {
+            command.auto_mode = (payload[12] & 1) != 0;
+            if (!twist_is_finite(command.twist) || (payload[12] & ~1u) ||
+                payload[13] || payload[14] || payload[15]) {
                 rx_seq_ = seq;
                 ++counters_.malformed;
                 channel.invalid_command();
@@ -118,7 +121,7 @@ public:
             }
             last_cmd_seq_ = seq;
             last_cmd_ms_ = now_ms;
-            channel.command({seq, now_ms, command.twist});
+            channel.command({seq, now_ms, command.twist, command.auto_mode});
         } else if (type == Type::Arm) {
             channel.arm(now_ms);
         } else {
@@ -146,7 +149,8 @@ public:
         const bool live = current && !snapshot.stale;
         p[12] = (live && remote.armed ? 1 : 0) | (odom_valid ? 2 : 0) |
                 (!snapshot.stale && snapshot.ps4_active ? 4 : 0) |
-                (live && remote.motion_enabled ? 8 : 0);
+                (live && remote.motion_enabled ? 8 : 0) |
+                (live && remote.auto_locked ? 16 : 0);
         const auto reason = !current ? RemoteReason::SessionReplaced :
                             snapshot.stale ? RemoteReason::Interlock : remote.reason;
         p[13] = static_cast<uint8_t>(reason);
