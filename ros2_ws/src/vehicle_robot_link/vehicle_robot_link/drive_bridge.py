@@ -23,7 +23,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import String
-from std_srvs.srv import Trigger
+from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
 from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
@@ -50,6 +50,8 @@ class DriveBridge(Node):
         self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
         self.create_service(Trigger, '/robot/drive/arm', self._arm)
         self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
+        # A single gateway client orders arm/disarm requests on one DDS writer.
+        self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
         self.create_timer(PERIOD, self._tick)
         self.create_timer(0.1, self._publish_status)
 
@@ -65,6 +67,9 @@ class DriveBridge(Node):
         response.success = self._link.disarm()
         response.message = 'Stop requested' if response.success else 'Could not send drive STOP'
         return response
+
+    def _set_armed(self, request: SetBool.Request, response: SetBool.Response) -> SetBool.Response:
+        return self._arm(request, response) if request.data else self._disarm(request, response)
 
     def _tick(self) -> None:
         sample = self._link.tick()

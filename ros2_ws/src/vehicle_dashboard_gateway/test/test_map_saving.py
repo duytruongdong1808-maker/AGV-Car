@@ -49,6 +49,8 @@ def gateway(tmp_path):
     node = SimpleNamespace(
         _mode='robot',
         _maps_directory=str(tmp_path / 'maps'),
+        _stop_needed=False,
+        _map_save_pending=None,
         _save_map_client=_Client(),
         _serialize_map_client=_Client(),
     )
@@ -88,6 +90,7 @@ def test_save_map_waits_for_both_services(gateway, serialize_result):
     assert base.parent.is_dir()
     assert not completion.done()
     assert gateway._serialize_map_client.request is None
+    assert _request_save(gateway, Future()) == {'error': 'a map save is already in progress'}
 
     gateway._save_map_client.response.set_result(SimpleNamespace(result=0))
     assert gateway._serialize_map_client.request.filename == str(base)

@@ -12,9 +12,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 class LidarMotorLink:
     """Talks to the radar bridge on this machine; never to the robot directly.
 
-    Reading /api/state also refreshes the bridge's "UI still open" timer, so
-    the gateway must only call ``state()`` while a dashboard is connected:
-    once nobody polls, the bridge stops a non-PS4 motor after 4 s.
+    Reading /api/state refreshes the radar bridge's idle timer. The gateway
+    polls during an operator session or an armed return-home window so the
+    bridge still stops an idle, non-PS4 motor after four seconds.
     """
 
     def __init__(self, url: str, token: str, timeout_s: float = 1.0) -> None:
