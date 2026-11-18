@@ -1,6 +1,6 @@
 # ROS 2 drives the real robot over Wi-Fi — design
 
-Date: 2026-11-18 · Status: draft for approval · Owner: user (Trương Đông Duy); implementation by
+Date: 2026-11-18 · Status: approved by the user 2026-11-18 · Owner: user (Trương Đông Duy); implementation by
 Codex agents under Claude's review.
 
 ## Intent
@@ -24,6 +24,15 @@ safety is the primary design concern.
 - G3 Nav2 goals (B2): click a point on the map; Nav2 (MPPI, omni) drives there on the real robot
   using odometry streamed over the same link, and stops on cancel/stop/takeover.
 - G4 Maps survive: save the SLAM map to disk from the dashboard.
+- G5 Return home on connection loss (user requirement, 2026-11-18): when the operator's connection
+  is lost the robot returns to its start point by itself, in three layers:
+  - L1 dashboard lost, laptop↔robot link healthy → after a 5 s grace Nav2 drives to the recorded
+    start pose on the map (obstacle avoidance on the laptop);
+  - L2 link degrading (rising RTT / packet loss) → the laptop starts the same return early, before
+    the link is gone;
+  - L3 link gone or laptop/WSL down → the robot stops within 200 ms; after ~3 s without a link the
+    ESP32 itself retraces its own recorded path backwards at very low speed, guarded by an onboard
+    LiDAR proximity stop, and hands back to the laptop as soon as the link returns.
 
 ## Non-goals
 
@@ -32,8 +41,9 @@ safety is the primary design concern.
 
 ## Anti-goals (failure even if it "works")
 
-- The robot can move when no operator has deliberately armed it, or keeps moving after the
-  operator, Wi-Fi, WSL or the dashboard goes away.
+- The robot can move when no operator has deliberately armed it during this power cycle.
+- After losing the operator it does anything other than stop or the bounded return-home of G5
+  (no continuing the old goal, no free exploration, no return without an armed session).
 - A PS4 operator cannot take over instantly.
 - Anyone on the lab Wi-Fi can drive the robot.
 - Firmware control timing degrades (control deadline misses) because of network work.
@@ -130,8 +140,9 @@ returns. Lease, arming and PS4-priority logic are identical in A and B, so nothi
   limits (`robot_params_real.yaml`, velocity caps ≤ firmware envelope) and Collision Monitor on
   the Nav2 lane.
 - Gateway (robot mode): readiness uses `/robot/drive_state` instead of the sim `controller` key;
-  new commands `drive_arm` / `drive_disarm`; dashboard disconnect → teleop zero, disarm and cancel
-  any Nav2 goal; forwards hardware status and drive state as messages (like `lidar_motor`).
+  new commands `drive_arm` / `drive_disarm`; dashboard disconnect → teleop zero immediately, then
+  return home after the grace period (§5); forwards hardware status and drive state as messages
+  (like `lidar_motor`).
 - Nav2 in this project runs on the **live SLAM map** (`robot_mapping.launch.py nav2:=true`).
   Localization on a saved map with AMCL is the next project.
 - Map saving: gateway command `save_map` writes both a slam_toolbox serialized pose graph (to
@@ -147,6 +158,27 @@ returns. Lease, arming and PS4-priority logic are identical in A and B, so nothi
   USB radar `LidarPage`, ESP32 polling in `useRobotTelemetry`, 5173-specific settings/docs.
   `npm run dev` remains a developer tool that proxies the gateway WebSocket, not an operator
   dashboard (left to the planner).
+
+### 5. Return home (G5)
+
+- Start pose: recorded in the `map` frame when the operator first arms in a SLAM session (shown
+  and resettable on the dashboard). The gateway owns the "operator present" signal.
+- L1/L2 (laptop): a `return_home` supervisor (gateway or a small ROS node — left to the planner)
+  watches dashboard presence and link quality from `/robot/drive_state` (packet loss, RTT, STATE
+  gaps; thresholds proposed: loss > 30 % or p95 RTT > 300 ms over 3 s). On trigger it cancels the
+  current goal and sends a Nav2 goal to the start pose at the reduced return speed. A dashboard
+  reconnect shows "returning home" with Stop / Resume control; it never resumes the old goal.
+- L3 (robot, firmware): the robot keeps a bounded breadcrumb trail of its own odometry poses while
+  armed (e.g. a point every 10 cm, at most 20 m / 200 points, cleared on disarm). On link loss it
+  stops; if the link stays down for ~3 s and the robot is still armed with healthy interlocks, it
+  drives backwards along the trail at ≤ 0.05 m/s, yaw limited, using encoder + IMU odometry. The
+  ESP32's own LiDAR decoder provides a proximity guard: any return within a stop distance
+  (proposed 0.25 m) in the direction of travel stops it; LiDAR not spinning or stale → no retrace,
+  stay stopped. Retrace ends at the trail start, on link return (hand back, disarmed), on PS4
+  activity, fault, low battery or trail exhausted — then stops and disarms.
+- Known limits: mecanum slip makes the retrace drift; it only returns along the path already
+  driven; it cannot see below/above the LiDAR plane; it is unsupervised motion, so it needs the
+  physical E-stop and is qualified last.
 
 ## Phases and acceptance
 
@@ -165,12 +197,22 @@ returns. Lease, arming and PS4-priority logic are identical in A and B, so nothi
 - **P3 Nav2 goals (B2)**: real Nav2 launch/limits/footprint, click goal, cancel on stop/takeover.
   Accept: sim acceptance still passes; colcon launch tests; supervised floor goals with obstacle
   stops; p99 command latency ≤ 100 ms and odom stream gaps within budget, else stop and revisit.
+  Includes return-home L1 and L2: start pose recording, dashboard-loss grace and Nav2 return,
+  link-quality trigger. Accept: colcon tests with fake presence/link-quality inputs; supervised
+  floor test closing the browser and throttling Wi-Fi.
+- **P4 Onboard retrace (L3)** — starts only after P3 is qualified on the floor and a physical
+  E-stop exists. Firmware breadcrumb trail, retrace controller and LiDAR proximity guard. Accept:
+  native tests (trail bounds, retrace geometry, guard stop, hand-back, PS4 override); wheels
+  lifted then floor: pull the laptop's Wi-Fi, kill WSL, place an obstacle on the path, compare
+  end position with the start.
 
 ## Decided by the user
 
 - One dashboard (8765); 5173 removed. Approach B. Scope B1 + B2. Implementation by Codex agents,
   model per task (Astra only for the firmware lease/link timing work).
 - HMAC-authenticated drive packets on the shared lab Wi-Fi.
+- Return home on any connection loss, as three layers; L1+L2 in P3, onboard retrace L3 as P4
+  after floor qualification and a physical E-stop.
 - Work starts from `main` at `a7a2b1e` (the LiDAR summary, ROS-session page and LiDAR motor
   control were committed first).
 
@@ -183,7 +225,9 @@ returns. Lease, arming and PS4-priority logic are identical in A and B, so nothi
   remote (a "connected PS4 blocks remote" rule would force powering the PS4 off, making takeover
   slow).
 - Nav2 on the live SLAM map; save writes both serialized graph and pgm/yaml.
-- Dashboard disconnect cancels Nav2 goals (supervised operation only).
+- Dashboard disconnect: 5 s grace, then return home (replaces the earlier "cancel and disarm").
+- Return-home thresholds: link loss > 30 % or p95 RTT > 300 ms over 3 s; L3 after 3 s without a
+  link; retrace ≤ 0.05 m/s, trail ≤ 20 m, LiDAR stop distance 0.25 m.
 - Bench envelope 0.10 m/s / 0.30 rad/s until floor qualification.
 - Phase order P0 → P3, each phase merged and bench-checked before the next.
 
