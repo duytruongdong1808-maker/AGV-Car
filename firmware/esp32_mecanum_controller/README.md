@@ -50,9 +50,8 @@ LED. The firmware updates the RGB LED only when its status color changes.
 | Red | Motor driver fault, expired heartbeat, or unavailable loop watchdog |
 | Blue | Read-only diagnostic mode |
 
-The Wi-Fi service is read-only status; the PS4 controller is the only drive
-source. The service does not bridge ROS 2 `/cmd_vel` to the physical
-drivetrain.
+The PS4 controller is the only drive source. Wi-Fi provides HTTP status and
+an optional authenticated UDP telemetry stream.
 
 ## Hardware profile
 
@@ -104,7 +103,7 @@ include paths such as `app/telemetry.h` and `drivers/orc_hardware.h`.
 | `lib/<module>/` | Project-owned pure logic, tested natively (`control_loop`, `mecanum`, `odometry`, `lidar`, `teleop`, `telemetry`, etc.). |
 | `src/drivers/` | Hardware adapters, local motor PWM, interfaces and resource monitoring. |
 | `src/app/` | Entry point, FreeRTOS task wiring, firmware runtime and telemetry contracts. |
-| `src/net/` | Wi-Fi lifecycle, read-only HTTP status, and the one-client LiDAR TCP link (port 8770). |
+| `src/net/` | Wi-Fi lifecycle, read-only HTTP status, LiDAR TCP link (8770), and authenticated UDP drive link (8771). |
 | `src/console/` | Diagnostic console and bounded line output. |
 | `src/lidar_io/` | LiDAR UART/PWM runtime and USB console I/O. |
 | `src/tools/` | Single-purpose wheel test and I2C scan entry points, selected by their build environments. |
@@ -298,12 +297,43 @@ cp include/wifi_secrets.example.h include/wifi_secrets.h
 ```
 
 Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
-may be empty for temporary bench testing. Wi-Fi serves only `GET /status` and
-`GET /healthz`; it accepts no drive commands.
+may be empty for temporary bench testing. The HTTP server exposes `GET /status`
+and `GET /healthz`.
 
 The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
 `orc-k2.local` does not resolve on the PC, then restart the dashboard.
+
+### Remote driving over the ROS drive link
+
+Set `ORC_DRIVE_LINK_SECRET` in the ignored `include/wifi_secrets.h` to a
+per-robot secret of at least 32 ASCII characters, then rebuild. Put the same
+secret on the first line of `~/.config/orc_k2/drive_link_secret` on the laptop.
+A missing or short secret disables the UDP listener and produces one boot log line.
+
+The bridge sends an HMAC-SHA256 authenticated HELLO to UDP port 8771. WELCOME
+echoes its nonce and assigns a session to that source IP and port. A new HELLO
+replaces the session. The Wi-Fi task streams authenticated STATE to the current
+peer at 20 Hz, including odometry, PS4 activity and the last accepted CMD sequence.
+On the normal firmware, send a zero body-frame CMD, then ARM while that CMD
+is at most 200 ms old. Check STATE bit 0 for arm acceptance and bit 3 for a
+fresh, enabled lease. A connected, idle PS4 allows arming. Any live stick
+outside the 12% dead zone, digital button or analog trigger disarms remote
+control in the same cycle. Arming requires 125 ms without PS4 activity.
+
+Send CMD at 20 Hz, including zeros while idle. At 200 ms without a valid CMD
+the wheels stop. A fresh CMD can resume motion until the 1000 ms disarm
+deadline. STOP, session replacement, an invalid owner CMD, or a drive
+interlock fault requires another explicit ARM. After an interlock fault,
+allow one healthy control cycle before sending ARM. Boot starts disarmed.
+STATE reports CMD age in milliseconds (0xFFFF before the first valid CMD)
+and the numeric stop reason defined by drive link v1.
+
+The ESP32 limits translation to 0.10 m/s across both axes and yaw to
+0.30 rad/s. Speed increases are limited to 0.5 m/s² and 1.5 rad/s².
+Reductions and stops take effect immediately. Remote CMD controls the wheels
+only. For bench qualification, lift the wheels and verify stop latency and
+PS4 takeover with a physical cutoff available.
 
 ## Key source files
 

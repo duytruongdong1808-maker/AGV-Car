@@ -17,6 +17,7 @@
 #include "drivers/resource_monitor.h"
 #include "teleop/ps4_mapper.h"
 #include "net/wifi_telemetry.h"
+#include "net/drive_link_service.h"
 #include "app/task_channels.h"
 #include "lidar_io/lidar_runtime.h"
 #include "console/bounded_line_output.h"
@@ -110,6 +111,7 @@ queued_output::QueuedSerialStream g_control_stream(Serial, g_control_output);
 queued_output::PrintByteWriter g_serial_line_writer(Serial);
 queued_output::BoundedLineDrainer g_output_drainer;
 TelemetryMailbox<TaskCriticalSection> g_telemetry_mailbox;
+RemoteChannel g_remote_channel;
 LidarTcpLink g_lidar_tcp;
 LidarConsole g_lidar_console(g_lidar_channels, g_lidar_help_output,
                             g_telemetry_mailbox, g_lidar_tcp);
@@ -211,7 +213,7 @@ void control_task(void*) {
     while (true) {
         const bool wake_late =
             static_cast<TickType_t>(xTaskGetTickCount() - previous_wake) >= period;
-        g_runtime.step(wake_late);
+        g_runtime.step(g_remote_channel, wake_late);
         g_lidar.step(lidar_hardware_ready(g_runtime.latest_snapshot()) && !wake_late,
                      g_runtime.latest_hardware_sample());
         // Stop on overrun before feeding the watchdog and publishing state.
@@ -305,9 +307,11 @@ void wifi_http_task(void*) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     g_wifi_telemetry.begin(g_wifi_output);
+    DriveLinkService drive_link(g_telemetry_mailbox, g_remote_channel, g_wifi_output);
     while (true) {
         g_wifi_service_gap.observe(micros());
         g_wifi_telemetry.service();
+        drive_link.service();
         // Normal service yields to the higher-priority USB owner. handleClient
         // can still wait on a peer, but no USB or control operation shares it.
         vTaskDelay(pdMS_TO_TICKS(5));
