@@ -10,6 +10,8 @@ setup(
         ("share/vehicle_lidar", ["package.xml", "README.md"]),
         ("share/vehicle_lidar/launch", glob("launch/*.launch.py")),
         ("share/vehicle_lidar/rviz", glob("rviz/*.rviz")),
+        # Measured geometry for the footprint filter on the physical robot.
+        ("share/vehicle_lidar/config/robot", ["../../../config/robot/robot_params_real.yaml"]),
     ],
     package_data={"vehicle_lidar": ["radar.html", "radarApi.js"]},
     install_requires=["setuptools", "pyserial"],
@@ -23,6 +25,7 @@ setup(
         "usb_bridge = vehicle_lidar.usb_bridge:cli",
         "scan_node = vehicle_lidar.scan_node:main",
         "odom_node = vehicle_lidar.odom_node:main",
+        "footprint_filter = vehicle_lidar.footprint_filter:main",
         "radar = vehicle_lidar.radar:main",
     ]},
 )

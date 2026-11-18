@@ -1,0 +1,53 @@
+import math
+from pathlib import Path
+
+import pytest
+
+from vehicle_lidar.footprint_filter import footprint_parameters, mask_footprint
+
+STEP = math.radians(1.0)
+BOX = {"lidar_x": 0.19, "lidar_y": 0.0, "lidar_yaw": 0.0,
+       "half_length": 0.293, "half_width": 0.181}
+
+
+def test_rear_bar_returns_become_nan():
+    ranges = [5.0] * 360
+    ranges[135] = ranges[225] = 0.11  # rear-left / rear-right bars
+    output = mask_footprint(ranges, 0.0, STEP, **BOX)
+    assert math.isnan(output[135]) and math.isnan(output[225])
+    assert output[0] == 5.0 and output[180] == 5.0
+
+
+def test_obstacle_beyond_footprint_at_same_angle_is_kept():
+    # At 135 deg the box edge is ~0.256 m away (|y| limit); 0.30 m is outside.
+    ranges = [0.30 if i == 135 else 5.0 for i in range(360)]
+    assert mask_footprint(ranges, 0.0, STEP, **BOX)[135] == 0.30
+
+
+def test_front_obstacle_outside_box_kept_and_inside_masked():
+    ranges = [5.0] * 360
+    ranges[0] = 0.12  # x = 0.31 > 0.293
+    ranges[1] = 0.08  # x = 0.27 inside
+    output = mask_footprint(ranges, 0.0, STEP, **BOX)
+    assert output[0] == 0.12 and math.isnan(output[1])
+
+
+def test_non_finite_values_pass_through_unchanged():
+    output = mask_footprint([math.inf, math.nan, -math.inf], 0.0, STEP, **BOX)
+    assert output[0] == math.inf and math.isnan(output[1]) and output[2] == -math.inf
+
+
+def test_yaw_rotates_rays_into_base_link():
+    # A 0.15 m return dead ahead of a lidar yawed 90 deg lies at base (0.19, 0.15).
+    box = dict(BOX, lidar_yaw=math.pi / 2)
+    assert math.isnan(mask_footprint([0.15], 0.0, STEP, **box)[0])
+    assert mask_footprint([0.15], 0.0, STEP, **BOX)[0] == 0.15
+
+
+@pytest.mark.parametrize("profile", ["robot_params.yaml", "robot_params_real.yaml"])
+def test_parameters_come_from_robot_profiles(profile):
+    root = Path(__file__).resolve().parents[4]
+    params = footprint_parameters(str(root / "config" / "robot" / profile))
+    assert params["lidar_x"] == pytest.approx(0.19)
+    assert params["half_length"] == pytest.approx(0.273 + 0.02)
+    assert params["half_width"] == pytest.approx(0.161 + 0.02)

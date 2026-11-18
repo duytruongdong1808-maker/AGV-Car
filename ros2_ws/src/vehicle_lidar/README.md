@@ -212,7 +212,10 @@ ros2 run nav2_map_server map_saver_cli -f ~/maps/room
 
 ## Geometry and timing
 
-- `/scan`: `sensor_msgs/LaserScan`, sensor data / Best Effort QoS; frame `lidar_link`.
+- `scan_node` publishes `/scan_raw`; `footprint_filter` republishes it as `/scan`
+  with returns inside the footprint rectangle (`robot_params_real.yaml` + 0.02 m,
+  or the measured `lidar_xyz`/`lidar_rpy` mount) set to NaN, removing the rear
+  support bars. Both: `sensor_msgs/LaserScan`, sensor data / Best Effort QoS; frame `lidar_link`.
 - 360 bins follow LDS02RR driver callbacks (`cw=true`), without a second angle reversal.
 - mm → m; zero/unknown → NaN. `16.383 m` is the encoding ceiling, not a verified range.
 - `header.stamp` is estimated from receipt time, queue delay, and scan span;

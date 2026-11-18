@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Republish /scan_raw as /scan with returns inside the robot footprint removed.
+
+The LiDAR sees the robot's own rear support bars. In the scan plane anything
+inside the footprint rectangle is the robot itself (a real obstacle there would
+already be a collision), so those rays become NaN. NaN, not inf: inf would tell
+SLAM and the costmaps that the ray travelled to max range and clear real
+obstacles hidden behind the bars.
+"""
+
+from __future__ import annotations
+
+import math
+
+
+def mask_footprint(
+    ranges, angle_min: float, angle_increment: float,
+    lidar_x: float, lidar_y: float, lidar_yaw: float,
+    half_length: float, half_width: float,
+) -> list[float]:
+    """Return ranges with every finite return inside the base_link box set to NaN."""
+    output = []
+    for index, distance in enumerate(ranges):
+        if math.isfinite(distance):
+            angle = angle_min + index * angle_increment + lidar_yaw
+            x = lidar_x + distance * math.cos(angle)
+            y = lidar_y + distance * math.sin(angle)
+            if abs(x) <= half_length and abs(y) <= half_width:
+                distance = math.nan
+        output.append(distance)
+    return output
+
+
+def footprint_parameters(robot_params_path: str, padding: float = 0.02) -> dict:
+    """Read node parameters from a flat robot_params YAML profile."""
+    import yaml
+
+    with open(robot_params_path, encoding="utf-8") as stream:
+        params = yaml.safe_load(stream)
+    return {
+        "lidar_x": float(params["lidar_offset_x"]),
+        "lidar_y": float(params["lidar_offset_y"]),
+        "lidar_yaw": 0.0,
+        "half_length": float(params["footprint_half_length"]) + padding,
+        "half_width": float(params["footprint_half_width"]) + padding,
+    }
+
+
+def main(args=None) -> int:
+    import rclpy
+    from rclpy.node import Node
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import LaserScan
+
+    class FootprintFilter(Node):
+        def __init__(self) -> None:
+            super().__init__("scan_footprint_filter")
+            names = ("lidar_x", "lidar_y", "lidar_yaw", "half_length", "half_width")
+            for name in names:
+                self.declare_parameter(name, 0.0)
+            self.box = {name: float(self.get_parameter(name).value) for name in names}
+            if self.box["half_length"] <= 0 or self.box["half_width"] <= 0:
+                raise ValueError("half_length and half_width must be positive")
+            self.publisher = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
+            self.create_subscription(
+                LaserScan, "/scan_raw", self._on_scan, qos_profile_sensor_data)
+            self.get_logger().info(f"/scan_raw -> /scan, footprint box {self.box}")
+
+        def _on_scan(self, message: LaserScan) -> None:
+            message.ranges = mask_footprint(
+                message.ranges, message.angle_min, message.angle_increment, **self.box)
+            self.publisher.publish(message)
+
+    rclpy.init(args=args)
+    node = FootprintFilter()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
