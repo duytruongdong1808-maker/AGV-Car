@@ -22,6 +22,10 @@ constexpr uint8_t kMpu6050Address1 = 0x69;
 constexpr int kM3In1Pin = 5;  // Yolo Uno D2
 constexpr int kM3In2Pin = 4;  // Yolo Uno A3
 
+// M4 follows the LiDAR motor: IN1 HIGH/IN2 LOW while LiDAR runs, both LOW otherwise.
+constexpr int kM4In1Pin = 14;  // Yolo Uno A7
+constexpr int kM4In2Pin = 13;  // Yolo Uno A6
+
 // On this hub the D3/D4 port did not carry GPIO6 (yellow stayed at 0 V while
 // GPIO6 was HIGH); a probe confirmed both D5/D6 wires are live GPIOs.
 constexpr int kLidarRxPin = 9;  // Grove D5/D6 white (D6), UART1 RX; TX is not connected
