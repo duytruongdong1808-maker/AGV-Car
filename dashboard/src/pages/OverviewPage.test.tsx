@@ -83,3 +83,40 @@ describe("overview page", () => {
     expect(markup).toContain("1 check passing");
   });
 });
+
+describe("overview LiDAR motor control", () => {
+  const motor = {
+    available: true as const,
+    connected: true,
+    ready: true,
+    motor: "STOP",
+    controlSource: "none",
+    pending: null,
+    error: "",
+  };
+  const command = () => Promise.resolve(null);
+  const render = (source: "esp32" | "ros2") =>
+    renderToStaticMarkup(
+      <OverviewPage
+        source={source}
+        telemetry={null}
+        connection="connected"
+        endpoint="gateway"
+        history={[]}
+        theme="dark"
+        health={ATTENTION}
+        lidarMotor={motor}
+        onLidarMotor={command}
+      />,
+    );
+
+  it("offers Start LiDAR on the ROS overview", () => {
+    const markup = render("ros2");
+    expect(markup).toContain("LiDAR motor");
+    expect(markup).toContain("Start LiDAR");
+  });
+
+  it("does not show the control in a bench session", () => {
+    expect(render("esp32")).not.toContain("Start LiDAR");
+  });
+});

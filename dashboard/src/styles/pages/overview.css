@@ -464,3 +464,30 @@
     display: none;
   }
 }
+
+.lidar-motor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+}
+
+.lidar-motor-state {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.lidar-motor-error {
+  color: var(--bad);
+  font-size: 0.8125rem;
+}
+
+.lidar-motor-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}

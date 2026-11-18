@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { LidarPage, LIDAR_RADAR_URL } from "./LidarPage";
 import { isRadarReadyMessage } from "./lidarHandshake";
+import { RosLidarPage } from "./RosLidarPage";
 
 describe("LiDAR workspace", () => {
   it("does not open the local radar until the operator visits its tab", () => {
@@ -86,4 +87,23 @@ describe("radar readiness handshake", () => {
       ).toBe(false);
     },
   );
+});
+
+describe("LiDAR page in a ROS session", () => {
+  it("shows the ROS map instead of opening the USB radar", () => {
+    const markup = renderToStaticMarkup(
+      <RosLidarPage
+        source="ros2"
+        telemetry={null}
+        connection="connected"
+        endpoint="ROS 2 gateway"
+        history={[]}
+        theme="dark"
+        health={{ tone: "neutral", headline: "", pillLabel: "", rows: [] }}
+      />,
+    );
+    expect(markup).toContain("map-panel");
+    expect(markup).toContain("from ROS");
+    expect(markup).not.toContain("<iframe");
+  });
 });

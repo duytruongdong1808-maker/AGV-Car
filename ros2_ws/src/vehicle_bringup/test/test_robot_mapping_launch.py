@@ -38,7 +38,7 @@ def _context(**overrides):
     context.launch_configurations.update({
         'robot_host': '10.0.0.5', 'robot_port': '8770',
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
-        'rviz': 'true', 'gateway': 'true', **overrides,
+        'rviz': 'true', 'gateway': 'true', 'static_directory': '', **overrides,
     })
     return context
 
@@ -93,3 +93,23 @@ def test_robot_mapping_filters_footprint_before_slam(mapping_module):
 def test_robot_mapping_requires_measured_mount(mapping_module):
     with pytest.raises(ValueError, match='lidar_xyz'):
         _actions(mapping_module, _context(lidar_xyz=''))
+
+
+def test_robot_mapping_forwards_dashboard_build_to_gateway(mapping_module):
+    actions = _actions(mapping_module, _context(static_directory='/repo/dashboard/dist'))
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    assert gateway['static_directory'] == '/repo/dashboard/dist'
+    assert gateway['robot_mode'] == 'robot'
+
+
+def test_robot_mapping_shares_one_radar_token_with_the_gateway(mapping_module):
+    actions = _actions(mapping_module, _context())
+    radar = next(args for kind, args in actions if kind == 'process')
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    token = radar['additional_env']['LIDAR_RADAR_TOKEN']
+    assert len(token) >= 24
+    assert gateway['lidar_radar_token'] == token
+    assert gateway['lidar_radar_url'] == 'http://127.0.0.1:8768/'
+    other = next(args for kind, args in _actions(mapping_module, _context())
+                 if kind == 'process')
+    assert other['additional_env']['LIDAR_RADAR_TOKEN'] != token

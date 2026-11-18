@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchFirmwareStatus,
   normalizeRosSnapshot,
 } from "../services/robotTelemetry";
-import { connectRosGateway } from "../services/rosGatewayConnection";
+import {
+  parseLidarMotor,
+  type LidarMotorAction,
+} from "../lib/lidarMotor";
+import {
+  connectRosGateway,
+  type RosGatewayController,
+} from "../services/rosGatewayConnection";
 import type {
   DataSource,
   RobotTelemetry,
@@ -15,6 +22,7 @@ const POLL_INTERVAL_MS = 400;
 const REQUEST_TIMEOUT_MS = 1_200;
 const STALE_AFTER_MS = 1_600;
 const MAX_SAMPLES = 90;
+const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
 
 export function markRosTelemetryStale(
   previous: TelemetryState,
@@ -29,15 +37,35 @@ export function markRosTelemetryStale(
   };
 }
 
-function readGatewayToken(): string | null {
-  if (window.location.port !== "8765") return null;
-  return new URLSearchParams(window.location.hash.slice(1)).get("token");
+export const MISSING_GATEWAY_TOKEN =
+  "This is the ROS gateway, but the link has no session token. Open the private URL printed by the running gateway (http://127.0.0.1:8765/#token=…).";
+
+/** The gateway port always means ROS; only its private link carries the token. */
+export function gatewaySession(
+  port: string,
+  hash: string,
+): { source: DataSource; token: string | null } {
+  if (port !== "8765") return { source: "esp32", token: null };
+  return {
+    source: "ros2",
+    token: new URLSearchParams(hash.slice(1)).get("token"),
+  };
 }
 
-export function useRobotTelemetry(): TelemetryState {
-  const gatewayToken = readGatewayToken();
-  const source: DataSource = gatewayToken ? "ros2" : "esp32";
+export interface RobotTelemetryControls {
+  /** ROS sessions only: resolves with an error message, or null on success. */
+  sendLidarMotor: (action: LidarMotorAction) => Promise<string | null>;
+}
+
+export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
+  const { source, token: gatewayToken } = gatewaySession(
+    window.location.port,
+    window.location.hash,
+  );
   const historyRef = useRef<TrendSample[]>([]);
+  const gatewayRef = useRef<RosGatewayController | null>(null);
+  const pendingAcks = useRef(new Map<string, (error: string | null) => void>());
+  const nextRequest = useRef(0);
   const [state, setState] = useState<TelemetryState>({
     connection: "connecting",
     source,
@@ -71,6 +99,17 @@ export function useRobotTelemetry(): TelemetryState {
         error: null,
       }));
     };
+
+    if (source === "ros2" && !gatewayToken) {
+      // The gateway serves this page for any path; polling the Vite-only
+      // robot API here would only parse HTML as JSON.
+      setState((previous) => ({
+        ...previous,
+        connection: "disconnected",
+        error: MISSING_GATEWAY_TOKEN,
+      }));
+      return;
+    }
 
     if (gatewayToken) {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -106,6 +145,22 @@ export function useRobotTelemetry(): TelemetryState {
               markInvalid("Invalid message from ROS gateway");
               return;
             }
+            if (message.type === "lidar_motor") {
+              const lidarMotor = parseLidarMotor(message.payload);
+              if (active) setState((previous) => ({ ...previous, lidarMotor }));
+              return;
+            }
+            if (message.type === "ack") {
+              const ack = message as { requestId?: string; error?: string };
+              const resolve = ack.requestId
+                ? pendingAcks.current.get(ack.requestId)
+                : undefined;
+              if (resolve && ack.requestId) {
+                pendingAcks.current.delete(ack.requestId);
+                resolve(ack.error ?? null);
+              }
+              return;
+            }
             if (message.type !== "snapshot") return;
             const snapshot = normalizeRosSnapshot(message.payload);
             if (snapshot) {
@@ -127,12 +182,14 @@ export function useRobotTelemetry(): TelemetryState {
               ...previous,
               connection: "disconnected",
               telemetry: null,
+              lidarMotor: null,
               lastPacketAt: null,
               error,
             }));
           },
         },
       });
+      gatewayRef.current = disconnect;
       staleTimer = setInterval(() => {
         const latest = lastSnapshotAt || authenticatedAt;
         if (!active || latest === 0 || Date.now() - latest <= STALE_AFTER_MS)
@@ -152,6 +209,7 @@ export function useRobotTelemetry(): TelemetryState {
         active = false;
         if (staleTimer) clearInterval(staleTimer);
         disconnect();
+        gatewayRef.current = null;
       };
     }
 
@@ -192,7 +250,33 @@ export function useRobotTelemetry(): TelemetryState {
       if (timeoutId) clearTimeout(timeoutId);
       controller?.abort();
     };
-  }, [gatewayToken]);
+  }, [gatewayToken, source]);
 
-  return state;
+  const sendLidarMotor = useCallback(
+    (action: LidarMotorAction) =>
+      new Promise<string | null>((resolve) => {
+        nextRequest.current += 1;
+        const requestId = `lidar-${nextRequest.current}`;
+        const sent = gatewayRef.current?.send({
+          type: "lidar_motor",
+          requestId,
+          action,
+        });
+        if (!sent) {
+          resolve("Not connected to the ROS gateway");
+          return;
+        }
+        const timer = setTimeout(() => {
+          pendingAcks.current.delete(requestId);
+          resolve("No reply from the ROS gateway");
+        }, LIDAR_COMMAND_TIMEOUT_MS);
+        pendingAcks.current.set(requestId, (error) => {
+          clearTimeout(timer);
+          resolve(error);
+        });
+      }),
+    [],
+  );
+
+  return { ...state, sendLidarMotor };
 }

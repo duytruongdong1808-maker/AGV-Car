@@ -73,3 +73,16 @@ def test_ack_correlates_success_and_error():
         'ok': False,
         'error': 'unavailable',
     }
+
+
+def test_lidar_motor_accepts_only_start_or_stop():
+    assert validate_command(
+        {'type': 'lidar_motor', 'requestId': 'l-1', 'action': 'start'}
+    ) == {'type': 'lidar_motor', 'requestId': 'l-1', 'action': 'start'}
+    for bad in (
+        {'type': 'lidar_motor', 'requestId': 'l-2', 'action': 'spin'},
+        {'type': 'lidar_motor', 'requestId': 'l-3'},
+        {'type': 'lidar_motor', 'requestId': 'l-4', 'action': 'stop', 'duty': 1},
+    ):
+        with pytest.raises(ProtocolError):
+            validate_command(bad)

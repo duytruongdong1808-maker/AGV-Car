@@ -31,8 +31,12 @@ class DashboardWebServer:
         static_directory: str,
         dispatch: Callable[[dict[str, Any]], Future[dict[str, Any]]],
         snapshot: Callable[[], dict[str, Any]],
+        extra_messages: Callable[[], list[dict[str, Any]]] = lambda: [],
     ) -> None:
         self.token = token
+        # Sent every tick even without a valid map (e.g. LiDAR motor state:
+        # the map cannot exist until the LiDAR has been started).
+        self._extra_messages = extra_messages
         self.static_directory = (
             Path(static_directory).expanduser().resolve()
             if static_directory
@@ -85,6 +89,11 @@ class DashboardWebServer:
             raise web.HTTPNotFound()
         return web.FileResponse(candidate)
 
+    @property
+    def has_clients(self) -> bool:
+        """True while an authenticated dashboard is connected."""
+        return bool(self._clients)
+
     async def _await_dispatch(self, command: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.wait_for(
             asyncio.wrap_future(self.dispatch(command)),
@@ -122,6 +131,8 @@ class DashboardWebServer:
             authenticated = True
             initial_snapshot = self.snapshot()
             await socket.send_json(ack('authenticate'))
+            for extra in self._extra_messages():
+                await socket.send_json(extra)
             if initial_snapshot.get('valid', True):
                 await socket.send_json({'type': 'snapshot', 'payload': initial_snapshot})
                 revision = initial_snapshot.get('map_revision')
@@ -161,6 +172,12 @@ class DashboardWebServer:
             await asyncio.sleep(0.2)
             if not self._clients:
                 continue
+            for extra in self._extra_messages():
+                for socket in tuple(self._clients):
+                    try:
+                        await socket.send_json(extra)
+                    except (ConnectionError, RuntimeError):
+                        self._clients.discard(socket)
             snapshot = self.snapshot()
             if not snapshot.get('valid', True):
                 continue

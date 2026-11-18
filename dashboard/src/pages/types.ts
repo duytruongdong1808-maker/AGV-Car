@@ -1,5 +1,6 @@
 import type { EffectiveTheme } from "../app/useTheme";
 import type { HealthPanelModel } from "../lib/healthPanel";
+import type { LidarMotorAction, LidarMotorState } from "../lib/lidarMotor";
 import type {
   ConnectionState,
   DataSource,
@@ -16,4 +17,7 @@ export interface PageProps {
   history: TrendSample[];
   theme: EffectiveTheme;
   health: HealthPanelModel;
+  /** ROS sessions only: LiDAR motor state and its start/stop command. */
+  lidarMotor?: LidarMotorState | null;
+  onLidarMotor?: (action: LidarMotorAction) => Promise<string | null>;
 }

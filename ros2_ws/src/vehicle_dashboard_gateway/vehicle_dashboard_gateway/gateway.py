@@ -30,6 +30,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
+from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
 from .safety import DASHBOARD_CMD_TOPIC, TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
@@ -43,6 +44,8 @@ class DashboardGateway(Node):
         self.declare_parameter('static_directory', '')
         self.declare_parameter('robot_mode', 'simulation')
         self.declare_parameter('max_lidar_points', 360)
+        self.declare_parameter('lidar_radar_url', '')
+        self.declare_parameter('lidar_radar_token', '')
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
@@ -124,6 +127,18 @@ class DashboardGateway(Node):
         self.create_timer(0.1, self._transform_tick)
         self.create_timer(0.25, self._health_tick)
 
+        # LiDAR motor control is a real-robot feature only; Gazebo has none.
+        radar_url = str(self.get_parameter('lidar_radar_url').value)
+        self._lidar_link: LidarMotorLink | None = None
+        self._lidar_state: dict[str, Any] | None = None
+        self._lidar_requests: deque[tuple[str, Future[dict[str, Any]]]] = deque()
+        self._lidar_wake = threading.Event()
+        self._lidar_stop = threading.Event()
+        if self._mode == 'robot' and radar_url:
+            self._lidar_link = LidarMotorLink(
+                radar_url, str(self.get_parameter('lidar_radar_token').value)
+            )
+
         token = secrets.token_urlsafe(32)
         static_directory = str(self.get_parameter('static_directory').value)
         self._web = DashboardWebServer(
@@ -131,8 +146,11 @@ class DashboardGateway(Node):
             static_directory=static_directory,
             dispatch=self.dispatch,
             snapshot=self.snapshot,
+            extra_messages=self._extra_messages,
         )
         self._web.start()
+        if self._lidar_link is not None:
+            threading.Thread(target=self._lidar_worker, daemon=True).start()
         self.get_logger().info('Dashboard gateway is listening on loopback only.')
         self.get_logger().info(f'Open this private session URL: {self._web.launch_url}')
 
@@ -311,6 +329,13 @@ class DashboardGateway(Node):
             if missing:
                 return {'error': 'required ROS input stale: ' + ', '.join(missing)}
             return {}
+        if kind == 'lidar_motor':
+            if self._lidar_link is None:
+                return {'error': 'LiDAR motor control is not configured'}
+            with self._lock:
+                self._lidar_requests.append((command['action'], completion))
+            self._lidar_wake.set()
+            return None
         if kind in {'soft_stop', '_disconnect_stop'}:
             self._teleop.watchdog.stop(force=kind == 'soft_stop')
             return {}
@@ -466,7 +491,41 @@ class DashboardGateway(Node):
         with self._lock:
             self._localization_active = active
 
+    def _extra_messages(self) -> list[dict[str, Any]]:
+        with self._lock:
+            state = self._lidar_state
+        if self._lidar_link is None or state is None:
+            return []
+        return [{'type': 'lidar_motor', 'payload': dict(state)}]
+
+    def _lidar_worker(self) -> None:
+        """Run radar HTTP off the ROS and web threads.
+
+        The radar's 4 s idle stop is the auto-stop for a dashboard-started
+        motor: state is polled only while a dashboard is connected, so closing
+        the last tab lets the bridge stop it (a PS4-owned run is exempt).
+        """
+        assert self._lidar_link is not None
+        while not self._lidar_stop.is_set():
+            with self._lock:
+                requests = list(self._lidar_requests)
+                self._lidar_requests.clear()
+            for action, completion in requests:
+                error = self._lidar_link.command(action)
+                if not completion.done():
+                    completion.set_result({'error': error} if error else {})
+            if self._web.has_clients:
+                state = self._lidar_link.state()
+            else:
+                state = None
+            with self._lock:
+                self._lidar_state = state
+            self._lidar_wake.wait(timeout=1.0)
+            self._lidar_wake.clear()
+
     def destroy_node(self) -> bool:
+        self._lidar_stop.set()
+        self._lidar_wake.set()
         self._teleop.watchdog.stop(force=True)
         self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
         self._web.stop()

@@ -1,3 +1,4 @@
+import type { LidarMotorState } from "../lib/lidarMotor";
 export type DataSource = "esp32" | "ros2";
 
 export interface Velocity {
@@ -121,4 +122,6 @@ export interface TelemetryState {
   history: TrendSample[];
   lastPacketAt: number | null;
   error: string | null;
+  /** ROS sessions only: LiDAR motor state relayed by the gateway. */
+  lidarMotor?: LidarMotorState | null;
 }

@@ -5,7 +5,11 @@ import { MotionCard, PoseDetailCard, TelemetryCard } from "../components/cards";
 import { RobotTwinPanel } from "../components/RobotTwinPanel";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
-import { markRosTelemetryStale } from "./useRobotTelemetry";
+import {
+  gatewaySession,
+  markRosTelemetryStale,
+  MISSING_GATEWAY_TOKEN,
+} from "./useRobotTelemetry";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 import type { TelemetryState } from "../types/telemetry";
 
@@ -94,5 +98,26 @@ describe("ROS stale-data transition", () => {
     expect(cards).toContain("ROS map-frame pose");
     expect(cards).not.toContain("Wi-Fi link");
     expect(cards).not.toContain("ESP32 odometry frame");
+  });
+});
+
+describe("gateway session detection", () => {
+  it("uses the ESP32 source away from the gateway port", () => {
+    expect(gatewaySession("5173", "#token=abc")).toEqual({
+      source: "esp32",
+      token: null,
+    });
+  });
+
+  it("uses ROS with the token from the private gateway link", () => {
+    expect(gatewaySession("8765", "#token=abc")).toEqual({
+      source: "ros2",
+      token: "abc",
+    });
+  });
+
+  it("stays on ROS without a token so it never polls the robot API", () => {
+    expect(gatewaySession("8765", "")).toEqual({ source: "ros2", token: null });
+    expect(MISSING_GATEWAY_TOKEN).toContain("#token=");
   });
 });

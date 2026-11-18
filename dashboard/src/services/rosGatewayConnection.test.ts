@@ -176,3 +176,21 @@ describe("ROS gateway reconnect", () => {
     stop();
   });
 });
+
+describe("ROS gateway commands", () => {
+  it("sends commands only on an authenticated socket", () => {
+    const { sockets, stop } = setup();
+    expect(stop.send({ type: "lidar_motor" })).toBe(false);
+    nth(sockets, 0).emit("open");
+    expect(stop.send({ type: "lidar_motor" })).toBe(false);
+    nth(sockets, 0).emit("message", { data: authOk });
+    expect(stop.send({ type: "lidar_motor", action: "start" })).toBe(true);
+    expect(JSON.parse(nth(sockets, 0).sent.at(-1) ?? "null")).toEqual({
+      type: "lidar_motor",
+      action: "start",
+    });
+    nth(sockets, 0).emit("close", { code: 1006 });
+    expect(stop.send({ type: "lidar_motor" })).toBe(false);
+    stop();
+  });
+});

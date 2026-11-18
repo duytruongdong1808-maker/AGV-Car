@@ -198,8 +198,16 @@ yaw in radians). Then, on the ROS machine:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=orc-k2.local lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0"
+  robot_host:=orc-k2.local lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0" \
+  static_directory:=/absolute/path/to/dashboard/dist
 ```
+
+Build the dashboard first (`npm run build` in `dashboard/`); without
+`static_directory` the gateway answers 503. Use the robot's IP for
+`robot_host` on networks that do not deliver mDNS. Open the private
+`http://127.0.0.1:8765/#token=…` URL the gateway prints; only one tab can hold
+it. Stop the bench USB radar (dashboard on port 5173) before mapping: the
+firmware sends scans to one host only.
 
 This starts radar (robot link, headless), `scan_node` (on `/scan_raw`),
 `footprint_filter` (to `/scan`, using the measured mount), `odom_node`, the mount

@@ -14,6 +14,7 @@
 
 import math
 from pathlib import Path
+import secrets
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -45,6 +46,8 @@ def _mapping_actions(context):
     localization = Path(get_package_share_directory('vehicle_localization'))
     gateway = Path(get_package_share_directory('vehicle_dashboard_gateway'))
     bringup = Path(get_package_share_directory('vehicle_bringup'))
+    # Shared by the radar (control API) and the gateway (dashboard start/stop).
+    radar_token = secrets.token_urlsafe(24)
     lidar = Path(get_package_share_directory('vehicle_lidar'))
     box = footprint_parameters(str(lidar / 'config' / 'robot' / 'robot_params_real.yaml'))
     # base_footprint and base_link share x/y, so the measured mount wins.
@@ -53,6 +56,7 @@ def _mapping_actions(context):
         ExecuteProcess(
             cmd=['ros2', 'run', 'vehicle_lidar', 'radar', '--robot-host', host,
                  '--robot-port', value('robot_port')], output='screen',
+            additional_env={'LIDAR_RADAR_TOKEN': radar_token},
         ),
         Node(package='vehicle_lidar', executable='scan_node', output='screen',
              parameters=[{'host': '127.0.0.1', 'port': 8769,
@@ -75,7 +79,10 @@ def _mapping_actions(context):
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(gateway / 'launch' / 'dashboard_gateway.launch.py')),
             condition=IfCondition(LaunchConfiguration('gateway')),
-            launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot'}.items(),
+            launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
+                              'static_directory': value('static_directory'),
+                              'lidar_radar_url': 'http://127.0.0.1:8768/',
+                              'lidar_radar_token': radar_token}.items(),
         ),
         Node(package='rviz2', executable='rviz2',
              condition=IfCondition(LaunchConfiguration('rviz')),
@@ -94,5 +101,7 @@ def generate_launch_description():
                               description='Measured mount roll pitch yaw in radians'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('gateway', default_value='true'),
+        DeclareLaunchArgument('static_directory', default_value='',
+                              description='Built dashboard/dist served by the gateway'),
         OpaqueFunction(function=_mapping_actions),
     ])
