@@ -179,13 +179,13 @@ parallel, each chain sequential in its own worktree: **firmware** (F1 → F2), *
   - `0x01 HELLO` B→R, `session_id=0`, `seq=1`: `client_nonce[16]`.
   - `0x02 WELCOME` R→B, header `session_id` = new non-zero random, `seq=1`: `client_nonce[16]`,
     `u32 boot_id`, `f32 max_linear_mps`, `f32 max_yaw_radps`, `u16 lease_stop_ms`,
-    `u16 lease_disarm_ms` (36 B).
+    `u16 lease_disarm_ms` (32 B).
   - `0x03 CMD` B→R: `f32 vx`, `f32 vy`, `f32 wz` (body frame: +x forward, +y left, +wz CCW).
   - `0x04 ARM` B→R: empty. `0x05 STOP` B→R: empty (zero output and disarm).
   - `0x06 STATE` R→B at 20 Hz: `u32 boot_id`, `u32 sample_us`, `u32 last_cmd_seq`,
     `u8 flags` (bit0 armed, bit1 odom_valid, bit2 ps4_active, bit3 motion_enabled),
     `u8 stop_reason`, `u16 lease_age_ms`, `f32 x, y, yaw, vx, vy, wz`, `u16 rx_bad_tag`,
-    `u16 rx_replay` (48 B).
+    `u16 rx_replay` (44 B).
 - `stop_reason`: 0 none, 1 boot, 2 not_armed, 3 lease_stop, 4 lease_disarm, 5 ps4_takeover,
   6 operator_stop, 7 session_replaced, 8 interlock, 9 invalid_command.
 - Rules: a valid HELLO from any address creates a session bound to that source IP:port, replaces
