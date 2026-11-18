@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  AUTH_FAILURE_CLOSE_CODE,
   connectRosGateway,
   reconnectDelayMs,
   type RosGatewaySocket,
@@ -34,13 +33,12 @@ function nth(sockets: FakeSocket[], index: number): FakeSocket {
 function setup() {
   const sockets: FakeSocket[] = [];
   const handlers = {
-    onAuthenticated: vi.fn(),
+    onConnected: vi.fn(),
     onMessage: vi.fn(),
     onDisconnected: vi.fn(),
   };
   const stop = connectRosGateway({
     url: "ws://127.0.0.1:8765/ws",
-    token: "secret",
     handlers,
     createSocket: () => {
       const socket = new FakeSocket();
@@ -51,9 +49,9 @@ function setup() {
   return { sockets, handlers, stop };
 }
 
-const authOk = JSON.stringify({
+const connectAck = JSON.stringify({
   type: "ack",
-  requestId: "authenticate",
+  requestId: "connect",
   ok: true,
 });
 
@@ -68,15 +66,11 @@ describe("ROS gateway reconnect", () => {
     expect(reconnectDelayMs(10)).toBe(10_000);
   });
 
-  it("re-authenticates on a new socket after a network drop", () => {
+  it("reconnects on a new socket after a network drop", () => {
     const { sockets, handlers, stop } = setup();
-    nth(sockets, 0).emit("open");
-    expect(JSON.parse(nth(sockets, 0).sent[0] ?? "null")).toEqual({
-      type: "authenticate",
-      token: "secret",
-    });
-    nth(sockets, 0).emit("message", { data: authOk });
-    expect(handlers.onAuthenticated).toHaveBeenCalledTimes(1);
+    nth(sockets, 0).emit("message", { data: connectAck });
+    expect(handlers.onConnected).toHaveBeenCalledTimes(1);
+    expect(nth(sockets, 0).sent).toEqual([]);
 
     nth(sockets, 0).emit("close", { code: 1006 });
     expect(handlers.onDisconnected).toHaveBeenLastCalledWith(
@@ -88,14 +82,12 @@ describe("ROS gateway reconnect", () => {
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(2);
 
-    nth(sockets, 1).emit("open");
-    expect(JSON.parse(nth(sockets, 1).sent[0] ?? "null").token).toBe("secret");
-    nth(sockets, 1).emit("message", { data: authOk });
-    expect(handlers.onAuthenticated).toHaveBeenCalledTimes(2);
+    nth(sockets, 1).emit("message", { data: connectAck });
+    expect(handlers.onConnected).toHaveBeenCalledTimes(2);
     stop();
   });
 
-  it("grows the delay across failed attempts and resets it after auth", () => {
+  it("grows the delay across failed attempts and resets it after connecting", () => {
     const { sockets, handlers, stop } = setup();
     nth(sockets, 0).emit("close", { code: 1006 });
     vi.advanceTimersByTime(500);
@@ -105,7 +97,7 @@ describe("ROS gateway reconnect", () => {
       1_000,
     );
     vi.advanceTimersByTime(1_000);
-    nth(sockets, 2).emit("message", { data: authOk });
+    nth(sockets, 2).emit("message", { data: connectAck });
     nth(sockets, 2).emit("close", { code: 1001 });
     expect(handlers.onDisconnected).toHaveBeenLastCalledWith(
       expect.any(String),
@@ -128,38 +120,6 @@ describe("ROS gateway reconnect", () => {
     stop();
   });
 
-  it("stops reconnecting when the session token is rejected", () => {
-    const { sockets, handlers, stop } = setup();
-    nth(sockets, 0).emit("close", { code: AUTH_FAILURE_CLOSE_CODE });
-    expect(handlers.onDisconnected).toHaveBeenLastCalledWith(
-      expect.stringContaining("session token"),
-      null,
-    );
-    vi.advanceTimersByTime(60_000);
-    expect(sockets).toHaveLength(1);
-    stop();
-  });
-
-  it("treats a negative authentication ack as a token rejection", () => {
-    const { sockets, handlers, stop } = setup();
-    nth(sockets, 0).emit("message", {
-      data: JSON.stringify({
-        type: "ack",
-        requestId: "authenticate",
-        ok: false,
-      }),
-    });
-    expect(nth(sockets, 0).closed).toBe(true);
-    nth(sockets, 0).emit("close", { code: 1000 });
-    expect(handlers.onDisconnected).toHaveBeenLastCalledWith(
-      expect.any(String),
-      null,
-    );
-    vi.advanceTimersByTime(60_000);
-    expect(sockets).toHaveLength(1);
-    stop();
-  });
-
   it("cancels a pending reconnect on cleanup", () => {
     const { sockets, handlers, stop } = setup();
     nth(sockets, 0).emit("close", { code: 1006 });
@@ -169,7 +129,7 @@ describe("ROS gateway reconnect", () => {
     expect(handlers.onDisconnected).toHaveBeenCalledTimes(1);
   });
 
-  it("forwards non-auth frames to the snapshot handler", () => {
+  it("forwards other frames to the snapshot handler", () => {
     const { sockets, handlers, stop } = setup();
     nth(sockets, 0).emit("message", { data: "{not json" });
     expect(handlers.onMessage).toHaveBeenCalledWith("{not json");
@@ -178,12 +138,10 @@ describe("ROS gateway reconnect", () => {
 });
 
 describe("ROS gateway commands", () => {
-  it("sends commands only on an authenticated socket", () => {
+  it("sends commands only on a connected socket", () => {
     const { sockets, stop } = setup();
     expect(stop.send({ type: "lidar_motor" })).toBe(false);
-    nth(sockets, 0).emit("open");
-    expect(stop.send({ type: "lidar_motor" })).toBe(false);
-    nth(sockets, 0).emit("message", { data: authOk });
+    nth(sockets, 0).emit("message", { data: connectAck });
     expect(stop.send({ type: "lidar_motor", action: "start" })).toBe(true);
     expect(JSON.parse(nth(sockets, 0).sent.at(-1) ?? "null")).toEqual({
       type: "lidar_motor",

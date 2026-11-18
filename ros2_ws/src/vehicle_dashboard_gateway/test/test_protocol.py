@@ -5,15 +5,7 @@ import math
 import pytest
 
 from vehicle_dashboard_gateway.protocol import ack, ProtocolError
-from vehicle_dashboard_gateway.protocol import validate_authenticate, validate_command
-
-
-def test_authenticate_is_strictly_allowlisted():
-    assert validate_authenticate({'type': 'authenticate', 'token': 'secret'}) == 'secret'
-    with pytest.raises(ProtocolError, match='first message'):
-        validate_authenticate({'type': 'soft_stop', 'token': 'secret'})
-    with pytest.raises(ProtocolError, match='unknown field'):
-        validate_authenticate({'type': 'authenticate', 'token': 'secret', 'x': 1})
+from vehicle_dashboard_gateway.protocol import validate_command
 
 
 @pytest.mark.parametrize('value', [math.nan, math.inf, -math.inf, True, '0.2'])

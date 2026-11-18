@@ -3,11 +3,11 @@ import { DataList, DataRow, Panel } from "../components/ui";
 export function SettingsPage() {
   return (
     <div className="page settings-page">
-      <Panel title="Robot endpoint" subtitle="Private ROS gateway session" icon="server">
+      <Panel title="Robot endpoint" subtitle="Local ROS gateway session" icon="server">
         <div className="setting-field">
           <span className="section-label">Configured target</span>
-          <code>127.0.0.1:8765 - private ROS gateway session</code>
-          <p className="panel-footnote">The session token is supplied by the gateway in this page's URL.</p>
+          <code>127.0.0.1:8765 - local ROS gateway session</code>
+          <p className="panel-footnote">The gateway listens on this computer only and accepts one dashboard at a time.</p>
         </div>
       </Panel>
       <Panel title="Telemetry" subtitle="Gateway session" icon="clock">

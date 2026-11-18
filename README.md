@@ -96,14 +96,40 @@ colcon test-result --verbose
 ## Dashboard and ROS gateway
 
 The React dashboard in `dashboard/` is the only operator dashboard and is
-served by `vehicle_dashboard_gateway`. Build it with `npm ci && npm run build`
-in `dashboard/`, pass `static_directory:=<repo>/dashboard/dist` to the launch,
-and open the private `http://127.0.0.1:8765/#token=…` URL the gateway prints
-(the token is required; only one tab can hold the session). In robot sessions
-it shows hardware health, the SLAM map and LiDAR, starts/stops the LiDAR motor,
-saves maps, arms/disarms and drives the robot, sends Nav2 goals and manages the
-return-home point. `npm run dev` remains available for component development;
-it does not connect to the robot or radar.
+served by `vehicle_dashboard_gateway`. In robot sessions it shows hardware
+health, the SLAM map and LiDAR, starts/stops the LiDAR motor, saves maps,
+arms/disarms and drives the robot, sends Nav2 goals and manages the
+return-home point.
+
+1. Build the static files (Windows PowerShell or WSL):
+
+   ```bash
+   cd dashboard
+   npm ci
+   npm run build
+   ```
+
+2. Start the gateway in WSL. On its own, without Gazebo or the robot, it serves
+   the dashboard with every live value marked stale:
+
+   ```bash
+   source /opt/ros/jazzy/setup.bash
+   source /mnt/d/mecanum-autonomous-robot/ros2_ws/install/setup.bash
+   ros2 launch vehicle_dashboard_gateway dashboard_gateway.launch.py \
+     use_sim_time:=false \
+     static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist
+   ```
+
+   On the real robot, `robot_mapping.launch.py` starts the gateway itself; pass
+   it the same `static_directory` (see "Real robot over Wi-Fi" below).
+
+3. Open <http://127.0.0.1:8765/>. Only one tab can be connected at a time.
+
+The gateway needs `python3-aiohttp` (`rosdep install --from-paths src -y
+--ignore-src` in `ros2_ws`, or `sudo apt install python3-aiohttp`). It listens
+on loopback only and checks the Host and Origin headers; it has no login, so
+any program on this computer can reach it. `npm run dev` (port 5173) remains
+available for component development; it does not connect to the robot or radar.
 
 ## Real robot over Wi-Fi
 

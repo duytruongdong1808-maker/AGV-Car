@@ -55,23 +55,17 @@ async def _exercise_server(aiohttp, server):
             base_url + '/ws',
             headers={'Origin': base_url},
         )
-        await socket.send_json({'type': 'soft_stop', 'requestId': 'stop-1'})
-        await socket.receive()
-        assert socket.close_code == 4401
-        assert not server.has_clients
-
-        socket = await session.ws_connect(
-            base_url + '/ws',
-            headers={'Origin': base_url},
-        )
-        await socket.send_json({'type': 'authenticate', 'token': 'test-token'})
-        auth = await socket.receive_json()
+        connected = await socket.receive_json()
         snapshot = await socket.receive_json()
-        assert auth == {
+        assert connected == {
             'type': 'ack',
-            'requestId': 'authenticate',
+            'requestId': 'connect',
             'ok': True,
         }
+
+        with pytest.raises(aiohttp.WSServerHandshakeError) as second_client:
+            await session.ws_connect(base_url + '/ws', headers={'Origin': base_url})
+        assert second_client.value.status == 409
         assert snapshot['type'] == 'snapshot'
         assert snapshot['payload']['map']['data'] == [0]
 
@@ -102,7 +96,7 @@ async def _exercise_server(aiohttp, server):
                 await asyncio.sleep(0.02)
 
 
-def test_server_enforces_host_origin_first_frame_auth_and_request_ack(monkeypatch):
+def test_server_enforces_host_origin_single_client_and_request_ack(monkeypatch):
     try:
         import aiohttp
     except ImportError:
@@ -114,14 +108,13 @@ def test_server_enforces_host_origin_first_frame_auth_and_request_ack(monkeypatc
 
     send_json = aiohttp_web.WebSocketResponse.send_json
 
-    async def delayed_auth_ack(self, data, *args, **kwargs):
-        if data.get('type') == 'ack' and data.get('requestId') == 'authenticate':
+    async def delayed_connect_ack(self, data, *args, **kwargs):
+        if data.get('type') == 'ack' and data.get('requestId') == 'connect':
             await asyncio.sleep(0.3)
         return await send_json(self, data, *args, **kwargs)
 
     dispatched.clear()
     server = DashboardWebServer(
-        token='test-token',
         static_directory='',
         dispatch=_dispatch,
         snapshot=_snapshot,
@@ -129,7 +122,7 @@ def test_server_enforces_host_origin_first_frame_auth_and_request_ack(monkeypatc
     monkeypatch.setattr(
         aiohttp_web.WebSocketResponse,
         'send_json',
-        delayed_auth_ack,
+        delayed_connect_ack,
     )
     server.start()
     try:
@@ -158,7 +151,6 @@ def test_stop_is_dispatched_and_acked_while_map_save_is_pending():
         base_url = 'http://127.0.0.1:8765'
         async with aiohttp.ClientSession() as session:
             async with session.ws_connect(base_url + '/ws', headers={'Origin': base_url}) as ws:
-                await ws.send_json({'type': 'authenticate', 'token': 'test-token'})
                 assert (await ws.receive_json())['ok']
                 await ws.send_json({'type': 'save_map', 'requestId': 'save'})
                 await ws.send_json({'type': 'soft_stop', 'requestId': 'stop'})
@@ -168,7 +160,7 @@ def test_stop_is_dispatched_and_acked_while_map_save_is_pending():
                 assert commands == ['save_map', 'soft_stop']
                 assert not pending.done()
 
-    server = DashboardWebServer('test-token', '', dispatch, lambda: {'valid': False})
+    server = DashboardWebServer('', dispatch, lambda: {'valid': False})
     server.start()
     try:
         asyncio.run(exercise())

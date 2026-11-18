@@ -1,6 +1,6 @@
 # Mecanum AGV Control Room
 
-The dashboard uses ROS telemetry and hardware status from the ROS gateway. Operators open the private gateway URL printed by the running gateway on port 8765. The LiDAR page displays ROS scans and offers gateway motor controls; robot sessions can save maps.
+The dashboard uses ROS telemetry and hardware status from the ROS gateway. Operators open http://127.0.0.1:8765/ while the gateway is running (see "Dashboard and ROS gateway" in the repository README for the commands). The LiDAR page displays ROS scans and offers gateway motor controls; robot sessions can save maps.
 
 ## Development
 
@@ -10,7 +10,7 @@ npm ci
 npm run dev
 ```
 
-Vite remains available for component development. Open the private gateway URL for an operator session; the Vite page does not connect to the robot or radar.
+Vite remains available for component development. Open http://127.0.0.1:8765/ for an operator session; the Vite page does not connect to the robot or radar.
 
 ## Layout and data
 
@@ -54,7 +54,7 @@ panel shows **Returning home** and offers **Cancel return home** and **Stop**.
 
 ## ROS 2 gateway build
 
-Build static files with `npm run build`, then pass `dashboard/dist` to `vehicle_dashboard_gateway` as `static_directory`. Open the gateway's private session URL to use ROS telemetry.
+Build static files with `npm run build`, then pass `dashboard/dist` to `vehicle_dashboard_gateway` as `static_directory`. Open http://127.0.0.1:8765/ to use ROS telemetry.
 
 ## Quality checks
 

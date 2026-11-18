@@ -48,17 +48,6 @@ def _request_id(message: dict[str, Any]) -> str:
     return value
 
 
-def validate_authenticate(message: Any) -> str:
-    message = _object(message)
-    _exact_keys(message, {'type', 'token'})
-    if message['type'] != 'authenticate':
-        raise ProtocolError('authenticate must be the first message')
-    token = message['token']
-    if not isinstance(token, str) or not token or len(token) > 256:
-        raise ProtocolError('token has an invalid format')
-    return token
-
-
 def validate_command(message: Any) -> dict[str, Any]:
     """Validate and normalize one authenticated client command."""
     message = _object(message)

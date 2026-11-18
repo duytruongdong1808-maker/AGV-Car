@@ -8,7 +8,6 @@ import copy
 from datetime import datetime
 import math
 from pathlib import Path
-import secrets
 import threading
 import time
 from typing import Any
@@ -178,10 +177,8 @@ class DashboardGateway(Node):
                 radar_url, str(self.get_parameter('lidar_radar_token').value)
             )
 
-        token = secrets.token_urlsafe(32)
         static_directory = str(self.get_parameter('static_directory').value)
         self._web = DashboardWebServer(
-            token=token,
             static_directory=static_directory,
             dispatch=self.dispatch,
             snapshot=self.snapshot,
@@ -191,7 +188,7 @@ class DashboardGateway(Node):
         if self._lidar_link is not None:
             threading.Thread(target=self._lidar_worker, daemon=True).start()
         self.get_logger().info('Dashboard gateway is listening on loopback only.')
-        self.get_logger().info(f'Open this private session URL: {self._web.launch_url}')
+        self.get_logger().info(f'Open the dashboard: {self._web.launch_url}')
 
     def _seen(self, source: str) -> None:
         with self._lock:

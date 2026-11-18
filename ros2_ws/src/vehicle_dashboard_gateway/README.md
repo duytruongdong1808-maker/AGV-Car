@@ -15,11 +15,14 @@ The web server is intentionally loopback-only:
 127.0.0.1:8765
 ```
 
-It validates the Host and Origin headers, generates a random per-process session
-token and allows only one authenticated dashboard WebSocket client at a time.
+It validates the Host and Origin headers and allows only one dashboard
+WebSocket client at a time. There is no session token: any local program that
+sends an allowed Origin header can connect and send commands, including drive
+commands in robot mode.
 
-The node logs a private session URL when it starts. Do not treat this gateway as
-a LAN- or Internet-facing API without a separate security design.
+The node logs the dashboard URL (`http://127.0.0.1:8765/`) when it starts. Do
+not treat this gateway as a LAN- or Internet-facing API without a separate
+security design.
 
 ## ROS inputs
 
@@ -114,9 +117,9 @@ npm test
 npm run build
 ```
 
-Point `static_directory` at `dashboard/dist`. The client uses the private
-session token from the gateway URL (`#token=…`; opening the page without it
-shows a message and makes no requests) and is the only operator dashboard.
+Point `static_directory` at `dashboard/dist` and open `http://127.0.0.1:8765/`.
+A dashboard page served from any other port shows a message and makes no
+requests. It is the only operator dashboard.
 
 ## Physical-robot boundary
 

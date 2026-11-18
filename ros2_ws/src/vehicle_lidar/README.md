@@ -207,9 +207,8 @@ ros2 launch vehicle_bringup robot_mapping.launch.py \
 
 Build the dashboard first (`npm run build` in `dashboard/`); without
 `static_directory` the gateway answers 503. Use the robot's IP for
-`robot_host` on networks that do not deliver mDNS. Open the private
-`http://127.0.0.1:8765/#token=…` URL the gateway prints; only one tab can hold
-it. Stop the standalone USB radar before mapping: the firmware sends scans to
+`robot_host` on networks that do not deliver mDNS. Open
+`http://127.0.0.1:8765/`; only one tab can be connected at a time. Stop the standalone USB radar before mapping: the firmware sends scans to
 one host only. `drive:=true` needs the drive-link secret (see
 `vehicle_robot_link/README.md`); omit `drive`/`nav2` to map with the PS4 only.
 

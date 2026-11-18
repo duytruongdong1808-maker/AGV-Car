@@ -38,7 +38,7 @@ the floor until every lifted-wheel step passes.
         static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
         drive:=true nav2:=true rviz:=false
 
-- [ ] Open the printed `http://127.0.0.1:8765/#token=…` URL (one tab only).
+- [ ] Open `http://127.0.0.1:8765/` (one tab only).
 - [ ] Overview: hardware health shows IMU, motor driver, battery before LiDAR starts.
 - [ ] Drive panel shows "Linked · Disarmed"; `ros2 topic hz /odom` ≈ 20 Hz;
       `/robot/drive_state` `loss` near 0 and `rtt_ms_p95` noted: ______ ms.

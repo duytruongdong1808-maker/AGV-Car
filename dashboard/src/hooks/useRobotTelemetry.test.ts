@@ -7,9 +7,7 @@ import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
 import {
   applyHardwareMessage,
-  gatewaySession,
   markRosTelemetryStale,
-  MISSING_GATEWAY_TOKEN,
   MISSING_GATEWAY_URL,
   useRobotTelemetry,
 } from "./useRobotTelemetry";
@@ -146,23 +144,4 @@ it("never calls a robot or radar API", () => {
   } finally {
     vi.unstubAllGlobals();
   }
-});
-
-describe("gateway session detection", () => {
-  it("ignores tokens away from the gateway port", () => {
-    expect(gatewaySession("5173", "#token=abc")).toEqual({
-      token: null,
-    });
-  });
-
-  it("uses ROS with the token from the private gateway link", () => {
-    expect(gatewaySession("8765", "#token=abc")).toEqual({
-      token: "abc",
-    });
-  });
-
-  it("stays on ROS without a token so it never polls the robot API", () => {
-    expect(gatewaySession("8765", "")).toEqual({ token: null });
-    expect(MISSING_GATEWAY_TOKEN).toContain("#token=");
-  });
 });

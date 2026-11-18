@@ -59,22 +59,11 @@ export function markRosTelemetryStale(
   };
 }
 
-export const MISSING_GATEWAY_TOKEN =
-  "This is the ROS gateway, but the link has no session token. Open the private URL printed by the running gateway (http://127.0.0.1:8765/#token=…).";
-
 export const MISSING_GATEWAY_URL =
-  "Open the private gateway URL printed by the running gateway (http://127.0.0.1:8765/#token=...).";
+  "Open the dashboard from the running ROS gateway: http://127.0.0.1:8765/";
 
-/** Only the private gateway link carries the token. */
-export function gatewaySession(
-  port: string,
-  hash: string,
-): { token: string | null } {
-  if (port !== "8765") return { token: null };
-  return {
-    token: new URLSearchParams(hash.slice(1)).get("token"),
-  };
-}
+/** Only a page served by the gateway can reach its WebSocket. */
+const onGateway = () => window.location.port === "8765";
 
 export interface RobotTelemetryControls {
   /** ROS sessions only: resolves with an error message, or null on success. */
@@ -84,21 +73,17 @@ export interface RobotTelemetryControls {
 }
 
 export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
-  const { token: gatewayToken } = gatewaySession(
-    window.location.port,
-    window.location.hash,
-  );
   const historyRef = useRef<TrendSample[]>([]);
   const gatewayRef = useRef<RosGatewayController | null>(null);
   const pendingAcks = useRef(new Map<string, (error: string | null) => void>());
   const nextRequest = useRef(0);
   const [state, setState] = useState<TelemetryState>({
-    connection: window.location.port === "8765" ? "connecting" : "disconnected",
+    connection: onGateway() ? "connecting" : "disconnected",
     source: "ros2",
     telemetry: null,
     history: [],
     lastPacketAt: null,
-    error: window.location.port === "8765" ? null : MISSING_GATEWAY_URL,
+    error: onGateway() ? null : MISSING_GATEWAY_URL,
   });
 
   useEffect(() => {
@@ -126,24 +111,16 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       }));
     };
 
-    if (window.location.port !== "8765") return;
-    if (!gatewayToken) {
-      setState((previous) => ({
-        ...previous,
-        connection: "disconnected",
-        error: MISSING_GATEWAY_TOKEN,
-      }));
-      return;
-    }
+    if (!onGateway()) return;
 
-    if (gatewayToken) {
+    {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       let lastSnapshotAt = 0;
-      let authenticatedAt = 0;
+      let connectedAt = 0;
 
       const markInvalid = (error: string, mode?: RosSessionMode) => {
         lastSnapshotAt = 0;
-        authenticatedAt = 0;
+        connectedAt = 0;
         if (!active) return;
         setState((previous) => ({
           ...markRosTelemetryStale(previous, error),
@@ -152,10 +129,9 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       };
       const disconnect = connectRosGateway({
         url: `${protocol}//${window.location.host}/ws`,
-        token: gatewayToken,
         handlers: {
-          onAuthenticated: () => {
-            authenticatedAt = Date.now();
+          onConnected: () => {
+            connectedAt = Date.now();
             if (!active) return;
             setState((previous) => ({
               ...previous,
@@ -239,7 +215,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             // Reset freshness so the stale timer cannot relabel a closed
             // socket as merely "stale".
             lastSnapshotAt = 0;
-            authenticatedAt = 0;
+            connectedAt = 0;
             if (!active) return;
             clearTimeout(driveStateTimer);
             setState((previous) => ({
@@ -257,11 +233,11 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       });
       gatewayRef.current = disconnect;
       staleTimer = setInterval(() => {
-        const latest = lastSnapshotAt || authenticatedAt;
+        const latest = lastSnapshotAt || connectedAt;
         if (!active || latest === 0 || Date.now() - latest <= STALE_AFTER_MS)
           return;
         lastSnapshotAt = 0;
-        authenticatedAt = 0;
+        connectedAt = 0;
         setState((previous) => ({
           ...previous,
           connection: "stale",
@@ -280,7 +256,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       };
     }
 
-  }, [gatewayToken]);
+  }, []);
 
   const sendCommand = useCallback(
     (
