@@ -9,7 +9,9 @@ import {
 } from "./robotDrive";
 
 const linkedState = {
-  version: 1,
+  version: 2,
+  auto_locked: false,
+  drive_mode: "manual",
   linked: true,
   armed: true,
   lease_age_ms: 40,
@@ -37,6 +39,28 @@ describe("drive gateway contract", () => {
     expect(JSON.stringify(driveMessage({ type }, "drive-1"))).toBe(
       JSON.stringify({ type, requestId: "drive-1" }),
     );
+  });
+
+  it("serializes mode requests", () => {
+    expect(
+      driveMessage({ type: "set_drive_mode", mode: "auto" }, "mode-1"),
+    ).toEqual({ type: "set_drive_mode", mode: "auto", requestId: "mode-1" });
+  });
+
+  it.each([
+    { version: 1 },
+    { auto_locked: undefined },
+    { auto_locked: "true" },
+    { drive_mode: undefined },
+    { drive_mode: "automatic" },
+  ])("rejects malformed v2 state %j", (fields) => {
+    expect(parseDriveState({ ...linkedState, ...fields })).toBeNull();
+  });
+
+  it("drops a malformed home pose instead of rejecting the state", () => {
+    expect(
+      parseDriveState({ ...linkedState, home: { x: "1", y: 2, yaw: 0 } })?.home,
+    ).toBeNull();
   });
 
   it("serializes map goals and the ordered Stop commands", () => {

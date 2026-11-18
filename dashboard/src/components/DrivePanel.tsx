@@ -19,15 +19,37 @@ export function DrivePanel({
   mapProps: ComponentProps<typeof MapLocationCard>;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [pendingMode, setPendingMode] = useState<
+    DriveState["drive_mode"] | null
+  >(null);
+  const [modeMismatch, setModeMismatch] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [goal, setGoal] = useState<Pose | null>(null);
   const hold = useRef<ReturnType<typeof attachHoldToDrive> | null>(null);
   const linked = driveState?.linked === true;
   const armed = linked && driveState.armed;
   const returning = driveState?.returning_home === true;
-  const canDrive = armed && !stopping && !returning;
+  const mode = driveState?.drive_mode ?? "manual";
+  const canDrive = armed && !stopping && !returning && !pendingMode;
+  const canHold = canDrive && mode === "manual";
+  const autoUnlocked = mode === "auto" && !driveState?.auto_locked;
+  const ps4Status = driveState?.auto_locked
+    ? "PS4 locked - press X to stop"
+    : driveState?.stop_reason === "ps4_takeover"
+      ? "PS4 took over"
+      : driveState?.stop_reason === "ps4_estop"
+        ? "Stopped by PS4 X"
+        : "PS4 overrides dashboard driving";
+
+  useLayoutEffect(() => {
+    setModeMismatch(false);
+    if (!autoUnlocked) return;
+    const timer = setTimeout(() => setModeMismatch(true), 500);
+    return () => clearTimeout(timer);
+  }, [autoUnlocked]);
   const canPickGoal =
     canDrive &&
+    mode === "auto" &&
     mapProps.connection === "connected" &&
     !!mapProps.telemetry?.occupancyGrid &&
     !!mapProps.telemetry.pose;
@@ -37,7 +59,7 @@ export function DrivePanel({
   }, [canPickGoal]);
 
   useLayoutEffect(() => {
-    if (!canDrive) return;
+    if (!canHold) return;
     const controls = attachHoldToDrive(
       window,
       () => document.hasFocus(),
@@ -50,7 +72,7 @@ export function DrivePanel({
       hold.current = null;
       controls.dispose();
     };
-  }, [canDrive, onCommand]);
+  }, [canHold, onCommand]);
 
   const run = async (...commands: DriveCommand[]) => {
     setError(null);
@@ -74,6 +96,17 @@ export function DrivePanel({
     void run(...commands);
   };
 
+  const switchMode = async (nextMode: DriveState["drive_mode"]) => {
+    hold.current?.release();
+    setGoal(null);
+    setPendingMode(nextMode);
+    try {
+      await run({ type: "set_drive_mode", mode: nextMode });
+    } finally {
+      setPendingMode(null);
+    }
+  };
+
   return (
     <>
       <section className="drive-panel glass" aria-label="Robot drive">
@@ -89,7 +122,10 @@ export function DrivePanel({
               {driveState?.lease_age_ms != null &&
                 ` · Lease age ${driveState.lease_age_ms} ms`}
             </p>
-            {driveState?.stop_reason && <p>{driveState.stop_reason}</p>}
+            {driveState?.stop_reason &&
+              !["ps4_takeover", "ps4_estop"].includes(
+                driveState.stop_reason,
+              ) && <p>{driveState.stop_reason}</p>}
           </div>
           <button
             type="button"
@@ -100,6 +136,43 @@ export function DrivePanel({
             Stop
           </button>
         </div>
+        <div className="drive-panel-header">
+          <div
+            className="drive-actions drive-mode"
+            role="group"
+            aria-label="Drive mode"
+            aria-busy={pendingMode !== null}
+          >
+            {(["manual", "auto"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="button"
+                aria-pressed={mode === value}
+                disabled={
+                  !linked ||
+                  !!pendingMode ||
+                  mode === value ||
+                  (value === "auto" && (!armed || returning))
+                }
+                onClick={() => void switchMode(value)}
+              >
+                {value === "manual" ? "Manual" : "Auto"}
+              </button>
+            ))}
+          </div>
+          <p role="status">{ps4Status}</p>
+        </div>
+        {pendingMode && (
+          <p role="status">
+            Requesting {pendingMode === "auto" ? "Auto" : "Manual"}...
+          </p>
+        )}
+        {modeMismatch && (
+          <p className="drive-error" role="alert">
+            Robot is not in Auto
+          </p>
+        )}
         {returning && (
           <p className="drive-returning" role="status">
             Returning home
@@ -125,14 +198,16 @@ export function DrivePanel({
           >
             Disarm
           </button>
-          <button
-            type="button"
-            className="button"
-            disabled={!canDrive || !mapProps.telemetry?.pose}
-            onClick={() => void run({ type: "set_home" })}
-          >
-            Set home
-          </button>
+          {mode === "auto" && (
+            <button
+              type="button"
+              className="button"
+              disabled={!canDrive || !mapProps.telemetry?.pose}
+              onClick={() => void run({ type: "set_home" })}
+            >
+              Set home
+            </button>
+          )}
           {returning ? (
             <button
               type="button"
@@ -142,7 +217,7 @@ export function DrivePanel({
             >
               Cancel return home
             </button>
-          ) : (
+          ) : mode === "auto" ? (
             <button
               type="button"
               className="button"
@@ -155,85 +230,94 @@ export function DrivePanel({
             >
               Return home
             </button>
-          )}
+          ) : null}
         </div>
-        <p>Hold a button or W/A/S/D/Q/E · Max 0.10 m/s and 0.30 rad/s</p>
-        <div
-          className="drive-actions drive-pad"
-          role="group"
-          aria-label="Hold to drive"
-        >
-          {drivePad.map(({ key, label }) => (
-            <button
-              key={key}
-              type="button"
-              className="button"
-              disabled={!canDrive}
-              onPointerDown={(event) => {
-                if (!event.isPrimary || event.button !== 0) return;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                hold.current?.press(key);
-              }}
-              onPointerUp={() => hold.current?.release()}
-              onPointerCancel={() => hold.current?.release()}
-              onLostPointerCapture={() => hold.current?.release()}
+        {mode === "manual" && (
+          <>
+            <p>Hold a button or W/A/S/D/Q/E · Max 0.10 m/s and 0.30 rad/s</p>
+            <div
+              className="drive-actions drive-pad"
+              role="group"
+              aria-label="Hold to drive"
             >
-              {label} <kbd>{key.toUpperCase()}</kbd>
-            </button>
-          ))}
-        </div>
+              {drivePad.map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="button"
+                  disabled={!canHold}
+                  onPointerDown={(event) => {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    hold.current?.press(key);
+                  }}
+                  onPointerUp={() => hold.current?.release()}
+                  onPointerCancel={() => hold.current?.release()}
+                  onLostPointerCapture={() => hold.current?.release()}
+                >
+                  {label} <kbd>{key.toUpperCase()}</kbd>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {error && (
           <p className="drive-error" role="alert">
             {error}
           </p>
         )}
+        {mode === "auto" && (
+          <MapLocationCard
+            {...mapProps}
+            home={driveState?.home}
+            goal={canPickGoal ? goal : null}
+            onPickGoal={canPickGoal ? setGoal : undefined}
+            goalControls={
+              <div className="drive-actions map-goal-actions">
+                {canPickGoal &&
+                  (goal ? (
+                    <>
+                      <span role="status">
+                        Goal at {goal.x.toFixed(2)}, {goal.y.toFixed(2)} m
+                      </span>
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() => {
+                          hold.current?.release();
+                          setGoal(null);
+                          void run({ type: "navigate_goal", ...goal });
+                        }}
+                      >
+                        Confirm goal
+                      </button>
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() => setGoal(null)}
+                      >
+                        Discard goal
+                      </button>
+                    </>
+                  ) : (
+                    <span>Click the map to select a Nav2 goal.</span>
+                  ))}
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!linked}
+                  onClick={() => void run({ type: "cancel_navigation" })}
+                >
+                  Cancel navigation
+                </button>
+              </div>
+            }
+          />
+        )}
       </section>
-      <MapLocationCard
-        {...mapProps}
-        home={driveState?.home}
-        goal={canPickGoal ? goal : null}
-        onPickGoal={canPickGoal ? setGoal : undefined}
-        goalControls={
-          <div className="drive-actions map-goal-actions">
-            {canPickGoal &&
-              (goal ? (
-                <>
-                  <span role="status">
-                    Goal at {goal.x.toFixed(2)}, {goal.y.toFixed(2)} m
-                  </span>
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      hold.current?.release();
-                      setGoal(null);
-                      void run({ type: "navigate_goal", ...goal });
-                    }}
-                  >
-                    Confirm goal
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => setGoal(null)}
-                  >
-                    Discard goal
-                  </button>
-                </>
-              ) : (
-                <span>Click the map to select a Nav2 goal.</span>
-              ))}
-            <button
-              type="button"
-              className="button"
-              disabled={!linked}
-              onClick={() => void run({ type: "cancel_navigation" })}
-            >
-              Cancel navigation
-            </button>
-          </div>
-        }
-      />
+      {mode === "manual" && (
+        <MapLocationCard {...mapProps} home={driveState?.home} />
+      )}
     </>
   );
 }

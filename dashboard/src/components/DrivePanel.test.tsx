@@ -5,7 +5,9 @@ import { parseDriveState } from "../lib/robotDrive";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 
 const state = {
-  version: 1,
+  version: 2,
+  auto_locked: false,
+  drive_mode: "manual",
   linked: true,
   armed: true,
   lease_age_ms: 40,
@@ -50,7 +52,7 @@ it("shows Link lost and disables motion controls without drive state", () => {
   expect(html).toContain("Link lost");
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Arm<\/button>/);
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Stop<\/button>/);
-  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Return home<\/button>/);
+  expect(html).not.toContain("Return home");
 });
 
 it("disables the pad when unlinked or disarmed and keeps Stop enabled when linked", () => {
@@ -68,7 +70,7 @@ it("disables the pad when unlinked or disarmed and keeps Stop enabled when linke
 });
 
 it("allows goal selection and shows the home legend on a live armed map", () => {
-  const html = render(state);
+  const html = render({ ...state, drive_mode: "auto", auto_locked: true });
   expect(html).toContain("Click the map to select a Nav2 goal.");
   expect(html).toContain("can-pick-goal");
   expect(html).toContain("H · Home");
@@ -76,11 +78,48 @@ it("allows goal selection and shows the home legend on a live armed map", () => 
 });
 
 it("shows the returning-home banner with Stop and Cancel return home", () => {
-  const html = render({ ...state, returning_home: true });
+  const html = render({
+    ...state,
+    returning_home: true,
+    drive_mode: "auto",
+    auto_locked: true,
+  });
   expect(html).toContain("Returning home");
   expect(html).toMatch(/<button(?:(?!disabled)[^>])*>Stop<\/button>/);
   expect(html).toMatch(
     /<button(?:(?!disabled)[^>])*>Cancel return home<\/button>/,
   );
-  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Forward/);
+  expect(html).not.toContain("Hold to drive");
+});
+
+it("keeps map goal picking and Auto actions out of Manual", () => {
+  const html = render(state);
+  expect(html).toContain("Hold to drive");
+  expect(html).not.toContain("can-pick-goal");
+  expect(html).not.toContain("Confirm goal");
+  expect(html).not.toContain("Cancel navigation");
+});
+
+it("shows contract-derived PS4 messages", () => {
+  expect(render({ ...state, stop_reason: "ps4_estop" })).toContain(
+    "Stopped by PS4 X",
+  );
+  expect(render({ ...state, stop_reason: "ps4_takeover" })).toContain(
+    "PS4 took over",
+  );
+  expect(render({ ...state, drive_mode: "auto", auto_locked: true })).toContain(
+    "PS4 locked - press X to stop",
+  );
+});
+
+it("disables Auto unless linked, armed and not returning home", () => {
+  for (const fields of [
+    { linked: false },
+    { armed: false },
+    { returning_home: true },
+  ]) {
+    expect(render({ ...state, ...fields })).toMatch(
+      /<button[^>]*disabled=""[^>]*>Auto<\/button>/,
+    );
+  }
 });

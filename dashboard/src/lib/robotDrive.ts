@@ -1,7 +1,9 @@
 import type { Pose } from "../types/telemetry";
 
 export interface DriveState {
-  version: 1;
+  version: 2;
+  auto_locked: boolean;
+  drive_mode: "manual" | "auto";
   linked: boolean;
   armed: boolean;
   lease_age_ms: number | null;
@@ -22,7 +24,9 @@ export function parseDriveState(payload: unknown): DriveState | null {
   if (!payload || typeof payload !== "object") return null;
   const state = payload as Partial<DriveState>;
   if (
-    state.version !== 1 ||
+    state.version !== 2 ||
+    typeof state.auto_locked !== "boolean" ||
+    (state.drive_mode !== "manual" && state.drive_mode !== "auto") ||
     typeof state.linked !== "boolean" ||
     typeof state.armed !== "boolean" ||
     typeof state.returning_home !== "boolean" ||
@@ -58,6 +62,7 @@ type DriveAction =
 
 export type DriveCommand =
   | { type: DriveAction }
+  | { type: "set_drive_mode"; mode: DriveState["drive_mode"] }
   | ({ type: "navigate_goal" } & Pose)
   | {
       type: "teleop_heartbeat";
