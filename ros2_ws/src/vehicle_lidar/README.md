@@ -59,13 +59,12 @@ Do not connect the power bank's +5 V to the hub or power LiDAR VCC from the
 robot's 7.4 V battery. Check Grove wire colors using the firmware command before
 connecting LiDAR.
 
-## Run the dashboard on Windows
+## Standalone radar on Windows (USB bench tool)
 
-The main dashboard in `dashboard/` automatically starts the radar bridge with
-`npm run dev` if the configured port is available. It does not automatically
-connect to a COM port or start the motor. The LiDAR tab confirms that the radar
-UI loaded and provides recovery instructions if loading fails. For static or
-preview builds, run the bridge separately using the command below.
+The operator dashboard no longer embeds this radar; it shows the LiDAR through
+ROS (gateway page on port 8765). The standalone radar remains a bench tool for
+checking the LiDAR over USB without ROS. Stop it before running
+`robot_mapping.launch.py`: the firmware streams scans to one host only.
 
 From the repository root:
 
@@ -86,7 +85,7 @@ Windows mode is intended for standalone radar. To use radar and ROS together
 in WSL, run the entire backend in WSL as below. Do not connect the Windows
 bridge to WSL over TCP: freshness checks require the same monotonic clock domain.
 
-## Share USB between the dashboard and RViz in Ubuntu/WSL
+## Share USB between the radar and RViz in Ubuntu/WSL
 
 Use Ubuntu 24.04, ROS 2 Jazzy, `python3-serial`, and `ros-jazzy-rviz2` in WSL.
 Attach the correct hub USB device to WSL using
@@ -198,26 +197,30 @@ yaw in radians). Then, on the ROS machine:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=orc-k2.local lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0" \
-  static_directory:=/absolute/path/to/dashboard/dist
+  robot_host:=<robot IP> lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0" \
+  static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
+  drive:=true nav2:=true rviz:=false
 ```
 
 Build the dashboard first (`npm run build` in `dashboard/`); without
 `static_directory` the gateway answers 503. Use the robot's IP for
 `robot_host` on networks that do not deliver mDNS. Open the private
 `http://127.0.0.1:8765/#token=…` URL the gateway prints; only one tab can hold
-it. Stop the bench USB radar (dashboard on port 5173) before mapping: the
-firmware sends scans to one host only.
+it. Stop the standalone USB radar before mapping: the firmware sends scans to
+one host only. `drive:=true` needs the drive-link secret (see
+`vehicle_robot_link/README.md`); omit `drive`/`nav2` to map with the PS4 only.
 
-This starts radar (robot link, headless), `scan_node` (on `/scan_raw`),
-`footprint_filter` (to `/scan`, using the measured mount), `odom_node`, the mount
-TF, `slam_toolbox` on wall-clock time, the dashboard gateway and RViz. Press the
-PS4 **Circle** button to start the LiDAR, drive the room, and watch the map in
-RViz or on the dashboard Overview (ROS 2 source). Save it with:
-
-```bash
-ros2 run nav2_map_server map_saver_cli -f ~/maps/room
-```
+This starts radar (robot link, headless; its control token is shared with the
+gateway so the dashboard can start/stop the LiDAR motor), `scan_node` (on
+`/scan_raw`), `footprint_filter` (to `/scan`, using the measured mount),
+`odom_node`, the mount TF, `slam_toolbox` on wall-clock time, the dashboard
+gateway and optionally RViz. With `drive:=true` the drive bridge owns `/odom`
+and TF and `odom_node` only publishes `/robot/hardware_status`. Start the LiDAR
+with **Start LiDAR** on the dashboard Overview or the PS4 **Circle** button,
+drive the room, and press **Save map** (writes pgm/yaml and a pose graph under
+`maps_directory`, default `~/maps`). A dashboard-started LiDAR motor stops a
+few seconds after the dashboard closes unless the robot is returning home; a
+PS4-started one keeps running.
 
 ## Geometry and timing
 
@@ -234,7 +237,16 @@ ros2 run nav2_map_server map_saver_cli -f ~/maps/room
 - The node publishes only the latest scan, drops duplicate/stale scans, stops
   publishing on TCP loss, and reconnects automatically. Reconnect does not START the motor.
 
-## ORC odometry in RViz
+## ORC odometry and hardware health
+
+`odom_node` polls the ESP32 `GET /status` once per period and, from that single
+response, publishes `/robot/hardware_status` (`std_msgs/String`, JSON
+`{"version":1,"age_s":…,"status":{…}}` with an allowlisted subset of `/status`,
+at most 16 KiB) even when the odometry in it is invalid. With
+`publish_odometry:=false` (used by `robot_mapping.launch.py drive:=true`) it
+publishes only that health message and no `/odom` or TF.
+
+### ORC odometry in RViz
 
 The ORC controller exposes measured encoder/gyro odometry through its Wi-Fi
 `GET /status` endpoint. Enable the ROS bridge with the endpoint reachable from

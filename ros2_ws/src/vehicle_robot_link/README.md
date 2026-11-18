@@ -1,0 +1,77 @@
+# vehicle_robot_link
+
+ROS 2 side of the real ORC K2 robot's authenticated Wi-Fi drive link, plus the
+return-home supervisor. Started by
+`vehicle_bringup/launch/robot_mapping.launch.py drive:=true` (and
+`nav2:=true` for navigation); it is not used in simulation.
+
+## Nodes
+
+### `drive_bridge`
+
+Owns the single UDP session with the robot (port 8771, protocol v1:
+HMAC-SHA256 on every datagram, session id, increasing sequence numbers).
+
+| Interface | Type | Purpose |
+| --- | --- | --- |
+| `/cmd_vel` (sub) | `geometry_msgs/Twist` | `twist_mux` output; the bridge is its only consumer on the real robot |
+| `/odom` (pub) | `nav_msgs/Odometry` | From the robot's 20 Hz STATE stream, stamped at receipt |
+| `odom -> base_footprint` (TF) | | Same source; the single odometry authority with `drive:=true` |
+| `/robot/drive_state` (pub, 10 Hz) | `std_msgs/String` (JSON v1) | `linked`, `armed`, `lease_age_ms`, `stop_reason`, `rtt_ms_p95`, `loss`, `state_age_s`, `boot_id` |
+| `/robot/drive/arm`, `/robot/drive/disarm` | `std_srvs/Trigger` | Arm / disarm (STOP burst) |
+| `/robot/drive/set_armed` | `std_srvs/SetBool` | Ordered arm/disarm used by the gateway |
+
+Behaviour: re-HELLO after 1 s without STATE; while armed, send `/cmd_vel` at
+20 Hz if it is at most 0.25 s old, otherwise a zero keepalive, never a stale
+non-zero command; ARM is sent only after the robot has echoed a recent zero
+CMD; STOP is sent four times on disarm and on shutdown; a new `boot_id` resets
+odometry. The robot makes the final decision (lease, PS4 takeover, clamps) —
+see `firmware/esp32_mecanum_controller/README.md`.
+
+Parameters: `robot_host` (robot IP; use the IP where mDNS does not work),
+`secret_file` (default `~/.config/orc_k2/drive_link_secret`, first line, at
+least 32 ASCII characters, identical to `ORC_DRIVE_LINK_SECRET` in the
+firmware). Without a valid secret the bridge logs an error and never sends.
+
+### `return_home`
+
+Supervises Nav2 on the real robot and brings the robot home when the operator
+connection is lost.
+
+- Home = robot pose in `map` at the first transition to armed (or `set_home`).
+- L1: `/robot/operator_present` false for ≥ 5 s while armed.
+- L2: `loss > 0.30` or `rtt_ms_p95 > 300` ms sustained for 3 s while armed.
+- Action: cancel the current goal, NavigateToPose to home at 50 % speed
+  (`/speed_limit`). Disarm or PS4 takeover ends it; the previous goal never
+  resumes; one trigger per outage.
+- Fronts `NavigateToPose` on `/navigate_to_pose` (Nav2 itself is remapped to
+  `/robot/nav2/navigate_to_pose`) and gates Nav2's smoothed velocity into
+  `/robot/nav2/cmd_vel_limited` before Collision Monitor.
+- Publishes `/robot/return_home_state` (2 Hz, JSON v1: `home`, `returning`,
+  `reason`); services `/robot/return_home/start`, `/robot/return_home/cancel`,
+  `/robot/return_home/set_home`, `/robot/navigation/stop`.
+
+Closing the dashboard while armed sends the robot home after 5 s: disarm first
+if it should stay where it is.
+
+## Secret setup (laptop, WSL)
+
+```bash
+mkdir -p ~/.config/orc_k2
+printf '%s\n' '<same 32+ character secret as the firmware>' > ~/.config/orc_k2/drive_link_secret
+chmod 600 ~/.config/orc_k2/drive_link_secret
+```
+
+## Tests
+
+```bash
+cd ros2_ws
+colcon build --symlink-install --packages-select vehicle_robot_link
+source install/setup.bash
+colcon test --packages-select vehicle_robot_link && colcon test-result --verbose
+```
+
+`test_drive_link.py` reproduces the protocol's golden vectors; `test_session.py`
+runs the bridge logic against a fake robot UDP peer (handshake, keepalive,
+drop/reorder/duplicate, re-HELLO, boot change); `test_return_home*.py` cover the
+L1/L2 thresholds and goal handling.

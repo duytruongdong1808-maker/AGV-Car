@@ -1,6 +1,6 @@
 # ROS 2 drives the real robot over Wi-Fi — design
 
-Date: 2026-11-18 · Status: approved by the user 2026-11-18 · Owner: user (Trương Đông Duy); implementation by
+Date: 2026-11-18 · Status: approved 2026-11-18; P0–P3 implemented and host-tested 2026-11-18, on-robot qualification pending · Owner: user (Trương Đông Duy); implementation by
 Codex agents under Claude's review.
 
 ## Intent

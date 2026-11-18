@@ -33,22 +33,39 @@ The gateway currently consumes data from:
 - `/clock`
 - controller-manager state
 - AMCL lifecycle state
-- Nav2 `/navigate_to_pose`
+- Nav2 `/navigate_to_pose` (on the real robot this is the `return_home`
+  supervisor's front end)
+- robot mode only: `/robot/hardware_status`, `/robot/drive_state`,
+  `/robot/return_home_state`
 
 The browser snapshot contains pose, velocity, occupancy map, LiDAR points,
-health state and navigation state.
+health state and navigation state. In robot mode the gateway also sends, every
+0.2 s and even before a map exists, `hardware_status` (cleared 1.5 s after the
+last sample), `drive_state` (cleared after 1 s, merged with return-home state)
+and `lidar_motor` messages, and publishes `/robot/operator_present` at 5 Hz.
 
 ## Dashboard commands
 
 Supported command families include:
 
-- teleoperation heartbeat with dead-man state;
+- teleoperation heartbeat with dead-man state (`/cmd_vel_dashboard`);
 - soft stop;
-- Nav2 navigation goal;
-- navigation cancellation.
+- Nav2 navigation goal and cancellation;
+- robot mode only: `drive_arm` / `drive_disarm` (through the drive bridge),
+  `return_home`, `cancel_return_home`, `set_home`, `save_map` (pgm/yaml plus a
+  slam_toolbox pose graph under `maps_directory`), `lidar_motor` start/stop
+  (through the local radar bridge).
+
+Commands are dispatched to ROS in arrival order but their acknowledgements are
+awaited concurrently, so Stop and Disarm are never queued behind a slow command
+such as `save_map` (15 s deadline; others 2 s).
 
 Browser teleoperation is guarded by a watchdog. If heartbeats stop, a zero
-velocity command is published. Disconnecting the client also requests a stop.
+velocity command is published. Disconnecting the client also requests a teleop
+stop; in robot mode it does not disarm — the return-home supervisor decides
+(5 s grace, then drive home). In robot mode teleop is allowed only while
+`/odom`, `map -> base_footprint` and a linked `/robot/drive_state` are fresh,
+so the LiDAR and SLAM must be running before the robot can be driven.
 
 ## Launch
 
@@ -75,8 +92,10 @@ Launch arguments:
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `static_directory` | empty | Built dashboard client directory |
-| `robot_mode` | `simulation` | `simulation` or `robot` label |
+| `robot_mode` | `simulation` | `simulation` or `robot` (enables the robot-only inputs and commands) |
 | `use_sim_time` | `true` | Use ROS simulation clock |
+| `maps_directory` | `~/maps` | Where `save_map` writes |
+| `lidar_radar_url` / `lidar_radar_token` | empty | Local radar bridge for LiDAR motor control (set by `robot_mapping.launch.py`) |
 
 If no valid static directory is supplied, the ROS/WebSocket service can still
 start, but static dashboard pages are unavailable.
@@ -96,16 +115,17 @@ npm run build
 ```
 
 Point `static_directory` at `dashboard/dist`. The client uses the private
-session token from the gateway URL and consumes snapshots over the existing
-WebSocket. This dashboard view is read-only and sends no gateway commands.
+session token from the gateway URL (`#token=…`; opening the page without it
+shows a message and makes no requests) and is the only operator dashboard.
 
-## Current physical-robot boundary
+## Physical-robot boundary
 
-`robot_mode:=robot` changes the gateway mode label; it does not create the
-missing ROS-to-ESP32 transport.
-
-The ESP32 `GET /status` endpoint is read-only. This gateway does not bridge
-Wi-Fi commands into ROS or send physical drivetrain commands to the ORC K2.
+The gateway never talks to the robot directly. Drive commands go through
+`twist_mux` to `vehicle_robot_link`'s `drive_bridge`, which owns the
+authenticated UDP link; the ESP32 makes the final motion decision under its own
+lease and interlocks. In practice the gateway is started by
+`vehicle_bringup/launch/robot_mapping.launch.py`, which sets `robot_mode`,
+`static_directory`, `maps_directory` and the radar URL/token.
 
 For the repository-wide architecture and current implementation status, see the
 root `README.md`.

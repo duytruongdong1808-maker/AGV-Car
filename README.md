@@ -1,24 +1,25 @@
 # ORC K2 mecanum robot + ROS 2 simulation
 
 This repository contains the ORC K2 / OhStem Yolo Uno ESP32-S3 firmware and a
-reproducible ROS 2 Jazzy simulation for a holonomic mecanum robot. The firmware
-owns physical PS4 teleoperation, Motor Driver V2 I2C, encoder/IMU telemetry,
-serial diagnostics, and read-only Wi-Fi status.
-The ROS workspace owns Gazebo Harmonic, `gz_ros2_control`, SLAM, localization,
-Nav2, acceptance tests, and a separate read-only dashboard gateway.
+ROS 2 Jazzy stack for a holonomic mecanum robot. The firmware owns PS4
+teleoperation, Motor Driver V2 I2C, encoder/IMU telemetry, the LiDAR, serial
+diagnostics, read-only Wi-Fi status and an authenticated UDP drive link with
+an on-robot safety lease. The ROS workspace owns the Gazebo Harmonic simulation,
+SLAM, localization, Nav2, acceptance tests, the real-robot link and the single
+operator dashboard gateway.
 
-The laptop dashboard camera demo sends finger counts directly to the ESP32 over
-Wi-Fi. A ROS hardware bridge that consumes `/cmd_vel` and turns ROS commands
-into physical robot commands is not implemented; `sim:=false` remains a ROS
-launch placeholder.
+The real robot needs only power: the laptop (ROS 2 in WSL 2) maps, drives and
+navigates it over Wi-Fi, and one dashboard (the gateway page on port 8765)
+shows its health, map and LiDAR. The PS4 controller can take over at any time.
+See [Real robot over Wi-Fi](#real-robot-over-wi-fi).
 
 ## Repository layout
 
 | Path | Responsibility |
 | --- | --- |
 | [`firmware/esp32_mecanum_controller/`](firmware/esp32_mecanum_controller/README.md) | ESP32-S3 PS4 control, read-only Wi-Fi status, hardware access, odometry, and diagnostics. |
-| [`ros2_ws/src/`](ros2_ws/src/) | ROS packages for description, control, simulation, localization, navigation, bringup, and the dashboard gateway. |
-| [`dashboard/`](dashboard/README.md) | Local React/Vite telemetry dashboard for the physical robot. |
+| [`ros2_ws/src/`](ros2_ws/src/) | ROS packages for description, control, simulation, localization, navigation, bringup, LiDAR, the real-robot drive link (`vehicle_robot_link`) and the dashboard gateway. |
+| [`dashboard/`](dashboard/README.md) | React/Vite operator dashboard, served by the ROS gateway on port 8765. |
 | [`config/robot/`](config/robot/) | Shared simulation and real-vehicle parameter sources. |
 | [`scripts/`](scripts/README.md) | Environment setup, gateway startup, and acceptance runners. |
 | [`tools/`](tools/README.md) | Offline simulation and map-generation utilities. |
@@ -68,11 +69,13 @@ pio run -e s3_diagnostic
 
 Copy `include/wifi_secrets.example.h` to the ignored
 `include/wifi_secrets.h` and set the 2.4 GHz Wi-Fi SSID before uploading. The
-password may be empty for temporary testing. Wi-Fi serves only the read-only
-`/healthz` and `/status` endpoints; the PS4 controller is the only drive
-source. See the
+password may be empty for temporary testing. Wi-Fi serves the read-only
+`/healthz` and `/status` endpoints, the LiDAR console on TCP 8770 and, when
+`ORC_DRIVE_LINK_SECRET` (≥ 32 ASCII characters) is set, the authenticated drive
+link on UDP 8771. Without the secret the link stays disabled and the PS4 is the
+only drive source. See the
 [`firmware/esp32_mecanum_controller/README.md`](firmware/esp32_mecanum_controller/README.md)
-for setup and network limits.
+for setup, the lease rules and network limits.
 
 Hardware wiring and calibration safety steps are documented in
 [`docs/hardware/orc-k2-bringup-checklist.md`](docs/hardware/orc-k2-bringup-checklist.md)
@@ -92,13 +95,58 @@ colcon test-result --verbose
 
 ## Dashboard and ROS gateway
 
-The React dashboard in `dashboard/` is served by `vehicle_dashboard_gateway`.
-Build it with `npm ci && npm run build` in `dashboard/`, configure the gateway's
-`static_directory` to `dashboard/dist`, and open the private gateway URL printed
-by the running gateway on port 8765. The dashboard displays ROS telemetry and
-hardware status, controls the LiDAR motor, and can save maps in robot sessions.
-`npm run dev` remains available for component development; it does not connect
-to the robot or radar.
+The React dashboard in `dashboard/` is the only operator dashboard and is
+served by `vehicle_dashboard_gateway`. Build it with `npm ci && npm run build`
+in `dashboard/`, pass `static_directory:=<repo>/dashboard/dist` to the launch,
+and open the private `http://127.0.0.1:8765/#token=…` URL the gateway prints
+(the token is required; only one tab can hold the session). In robot sessions
+it shows hardware health, the SLAM map and LiDAR, starts/stops the LiDAR motor,
+saves maps, arms/disarms and drives the robot, sends Nav2 goals and manages the
+return-home point. `npm run dev` remains available for component development;
+it does not connect to the robot or radar.
+
+## Real robot over Wi-Fi
+
+```text
+dashboard (8765) ──ws──▶ gateway ──/cmd_vel_dashboard──┐
+Nav2 → return_home gate → Collision Monitor → /cmd_vel_navigation ─┤
+keyboard teleop ─────────────────── /cmd_vel_teleop ───┴▶ twist_mux → /cmd_vel
+/cmd_vel → drive_bridge ──UDP 8771, HMAC-SHA256──▶ ESP32 lease → wheels
+ESP32 ──STATE 20 Hz──▶ drive_bridge → /odom, odom→base_footprint TF, /robot/drive_state
+ESP32 ──TCP 8770 LiDAR──▶ radar → scan_node → footprint_filter → /scan → slam_toolbox
+ESP32 ──HTTP /status──▶ odom_node → /robot/hardware_status (health only when drive:=true)
+```
+
+1. Flash the firmware with `ORC_DRIVE_LINK_SECRET` set; put the same secret on
+   the first line of `~/.config/orc_k2/drive_link_secret` in WSL
+   (`chmod 600`).
+2. Build the dashboard and the ROS workspace, then on the laptop:
+
+   ```bash
+   ros2 launch vehicle_bringup robot_mapping.launch.py \
+     robot_host:=<robot IP> lidar_xyz:="<x y z>" lidar_rpy:="<r p y>" \
+     static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
+     drive:=true nav2:=true rviz:=false
+   ```
+
+   Use the robot's IP on networks without mDNS. `nav2:=true` requires
+   `drive:=true`. Stop the USB radar or any other host using the LiDAR first:
+   the firmware streams scans to one host only.
+3. Open the printed gateway URL, Start LiDAR, wait for the map, Arm, then drive
+   (hold W/A/S/D/Q/E or the on-screen pad) or click a goal on the map.
+
+Safety is enforced on the ESP32: it boots disarmed, arms only after a fresh
+zero command with no PS4 activity, stops after 200 ms and disarms after 1 s
+without commands, disarms on any PS4 stick/button/trigger activity, on STOP, a
+new session, an invalid command or an interlock fault, and caps remote driving
+at 0.10 m/s and 0.30 rad/s with acceleration limits. While armed, the robot
+returns to its start point by itself (Nav2, half speed) if the dashboard is gone
+for 5 s or the link loses over 30 % of packets or exceeds 300 ms p95 RTT for
+3 s; disarm before closing the dashboard if it should stay where it is.
+Onboard retrace when the link is gone completely is planned (phase P4, after
+floor qualification and a physical E-stop). Design and plan:
+[`docs/superpowers/specs/2026-11-18-ros-wifi-drive-design.md`](docs/superpowers/specs/2026-11-18-ros-wifi-drive-design.md),
+[`docs/superpowers/plans/2026-11-18-ros-wifi-drive.md`](docs/superpowers/plans/2026-11-18-ros-wifi-drive.md).
 
 ## Launch modes
 
@@ -108,9 +156,9 @@ the robot and lidar TF chain, `/map`, and `map -> odom`; it fails with the
 missing conditions if the timeout expires.
 
 `sim:=true` is the default and starts Gazebo plus the simulation spawners.
-`sim:=false` intentionally skips those processes and logs a warning: the real
-drivetrain bridge is not implemented yet, so this is a Phase 1 placeholder and
-does not start hardware nodes.
+`sim:=false` intentionally skips those processes and logs a warning; it starts
+no hardware nodes. The real robot uses `robot_mapping.launch.py` instead (see
+[Real robot over Wi-Fi](#real-robot-over-wi-fi)).
 
 Mapping (the default):
 
@@ -135,12 +183,6 @@ ros2 launch vehicle_bringup drivetrain.launch.py headless:=false rviz:=false
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -r cmd_vel:=/cmd_vel_teleop
 ```
 
-Real drivetrain placeholder (no hardware bridge yet):
-
-```bash
-ros2 launch vehicle_bringup bringup.launch.py \
-  sim:=false nav2:=false slam:=false headless:=true rviz:=false
-```
 
 For CI or a machine without a graphical session, use `headless:=true` and
 `rviz:=false`. WSLg is only needed for the Gazebo/RViz GUI; the simulation and
@@ -151,19 +193,20 @@ the manually dispatched CI acceptance jobs run server-only without WSLg.
 
 ## Command and TF contracts
 
-There is one command path to the controller:
+There is one command path in each mode:
 
 ```text
-Nav2 -> /cmd_vel_navigation (priority 10) --+
-                                             +-> twist_mux -> /cmd_vel
-teleop -> /cmd_vel_teleop    (priority 100)-+
-                                             +-> TwistStamped adapter
-                                                 -> /mecanum_drive_controller/reference
+Nav2      -> /cmd_vel_navigation (priority 10)  --+
+dashboard -> /cmd_vel_dashboard  (priority 50)  --+-> twist_mux -> /cmd_vel
+teleop    -> /cmd_vel_teleop     (priority 100) --+
+  simulation: /cmd_vel -> TwistStamped adapter -> /mecanum_drive_controller/reference
+  real robot: /cmd_vel -> drive_bridge -> UDP drive link -> ESP32 lease
 ```
 
 `twist_mux` is the only publisher of `/cmd_vel`. Teleop overrides navigation
 while its 0.5 s input lease is alive; after the lease expires, navigation is
-selected again. The adapter is the only `Twist` to `TwistStamped` conversion.
+selected again. In simulation the adapter is the only `Twist` to `TwistStamped`
+conversion; on the real robot `drive_bridge` is the only `/cmd_vel` consumer.
 
 TF ownership is intentionally non-overlapping:
 
@@ -171,8 +214,11 @@ TF ownership is intentionally non-overlapping:
 | --- | --- |
 | `map -> odom` in mapping | `slam_toolbox` |
 | `map -> odom` in localization | AMCL |
-| `odom -> base_footprint` | `mecanum_drive_controller` |
-| `base_footprint -> base_link -> wheels, lidar` | `robot_state_publisher` |
+| `odom -> base_footprint` (simulation) | `mecanum_drive_controller` |
+| `odom -> base_footprint` (real, `drive:=true`) | `drive_bridge` (from robot STATE) |
+| `odom -> base_footprint` (real, `drive:=false`) | `odom_node` (HTTP `/status` poll) |
+| `base_footprint -> base_link -> wheels, lidar` | `robot_state_publisher` (simulation) |
+| `base_footprint -> lidar_link` (real) | measured-mount static transform |
 
 Gazebo publishes `/ground_truth/odom` for acceptance measurements only; it is
 not connected to the navigation TF tree.
@@ -222,12 +268,14 @@ map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
 
 ## CI and scope roadmap
 
-`.github/workflows/ci.yml` runs dashboard, firmware, and ROS checks,
-`colcon build`, and `colcon test` on pushes and pull requests. The headless
-Gazebo/Nav2 and dynamic-obstacle acceptance jobs run only when the workflow is
-manually dispatched. No workflow pushes to a remote.
+`.github/workflows/ci.yml` runs the dashboard checks and both firmware
+projects' native tests and board builds on pushes and pull requests. ROS
+`colcon build`/`colcon test` and the headless Gazebo/Nav2 acceptance are not in
+the workflow; run them locally in WSL. No workflow pushes to a remote.
 
-General ROS-to-ESP32 transport and LiDAR integration remain future work.
+The real-robot drive link, Nav2 on the real robot and return home on dashboard
+or link loss are implemented and host-tested; their on-robot qualification and
+the onboard retrace (P4) are the next steps.
 
 See [`docs/simulation/mvp-acceptance.md`](docs/simulation/mvp-acceptance.md)
 for the acceptance matrix and [`docs/architecture/mvp-stack.md`](docs/architecture/mvp-stack.md)

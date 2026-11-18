@@ -300,9 +300,10 @@ Fill in the SSID in the ignored `include/wifi_secrets.h`. The Wi-Fi password
 may be empty for temporary bench testing. The HTTP server exposes `GET /status`
 and `GET /healthz`.
 
-The serial console reports the Wi-Fi state and IP every 10 seconds. Set
-`VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
-`orc-k2.local` does not resolve on the PC, then restart the dashboard.
+The serial console reports the Wi-Fi state and IP every 10 seconds. If
+`orc-k2.local` does not resolve on the PC (networks without multicast), pass the
+printed IP as `robot_host:=<IP>` to `robot_mapping.launch.py`; a DHCP
+reservation on the router keeps it stable.
 
 ### Remote driving over the ROS drive link
 

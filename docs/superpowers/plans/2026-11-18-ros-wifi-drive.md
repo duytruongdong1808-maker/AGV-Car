@@ -280,3 +280,33 @@ Flash the F1+F2 firmware with the secret, create the laptop secret file, run
 `robot_mapping.launch.py drive:=true` (then `nav2:=true`); wheels lifted with someone at the power
 switch: link up, STATE rate, arm, each axis sign, caps, release → stop, Wi-Fi off, WSL suspend,
 browser close, PS4 takeover, reboot; then supervised floor teleop, a Nav2 goal, return home L1/L2.
+
+---
+
+## Status (2026-11-18, end of day)
+
+| Phase | Work | Commits on `main` | Host checks |
+| --- | --- | --- | --- |
+| P0 | Hardware health on 8765, Save map, Vite bench dashboard removed | `e679ed8`, `8164a3c`, `28b102c`, `693699a` | done |
+| P1 | Firmware UDP link + STATE (F1), `drive_bridge` (R1) | `362cabb`, `bdffcda`, `2f3f6cb` | done |
+| P2 | Firmware lease, arming, PS4 takeover, clamps (F2); gateway arm/disarm (R1); drive panel (D1) | `cf304ac`, `fec062c` | done |
+| P3 | Nav2 on the real robot, return home L1/L2, Stop never queued (R2); goal/home UI (D1) | `468b984` | done |
+| P4 | Onboard retrace (L3) | — | gated: after floor qualification and a physical E-stop |
+
+Host checks on merged `main`: firmware native 251/251 and the three board builds,
+ROS `colcon test` 429/429, dashboard lint/typecheck/157 tests/build. Nothing has
+run on the robot yet; the robot checklist is
+`docs/hardware/2026-11-19-wifi-drive-bench-checklist.md`.
+
+Known issues found in review, not yet fixed:
+
+- A captured valid HELLO can be replayed from another host on the LAN; it replaces
+  the session and disarms the robot (safe stop, no control). Fix: bind HELLO to a
+  nonce cache or a time window.
+- `drive_bridge` publishes `/odom` without covariance; add before Nav2 tuning.
+- An analog PS4 trigger that rests above zero counts as PS4 activity and blocks
+  arming (reported as `ps4_takeover`); check on the real controller.
+- Teleop in robot mode needs a fresh `map → base_footprint`, so the LiDAR and SLAM
+  must be running before the robot can be driven.
+- `vehicle_lidar` `test_real_laserscan_replay_and_tcp_reconnect` is flaky on a
+  loaded host (pre-existing on `main`).

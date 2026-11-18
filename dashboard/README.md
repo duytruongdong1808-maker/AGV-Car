@@ -18,8 +18,9 @@ Overview shows health, map and motion; Details shows motion and hardware; LiDAR 
 
 ## 3D motion view
 
-The Overview's AGV car model is an approximate visual reconstruction from
-reference images, not measured CAD geometry. Drag or touch to orbit, scroll or
+The 3D robot (Details → Motion) is rendered from the STL meshes exported from
+the Fusion model into `ros2_ws/src/vehicle_description/meshes/orc_k2/`; the
+same meshes feed the URDF and Gazebo. Drag or touch to orbit, scroll or
 use the buttons to zoom, and use Reset to return to the default camera. Motion
 highlights use the robot-frame telemetry labels; the model never sends drive
 commands. If WebGL is unavailable, a static poster and the current motion text
@@ -41,6 +42,11 @@ To send a Nav2 goal, click the live occupancy map, review the pending marker,
 and press **Confirm goal**. The target keeps the robot heading at the time of
 selection. **Discard goal** clears a selection and **Cancel navigation** cancels
 a sent goal.
+
+While armed, the robot drives itself back to the home pose if the dashboard
+is gone for 5 s or the Wi-Fi link degrades (over 30 % packet loss or 300 ms
+p95 RTT for 3 s). **Disarm before closing the dashboard** if the robot should
+stay where it is.
 
 The **H** marker shows the home pose. **Set home** saves the current robot pose
 through the gateway. **Return home** uses the saved pose. During a return, the
