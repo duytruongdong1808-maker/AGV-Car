@@ -65,6 +65,8 @@ export default function App() {
   const health = buildHealthPanel({
     status: operatorStatus,
     telemetry: telemetryState.telemetry,
+    hardware: telemetryState.hardware,
+    mode: telemetryState.mode,
     connection: telemetryState.connection,
     source: telemetryState.source,
     lidar,
@@ -110,6 +112,8 @@ export default function App() {
             page={page}
             source={telemetryState.source}
             telemetry={telemetryState.telemetry}
+            hardware={telemetryState.hardware}
+            mode={telemetryState.mode}
             connection={telemetryState.connection}
             endpoint={endpoint}
             history={telemetryState.history}
@@ -117,6 +121,7 @@ export default function App() {
             theme={effectiveTheme}
             lidarMotor={telemetryState.lidarMotor}
             onLidarMotor={telemetryState.sendLidarMotor}
+            onSaveMap={telemetryState.saveMap}
           />
         </div>
       </main>

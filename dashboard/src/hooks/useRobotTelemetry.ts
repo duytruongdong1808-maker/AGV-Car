@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchFirmwareStatus,
+  normalizeFirmwareStatus,
   normalizeRosSnapshot,
 } from "../services/robotTelemetry";
 import {
@@ -14,6 +15,7 @@ import {
 import type {
   DataSource,
   RobotTelemetry,
+  RosSessionMode,
   TelemetryState,
   TrendSample,
 } from "../types/telemetry";
@@ -23,6 +25,22 @@ const REQUEST_TIMEOUT_MS = 1_200;
 const STALE_AFTER_MS = 1_600;
 const MAX_SAMPLES = 90;
 const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
+const SAVE_MAP_TIMEOUT_MS = 10_000;
+
+export function applyHardwareMessage(
+  state: TelemetryState,
+  payload: unknown,
+  now: number,
+): TelemetryState {
+  const status = (payload as { status?: unknown } | null)?.status;
+  return {
+    ...state,
+    hardware:
+      status && typeof status === "object" && !Array.isArray(status)
+        ? normalizeFirmwareStatus(status, now)
+        : null,
+  };
+}
 
 export function markRosTelemetryStale(
   previous: TelemetryState,
@@ -55,6 +73,7 @@ export function gatewaySession(
 export interface RobotTelemetryControls {
   /** ROS sessions only: resolves with an error message, or null on success. */
   sendLidarMotor: (action: LidarMotorAction) => Promise<string | null>;
+  saveMap: () => Promise<string | null>;
 }
 
 export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
@@ -81,7 +100,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     let staleTimer: ReturnType<typeof setInterval> | undefined;
     let controller: AbortController | undefined;
 
-    const acceptSnapshot = (telemetry: RobotTelemetry) => {
+    const acceptSnapshot = (telemetry: RobotTelemetry, mode?: RosSessionMode) => {
       const receivedAt = Date.now();
       const stamped = { ...telemetry, receivedAt };
       if (stamped.velocity) {
@@ -94,6 +113,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
         ...previous,
         connection: "connected",
         telemetry: stamped,
+        mode,
         history: historyRef.current,
         lastPacketAt: receivedAt,
         error: null,
@@ -116,11 +136,14 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       let lastSnapshotAt = 0;
       let authenticatedAt = 0;
 
-      const markInvalid = (error: string) => {
+      const markInvalid = (error: string, mode?: RosSessionMode) => {
         lastSnapshotAt = 0;
         authenticatedAt = 0;
         if (!active) return;
-        setState((previous) => markRosTelemetryStale(previous, error));
+        setState((previous) => ({
+          ...markRosTelemetryStale(previous, error),
+          mode: mode ?? previous.mode,
+        }));
       };
       const disconnect = connectRosGateway({
         url: `${protocol}//${window.location.host}/ws`,
@@ -138,37 +161,60 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             }));
           },
           onMessage: (data) => {
-            let message: { type?: string; payload?: unknown };
+            let message: { type?: string; payload?: unknown } | null;
             try {
               message = JSON.parse(String(data)) as typeof message;
             } catch {
               markInvalid("Invalid message from ROS gateway");
               return;
             }
-            if (message.type === "lidar_motor") {
+            if (message?.type === "hardware_status") {
+              const now = Date.now();
+              if (active)
+                setState((previous) =>
+                  applyHardwareMessage(previous, message.payload, now),
+                );
+              return;
+            }
+            if (message?.type === "lidar_motor") {
               const lidarMotor = parseLidarMotor(message.payload);
               if (active) setState((previous) => ({ ...previous, lidarMotor }));
               return;
             }
-            if (message.type === "ack") {
-              const ack = message as { requestId?: string; error?: string };
+            if (message?.type === "ack") {
+              const ack = message as {
+                requestId?: string;
+                ok?: boolean;
+                error?: string;
+              };
               const resolve = ack.requestId
                 ? pendingAcks.current.get(ack.requestId)
                 : undefined;
               if (resolve && ack.requestId) {
                 pendingAcks.current.delete(ack.requestId);
-                resolve(ack.error ?? null);
+                resolve(
+                  ack.error ??
+                    (ack.ok === false ? "ROS gateway rejected the command" : null),
+                );
               }
               return;
             }
-            if (message.type !== "snapshot") return;
+            if (message?.type !== "snapshot") return;
+            // The gateway reports its mode even while the map is invalid.
+            const reportedMode = (message.payload as { mode?: unknown } | null)
+              ?.mode;
+            const mode =
+              reportedMode === "robot" || reportedMode === "simulation"
+                ? reportedMode
+                : undefined;
             const snapshot = normalizeRosSnapshot(message.payload);
             if (snapshot) {
               lastSnapshotAt = Date.now();
-              if (active) acceptSnapshot(snapshot);
+              if (active) acceptSnapshot(snapshot, mode);
             } else {
               markInvalid(
                 "Invalid ROS snapshot. Waiting for valid pose, velocity, and occupancy map data.",
+                mode,
               );
             }
           },
@@ -182,6 +228,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               ...previous,
               connection: "disconnected",
               telemetry: null,
+              hardware: null,
               lidarMotor: null,
               lastPacketAt: null,
               error,
@@ -252,15 +299,16 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     };
   }, [gatewayToken, source]);
 
-  const sendLidarMotor = useCallback(
-    (action: LidarMotorAction) =>
+  const sendCommand = useCallback(
+    (type: "lidar_motor" | "save_map", action?: LidarMotorAction) =>
       new Promise<string | null>((resolve) => {
         nextRequest.current += 1;
-        const requestId = `lidar-${nextRequest.current}`;
+        const lidar = type === "lidar_motor";
+        const requestId = `${lidar ? "lidar" : "map"}-${nextRequest.current}`;
         const sent = gatewayRef.current?.send({
-          type: "lidar_motor",
+          type,
           requestId,
-          action,
+          ...(action === undefined ? {} : { action }),
         });
         if (!sent) {
           resolve("Not connected to the ROS gateway");
@@ -269,7 +317,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
         const timer = setTimeout(() => {
           pendingAcks.current.delete(requestId);
           resolve("No reply from the ROS gateway");
-        }, LIDAR_COMMAND_TIMEOUT_MS);
+        }, lidar ? LIDAR_COMMAND_TIMEOUT_MS : SAVE_MAP_TIMEOUT_MS);
         pendingAcks.current.set(requestId, (error) => {
           clearTimeout(timer);
           resolve(error);
@@ -277,6 +325,11 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       }),
     [],
   );
+  const sendLidarMotor = useCallback(
+    (action: LidarMotorAction) => sendCommand("lidar_motor", action),
+    [sendCommand],
+  );
+  const saveMap = useCallback(() => sendCommand("save_map"), [sendCommand]);
 
-  return { ...state, sendLidarMotor };
+  return { ...state, sendLidarMotor, saveMap };
 }

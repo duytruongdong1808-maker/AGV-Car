@@ -4,6 +4,7 @@ import type {
   DataSource,
   HardwareState,
   RobotTelemetry,
+  RosSessionMode,
 } from "../types/telemetry";
 import { buildHealthPanel } from "./healthPanel";
 import type { LidarSummary } from "./lidarSummary";
@@ -58,11 +59,15 @@ function ros2AllHealthy(): RobotTelemetry {
 
 function build({
   telemetry,
+  hardware,
+  mode,
   connection = "connected",
   source = "esp32",
   lidar,
 }: {
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   connection?: ConnectionState;
   source?: DataSource;
   lidar?: LidarSummary | null;
@@ -75,7 +80,15 @@ function build({
     lastPacketAt: telemetry ? NOW : null,
     now: NOW,
   });
-  return buildHealthPanel({ status, telemetry, connection, source, lidar });
+  return buildHealthPanel({
+    status,
+    telemetry,
+    hardware,
+    mode,
+    connection,
+    source,
+    lidar,
+  });
 }
 
 const checks = (model: ReturnType<typeof build>) =>
@@ -184,6 +197,60 @@ describe("health panel view-model", () => {
     );
     expect(model.rows.find((row) => row.label === "Battery")?.value).toBe("-");
     expect(model.pillLabel).toBe("All OK");
+  });
+
+  it("combines ROS checks with hardware checks", () => {
+    const model = build({
+      source: "ros2",
+      telemetry: ros2AllHealthy(),
+      hardware: esp32(
+        { imuReady: false, ps4Connected: true },
+        { batteryV: 12.4 },
+      ),
+    });
+    expect(checks(model)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "Localization", value: "Live" }),
+        expect.objectContaining({ label: "IMU", value: "Missing", tone: "warn" }),
+      ]),
+    );
+    expect(model.headline).toBe("1 of 15 need attention");
+    expect(model.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "battery", value: "12.40 V" }),
+        expect.objectContaining({ key: "ps4", value: "Connected" }),
+      ]),
+    );
+  });
+
+  it("shows hardware checks before the first ROS map", () => {
+    const model = build({
+      source: "ros2",
+      connection: "stale",
+      telemetry: null,
+      hardware: esp32({ imuReady: false }),
+    });
+    expect(model.headline).toBe("1 of 10 need attention");
+    expect(checks(model)[0]).toMatchObject({ label: "IMU", value: "Missing" });
+  });
+
+  it("keeps cleared hardware distinct from healthy ROS checks", () => {
+    const model = build({
+      source: "ros2",
+      mode: "robot",
+      telemetry: ros2AllHealthy(),
+      hardware: null,
+    });
+    expect(model.headline).toBe("Hardware status unavailable");
+    expect(model.rows.map((row) => row.key)).toEqual([
+      "link",
+      "data",
+      "ROS inputs",
+      "Drive controller",
+      "Odometry",
+      "LiDAR",
+      "Localization",
+    ]);
   });
 
   it("adds the radar's LiDAR row on ESP32 without changing the robot headline", () => {

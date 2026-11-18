@@ -6,12 +6,39 @@ import { RobotTwinPanel } from "../components/RobotTwinPanel";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
 import {
+  applyHardwareMessage,
   gatewaySession,
   markRosTelemetryStale,
   MISSING_GATEWAY_TOKEN,
 } from "./useRobotTelemetry";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 import type { TelemetryState } from "../types/telemetry";
+
+it("clears hardware when the gateway sends null", () => {
+  const state: TelemetryState = {
+    source: "ros2",
+    mode: "robot",
+    connection: "connected",
+    telemetry: null,
+    history: [],
+    lastPacketAt: null,
+    error: null,
+  };
+  const live = applyHardwareMessage(
+    state,
+    { age_s: 0.2, status: { hardware: { imu: false } } },
+    1_000,
+  );
+  expect(live.hardware).toMatchObject({
+    source: "esp32",
+    receivedAt: 1_000,
+    hardware: { imuReady: false },
+  });
+  expect(applyHardwareMessage(live, null, 2_500)).toEqual({
+    ...state,
+    hardware: null,
+  });
+});
 
 describe("ROS stale-data transition", () => {
   it("clears a previously live pose and map when the next message is malformed", () => {
