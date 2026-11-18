@@ -25,7 +25,6 @@ class ReturnHomePolicy:
         self.returning = False
         self.reason: str | None = None
         self._pending_home: dict[str, float] | None = None
-        self._first_arm_seen = False
         self._absent_since: float | None = None
         self._degraded_since: float | None = None
         self._outage_handled = False
@@ -36,6 +35,7 @@ class ReturnHomePolicy:
         pose: dict[str, float] | None = None,
     ) -> str | None:
         """Observe inputs and return the reason for a newly qualified trigger."""
+        was_armed = self.armed
         self.armed = armed and stop_reason != 'ps4_takeover'
         if not self.armed:
             self._absent_since = self._degraded_since = None
@@ -44,10 +44,10 @@ class ReturnHomePolicy:
                 self.finish('ps4_takeover' if stop_reason == 'ps4_takeover' else 'disarm')
             return None
 
-        if not self._first_arm_seen:
-            self._first_arm_seen = True
-            if self.home is None:
-                self.home = pose
+        # Home is the pose at an arm edge, never one sampled while driving. An
+        # arm without a map pose (SLAM not ready) leaves the next arm to try.
+        if not was_armed and self.home is None:
+            self.home = pose
 
         degraded = loss > 0.30 or (rtt_ms_p95 is not None and rtt_ms_p95 > 300)
         self._absent_since = self._since(self._absent_since, now, not present)

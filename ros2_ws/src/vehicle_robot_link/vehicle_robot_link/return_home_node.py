@@ -121,13 +121,17 @@ class ReturnHomeNode(Node):
         now = time.monotonic()
         armed = now - self._drive_at <= 1.0 and self._drive.get('armed', False)
         was_returning = self._policy.returning
+        record_home = armed and not self._policy.armed and self._policy.home is None
         reason = self._policy.update(
             now, armed=armed, present=now < self._present_until,
             loss=self._drive.get('loss', 0.0), rtt_ms_p95=self._drive.get('rtt_ms_p95'),
             stop_reason=self._drive.get('stop_reason', ''),
-            pose=self._pose() if armed and not self._policy.armed and self._policy.home is None
-            else None,
+            pose=self._pose() if record_home else None,
         )
+        if record_home and self._policy.armed and self._policy.home is None:
+            self.get_logger().warning(
+                'Armed without a fresh map pose; home is unset until the next arm or Set home'
+            )
         if not self._policy.armed:
             self._stop_goal()
             if was_returning:

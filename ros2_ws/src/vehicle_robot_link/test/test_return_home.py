@@ -37,6 +37,18 @@ def test_l1_starts_at_five_seconds_and_keeps_the_first_armed_pose():
     assert policy.home == HOME
 
 
+def test_arm_without_a_map_pose_records_home_on_the_next_arm():
+    policy = ReturnHomePolicy()
+    policy.update(0, armed=True, present=True, pose=None)
+    assert policy.home is None
+    policy.update(1, armed=False, present=True)
+    policy.update(2, armed=True, present=True, pose=HOME)
+    assert policy.home == HOME
+    policy.update(3, armed=False, present=True)
+    policy.update(4, armed=True, present=True, pose={'x': 9, 'y': 0, 'yaw': 0})
+    assert policy.home == HOME
+
+
 @pytest.mark.parametrize('metrics', [{'loss': 0.31}, {'rtt_ms_p95': 301}])
 def test_l2_needs_three_continuous_seconds(metrics):
     policy = ReturnHomePolicy()
