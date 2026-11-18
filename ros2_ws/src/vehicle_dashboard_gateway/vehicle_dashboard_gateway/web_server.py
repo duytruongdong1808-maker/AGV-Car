@@ -95,10 +95,16 @@ class DashboardWebServer:
         return bool(self._clients)
 
     async def _await_dispatch(self, command: dict[str, Any]) -> dict[str, Any]:
-        return await asyncio.wait_for(
-            asyncio.wrap_future(self.dispatch(command)),
-            timeout=2.0,
-        )
+        saving_map = command['type'] == 'save_map'
+        try:
+            return await asyncio.wait_for(
+                asyncio.wrap_future(self.dispatch(command)),
+                timeout=15.0 if saving_map else 2.0,
+            )
+        except asyncio.TimeoutError:
+            if saving_map:
+                return {'error': 'map save timed out'}
+            raise
 
     async def _websocket(self, request: web.Request) -> web.StreamResponse:
         if not valid_origin(request.headers.get('Origin')):

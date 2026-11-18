@@ -67,7 +67,7 @@ def validate_command(message: Any) -> dict[str, Any]:
         raise ProtocolError('type must be a string')
     request_id = _request_id(message)
 
-    if kind in {'cancel_navigation', 'soft_stop'}:
+    if kind in {'cancel_navigation', 'save_map', 'soft_stop'}:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
 

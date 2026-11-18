@@ -81,6 +81,7 @@ def _mapping_actions(context):
             condition=IfCondition(LaunchConfiguration('gateway')),
             launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
                               'static_directory': value('static_directory'),
+                              'maps_directory': value('maps_directory'),
                               'lidar_radar_url': 'http://127.0.0.1:8768/',
                               'lidar_radar_token': radar_token}.items(),
         ),
@@ -103,5 +104,6 @@ def generate_launch_description():
         DeclareLaunchArgument('gateway', default_value='true'),
         DeclareLaunchArgument('static_directory', default_value='',
                               description='Built dashboard/dist served by the gateway'),
+        DeclareLaunchArgument('maps_directory', default_value='~/maps'),
         OpaqueFunction(function=_mapping_actions),
     ])
