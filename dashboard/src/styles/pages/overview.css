@@ -537,6 +537,13 @@
   color: var(--bad);
 }
 
+.drive-mode .button[aria-pressed="true"] {
+  border-color: var(--accent);
+  border-style: solid;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .drive-pad .button {
   min-height: 44px;
   touch-action: none;

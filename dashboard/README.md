@@ -29,7 +29,11 @@ remain visible.
 ## Driving the robot
 
 In a robot session, open Overview and check the drive link and lease age.
-Arm before driving. Hold W/S to move forward/back, A/D to strafe left/right,
+The **Manual | Auto** switch follows the gateway's reported mode. A pending
+message appears while a mode request is in flight. **Auto** is available only
+while linked, armed, and not returning home.
+
+In **Manual**, arm before driving. Hold W/S to move forward/back, A/D to strafe left/right,
 or Q/E to turn left/right. The on-screen pad works with a mouse or touch.
 Release the key or pad to stop manual motion. Moving focus out of the dashboard
 window also releases the drive controls. The pad is limited to 0.10 m/s total
@@ -38,7 +42,17 @@ translation and 0.30 rad/s rotation.
 Use **Disarm** to disable drive. **Stop** is available whenever the drive link
 is up and requests a soft stop, disarm, and cancellation of the active Nav2 goal.
 
-To send a Nav2 goal, click the live occupancy map, review the pending marker,
+PS4 input keeps priority in Manual. PS4 activity is not reported by the drive
+state; the panel reports **PS4 took over** when that stop reason arrives.
+
+In **Auto**, keyboard and pad driving are disabled. The robot locks PS4 controls
+except **X (Cross)**, which stops and disarms the robot. The panel shows
+**PS4 locked - press X to stop** when the robot confirms the lock. If the lock
+is missing for 0.5 s, it warns **Robot is not in Auto**. A PS4 emergency stop
+shows **Stopped by PS4 X**; the gateway falls back to Manual on disarm or link
+loss. Switching back to Manual stops motion and cancels the active Nav2 goal.
+
+To send a Nav2 goal in Auto, click the live occupancy map, review the pending marker,
 and press **Confirm goal**. The target keeps the robot heading at the time of
 selection. **Discard goal** clears a selection and **Cancel navigation** cancels
 a sent goal.
@@ -48,7 +62,7 @@ is gone for 5 s or the Wi-Fi link degrades (over 30 % packet loss or 300 ms
 p95 RTT for 3 s). **Disarm before closing the dashboard** if the robot should
 stay where it is.
 
-The **H** marker shows the home pose. **Set home** saves the current robot pose
+The **H** marker shows the home pose. In the Auto view, **Set home** saves the current robot pose
 through the gateway. **Return home** uses the saved pose. During a return, the
 panel shows **Returning home** and offers **Cancel return home** and **Stop**.
 
