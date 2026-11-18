@@ -118,7 +118,7 @@ def check_hardware_status(monkeypatch, valid=True, enabled=True, publish_odometr
     process = subprocess.Popen([
         sys.executable, "-m", "vehicle_lidar.odom_node", "--ros-args", "-p",
         f"telemetry_url:=http://127.0.0.1:{server.server_port}/status", "-p",
-        "poll_hz:=0.1", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
+        "poll_hz:=0.01", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
         f"publish_hardware_status:={str(enabled).lower()}", "-p",
         f"publish_odometry:={str(publish_odometry).lower()}",
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
