@@ -59,6 +59,8 @@ class DashboardGateway(Node):
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self.drive_mode = 'manual'
+        self._drive_boot_id: int | None = None
         self._max_lidar_points = int(self.get_parameter('max_lidar_points').value)
         if self._max_lidar_points <= 0 or self._max_lidar_points > 2000:
             raise ValueError('max_lidar_points must be in [1, 2000]')
@@ -88,6 +90,7 @@ class DashboardGateway(Node):
         self._navigation = NavigationLifecycle()
         self._goal_handle: Any = None
         self._motion_pending: set[Any] = set()
+        self._mode_canceled_goals: set[Any] = set()
         self._return_start: Any = None
         self._stop_needed = False
         self._stop_response: Any = None
@@ -100,6 +103,8 @@ class DashboardGateway(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
+        self._drive_auto_publisher = self.create_publisher(Bool, '/robot/drive/auto', map_qos)
+        self._drive_auto_publisher.publish(Bool(data=False))
         tf_static_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -199,19 +204,56 @@ class DashboardGateway(Node):
             self._hardware_status.update(message.data, time.monotonic())
 
     def _on_drive_state(self, message: String) -> None:
+        replaced = False
         with self._lock:
             now = time.monotonic()
             if self._drive_state.update(message.data, now):
+                sample = self._drive_state.message(now)['payload']
+                replaced = (self._drive_boot_id is not None
+                            and self._drive_boot_id != sample['boot_id'])
+                self._drive_boot_id = sample['boot_id']
                 if self._drive_state.linked:
                     self._last_seen['drive_state'] = now
                 else:
                     self._last_seen.pop('drive_state', None)
+        if replaced:
+            self._change_drive_mode('manual')
+        self._reset_drive_mode_if_needed(now)
+
+    def _reset_drive_mode_if_needed(self, now: float) -> None:
+        if self._mode != 'robot' or self.drive_mode != 'auto':
+            return
+        sample = self._drive_state.message(now)['payload']
+        if (sample is None or not sample['linked'] or not sample['armed']
+                or sample['stop_reason'] == 'session_replaced'):
+            self._change_drive_mode('manual')
+
+    def _change_drive_mode(self, mode: str) -> None:
+        if mode == self.drive_mode:
+            return
+        self.drive_mode = mode
+        self._drive_auto_publisher.publish(Bool(data=mode == 'auto'))
+        if mode == 'manual' and self._mode == 'robot':
+            self._stop_robot_motion()
+        else:
+            self._teleop.watchdog.stop(force=True)
+            self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+            if mode == 'manual':
+                self._mode_canceled_goals.update(self._motion_pending)
+                if self._goal_handle is not None:
+                    self._handle_command({
+                        'type': 'cancel_navigation', 'requestId': 'drive-mode',
+                    }, Future())
 
     def _publish_operator_presence(self) -> None:
         present = self._web.has_clients
         if present:
             with self._lock:
                 self._last_operator_at = time.monotonic()
+        elif self.drive_mode == 'auto':
+            # Nobody can watch Auto any more: give the PS4 back before any
+            # return home starts.
+            self._change_drive_mode('manual')
         self._operator_publisher.publish(Bool(data=present))
 
     def _on_return_home(self, message: String) -> None:
@@ -357,6 +399,7 @@ class DashboardGateway(Node):
         return message
 
     def _control_tick(self) -> None:
+        self._reset_drive_mode_if_needed(time.monotonic())
         queued: list[tuple[dict[str, Any], Future[dict[str, Any]]]] = []
         with self._lock:
             while self._commands:
@@ -374,7 +417,10 @@ class DashboardGateway(Node):
             try:
                 if i < last_stop and command['type'] in {
                     'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
-                } and (self._mode == 'robot' or command['type'] == 'teleop_heartbeat'):
+                    'set_drive_mode',
+                } and (self._mode == 'robot' or command['type'] in {
+                    'teleop_heartbeat', 'set_drive_mode',
+                }):
                     response = {'error': 'command superseded by Stop'}
                 else:
                     response = self._handle_command(command, future)
@@ -400,6 +446,24 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        if kind == 'teleop_heartbeat' and self.drive_mode == 'auto':
+            return {'error': 'teleop is disabled in Auto mode'}
+        if kind == 'navigate_goal' and self.drive_mode == 'manual':
+            return {'error': 'navigation goals need Auto mode'}
+        if kind == 'set_drive_mode':
+            if command['mode'] == 'auto':
+                if self._stop_needed:
+                    return {'error': 'waiting for navigation to stop'}
+                if self._mode == 'robot':
+                    now = time.monotonic()
+                    sample = self._drive_state.message(now)['payload']
+                    if (sample is None or not sample['linked'] or not sample['armed']
+                            or sample['stop_reason'] == 'session_replaced'):
+                        return {'error': 'Auto mode needs a linked and armed drive'}
+                    if self._return_start is not None or self._drive_state.returning_home(now):
+                        return {'error': 'return home is in progress'}
+            self._change_drive_mode(command['mode'])
+            return {}
         if self._stop_needed and kind in {
             'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
         }:
@@ -432,7 +496,10 @@ class DashboardGateway(Node):
             if self._mode != 'robot':
                 return {'error': 'drive control is available on the real robot'}
             if kind == 'drive_disarm':
-                self._stop_robot_motion()
+                if self.drive_mode == 'auto':
+                    self._change_drive_mode('manual')
+                else:
+                    self._stop_robot_motion()
             return self._request_service(
                 self._drive_control, SetBool.Request(data=kind == 'drive_arm'), completion,
             )
@@ -448,7 +515,9 @@ class DashboardGateway(Node):
                 self._home_services[kind], Trigger.Request(), completion, kind == 'return_home',
             )
         if kind in {'soft_stop', '_disconnect_stop'}:
-            if kind == 'soft_stop' and self._mode == 'robot':
+            if kind == 'soft_stop' and self.drive_mode == 'auto':
+                self._change_drive_mode('manual')
+            elif kind == 'soft_stop' and self._mode == 'robot':
                 self._stop_robot_motion()
             else:
                 self._teleop.watchdog.stop(force=kind == 'soft_stop')
@@ -654,8 +723,7 @@ class DashboardGateway(Node):
         except Exception as exc:
             with self._lock:
                 return self._navigation.goal_response(False, str(exc))
-        if self._mode == 'robot':
-            self._motion_pending.add(future)
+        self._motion_pending.add(future)
         future.add_done_callback(
             lambda response: self._on_goal_response(response, completion)
         )
@@ -666,6 +734,8 @@ class DashboardGateway(Node):
         future: Any,
         completion: Future[dict[str, Any]],
     ) -> None:
+        canceled_for_mode = future in self._mode_canceled_goals
+        self._mode_canceled_goals.discard(future)
         superseded = self._motion_response(future)
         try:
             handle = future.result()
@@ -687,8 +757,13 @@ class DashboardGateway(Node):
             response = self._navigation.goal_response(True)
         if not completion.done():
             completion.set_result(
-                {'error': 'command superseded by Stop'} if superseded else response
+                {'error': 'command superseded by Stop'} if superseded else
+                {'error': 'command superseded by Manual mode'} if canceled_for_mode else response
             )
+        if canceled_for_mode:
+            self._handle_command({
+                'type': 'cancel_navigation', 'requestId': 'drive-mode',
+            }, Future())
         result = handle.get_result_async()
         result.add_done_callback(self._on_nav_result)
 
@@ -771,7 +846,10 @@ class DashboardGateway(Node):
             if self._mode == 'robot':
                 now = time.monotonic()
                 messages.append(self._hardware_status.message(now))
-                messages.append(self._drive_state.message(now))
+                drive_state = self._drive_state.message(now)
+                if drive_state['payload'] is not None:
+                    drive_state['payload']['drive_mode'] = self.drive_mode
+                messages.append(drive_state)
             return messages
 
     def _should_poll_lidar(self) -> bool:

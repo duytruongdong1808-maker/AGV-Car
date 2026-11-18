@@ -27,10 +27,10 @@ PERIOD = 0.05
 STATE_TIMEOUT = 1.0
 COMMAND_TIMEOUT = 0.25
 METRICS_WINDOW = 3.0
-ZERO = COMMAND.pack(0.0, 0.0, 0.0)
+ZERO = COMMAND.pack(0.0, 0.0, 0.0, 0)
 STOP_REASONS = (
     'none', 'boot', 'not_armed', 'lease_stop', 'lease_disarm', 'ps4_takeover',
-    'operator_stop', 'session_replaced', 'interlock', 'invalid_command',
+    'operator_stop', 'session_replaced', 'interlock', 'invalid_command', 'ps4_estop',
 )
 
 
@@ -57,6 +57,7 @@ class DriveSession:
         self._lease_s = 0.0
         self._state: State | None = None
         self._command = ZERO
+        self._auto = False
         self._command_at = -math.inf
         self._sent: dict[int, float] = {}
         self._rtts: deque[tuple[float, float]] = deque()
@@ -120,6 +121,7 @@ class DriveSession:
         sample = State(*STATE.unpack(packet.payload))
         if sample.boot_id != self._boot_id:
             self._boot_id = sample.boot_id
+            self._auto = False
             self._command_at = -math.inf
             self._sent.clear()
             self._rtts.clear()
@@ -139,6 +141,7 @@ class DriveSession:
         if sample.armed:
             self._arm_until = -math.inf
         else:
+            self._auto = False
             self._command_at = -math.inf
             self._stopping = False
         return sample
@@ -150,10 +153,14 @@ class DriveSession:
         self._command = ZERO
         if all(math.isfinite(value) for value in (vx, vy, wz)):
             try:
-                self._command = COMMAND.pack(vx, vy, wz)
+                self._command = COMMAND.pack(vx, vy, wz, 0)
             except OverflowError:
                 pass
         self._command_at = self._clock()
+
+    def set_auto(self, requested: bool) -> None:
+        """Remember the requested mode; every CMD also checks the live armed link."""
+        self._auto = requested
 
     def arm(self) -> bool:
         """Start priming the firmware for ARM with zero CMD keepalives."""
@@ -167,6 +174,7 @@ class DriveSession:
 
     def disarm(self) -> bool:
         """Stop command forwarding immediately and begin a four-packet STOP burst."""
+        self._auto = False
         if not self._session_id:
             return False
         self._command_at = -math.inf
@@ -216,6 +224,9 @@ class DriveSession:
         return None
 
     def _send_command(self, command: bytes, now: float) -> int:
+        auto = (self._auto and self._state is not None and self._state.armed
+                and now < self._deadline and not self._stopping)
+        command = command[:12] + bytes((int(auto), 0, 0, 0))
         seq = self._send(Kind.CMD, command)
         if seq:
             self._sent[seq] = now
@@ -242,9 +253,10 @@ class DriveSession:
                 else 'unknown'
             )
         return {
-            'version': 1,
+            'version': 2,
             'linked': state is not None,
             'armed': state.armed if state else False,
+            'auto_locked': state.auto_locked if state else False,
             'lease_age_ms': state.lease_age_ms if state else None,
             'stop_reason': reason,
             'rtt_ms_p95': rtts[math.ceil(len(rtts) * 0.95) - 1] if rtts else None,

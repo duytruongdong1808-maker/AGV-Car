@@ -9,15 +9,16 @@ return-home supervisor. Started by
 
 ### `drive_bridge`
 
-Owns the single UDP session with the robot (port 8771, protocol v1:
+Owns the single UDP session with the robot (port 8771, protocol v2:
 HMAC-SHA256 on every datagram, session id, increasing sequence numbers).
 
 | Interface | Type | Purpose |
 | --- | --- | --- |
 | `/cmd_vel` (sub) | `geometry_msgs/Twist` | `twist_mux` output; the bridge is its only consumer on the real robot |
+| `/robot/drive/auto` (sub) | `std_msgs/Bool`, transient-local depth 1 | Gateway's requested Auto mode; defaults to false |
 | `/odom` (pub) | `nav_msgs/Odometry` | From the robot's 20 Hz STATE stream, stamped at receipt |
 | `odom -> base_footprint` (TF) | | Same source; the single odometry authority with `drive:=true` |
-| `/robot/drive_state` (pub, 10 Hz) | `std_msgs/String` (JSON v1) | `linked`, `armed`, `lease_age_ms`, `stop_reason`, `rtt_ms_p95`, `loss`, `state_age_s`, `boot_id` |
+| `/robot/drive_state` (pub, 10 Hz) | `std_msgs/String` (JSON v2) | `linked`, `armed`, `auto_locked`, `lease_age_ms`, `stop_reason`, `rtt_ms_p95`, `loss`, `state_age_s`, `boot_id` |
 | `/robot/drive/arm`, `/robot/drive/disarm` | `std_srvs/Trigger` | Arm / disarm (STOP burst) |
 | `/robot/drive/set_armed` | `std_srvs/SetBool` | Ordered arm/disarm used by the gateway |
 
@@ -27,6 +28,16 @@ non-zero command; ARM is sent only after the robot has echoed a recent zero
 CMD; STOP is sent four times on disarm and on shutdown; a new `boot_id` resets
 odometry. The robot makes the final decision (lease, PS4 takeover, clamps) —
 see `firmware/esp32_mecanum_controller/README.md`.
+
+Every v2 CMD is 16 bytes: three little-endian float32 velocities, a flags byte
+(bit 0 = Auto), and three zero padding bytes. Arm priming uses Auto=false;
+armed zero keepalives carry the requested mode. Auto is sent only while linked
+and armed, and is cleared locally on disarm, feedback disarm, link timeout or
+boot/session reset even if the latched topic still says true. STATE bit 16 is
+reported as `auto_locked` (false while unlinked); stop reason 10 is `ps4_estop`.
+Version-1 datagrams are rejected: upgrade the bridge and firmware together.
+The gateway adds its requested `drive_mode` to the dashboard state separately
+from the robot's actual `auto_locked` flag.
 
 Parameters: `robot_host` (robot IP; use the IP where mDNS does not work),
 `secret_file` (default `~/.config/orc_k2/drive_link_secret`, first line, at
@@ -42,7 +53,7 @@ connection is lost.
 - L1: `/robot/operator_present` false for ≥ 5 s while armed.
 - L2: `loss > 0.30` or `rtt_ms_p95 > 300` ms sustained for 3 s while armed.
 - Action: cancel the current goal, NavigateToPose to home at 50 % speed
-  (`/speed_limit`). Disarm or PS4 takeover ends it; the previous goal never
+  (`/speed_limit`). Disarm, PS4 takeover or PS4 emergency stop ends it; the previous goal never
   resumes; one trigger per outage.
 - Fronts `NavigateToPose` on `/navigate_to_pose` (Nav2 itself is remapped to
   `/robot/nav2/navigate_to_pose`) and gates Nav2's smoothed velocity into

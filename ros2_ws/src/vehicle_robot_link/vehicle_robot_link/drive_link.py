@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Encode and authenticate ORC drive link v1 datagrams."""
+"""Encode and authenticate ORC drive link v2 datagrams."""
 
 from enum import IntEnum
 import hmac
@@ -27,7 +27,7 @@ TAG_SIZE = 32
 DEFAULT_SECRET_FILE = '~/.config/orc_k2/drive_link_secret'
 HEADER = Struct('<4sBBHIIHH')
 WELCOME = Struct('<16sIffHH')
-COMMAND = Struct('<fff')
+COMMAND = Struct('<fffB3x')
 STATE = Struct('<IIIBBHffffffHH')
 
 
@@ -89,6 +89,11 @@ class State(NamedTuple):
         """Return the robot's odometry validity flag."""
         return bool(self.flags & 2)
 
+    @property
+    def auto_locked(self) -> bool:
+        """Return whether the robot enforced the Auto lock this cycle."""
+        return bool(self.flags & 16)
+
 
 def read_secret(path: str) -> bytes:
     """Load the first line of the secret file as at least 32 ASCII bytes."""
@@ -103,7 +108,7 @@ def encode(secret: bytes, kind: Kind, session_id: int, seq: int, payload: bytes 
     """Pack a packet and append its HMAC-SHA256 tag."""
     if len(payload) != PAYLOAD_SIZES[kind]:
         raise ValueError('invalid payload length')
-    body = HEADER.pack(b'ORCD', 1, kind, 0, session_id, seq, len(payload), 0) + payload
+    body = HEADER.pack(b'ORCD', 2, kind, 0, session_id, seq, len(payload), 0) + payload
     return body + hmac.digest(secret, body, 'sha256')
 
 
@@ -114,7 +119,7 @@ def decode(
     if not HEADER.size + TAG_SIZE <= len(datagram) <= MAX_DATAGRAM:
         raise ValueError('invalid datagram length')
     magic, version, kind, reserved, session, seq, size, tail = HEADER.unpack_from(datagram)
-    if magic != b'ORCD' or version != 1 or reserved or tail or kind not in PAYLOAD_SIZES:
+    if magic != b'ORCD' or version != 2 or reserved or tail or kind not in PAYLOAD_SIZES:
         raise ValueError('invalid header')
     if size != PAYLOAD_SIZES[kind] or len(datagram) != HEADER.size + size + TAG_SIZE:
         raise ValueError('invalid payload length')

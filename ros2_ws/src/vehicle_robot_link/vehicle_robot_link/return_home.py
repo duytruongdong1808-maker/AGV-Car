@@ -36,12 +36,13 @@ class ReturnHomePolicy:
     ) -> str | None:
         """Observe inputs and return the reason for a newly qualified trigger."""
         was_armed = self.armed
-        self.armed = armed and stop_reason != 'ps4_takeover'
+        ps4_stop = stop_reason in {'ps4_takeover', 'ps4_estop'}
+        self.armed = armed and not ps4_stop
         if not self.armed:
             self._absent_since = self._degraded_since = None
             self._outage_handled = False
             if self.returning:
-                self.finish('ps4_takeover' if stop_reason == 'ps4_takeover' else 'disarm')
+                self.finish(stop_reason if ps4_stop else 'disarm')
             return None
 
         # Home is the pose at an arm edge, never one sampled while driving. An

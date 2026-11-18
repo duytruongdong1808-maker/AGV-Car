@@ -100,7 +100,7 @@ class ReturnHomeNode(Node):
         try:
             sample = json.loads(message.data)
             loss, rtt = sample['loss'], sample['rtt_ms_p95']
-            if (type(sample['version']) is not int or sample['version'] != 1
+            if (type(sample['version']) is not int or sample['version'] != 2
                     or type(sample['armed']) is not bool
                     or not isinstance(sample['stop_reason'], str)
                     or type(loss) not in (int, float) or not 0 <= loss <= 1
