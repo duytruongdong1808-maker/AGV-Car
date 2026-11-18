@@ -4,6 +4,7 @@ import {
   gridToWorld,
   niceDistance,
   robotGridHeading,
+  screenToMapPoint,
   worldToGrid,
 } from "./rosMap";
 import type { OccupancyGrid } from "../types/telemetry";
@@ -42,6 +43,15 @@ describe("ROS occupancy map coordinate transforms", () => {
     const oneMeterY = gridToScreen({ x: 2, y: 5 }, map, view);
     expect(Math.abs(oneMeterX.x - origin.x)).toBe(36);
     expect(Math.abs(oneMeterY.y - origin.y)).toBe(36);
+  });
+
+  it("picks a clicked map point with pan, zoom and rotation applied", () => {
+    const view = { pixelsPerCell: 9, left: 20, top: 30 };
+    const rotatedMap = { ...map, origin: { ...map.origin, yaw: Math.PI / 2 } };
+    const world = screenToMapPoint({ x: 38, y: 57 }, rotatedMap, view);
+    expect(world?.x).toBeCloseTo(-2.75);
+    expect(world?.y).toBeCloseTo(4.25);
+    expect(screenToMapPoint({ x: 19, y: 57 }, rotatedMap, view)).toBeNull();
   });
 
   it.each([0, Math.PI / 2, -Math.PI / 2, Math.PI])(
