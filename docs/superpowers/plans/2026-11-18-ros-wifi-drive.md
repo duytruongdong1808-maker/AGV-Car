@@ -157,3 +157,126 @@ Launch `robot_mapping.launch.py` with `static_directory` and `maps_directory`; o
 
 - **Task 14 — Breadcrumb trail + retrace controller:** bounded trail (10 cm spacing, ≤ 20 m / 200 points), reverse path follower ≤ 0.05 m/s, hand-back on link return, PS4 override; native tests. Codex `gpt-6.2-astra` / high.
 - **Task 15 — Onboard LiDAR proximity guard:** stop within 0.25 m in the travel direction from the firmware LiDAR decoder; no retrace when LiDAR is stale. Codex `gpt-6.2-astra` / high. Same worktree chain as Task 14.
+
+---
+
+## P1–P3 detailed contract (written 2026-11-18 after P0 merged at `2cafc6e`)
+
+The user asked to finish P1–P3 code today and test on the robot tomorrow; P4 stays gated by the
+spec (after P3 floor qualification and a physical E-stop). Work runs as three Codex chains in
+parallel, each chain sequential in its own worktree: **firmware** (F1 → F2), **ROS** (R1 → R2),
+**dashboard** (D1). The contracts below are fixed so the chains never wait on each other.
+
+### Drive link protocol v1 (firmware ↔ `drive_bridge`)
+
+- UDP, robot port **8771**. Little-endian. One datagram = header (20 B) + payload + tag (32 B);
+  max 256 B. Header: `"ORCD"` | `u8 version=1` | `u8 type` | `u16 0` | `u32 session_id` |
+  `u32 seq` | `u16 payload_len` | `u16 0`. Tag = HMAC-SHA256(secret, header ‖ payload), full 32 B.
+- Secret: firmware `ORC_DRIVE_LINK_SECRET` in git-ignored `include/wifi_secrets.h` (ASCII ≥ 32
+  chars; shorter or missing → link disabled, logged); laptop file
+  `~/.config/orc_k2/drive_link_secret` (first line), bridge parameter `secret_file`.
+- Types and payloads:
+  - `0x01 HELLO` B→R, `session_id=0`, `seq=1`: `client_nonce[16]`.
+  - `0x02 WELCOME` R→B, header `session_id` = new non-zero random, `seq=1`: `client_nonce[16]`,
+    `u32 boot_id`, `f32 max_linear_mps`, `f32 max_yaw_radps`, `u16 lease_stop_ms`,
+    `u16 lease_disarm_ms` (36 B).
+  - `0x03 CMD` B→R: `f32 vx`, `f32 vy`, `f32 wz` (body frame: +x forward, +y left, +wz CCW).
+  - `0x04 ARM` B→R: empty. `0x05 STOP` B→R: empty (zero output and disarm).
+  - `0x06 STATE` R→B at 20 Hz: `u32 boot_id`, `u32 sample_us`, `u32 last_cmd_seq`,
+    `u8 flags` (bit0 armed, bit1 odom_valid, bit2 ps4_active, bit3 motion_enabled),
+    `u8 stop_reason`, `u16 lease_age_ms`, `f32 x, y, yaw, vx, vy, wz`, `u16 rx_bad_tag`,
+    `u16 rx_replay` (48 B).
+- `stop_reason`: 0 none, 1 boot, 2 not_armed, 3 lease_stop, 4 lease_disarm, 5 ps4_takeover,
+  6 operator_stop, 7 session_replaced, 8 interlock, 9 invalid_command.
+- Rules: a valid HELLO from any address creates a session bound to that source IP:port, replaces
+  (and disarms) any previous one, and is answered with WELCOME. Every other packet must carry the
+  session id, come from the bound IP:port and have `seq` greater than the last accepted one; else
+  dropped and counted. The bridge accepts WELCOME only with its own nonce; re-HELLO after 1 s
+  without STATE. The robot sends STATE only to the bound peer.
+- Golden vectors (both implementations must reproduce them byte for byte; secret
+  `0123456789abcdef0123456789abcdef`):
+  - HELLO, nonce `00 01 … 0f`:
+    `4f52434401010000000000000100000010000000000102030405060708090a0b0c0d0e0f081b239e6ccf87e0cd5885120489183c0bb898a0e1460ed9a07e0da7361dee0c`
+  - CMD, session `0x11223344`, seq 7, (0.1, −0.05, 0.3):
+    `4f5243440103000044332211070000000c000000cdcccc3dcdcc4cbd9a99993ec7c56794dd7d4fcd664c61a4eec667162acddc11582f3f319eb3c47a52ef446b`
+
+### ROS ↔ gateway ↔ dashboard contract
+
+- `/robot/drive_state` (`std_msgs/String`, 10 Hz, from `drive_bridge`): JSON
+  `{"version":1,"linked":bool,"armed":bool,"lease_age_ms":int|null,"stop_reason":str,"rtt_ms_p95":float|null,"loss":float,"state_age_s":float|null,"boot_id":int|null}`
+  (`loss` = fraction of expected STATE packets missing over the last 3 s; RTT from the CMD seq
+  echoed in STATE `last_cmd_seq`).
+- Bridge services (`std_srvs/srv/Trigger`): `/robot/drive/arm`, `/robot/drive/disarm`.
+- `/robot/operator_present` (`std_msgs/Bool`, 5 Hz, from the gateway): true while an
+  authenticated dashboard is connected.
+- `/robot/return_home_state` (`std_msgs/String`, 2 Hz, from the return-home supervisor):
+  `{"version":1,"home":{"x":f,"y":f,"yaw":f}|null,"returning":bool,"reason":str|null}`;
+  services (`Trigger`) `/robot/return_home/start`, `/robot/return_home/cancel`,
+  `/robot/return_home/set_home`.
+- Gateway → dashboard message `{"type":"drive_state","payload":{...}|null}` = the
+  `/robot/drive_state` fields plus `"returning_home":bool` and `"home":{...}|null`; `null` when no
+  drive state arrived within 1 s.
+- Dashboard → gateway commands (all `{type, requestId}` plus fields): `drive_arm`,
+  `drive_disarm`, `return_home`, `cancel_return_home`, `set_home`; existing `teleop_heartbeat`
+  (`vx, vy, wz, deadman`, every 100 ms while held), `soft_stop`, `navigate_goal` (`x, y, yaw`),
+  `cancel_navigation`.
+
+### Firmware chain
+
+- **F1 — link codec, session and STATE stream (motion disabled).** `lib/drive_link/` (pure,
+  host-tested: a portable SHA-256/HMAC used on both native and target, codec, session state
+  machine) and `src/net/drive_link_service.{h,cpp}` (WiFiUDP on the existing Wi-Fi task, core 0,
+  polled in its 5 ms loop, STATE built from the telemetry snapshot at 20 Hz). Accepted CMD, ARM
+  and STOP are counted and written to a mailbox, but the control task ignores them
+  (`motion_enabled` = 0). Native tests: golden vectors, bad tag, replay, wrong peer, session
+  replacement, oversize. Model: Astra / high.
+- **F2 — remote lease and control integration.** `lib/teleop/remote_lease.h` (pure) and wiring in
+  `lib/control_loop/runtime_controller.h`; a lock-free latest-command mailbox from the Wi-Fi task
+  to the control task (STOP through an atomic flag that bypasses it); selection order interlocks →
+  PS4 → armed remote → stop; keepalive thresholds 200 ms stop / 1 s disarm; ARM only with a fresh
+  zero command, no PS4 activity and healthy interlocks; PS4 stick outside the dead zone or any
+  button → disarm in that cycle; clamps 0.10 m/s translation norm, 0.30 rad/s yaw, acceleration
+  ≤ 0.5 m/s² and 1.5 rad/s² (stops are never ramped); session change, fault and boot → disarmed.
+  Sets `motion_enabled`. Native tests for every transition. Model: Astra / high.
+
+### ROS chain
+
+- **R1 — `drive_bridge`, real drive launch, gateway drive control.** New package
+  `vehicle_robot_link` (ament_python): `drive_link.py` (pure codec/HMAC reproducing the golden
+  vectors) and the `drive_bridge` node (session; 20 Hz CMD keepalive while armed — fresh
+  `/cmd_vel` (≤ 0.25 s) else zero; never re-sends a stale non-zero; STOP ×4 on shutdown;
+  publishes `/odom`, `odom → base_footprint` TF and `/robot/drive_state`; arm/disarm services).
+  `odom_node` gains `publish_odometry` (default true). `robot_mapping.launch.py drive:=true` adds
+  twist_mux (real config, wall time) and the bridge (`robot_host`, `secret_file`), and runs
+  `odom_node` with `publish_odometry:=false`. Gateway robot mode: readiness uses
+  `/robot/drive_state` (linked and fresh) instead of the sim controller key; `drive_arm` and
+  `drive_disarm` call the bridge services; forwards `drive_state`; publishes
+  `/robot/operator_present`; on dashboard disconnect the teleop stops (existing) but the gateway
+  does not disarm (return home, R2, decides). Fake-peer tests with a UDP robot simulator:
+  handshake, keepalive, drop/reorder/duplicate, re-HELLO, boot change resets odometry.
+  Model: Sol / high.
+- **R2 — Nav2 on the real robot and return home L1/L2.** `robot_mapping.launch.py nav2:=true`
+  (requires `drive:=true`) with the real footprint, limits ≤ the firmware envelope and Collision
+  Monitor; `return_home` supervisor node in `vehicle_robot_link`: home = first armed pose in
+  `map`; triggers: operator absent ≥ 5 s while armed, or `loss > 0.30` or `rtt_ms_p95 > 300`
+  sustained for 3 s; action: cancel the current goal and send NavigateToPose to home with
+  `/speed_limit` at 50 %; publishes `/robot/return_home_state`; services start/cancel/set_home.
+  The gateway adds `return_home`, `cancel_return_home`, `set_home` and merges home fields into
+  `drive_state`. Tests with fake presence/drive_state and a fake action server. Model: Sol / high.
+
+### Dashboard chain
+
+- **D1 — drive panel, goals and home.** Drive panel on Overview (robot mode): Arm / Disarm /
+  Stop (Stop = `soft_stop` + `drive_disarm` + `cancel_navigation`), lease and link indicator from
+  `drive_state`, hold-to-drive (W/S forward, A/D strafe, Q/E yaw, on-screen pad, deadman = held,
+  `teleop_heartbeat` every 100 ms, capped at 0.10 m/s and 0.30 rad/s); click-on-map goal with
+  confirm and Cancel; home marker, Set home, Return home, a "Returning home" banner with Stop.
+  Tests for every message the panel sends and for the disarmed and unlinked states.
+  Model: Sol / medium.
+
+### Tomorrow on the robot (with the user)
+
+Flash the F1+F2 firmware with the secret, create the laptop secret file, run
+`robot_mapping.launch.py drive:=true` (then `nav2:=true`); wheels lifted with someone at the power
+switch: link up, STATE rate, arm, each axis sign, caps, release → stop, Wi-Fi off, WSL suspend,
+browser close, PS4 takeover, reboot; then supervised floor teleop, a Nav2 goal, return home L1/L2.
