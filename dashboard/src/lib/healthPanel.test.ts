@@ -6,6 +6,7 @@ import type {
   RobotTelemetry,
 } from "../types/telemetry";
 import { buildHealthPanel } from "./healthPanel";
+import type { LidarSummary } from "./lidarSummary";
 import { buildOperatorStatus } from "./operatorStatus";
 
 const NOW = 10_000;
@@ -59,10 +60,12 @@ function build({
   telemetry,
   connection = "connected",
   source = "esp32",
+  lidar,
 }: {
   telemetry: RobotTelemetry | null;
   connection?: ConnectionState;
   source?: DataSource;
+  lidar?: LidarSummary | null;
 }) {
   const status = buildOperatorStatus({
     connection,
@@ -72,7 +75,7 @@ function build({
     lastPacketAt: telemetry ? NOW : null,
     now: NOW,
   });
-  return buildHealthPanel({ status, telemetry, connection, source });
+  return buildHealthPanel({ status, telemetry, connection, source, lidar });
 }
 
 const checks = (model: ReturnType<typeof build>) =>
@@ -181,5 +184,33 @@ describe("health panel view-model", () => {
     );
     expect(model.rows.find((row) => row.label === "Battery")?.value).toBe("-");
     expect(model.pillLabel).toBe("All OK");
+  });
+
+  it("adds the radar's LiDAR row on ESP32 without changing the robot headline", () => {
+    const model = build({
+      telemetry: esp32(),
+      lidar: {
+        connected: true,
+        ready: true,
+        status_fresh: true,
+        link: "usb",
+        motor: "RUN",
+        scan_hz: 5,
+        pwm_fault: true,
+        capture_error: null,
+        error: "",
+      },
+    });
+    expect(model.rows.find((row) => row.key === "LiDAR")).toMatchObject({
+      value: "PWM fault",
+      tone: "bad",
+      group: "check",
+    });
+    expect(model.headline).toBe("All systems OK");
+  });
+
+  it("omits the LiDAR row on ESP32 when the radar is not polled", () => {
+    const model = build({ telemetry: esp32() });
+    expect(model.rows.some((row) => row.key === "LiDAR")).toBe(false);
   });
 });

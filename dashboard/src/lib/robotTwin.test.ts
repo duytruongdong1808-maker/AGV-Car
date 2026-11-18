@@ -99,6 +99,15 @@ describe("robot twin", () => {
     });
   });
 
+  it("shows the radar's LiDAR row on the ESP32 source", () => {
+    const rows = [row("LiDAR", "Scanning 5.0 Hz", "good")];
+    expect(part(buildRobotTwin(model(rows), "esp32"), "lidar")).toMatchObject({
+      tone: "good",
+      available: true,
+      value: "Scanning 5.0 Hz",
+    });
+  });
+
   it("never reports a part as OK when the source does not cover it", () => {
     const twin = buildRobotTwin(model(ROS_ROWS), "ros2");
     expect(part(twin, "imu")).toMatchObject({

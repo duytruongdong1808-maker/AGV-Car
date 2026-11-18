@@ -746,6 +746,13 @@ def make_handler(bridge, token):
             elif self.path == "/api/state":
                 bridge.touch()
                 self.respond(200, bridge.snapshot())
+            elif self.path == "/api/summary":
+                # Read-only health for the dashboard; deliberately no touch(),
+                # so only the radar page keeps the 4 s idle stop held off.
+                state = bridge.snapshot()
+                self.respond(200, {key: state[key] for key in (
+                    "connected", "ready", "status_fresh", "link", "motor",
+                    "scan_hz", "pwm_fault", "capture_error", "error")})
             elif self.path == "/api/ports":
                 self.respond(200, bridge.ports())
             elif self.path == "/api/health":

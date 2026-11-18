@@ -43,6 +43,12 @@ export default defineConfig(({ mode }) => {
       host: "127.0.0.1",
       strictPort: true,
       proxy: {
+        // Read-only radar health; /api/summary never holds off the idle stop.
+        "/api/lidar/summary": {
+          target: radarUrl,
+          changeOrigin: true,
+          rewrite: () => "/api/summary",
+        },
         "/api/robot": {
           target: robotBaseUrl,
           changeOrigin: true,

@@ -40,7 +40,7 @@ const PARTS: {
     key: "lidar",
     label: "LiDAR",
     hint: "Front sensor",
-    rows: { ros2: ["LiDAR"], esp32: [] },
+    rows: { ros2: ["LiDAR"], esp32: ["LiDAR"] },
   },
   {
     key: "imu",

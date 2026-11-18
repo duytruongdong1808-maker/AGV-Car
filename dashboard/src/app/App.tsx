@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLidarSummary } from "../hooks/useLidarSummary";
 import { useRobotTelemetry } from "../hooks/useRobotTelemetry";
 import { NoticeStack } from "../layout/NoticeStack";
 import { Sidebar } from "../layout/Sidebar";
@@ -41,6 +42,7 @@ function PageContent({ page, ...props }: PageProps & { page: PageKey }) {
 
 export default function App() {
   const telemetryState = useRobotTelemetry();
+  const lidar = useLidarSummary(telemetryState.source === "esp32");
   const { theme, effectiveTheme, cycleTheme } = useTheme();
   const [page, setPage] = useState<PageKey>("overview");
   const [lidarVisited, setLidarVisited] = useState(false);
@@ -60,6 +62,7 @@ export default function App() {
     telemetry: telemetryState.telemetry,
     connection: telemetryState.connection,
     source: telemetryState.source,
+    lidar,
   });
 
   const selectPage = (next: PageKey) => {

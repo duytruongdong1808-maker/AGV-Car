@@ -78,7 +78,7 @@ describe("overview page", () => {
   it("dims parts the source does not report instead of calling them OK", () => {
     const markup = renderOverview();
     expect(markup).toMatch(
-      /twin-callout tone-neutral is-unavailable[^>]*>.*?LiDAR.*?Not on this source/s,
+      /twin-callout tone-neutral is-unavailable[^>]*>.*?Localization.*?Not on this source/s,
     );
     expect(markup).toContain("1 check passing");
   });

@@ -5,6 +5,7 @@ import type {
   RobotTelemetry,
 } from "../types/telemetry";
 import { formatValue } from "./format";
+import { lidarHealthRow, type LidarSummary } from "./lidarSummary";
 import type {
   OperatorStatusSnapshot,
   OperatorStatusTone,
@@ -32,6 +33,8 @@ export interface HealthPanelInput {
   telemetry: RobotTelemetry | null;
   connection: ConnectionState;
   source: DataSource;
+  /** ESP32 only: radar bridge summary; `undefined` when not polled. */
+  lidar?: LidarSummary | null;
 }
 
 function checkValues(telemetry: RobotTelemetry): Record<string, string> {
@@ -115,6 +118,7 @@ export function buildHealthPanel({
   telemetry,
   connection,
   source,
+  lidar,
 }: HealthPanelInput): HealthPanelModel {
   const linkRows: HealthRow[] = [
     {
@@ -154,9 +158,14 @@ export function buildHealthPanel({
           group: "check",
         }))
     : [];
+  // The radar is an optional bench peripheral, so its row is shown on the
+  // twin but kept out of the robot headline counts below.
+  const lidarRows =
+    source === "esp32" && lidar !== undefined ? [lidarHealthRow(lidar)] : [];
   const rows = [
     ...linkRows,
     ...checkRows,
+    ...lidarRows,
     ...(telemetry ? infoRows(telemetry, source) : []),
   ];
 
