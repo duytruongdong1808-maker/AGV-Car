@@ -86,3 +86,10 @@ def test_lidar_motor_accepts_only_start_or_stop():
     ):
         with pytest.raises(ProtocolError):
             validate_command(bad)
+
+
+def test_save_map_is_allowlisted():
+    command = {'type': 'save_map', 'requestId': 'save-1'}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'filename': 'other'})

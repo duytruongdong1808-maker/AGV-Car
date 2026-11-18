@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import Future
 import copy
+from datetime import datetime
 import math
+from pathlib import Path
 import secrets
 import threading
 import time
@@ -26,10 +28,13 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
+from slam_toolbox.srv import SaveMap, SerializePoseGraph
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
+from .hardware_status import HardwareStatusCache, map_base_path
 from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
 from .safety import DASHBOARD_CMD_TOPIC, TeleopSafety, TeleopWatchdog
@@ -46,6 +51,7 @@ class DashboardGateway(Node):
         self.declare_parameter('max_lidar_points', 360)
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
+        self.declare_parameter('maps_directory', '~/maps')
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
@@ -123,6 +129,15 @@ class DashboardGateway(Node):
         self._amcl_request: Any = None
         self._navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
 
+        if self._mode == 'robot':
+            self._hardware_status = HardwareStatusCache()
+            self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
+            self._maps_directory = str(self.get_parameter('maps_directory').value)
+            self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
+            self._serialize_map_client = self.create_client(
+                SerializePoseGraph, '/slam_toolbox/serialize_map'
+            )
+
         self.create_timer(0.05, self._control_tick)
         self.create_timer(0.1, self._transform_tick)
         self.create_timer(0.25, self._health_tick)
@@ -157,6 +172,10 @@ class DashboardGateway(Node):
     def _seen(self, source: str) -> None:
         with self._lock:
             self._last_seen[source] = time.monotonic()
+
+    def _on_hardware_status(self, message: String) -> None:
+        with self._lock:
+            self._hardware_status.update(message.data, time.monotonic())
 
     def _on_map(self, message: OccupancyGrid) -> None:
         try:
@@ -336,6 +355,8 @@ class DashboardGateway(Node):
                 self._lidar_requests.append((command['action'], completion))
             self._lidar_wake.set()
             return None
+        if kind == 'save_map':
+            return self._save_map(completion)
         if kind in {'soft_stop', '_disconnect_stop'}:
             self._teleop.watchdog.stop(force=kind == 'soft_stop')
             return {}
@@ -358,6 +379,71 @@ class DashboardGateway(Node):
             )
             return None
         return {'error': 'unsupported command'}
+
+    def _save_map(self, completion: Future[dict[str, Any]]) -> dict[str, Any] | None:
+        if self._mode != 'robot':
+            return {'error': 'map saving is available on the real robot'}
+        if not self._save_map_client.service_is_ready():
+            return {'error': '/slam_toolbox/save_map service is unavailable'}
+        if not self._serialize_map_client.service_is_ready():
+            return {'error': '/slam_toolbox/serialize_map service is unavailable'}
+        # Directory creation can block on disk. Keep it off the executor and web loop.
+        if completion.set_running_or_notify_cancel():
+            threading.Thread(target=self._start_map_save, args=(completion,), daemon=True).start()
+        return None
+
+    def _start_map_save(self, completion: Future[dict[str, Any]]) -> None:
+        try:
+            base_path = Path(map_base_path(self._maps_directory, datetime.now())).absolute()
+            base_path.parent.mkdir(parents=True, exist_ok=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            completion.set_result({'error': f'failed to create maps directory: {exc}'})
+            return
+        try:
+            request = SaveMap.Request()
+            request.name.data = str(base_path)
+            future = self._save_map_client.call_async(request)
+            future.add_done_callback(
+                lambda response: self._on_map_saved(response, str(base_path), completion)
+            )
+        except Exception as exc:
+            completion.set_result({'error': f'failed to call /slam_toolbox/save_map: {exc}'})
+
+    def _on_map_saved(
+        self, future: Any, base_path: str, completion: Future[dict[str, Any]]
+    ) -> None:
+        try:
+            result = future.result().result
+            if result == SaveMap.Response.RESULT_NO_MAP_RECEIEVD:
+                completion.set_result({'error': 'slam_toolbox has no map to save yet'})
+                return
+            if result != SaveMap.Response.RESULT_SUCCESS:
+                completion.set_result({'error': f'failed to write map image and YAML ({result})'})
+                return
+            if not self._serialize_map_client.service_is_ready():
+                completion.set_result({
+                    'error': '/slam_toolbox/serialize_map service is unavailable',
+                })
+                return
+            request = SerializePoseGraph.Request()
+            request.filename = base_path
+            serialized = self._serialize_map_client.call_async(request)
+            serialized.add_done_callback(
+                lambda response: self._on_map_serialized(response, completion)
+            )
+        except Exception as exc:
+            completion.set_result({'error': f'map save service failed: {exc}'})
+
+    def _on_map_serialized(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+        try:
+            result = future.result().result
+        except Exception as exc:
+            completion.set_result({'error': f'pose graph serialization failed: {exc}'})
+            return
+        if result == SerializePoseGraph.Response.RESULT_SUCCESS:
+            completion.set_result({})
+        else:
+            completion.set_result({'error': f'failed to write pose graph ({result})'})
 
     def _send_navigation_goal(
         self,
@@ -493,10 +579,12 @@ class DashboardGateway(Node):
 
     def _extra_messages(self) -> list[dict[str, Any]]:
         with self._lock:
-            state = self._lidar_state
-        if self._lidar_link is None or state is None:
-            return []
-        return [{'type': 'lidar_motor', 'payload': dict(state)}]
+            messages = []
+            if self._lidar_link is not None and self._lidar_state is not None:
+                messages.append({'type': 'lidar_motor', 'payload': dict(self._lidar_state)})
+            if self._mode == 'robot':
+                messages.append(self._hardware_status.message(time.monotonic()))
+            return messages
 
     def _lidar_worker(self) -> None:
         """Run radar HTTP off the ROS and web threads.

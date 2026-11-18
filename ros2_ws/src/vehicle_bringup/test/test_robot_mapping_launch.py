@@ -38,7 +38,8 @@ def _context(**overrides):
     context.launch_configurations.update({
         'robot_host': '10.0.0.5', 'robot_port': '8770',
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
-        'rviz': 'true', 'gateway': 'true', 'static_directory': '', **overrides,
+        'rviz': 'true', 'gateway': 'true', 'static_directory': '',
+        'maps_directory': '~/maps', **overrides,
     })
     return context
 
@@ -100,6 +101,12 @@ def test_robot_mapping_forwards_dashboard_build_to_gateway(mapping_module):
     gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
     assert gateway['static_directory'] == '/repo/dashboard/dist'
     assert gateway['robot_mode'] == 'robot'
+
+
+def test_robot_mapping_forwards_maps_directory(mapping_module):
+    actions = _actions(mapping_module, _context(maps_directory='/data/maps'))
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    assert gateway['maps_directory'] == '/data/maps'
 
 
 def test_robot_mapping_shares_one_radar_token_with_the_gateway(mapping_module):
