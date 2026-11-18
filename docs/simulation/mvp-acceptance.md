@@ -32,7 +32,7 @@ Phase 1 placeholder, not a hardware launch.
 | Package tests | `colcon test` and `colcon test-result` | all tests pass |
 | Drivetrain runtime | `validate_mecanum_runtime.sh` | both controllers, `/scan`, `/odom`, `/joint_states`, `/tf` and data present |
 | Drivetrain motion | `validate_mecanum_motion.sh` | six cases pass against Gazebo ground truth |
-| Mapping | `validate_map_tf.py` | `/map` is at least 250 × 250 cells and all four TF edges exist |
+| Mapping | `validate_map_tf.py --min-width 50 --min-height 50` | `/map` built from live scans (at least 50 × 50 cells: the simulated LDS02RR reaches 6 m, so the stationary start pose sees ~62 × 63 cells) and all four TF edges exist |
 | Mapping navigation | `validate_nav_goal.py --goal-x 2.8 --goal-y 1.0` | action SUCCEEDED within 120 s, error ≤ 0.35 m, no chassis collision envelope entry |
 | Localization restart | launch with `slam:=false map:=demo_map.yaml` | map server and AMCL activate; TF is unambiguous |
 | Localization navigation | `validate_nav_goal.py --goal-x -2.0 --goal-y -2.0` | action SUCCEEDED within 120 s, error ≤ 0.35 m, no chassis collision envelope entry |

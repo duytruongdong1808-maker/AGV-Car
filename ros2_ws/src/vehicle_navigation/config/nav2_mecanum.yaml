@@ -210,6 +210,13 @@ global_costmap:
       publish_frequency: 1.0
       resolution: 0.05
       track_unknown_space: true
+      # Roll with the robot instead of shrinking to the SLAM map: with the
+      # 6 m LDS02RR the first map can exclude base_footprint (the LiDAR sits
+      # ahead of it), which left the start pose outside the costmap and made
+      # the planner abort. 20 m covers the 16 m test world from any pose.
+      rolling_window: true
+      width: 20
+      height: 20
       # Injected by navigation.launch.py from robot_params.yaml.
       footprint: __robot_footprint_from_robot_params__
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]

@@ -262,9 +262,11 @@ simulation-acceptance CI job is:
 bash scripts/test/acceptance_headless.sh
 ```
 
-It additionally checks a 250 × 250 minimum map, the complete TF chain, a
-collision-free Nav2 goal at `(2.8, 1.0)`, restarts localization from the demo
-map, and checks the goal `(-2.0, -2.0)` with a 0.35 m final position limit.
+It additionally checks that SLAM builds a map from live scans (≥ 50 × 50 cells
+from the start pose: the simulated LiDAR models the real LDS02RR's 6 m range),
+the complete TF chain, a collision-free Nav2 goal at `(2.8, 1.0)`, restarts
+localization from the demo map (≥ 250 × 250 cells), and checks the goal
+`(-2.0, -2.0)` with a 0.35 m final position limit.
 
 ## CI and scope roadmap
 
