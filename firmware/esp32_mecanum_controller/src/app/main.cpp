@@ -17,6 +17,7 @@
 #include "drivers/resource_monitor.h"
 #include "teleop/ps4_mapper.h"
 #include "net/wifi_telemetry.h"
+#include "net/drive_link_service.h"
 #include "app/task_channels.h"
 #include "lidar_io/lidar_runtime.h"
 #include "console/bounded_line_output.h"
@@ -305,9 +306,11 @@ void wifi_http_task(void*) {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
     g_wifi_telemetry.begin(g_wifi_output);
+    DriveLinkService drive_link(g_telemetry_mailbox, g_wifi_output);
     while (true) {
         g_wifi_service_gap.observe(micros());
         g_wifi_telemetry.service();
+        drive_link.service();
         // Normal service yields to the higher-priority USB owner. handleClient
         // can still wait on a peer, but no USB or control operation shares it.
         vTaskDelay(pdMS_TO_TICKS(5));
