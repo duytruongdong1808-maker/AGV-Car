@@ -3,9 +3,9 @@ import type {
   ConnectionState,
   DataSource,
   RobotTelemetry,
+  RosSessionMode,
 } from "../types/telemetry";
 import { formatValue } from "./format";
-import { lidarHealthRow, type LidarSummary } from "./lidarSummary";
 import type {
   OperatorStatusSnapshot,
   OperatorStatusTone,
@@ -22,6 +22,7 @@ export interface HealthRow {
 
 /** One model for the Overview health column and the header status pill. */
 export interface HealthPanelModel {
+  mode?: RosSessionMode;
   tone: OperatorStatusTone;
   headline: string;
   pillLabel: string;
@@ -31,10 +32,10 @@ export interface HealthPanelModel {
 export interface HealthPanelInput {
   status: OperatorStatusSnapshot;
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   connection: ConnectionState;
   source: DataSource;
-  /** ESP32 only: radar bridge summary; `undefined` when not polled. */
-  lidar?: LidarSummary | null;
 }
 
 function checkValues(telemetry: RobotTelemetry): Record<string, string> {
@@ -116,9 +117,10 @@ function infoRows(telemetry: RobotTelemetry, source: DataSource): HealthRow[] {
 export function buildHealthPanel({
   status,
   telemetry,
+  hardware,
+  mode,
   connection,
   source,
-  lidar,
 }: HealthPanelInput): HealthPanelModel {
   const linkRows: HealthRow[] = [
     {
@@ -137,58 +139,71 @@ export function buildHealthPanel({
     },
   ];
 
-  if (connection === "connecting" || (!telemetry && connection === "connected"))
+  const firmware = source === "ros2" && mode !== "simulation" ? hardware : null;
+  if (
+    connection === "connecting" ||
+    (!telemetry && !firmware && connection === "connected")
+  )
     return {
+      mode,
       tone: "neutral",
       headline: "Waiting for data",
       pillLabel: "Waiting for data",
       rows: linkRows,
     };
 
-  const summary = telemetry ? evaluateRobotHealth(telemetry) : null;
-  const values = telemetry ? checkValues(telemetry) : {};
-  const checkRows: HealthRow[] = summary
-    ? [...summary.checks]
-        .sort((a, b) => rank(a) - rank(b))
-        .map((check) => ({
-          key: check.label,
-          label: check.label,
-          value: values[check.label] ?? "-",
-          tone: checkTone(check),
-          group: "check",
-        }))
-    : [];
-  // The radar is an optional bench peripheral, so its row is shown on the
-  // twin but kept out of the robot headline counts below.
-  const lidarRows =
-    source === "esp32" && lidar !== undefined ? [lidarHealthRow(lidar)] : [];
+  const checks = [telemetry, firmware].flatMap((sample) =>
+    sample ? evaluateRobotHealth(sample).checks : [],
+  );
+  const values = {
+    ...(telemetry ? checkValues(telemetry) : {}),
+    ...(firmware ? checkValues(firmware) : {}),
+  };
+  const checkRows: HealthRow[] = checks
+    .sort((a, b) => rank(a) - rank(b))
+    .map((check) => ({
+      key: check.label,
+      label: check.label,
+      value: values[check.label] ?? "-",
+      tone: checkTone(check),
+      group: "check",
+    }));
   const rows = [
     ...linkRows,
     ...checkRows,
-    ...lidarRows,
-    ...(telemetry ? infoRows(telemetry, source) : []),
+    ...(firmware
+      ? infoRows(firmware, "esp32")
+      : telemetry && (source === "esp32" || mode === undefined)
+        ? infoRows(telemetry, source)
+        : []),
   ];
 
   if (connection === "disconnected")
     return {
+      mode,
       tone: "bad",
       headline: "Disconnected",
       pillLabel: "Disconnected",
       rows,
     };
-  if (connection === "stale" || status.freshness.tone !== "good" || !summary)
+  const total = checks.length;
+  const failing = checks.filter((check) => check.ok === false).length;
+  const unknown = checks.filter((check) => check.ok === null).length;
+  if (
+    (connection === "stale" || status.freshness.tone !== "good" || !telemetry) &&
+    !(firmware && failing > 0)
+  )
     return {
+      mode,
       tone: "warn",
       headline: "Data stale",
       pillLabel: "Data stale",
       rows,
     };
 
-  const total = summary.checks.length;
-  const failing = summary.failing.length;
-  const unknown = summary.unknown.length;
   if (failing > 0)
     return {
+      mode,
       tone: checkRows.some((row) => row.tone === "bad") ? "bad" : "warn",
       headline: `${failing} of ${total} need attention`,
       pillLabel: `${failing} need attention`,
@@ -196,12 +211,22 @@ export function buildHealthPanel({
     };
   if (unknown > 0)
     return {
+      mode,
       tone: "warn",
       headline: `${unknown} of ${total} not reported`,
       pillLabel: `${unknown} not reported`,
       rows,
     };
+  if (source === "ros2" && mode === "robot" && !firmware)
+    return {
+      mode,
+      tone: "warn",
+      headline: "Hardware status unavailable",
+      pillLabel: "Hardware status unavailable",
+      rows,
+    };
   return {
+    mode,
     tone: "good",
     headline: "All systems OK",
     pillLabel: "All OK",

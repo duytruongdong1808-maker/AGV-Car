@@ -1,31 +1,17 @@
 import { useState } from "react";
-import { useLidarSummary } from "../hooks/useLidarSummary";
-import { useRobotTelemetry } from "../hooks/useRobotTelemetry";
+import { MISSING_GATEWAY_URL, useRobotTelemetry } from "../hooks/useRobotTelemetry";
 import { NoticeStack } from "../layout/NoticeStack";
 import { Sidebar } from "../layout/Sidebar";
 import { StatusBar } from "../layout/StatusBar";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
 import { DetailsPage } from "../pages/DetailsPage";
-import { LidarPage } from "../pages/LidarPage";
 import { OverviewPage } from "../pages/OverviewPage";
 import { RosLidarPage } from "../pages/RosLidarPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import type { PageProps } from "../pages/types";
 import { navItem, type PageKey } from "./navigation";
 import { useTheme } from "./useTheme";
-
-function endpointHost(): string {
-  if (window.location.port === "8765") return "ROS 2 gateway · 127.0.0.1";
-  try {
-    const hostname = new URL(__ROBOT_BASE_URL__).hostname;
-    return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname)
-      ? `IP ${hostname}`
-      : hostname;
-  } catch {
-    return "-";
-  }
-}
 
 function PageContent({ page, ...props }: PageProps & { page: PageKey }) {
   switch (page) {
@@ -34,26 +20,18 @@ function PageContent({ page, ...props }: PageProps & { page: PageKey }) {
     case "details":
       return <DetailsPage {...props} />;
     case "settings":
-      return <SettingsPage source={props.source} />;
+      return <SettingsPage />;
     case "lidar":
-      // The USB radar workspace is mounted separately so it survives tab
-      // changes; a ROS session shows its own scans instead.
-      return props.source === "ros2" ? <RosLidarPage {...props} /> : null;
+      return <RosLidarPage {...props} />;
   }
 }
 
 export default function App() {
   const telemetryState = useRobotTelemetry();
-  const lidar = useLidarSummary(telemetryState.source === "esp32");
   const { theme, effectiveTheme, cycleTheme } = useTheme();
   const [page, setPage] = useState<PageKey>("overview");
-  const [lidarVisited, setLidarVisited] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const endpoint = endpointHost();
-  // Only a bench (ESP32) session may open the USB radar; in ROS the radar
-  // bridge in WSL owns the firmware scan stream.
-  const usbRadar = telemetryState.source === "esp32";
-  const lidarPage = page === "lidar" && usbRadar;
+  const endpoint = "ROS 2 gateway - 127.0.0.1";
   const operatorStatus = buildOperatorStatus({
     connection: telemetryState.connection,
     source: telemetryState.source,
@@ -65,15 +43,19 @@ export default function App() {
   const health = buildHealthPanel({
     status: operatorStatus,
     telemetry: telemetryState.telemetry,
+    hardware: telemetryState.hardware,
+    mode: telemetryState.mode,
     connection: telemetryState.connection,
     source: telemetryState.source,
-    lidar,
   });
 
   const selectPage = (next: PageKey) => {
-    if (next === "lidar") setLidarVisited(true);
     setPage(next);
   };
+
+  if (telemetryState.error === MISSING_GATEWAY_URL) {
+    return <div role="status">{MISSING_GATEWAY_URL}</div>;
+  }
 
   return (
     <div className="app-shell">
@@ -90,7 +72,7 @@ export default function App() {
         <StatusBar
           page={navItem(page)}
           health={health}
-          lidarPage={lidarPage}
+          lidarPage={false}
           theme={theme}
           menuOpen={menuOpen}
           onMenu={() => setMenuOpen(true)}
@@ -99,17 +81,15 @@ export default function App() {
         />
         <div className="content-area" id="page-content">
           <NoticeStack
-            lidarPage={lidarPage}
-            lidarVisited={lidarVisited && usbRadar}
             connection={telemetryState.connection}
             error={telemetryState.error}
-            onReturnToLidar={() => selectPage("lidar")}
           />
-          <LidarPage active={lidarPage} visited={lidarVisited && usbRadar} />
           <PageContent
             page={page}
             source={telemetryState.source}
             telemetry={telemetryState.telemetry}
+            hardware={telemetryState.hardware}
+            mode={telemetryState.mode}
             connection={telemetryState.connection}
             endpoint={endpoint}
             history={telemetryState.history}
@@ -117,6 +97,7 @@ export default function App() {
             theme={effectiveTheme}
             lidarMotor={telemetryState.lidarMotor}
             onLidarMotor={telemetryState.sendLidarMotor}
+            onSaveMap={telemetryState.saveMap}
           />
         </div>
       </main>

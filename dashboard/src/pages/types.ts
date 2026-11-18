@@ -5,6 +5,7 @@ import type {
   ConnectionState,
   DataSource,
   RobotTelemetry,
+  RosSessionMode,
   TrendSample,
 } from "../types/telemetry";
 
@@ -12,6 +13,8 @@ import type {
 export interface PageProps {
   source: DataSource;
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   connection: ConnectionState;
   endpoint: string;
   history: TrendSample[];
@@ -20,4 +23,5 @@ export interface PageProps {
   /** ROS sessions only: LiDAR motor state and its start/stop command. */
   lidarMotor?: LidarMotorState | null;
   onLidarMotor?: (action: LidarMotorAction) => Promise<string | null>;
+  onSaveMap?: () => Promise<string | null>;
 }

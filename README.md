@@ -92,23 +92,13 @@ colcon test-result --verbose
 
 ## Dashboard and ROS gateway
 
-The dashboard is a local React/Vite app in `dashboard/`. It reads the ESP32's
-read-only `/status` endpoint through a local development proxy:
-
-```bash
-cd dashboard
-npm ci
-npm run dev
-```
-
-Set `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to change the default
-`http://orc-k2.local` endpoint. The dashboard only reads telemetry; it sends no
-drive commands.
-
-The dashboard can also be built to `dashboard/dist` and served by
-`vehicle_dashboard_gateway`; that gateway session remains read-only ROS
-WebSocket telemetry. The gateway does not bridge ESP32 Wi-Fi telemetry into ROS
-or send physical commands to the ORC K2.
+The React dashboard in `dashboard/` is served by `vehicle_dashboard_gateway`.
+Build it with `npm ci && npm run build` in `dashboard/`, configure the gateway's
+`static_directory` to `dashboard/dist`, and open the private gateway URL printed
+by the running gateway on port 8765. The dashboard displays ROS telemetry and
+hardware status, controls the LiDAR motor, and can save maps in robot sessions.
+`npm run dev` remains available for component development; it does not connect
+to the robot or radar.
 
 ## Launch modes
 

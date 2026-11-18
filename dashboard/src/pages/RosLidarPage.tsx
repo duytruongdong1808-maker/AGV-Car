@@ -18,8 +18,7 @@ export function RosLidarPage({
     <div className="page">
       <p className="lidar-session-note">
         LiDAR scans come from ROS in this session and are drawn on the map
-        below. The USB radar is for bench sessions without ROS: open the
-        dashboard at 127.0.0.1:5173 after stopping the ROS launch.
+        below.
       </p>
       {lidarMotor && onLidarMotor && (
         <LidarMotorControl state={lidarMotor} onCommand={onLidarMotor} />

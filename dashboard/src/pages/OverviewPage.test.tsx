@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { HealthPanelModel } from "../lib/healthPanel";
+import type { PageProps } from "./types";
 import { OverviewPage } from "./OverviewPage";
 
 const ATTENTION: HealthPanelModel = {
@@ -118,5 +119,36 @@ describe("overview LiDAR motor control", () => {
 
   it("does not show the control in a bench session", () => {
     expect(render("esp32")).not.toContain("Start LiDAR");
+  });
+});
+
+describe("overview map saving", () => {
+  const render = (source: PageProps["source"], mode?: PageProps["mode"]) =>
+    renderToStaticMarkup(
+      <OverviewPage
+        source={source}
+        mode={mode}
+        telemetry={null}
+        connection="connected"
+        endpoint="gateway"
+        history={[]}
+        theme="dark"
+        health={{ ...ATTENTION, mode }}
+        onSaveMap={() => Promise.resolve(null)}
+      />,
+    );
+
+  it("shows Save map in a robot session", () => {
+    expect(render("ros2", "robot")).toMatch(/<button[^>]*>Save map<\/button>/);
+  });
+
+  it("omits Save map and marks hardware inapplicable in simulation", () => {
+    const markup = render("ros2", "simulation");
+    expect(markup).not.toContain("Save map");
+    expect(markup).toContain("Not in simulation");
+  });
+
+  it("omits Save map in a bench session", () => {
+    expect(render("esp32")).not.toContain("Save map");
   });
 });

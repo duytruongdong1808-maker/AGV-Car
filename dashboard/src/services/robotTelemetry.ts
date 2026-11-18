@@ -337,22 +337,6 @@ export function normalizeRosSnapshot(
   };
 }
 
-export async function fetchFirmwareStatus(
-  signal: AbortSignal,
-): Promise<RobotTelemetry> {
-  const response = await fetch("/api/robot/status", {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) throw new Error(`Robot returned HTTP ${response.status}`);
-  const payload: unknown = await response.json();
-  if (!isFirmwareStatusEnvelope(payload))
-    throw new Error("Robot response is not a firmware status document");
-  return normalizeFirmwareStatus(payload);
-}
-
 /**
  * Minimum shape of a firmware `/status` document. Individual fields stay
  * optional, but an empty object, array, or another service's JSON must not

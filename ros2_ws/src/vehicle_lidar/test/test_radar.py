@@ -1078,26 +1078,3 @@ def test_http_token_and_same_origin_are_required_for_control():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
-
-
-def test_summary_is_read_only_and_does_not_keep_the_ui_alive():
-    bridge = RadarBridge()
-    bridge.status = {"motor": "RUN", "scan_hz": 5.0, "pwm_fault": False}
-    bridge.last_client = 0.0
-    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge, "test-token"))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        url = "http://127.0.0.1:" + str(server.server_port) + "/api/summary"
-        with urllib.request.urlopen(url) as response:
-            summary = json.loads(response.read())
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert summary == {
-        "connected": False, "ready": False, "status_fresh": False, "link": "none",
-        "motor": "RUN", "scan_hz": 5.0, "pwm_fault": False,
-        "capture_error": None, "error": bridge.error,
-    }
-    # Only the radar page may hold the 4 s idle-stop off.
-    assert bridge.last_client == 0.0

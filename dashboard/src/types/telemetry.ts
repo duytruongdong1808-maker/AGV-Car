@@ -115,10 +115,14 @@ export interface TrendSample extends Velocity {
 export type ConnectionState =
   "connecting" | "connected" | "disconnected" | "stale";
 
+export type RosSessionMode = "simulation" | "robot";
+
 export interface TelemetryState {
   connection: ConnectionState;
   source: DataSource;
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   history: TrendSample[];
   lastPacketAt: number | null;
   error: string | null;
