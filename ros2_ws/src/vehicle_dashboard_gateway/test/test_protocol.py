@@ -93,3 +93,12 @@ def test_save_map_is_allowlisted():
     assert validate_command(command) == command
     with pytest.raises(ProtocolError, match='unknown field'):
         validate_command({**command, 'filename': 'other'})
+
+
+@pytest.mark.parametrize('kind', ['drive_arm', 'drive_disarm'])
+def test_drive_controls_are_allowlisted(kind):
+    """Accept only the request envelope for each drive service."""
+    command = {'type': kind, 'requestId': 'drive-1'}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'vx': 0})

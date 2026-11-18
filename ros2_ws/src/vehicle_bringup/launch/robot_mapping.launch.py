@@ -43,6 +43,7 @@ def _mapping_actions(context):
         raise ValueError('Provide measured lidar_xyz and lidar_rpy as three numbers each')
 
     host = value('robot_host')
+    drive = IfCondition(LaunchConfiguration('drive')).evaluate(context)
     localization = Path(get_package_share_directory('vehicle_localization'))
     gateway = Path(get_package_share_directory('vehicle_dashboard_gateway'))
     bringup = Path(get_package_share_directory('vehicle_bringup'))
@@ -52,7 +53,10 @@ def _mapping_actions(context):
     box = footprint_parameters(str(lidar / 'config' / 'robot' / 'robot_params_real.yaml'))
     # base_footprint and base_link share x/y, so the measured mount wins.
     box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
-    return [
+    odom_parameters = {'telemetry_url': f'http://{host}/status', 'use_sim_time': False}
+    if drive:
+        odom_parameters['publish_odometry'] = False
+    actions = [
         ExecuteProcess(
             cmd=['ros2', 'run', 'vehicle_lidar', 'radar', '--robot-host', host,
                  '--robot-port', value('robot_port')], output='screen',
@@ -65,7 +69,7 @@ def _mapping_actions(context):
         Node(package='vehicle_lidar', executable='footprint_filter', output='screen',
              parameters=[dict(box, use_sim_time=False)]),
         Node(package='vehicle_lidar', executable='odom_node', output='screen',
-             parameters=[{'telemetry_url': f'http://{host}/status', 'use_sim_time': False}]),
+             parameters=[odom_parameters]),
         Node(package='tf2_ros', executable='static_transform_publisher',
              name='measured_lidar_mount', output='screen',
              arguments=['--x', xyz[0], '--y', xyz[1], '--z', xyz[2],
@@ -90,12 +94,24 @@ def _mapping_actions(context):
              arguments=['-d', str(bringup / 'rviz' / 'robot_mapping.rviz')],
              parameters=[{'use_sim_time': False}]),
     ]
+    if drive:
+        actions.extend([
+            Node(package='twist_mux', executable='twist_mux', name='twist_mux', output='screen',
+                 parameters=[str(bringup / 'config' / 'twist_mux.yaml'), {'use_sim_time': False}],
+                 remappings=[('cmd_vel_out', '/cmd_vel')]),
+            Node(package='vehicle_robot_link', executable='drive_bridge', output='screen',
+                 parameters=[{'robot_host': host, 'secret_file': value('secret_file'),
+                              'use_sim_time': False}]),
+        ])
+    return actions
 
 
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
+        DeclareLaunchArgument('drive', default_value='false'),
+        DeclareLaunchArgument('secret_file', default_value='~/.config/orc_k2/drive_link_secret'),
         DeclareLaunchArgument('lidar_xyz', default_value='',
                               description='Measured mount xyz in metres'),
         DeclareLaunchArgument('lidar_rpy', default_value='',

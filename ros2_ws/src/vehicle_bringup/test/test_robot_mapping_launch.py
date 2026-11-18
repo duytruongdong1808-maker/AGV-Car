@@ -39,7 +39,8 @@ def _context(**overrides):
         'robot_host': '10.0.0.5', 'robot_port': '8770',
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
-        'maps_directory': '~/maps', **overrides,
+        'maps_directory': '~/maps', 'drive': 'false',
+        'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
 
@@ -77,9 +78,28 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     process = next(args for kind, args in actions if kind == 'process')
     assert process['cmd'][-4:] == ['--robot-host', '10.0.0.5', '--robot-port', '8770']
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
-    assert nodes['odom_node']['parameters'][0]['telemetry_url'] == 'http://10.0.0.5/status'
+    assert nodes['odom_node']['parameters'] == [{
+        'telemetry_url': 'http://10.0.0.5/status', 'use_sim_time': False,
+    }]
+    assert 'twist_mux' not in nodes
+    assert 'drive_bridge' not in nodes
     scan = nodes['scan_node']['parameters'][0]
     assert (scan['host'], scan['port'], scan['frame_id']) == ('127.0.0.1', 8769, 'lidar_link')
+
+
+def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
+    """Wire the wall-time mux and both bridge arguments in real drive mode."""
+    actions = _actions(mapping_module, _context(drive='true', secret_file='/data/secret'))
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    assert nodes['odom_node']['parameters'][0]['publish_odometry'] is False
+    assert nodes['drive_bridge']['package'] == 'vehicle_robot_link'
+    assert nodes['drive_bridge']['parameters'] == [{
+        'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
+    }]
+    mux = nodes['twist_mux']
+    assert Path(mux['parameters'][0]) == Path('/share/config/twist_mux.yaml')
+    assert mux['parameters'][1] == {'use_sim_time': False}
+    assert mux['remappings'] == [('cmd_vel_out', '/cmd_vel')]
 
 
 def test_robot_mapping_filters_footprint_before_slam(mapping_module):

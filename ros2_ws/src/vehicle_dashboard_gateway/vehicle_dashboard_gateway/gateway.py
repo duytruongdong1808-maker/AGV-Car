@@ -29,15 +29,18 @@ from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
 from slam_toolbox.srv import SaveMap, SerializePoseGraph
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
+from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from .drive_state import DriveStateCache
 from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
 from .hardware_status import HardwareStatusCache, map_base_path
 from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
-from .safety import DASHBOARD_CMD_TOPIC, TeleopSafety, TeleopWatchdog
+from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
+from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .transforms import try_laser_scan_to_points
 from .web_server import DashboardWebServer
@@ -66,6 +69,8 @@ class DashboardGateway(Node):
         # With a 20 Hz timer, a 0.45 s watchdog guarantees the final zero is
         # published no later than 0.5 s after the last browser heartbeat.
         self._teleop = TeleopSafety(watchdog=TeleopWatchdog(timeout=0.45))
+        if self._mode == 'robot':
+            self._teleop.gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
         self._last_seen: dict[str, float] = {}
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
@@ -130,6 +135,14 @@ class DashboardGateway(Node):
         self._navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
 
         if self._mode == 'robot':
+            self._drive_state = DriveStateCache()
+            self.create_subscription(String, '/robot/drive_state', self._on_drive_state, 1)
+            self._drive_services = {
+                'drive_arm': self.create_client(Trigger, '/robot/drive/arm'),
+                'drive_disarm': self.create_client(Trigger, '/robot/drive/disarm'),
+            }
+            self._operator_publisher = self.create_publisher(Bool, '/robot/operator_present', 1)
+            self.create_timer(0.2, self._publish_operator_presence)
             self._hardware_status = HardwareStatusCache()
             self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
             self._maps_directory = str(self.get_parameter('maps_directory').value)
@@ -176,6 +189,18 @@ class DashboardGateway(Node):
     def _on_hardware_status(self, message: String) -> None:
         with self._lock:
             self._hardware_status.update(message.data, time.monotonic())
+
+    def _on_drive_state(self, message: String) -> None:
+        with self._lock:
+            now = time.monotonic()
+            if self._drive_state.update(message.data, now):
+                if self._drive_state.linked:
+                    self._last_seen['drive_state'] = now
+                else:
+                    self._last_seen.pop('drive_state', None)
+
+    def _publish_operator_presence(self) -> None:
+        self._operator_publisher.publish(Bool(data=self._web.has_clients))
 
     def _on_map(self, message: OccupancyGrid) -> None:
         try:
@@ -287,7 +312,10 @@ class DashboardGateway(Node):
                 'lidar': copy.deepcopy(self._lidar),
                 'health': {
                     'ros': teleop_ready,
-                    'controller': self._controller_active,
+                    'controller': (
+                        self._teleop.gate.is_fresh('drive_state', now, freshness)
+                        if self._mode == 'robot' else self._controller_active
+                    ),
                     'odometry': odometry_fresh,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
                     'localization': pose_fresh,
@@ -357,6 +385,8 @@ class DashboardGateway(Node):
             return None
         if kind == 'save_map':
             return self._save_map(completion)
+        if kind in {'drive_arm', 'drive_disarm'}:
+            return self._request_drive(kind, completion)
         if kind in {'soft_stop', '_disconnect_stop'}:
             self._teleop.watchdog.stop(force=kind == 'soft_stop')
             return {}
@@ -379,6 +409,29 @@ class DashboardGateway(Node):
             )
             return None
         return {'error': 'unsupported command'}
+
+    def _request_drive(
+        self, kind: str, completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        if self._mode != 'robot':
+            return {'error': 'drive control is available on the real robot'}
+        client = self._drive_services[kind]
+        if not client.service_is_ready():
+            return {'error': f'{client.srv_name} service is unavailable'}
+        if completion.set_running_or_notify_cancel():
+            response = client.call_async(Trigger.Request())
+            response.add_done_callback(lambda result: self._on_drive_response(result, completion))
+        return None
+
+    def _on_drive_response(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+        try:
+            result = future.result()
+            response = {}
+            if not result.success:
+                response = {'error': result.message or 'drive request failed'}
+        except Exception as exc:
+            response = {'error': f'drive service failed: {exc}'}
+        completion.set_result(response)
 
     def _save_map(self, completion: Future[dict[str, Any]]) -> dict[str, Any] | None:
         if self._mode != 'robot':
@@ -583,7 +636,9 @@ class DashboardGateway(Node):
             if self._lidar_link is not None and self._lidar_state is not None:
                 messages.append({'type': 'lidar_motor', 'payload': dict(self._lidar_state)})
             if self._mode == 'robot':
-                messages.append(self._hardware_status.message(time.monotonic()))
+                now = time.monotonic()
+                messages.append(self._hardware_status.message(now))
+                messages.append(self._drive_state.message(now))
             return messages
 
     def _lidar_worker(self) -> None:

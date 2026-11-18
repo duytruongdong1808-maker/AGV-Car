@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import field
 
+from .drive_state import DRIVE_STATE_MAX_AGE
+
 
 DASHBOARD_CMD_TOPIC = '/cmd_vel_dashboard'
 REQUIRED_ROS_MAX_AGE = {
@@ -13,6 +15,11 @@ REQUIRED_ROS_MAX_AGE = {
     'odom': 0.45,
     'map_to_base': 0.45,
     'controller': 0.45,
+}
+ROBOT_ROS_MAX_AGE = {
+    'odom': REQUIRED_ROS_MAX_AGE['odom'],
+    'map_to_base': REQUIRED_ROS_MAX_AGE['map_to_base'],
+    'drive_state': DRIVE_STATE_MAX_AGE,
 }
 
 
@@ -26,9 +33,10 @@ class RosFreshnessGate:
 
     def is_fresh(self, source: str, now: float, last_seen: dict[str, float]) -> bool:
         maximum_age = self.max_age.get(source)
-        return maximum_age is not None and (
-            now - last_seen.get(source, float('-inf')) < maximum_age
-        )
+        if maximum_age is None:
+            return False
+        age = now - last_seen.get(source, float('-inf'))
+        return age <= maximum_age if source == 'drive_state' else age < maximum_age
 
     def missing(self, now: float, last_seen: dict[str, float]) -> tuple[str, ...]:
         return tuple(
