@@ -37,6 +37,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>vehicle_control</exec_depend>
   <exec_depend>vehicle_description</exec_depend>
+  <exec_depend>vehicle_lidar</exec_depend>
   <exec_depend>xacro</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>

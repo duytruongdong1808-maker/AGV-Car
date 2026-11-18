@@ -49,7 +49,7 @@ Visualization Manager:
       Alpha: 1
     - Class: rviz_default_plugins/TF
       Name: TF
-      Enabled: false
+      Enabled: true
       Show Names: true
       Marker Scale: 0.4
     - Class: rviz_default_plugins/LaserScan

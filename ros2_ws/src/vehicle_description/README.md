@@ -8,18 +8,27 @@ package share directory.
 The description contains the simulated `gz_ros2_control` hardware plugin; it
 is not a ROS-to-ESP32 hardware bridge.
 
-Each mecanum wheel has a driven hub and sixteen passive capsule-shaped rubber
-rollers on continuous joints inclined 45 degrees to the wheel axle. Opposite
-diagonals share handedness. Only the rollers contact the floor; the hub collision
-is smaller than the tire envelope. Roller friction is isotropic, with sideways
-motion produced by the passive joints instead of an anisotropic tire contact.
-The hub and rollers together retain the configured mass of each wheel.
-Roller count and radius are simulation estimates in
-`config/robot/mecanum_wheels.yaml`, installed beside `robot_params.yaml`.
+The ORC K2 model uses 15 world-frame Fusion STL visuals; see
+[`meshes/orc_k2/README.md`](meshes/orc_k2/README.md) for units, origins,
+filenames and regeneration instructions. Meshes are supplied separately.
+Chassis and conveyor collisions are boxes, the LiDAR collision is a cylinder,
+and conveyor supports have no separate collision links. Box/cylinder inertias
+use the simulation mass estimates in `robot_params.yaml`.
 
-`gz_ros2_control` exports roller position and velocity as state-only interfaces
-so the joint-state broadcaster and RViz show their physical motion. Nav2's
-`Omni` motion model remains appropriate for this mecanum drivetrain.
+`base_link` is the chassis plate centre, 0.035 m above `base_footprint`.
+Wheel centres are at (+/-0.085, +/-0.120, 0.030) m. The LDS02RR optical
+scan plane is at (0.190, 0, 0.1005) m in `base_footprint`, below the belt.
+The gpu_lidar publishes 360 rays from 0 through 359 degrees at 5 Hz, with
+0.05..6.0 m range and 0.01 m Gaussian noise. The orange support cross-bars
+should appear in the two rear sectors of `/scan_raw`; the front 180 degrees
+should be clear of robot surfaces. `vehicle_lidar footprint_filter` publishes
+`/scan` with returns inside the footprint set to NaN, so SLAM and Nav2 never
+see the bars. Validate a stationary scan with
+`scripts/test/validate_lidar_self_scan.py` after launching the drivetrain.
+
+Each wheel retains a cylindrical contact body and the existing anisotropic
+`mecanum_surface` friction model. Wheel/controller tuning and Nav2/SLAM
+retuning are deferred to subsequent tasks.
 
 ## Build and test
 
