@@ -22,6 +22,20 @@ teleop -> /cmd_vel_teleop
 PS4 controller -> ESP32 firmware -> Motor Driver V2
 ```
 
+Real robot (`robot_mapping.launch.py drive:=true nav2:=true`, wall time):
+
+```text
+ESP32 ──TCP 8770──▶ radar ─▶ scan_node ─▶ footprint_filter ─▶ /scan ─▶ slam_toolbox (map -> odom)
+ESP32 ──HTTP /status──▶ odom_node ─▶ /robot/hardware_status (health only)
+ESP32 ◀─UDP 8771, HMAC─▶ drive_bridge ─▶ /odom, odom -> base_footprint, /robot/drive_state
+Nav2 -> velocity_smoother -> return_home gate -> collision_monitor -> /cmd_vel_navigation
+gateway (dashboard) -> /cmd_vel_dashboard
+teleop -> /cmd_vel_teleop
+                    \
+                     twist_mux -> /cmd_vel -> drive_bridge -> ESP32 remote lease -> Motor Driver V2
+PS4 controller -> ESP32 firmware (always takes over the remote lease)
+```
+
 The top-level launch starts the simulator and command path immediately, then
 holds Nav2 behind `readiness_gate.py`. The gate waits on live controller state,
 sensor data, the static and dynamic TF edges, and a usable map. Localization
@@ -34,11 +48,15 @@ Nav2.
 
 ## Scope boundary
 
-The ROS workspace is a physics and navigation MVP, not a hardware abstraction
-layer. The physical ORC K2 firmware lives separately in
-`firmware/esp32_mecanum_controller` and owns PS4 teleoperation and read-only
-status telemetry. Nothing bridges ROS `/cmd_vel` to the physical drivetrain; a
-general ROS-to-ESP32 transport remains roadmap work.
+The physical ORC K2 firmware lives in `firmware/esp32_mecanum_controller` and
+owns every motor decision: PS4 teleoperation, interlocks, and the remote lease
+that accepts ROS commands from `drive_bridge` over the authenticated UDP drive
+link. ROS only proposes velocities; the ESP32 arms only on request after a fresh
+zero command, stops after 200 ms and disarms after 1 s without commands, yields
+to any PS4 activity and clamps remote speed (0.10 m/s, 0.30 rad/s). The
+contract is in
+[`docs/superpowers/specs/2026-11-18-ros-wifi-drive-design.md`](../superpowers/specs/2026-11-18-ros-wifi-drive-design.md)
+and the wire format in the plan beside it.
 
 ## Simulation clock ownership
 
@@ -52,8 +70,8 @@ manager to use simulation time. A wall-clock controller while Gazebo advances
 simulation time would corrupt odometry, so `use_sim_time:=false` with Gazebo
 running is not a meaningful supported architecture.
 
-With `sim:=false`, Gazebo and its three control nodes are absent. This is an
-explicit Phase 1 placeholder: it does not start a ROS hardware node or bridge
-commands and telemetry to the ESP32. The physical firmware owns its own clock;
-a ROS transport and safety contract are required before a real-hardware launch
-can replace the Gazebo controller stack.
+With `sim:=false`, `bringup.launch.py` starts no Gazebo and no hardware nodes.
+The real robot runs from `robot_mapping.launch.py` instead, entirely on wall
+time: the firmware owns its own clock, `drive_bridge` stamps odometry at
+receipt, and the return-home supervisor and gateway run with
+`use_sim_time:=false`.

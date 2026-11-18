@@ -23,28 +23,29 @@ yaml = pytest.importorskip('yaml')
 
 
 EXPECTED_PARAMS = {
-    'wheel_radius': 0.075,
+    'wheel_radius': 0.030,
     'wheel_width': 0.040,
-    'wheel_base_x': 0.22,
-    'wheel_base_y': 0.23,
-    'chassis_length': 0.55,
-    'chassis_width': 0.42,
-    'chassis_height': 0.14,
-    'conveyor_length': 0.72,
-    'conveyor_width': 0.34,
-    'conveyor_height': 0.10,
-    'conveyor_offset_x': 0.04,
-    'conveyor_offset_z': 0.27,
-    'conveyor_support_height': 0.23,
-    'footprint_half_length': 0.42,
-    'footprint_half_width': 0.28,
-    'lidar_offset_x': -0.32,
+    'wheel_base_x': 0.085,
+    'wheel_base_y': 0.120,
+    'chassis_length': 0.225,
+    'chassis_width': 0.160,
+    'chassis_height': 0.024,
+    'chassis_center_z': 0.035,
+    'conveyor_length': 0.500,
+    'conveyor_width': 0.245,
+    'conveyor_height': 0.084,
+    'conveyor_offset_x': 0.023,
+    'conveyor_offset_z': 0.130,
+    'conveyor_support_height': 0.152,
+    'footprint_half_length': 0.273,
+    'footprint_half_width': 0.161,
+    'lidar_offset_x': 0.190,
     'lidar_offset_y': 0.0,
-    'lidar_offset_z': 0.38,
-    'mass_base_link': 12.0,
-    'mass_wheel_link': 0.45,
-    'mass_lidar_link': 0.18,
-    'mass_conveyor_link': 0.50,
+    'lidar_offset_z': 0.0655,
+    'mass_base_link': 1.0,
+    'mass_wheel_link': 0.06,
+    'mass_lidar_link': 0.19,
+    'mass_conveyor_link': 0.8,
 }
 
 
@@ -137,7 +138,7 @@ def test_controller_config_is_derived_from_robot_params(tmp_path):
     ]
 
     assert kinematics['wheels_radius'] == EXPECTED_PARAMS['wheel_radius']
-    assert kinematics['sum_of_robot_center_projection_on_X_Y_axis'] == (
+    assert kinematics['sum_of_robot_center_projection_on_X_Y_axis'] == pytest.approx(
         EXPECTED_PARAMS['wheel_base_x'] + EXPECTED_PARAMS['wheel_base_y']
     )
 

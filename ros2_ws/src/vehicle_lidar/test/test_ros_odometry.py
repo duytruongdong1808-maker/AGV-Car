@@ -12,6 +12,7 @@ import pytest
 
 rclpy = pytest.importorskip("rclpy")
 from nav_msgs.msg import Odometry
+from std_msgs.msg import String
 from tf2_msgs.msg import TFMessage
 from test_odometry import telemetry
 
@@ -89,3 +90,92 @@ def test_http_odometry_publishes_matching_tf_and_recovers_after_invalid_data(mon
         worker.join(timeout=2)
         node.destroy_node()
         rclpy.shutdown()
+
+
+def check_hardware_status(monkeypatch, valid=True, enabled=True, publish_odometry=True):
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(200 + os.getpid() % 30))
+    payload = telemetry()
+    payload["odometry"]["valid"] = valid
+    requests = []
+    release = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            release.wait(timeout=8)
+            raw = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    process = subprocess.Popen([
+        sys.executable, "-m", "vehicle_lidar.odom_node", "--ros-args", "-p",
+        f"telemetry_url:=http://127.0.0.1:{server.server_port}/status", "-p",
+        "poll_hz:=0.01", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
+        f"publish_hardware_status:={str(enabled).lower()}", "-p",
+        f"publish_odometry:={str(publish_odometry).lower()}",
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rclpy.init()
+    node = rclpy.create_node("orc_hardware_acceptance")
+    odometry, health = [], []
+    node.create_subscription(Odometry, "/odom", odometry.append, 10)
+    node.create_subscription(String, "/robot/hardware_status", health.append, 10)
+
+    def spin_until(predicate, timeout=8):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            rclpy.spin_once(node, timeout_sec=0.05)
+            if predicate():
+                return True
+        return False
+
+    try:
+        assert spin_until(lambda: bool(requests) and (
+            not publish_odometry or node.count_publishers("/odom") > 0
+        ) and (not enabled or node.count_publishers("/robot/hardware_status") > 0))
+        release.set()
+        assert spin_until(lambda: bool(health if enabled else odometry))
+        spin_until(lambda: False, timeout=0.5)
+        assert requests == ["/status"]
+        assert len(health) == int(enabled)
+        assert len(odometry) == int(valid and publish_odometry)
+        if not publish_odometry:
+            assert node.count_publishers("/odom") == 0
+            assert node.count_publishers("/tf") == 0
+        if enabled:
+            message = json.loads(health[0].data)
+            assert message["version"] == 1
+            assert message["status"]["odometry"]["valid"] is valid
+    finally:
+        release.set()
+        process.terminate()
+        process.wait(timeout=8)
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_health_published_with_odometry(monkeypatch):
+    check_hardware_status(monkeypatch)
+
+
+def test_health_published_when_odometry_invalid(monkeypatch):
+    check_hardware_status(monkeypatch, valid=False)
+
+
+def test_health_disabled_by_parameter(monkeypatch):
+    check_hardware_status(monkeypatch, enabled=False)
+
+
+def test_health_only_mode_does_not_advertise_odometry_or_tf(monkeypatch):
+    """Keep hardware health available when the drive bridge owns odometry."""
+    check_hardware_status(monkeypatch, publish_odometry=False)

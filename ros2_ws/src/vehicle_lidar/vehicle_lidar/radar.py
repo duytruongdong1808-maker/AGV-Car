@@ -815,7 +815,8 @@ def main():
     args = parser.parse_args()
     hub = ClientHub(args.tcp_port)
     bridge = RadarBridge(hub)
-    token = secrets.token_urlsafe(24)
+    # A launch file may share the token with the ROS dashboard gateway.
+    token = os.environ.get("LIDAR_RADAR_TOKEN") or secrets.token_urlsafe(24)
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port),
                                 make_handler(bridge, token))
     server.daemon_threads = True

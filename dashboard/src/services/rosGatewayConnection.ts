@@ -41,6 +41,11 @@ export interface RosGatewaySocket {
   ): void;
 }
 
+/** Call to stop reconnecting; `send` writes a command once authenticated. */
+export type RosGatewayController = (() => void) & {
+  send: (message: Record<string, unknown>) => boolean;
+};
+
 export interface RosGatewayOptions {
   url: string;
   token: string;
@@ -57,8 +62,9 @@ export function connectRosGateway({
   token,
   handlers,
   createSocket = (target) => new WebSocket(target),
-}: RosGatewayOptions): () => void {
+}: RosGatewayOptions): RosGatewayController {
   let stopped = false;
+  let authenticated = false;
   let attempt = 0;
   let socket: RosGatewaySocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -83,6 +89,7 @@ export function connectRosGateway({
       if (message?.type === "ack" && message.requestId === "authenticate") {
         if (message.ok) {
           attempt = 0;
+          authenticated = true;
           handlers.onAuthenticated();
         } else {
           authRejected = true;
@@ -95,6 +102,7 @@ export function connectRosGateway({
     current.addEventListener("close", (event) => {
       if (stopped || socket !== current) return;
       socket = null;
+      authenticated = false;
       if (authRejected || event.code === AUTH_FAILURE_CLOSE_CODE) {
         handlers.onDisconnected(
           "ROS gateway rejected the session token. Open the dashboard URL printed by the running gateway.",
@@ -113,10 +121,18 @@ export function connectRosGateway({
   };
 
   open();
-  return () => {
+  const close = () => {
     stopped = true;
     if (retryTimer) clearTimeout(retryTimer);
     socket?.close();
     socket = null;
   };
+  return Object.assign(close, {
+    /** Sends one command on the authenticated socket; false if none. */
+    send: (message: Record<string, unknown>) => {
+      if (stopped || !authenticated || !socket) return false;
+      socket.send(JSON.stringify(message));
+      return true;
+    },
+  });
 }

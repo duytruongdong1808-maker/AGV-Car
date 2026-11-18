@@ -202,8 +202,12 @@ echo "=== online mapping and navigation ==="
 start_stack mapping vehicle_bringup bringup.launch.py \
   slam:=true nav2:=true headless:=true rviz:=false readiness_timeout:=120.0
 wait_for_action /navigate_to_pose 150
+# The simulated LiDAR models the real LDS02RR (6 m range), so the map the
+# stationary robot builds before its first goal spans only what it sees from
+# the start pose (~62 x 63 cells at 0.05 m). Require a map from live scans
+# here; the Nav2 goal below is the real mapping-and-navigation check.
 python3 "${REPO_ROOT}/scripts/test/validate_map_tf.py" \
-  --min-width 250 --min-height 250 --timeout 45
+  --min-width 50 --min-height 50 --timeout 45
 python3 "${REPO_ROOT}/scripts/test/validate_nav_goal.py" \
   --goal-x 2.8 --goal-y 1.0 --timeout 120 --max-error 0.35
 stop_stack

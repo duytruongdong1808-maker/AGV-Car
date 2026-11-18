@@ -67,9 +67,18 @@ def validate_command(message: Any) -> dict[str, Any]:
         raise ProtocolError('type must be a string')
     request_id = _request_id(message)
 
-    if kind in {'cancel_navigation', 'soft_stop'}:
+    if kind in {
+        'cancel_navigation', 'cancel_return_home', 'drive_arm', 'drive_disarm',
+        'return_home', 'save_map', 'set_home', 'soft_stop',
+    }:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
+
+    if kind == 'lidar_motor':
+        _exact_keys(message, {'type', 'requestId', 'action'})
+        if message['action'] not in {'start', 'stop'}:
+            raise ProtocolError('action must be start or stop')
+        return {'type': kind, 'requestId': request_id, 'action': message['action']}
 
     if kind == 'navigate_goal':
         _exact_keys(message, {'type', 'requestId', 'x', 'y', 'yaw'})

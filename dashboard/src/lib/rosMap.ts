@@ -50,6 +50,17 @@ export function gridToScreen(
   };
 }
 
+export function screenToMapPoint(
+  point: Point2D,
+  map: OccupancyGrid,
+  view: MapViewTransform,
+): Point2D | null {
+  const x = (point.x - view.left) / view.pixelsPerCell;
+  const y = map.height - (point.y - view.top) / view.pixelsPerCell;
+  if (x < 0 || x >= map.width || y < 0 || y >= map.height) return null;
+  return gridToWorld({ x, y }, map);
+}
+
 export function robotGridHeading(pose: Pose, map: OccupancyGrid): number {
   return pose.yaw - map.origin.yaw;
 }

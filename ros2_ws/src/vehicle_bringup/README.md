@@ -38,15 +38,31 @@ ros2 launch vehicle_bringup drivetrain.launch.py \
 
 This skips SLAM and Nav2 and is the fastest path for mecanum motion testing.
 
-### Real-hardware placeholder
+### Real robot over Wi-Fi
+
+`bringup.launch.py sim:=false` still starts no hardware nodes. The real robot
+uses `robot_mapping.launch.py`:
 
 ```bash
-ros2 launch vehicle_bringup bringup.launch.py \
-  sim:=false nav2:=false slam:=false headless:=true rviz:=false
+ros2 launch vehicle_bringup robot_mapping.launch.py \
+  robot_host:=<robot IP> lidar_xyz:="<x y z>" lidar_rpy:="<r p y>" \
+  static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
+  drive:=true nav2:=true rviz:=false
 ```
 
-This mode intentionally does **not** start a physical drivetrain node yet. The
-ROS-to-ESP32 hardware bridge is still pending.
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `robot_host` | `orc-k2.local` | Robot IP or name (use the IP without mDNS) |
+| `lidar_xyz`, `lidar_rpy` | required | Measured LiDAR mount relative to `base_footprint` |
+| `drive` | `false` | twist_mux + `drive_bridge` (authenticated UDP link; owns `/odom`/TF) + `return_home` supervisor |
+| `nav2` | `false` | Nav2 on the live SLAM map with the real footprint and limits; requires `drive:=true` |
+| `secret_file` | `~/.config/orc_k2/drive_link_secret` | Drive-link secret (same as the firmware's `ORC_DRIVE_LINK_SECRET`) |
+| `static_directory` | empty | Built dashboard served by the gateway (503 without it) |
+| `maps_directory` | `~/maps` | Where the dashboard's Save map writes |
+| `gateway`, `rviz` | `true` | Start the dashboard gateway / RViz |
+
+See `vehicle_robot_link/README.md` and the root README section "Real robot over
+Wi-Fi" for the command path, the lease rules and return home.
 
 ## Important launch arguments
 
@@ -122,3 +138,5 @@ For drivetrain runtime checks, see the repository scripts under
 - `vehicle_navigation`: Nav2 configuration and map assets
 - `vehicle_control`: mecanum ros2_control configuration
 - `vehicle_dashboard_gateway`: local dashboard-to-ROS gateway
+- `vehicle_robot_link`: real-robot drive bridge and return-home supervisor
+- `vehicle_lidar`: LiDAR radar, scans, footprint filter, odometry and hardware health

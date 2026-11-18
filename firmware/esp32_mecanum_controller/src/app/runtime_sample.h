@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "hardware_map.h"
+
 struct OrcHardwareStatus {
     bool motor_driver_ready = false;
     bool motor_driver_io_ok = false;
@@ -20,6 +22,15 @@ struct ControlGamepadSample {
     int leftTriggerAnalog = 0;
     int rightTriggerAnalog = 0;
     bool circle = false;
+    int rightY = 0;
+    bool other_button = false;
+
+    bool active() const {
+        const int dz = orc_profile::kTeleopDeadzonePercent;
+        return leftX < -dz || leftX > dz || leftY < -dz || leftY > dz ||
+               rightX < -dz || rightX > dz || rightY < -dz || rightY > dz ||
+               leftTriggerAnalog || rightTriggerAnalog || circle || other_button;
+    }
 };
 
 struct OrcHardwareSample {

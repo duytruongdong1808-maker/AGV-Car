@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import Future
 import copy
+from datetime import datetime
 import math
+from pathlib import Path
 import secrets
 import threading
 import time
@@ -26,12 +28,19 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
+from slam_toolbox.srv import SaveMap, SerializePoseGraph
+from std_msgs.msg import Bool, String
+from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from .drive_state import DriveStateCache
 from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
+from .hardware_status import HardwareStatusCache, map_base_path
+from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
-from .safety import DASHBOARD_CMD_TOPIC, TeleopSafety, TeleopWatchdog
+from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
+from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .transforms import try_laser_scan_to_points
 from .web_server import DashboardWebServer
@@ -43,6 +52,9 @@ class DashboardGateway(Node):
         self.declare_parameter('static_directory', '')
         self.declare_parameter('robot_mode', 'simulation')
         self.declare_parameter('max_lidar_points', 360)
+        self.declare_parameter('lidar_radar_url', '')
+        self.declare_parameter('lidar_radar_token', '')
+        self.declare_parameter('maps_directory', '~/maps')
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
@@ -57,6 +69,8 @@ class DashboardGateway(Node):
         # With a 20 Hz timer, a 0.45 s watchdog guarantees the final zero is
         # published no later than 0.5 s after the last browser heartbeat.
         self._teleop = TeleopSafety(watchdog=TeleopWatchdog(timeout=0.45))
+        if self._mode == 'robot':
+            self._teleop.gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
         self._last_seen: dict[str, float] = {}
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
@@ -74,6 +88,11 @@ class DashboardGateway(Node):
         self._map_base_stamp = TransformStampTracker()
         self._navigation = NavigationLifecycle()
         self._goal_handle: Any = None
+        self._motion_pending: set[Any] = set()
+        self._return_start: Any = None
+        self._stop_needed = False
+        self._stop_response: Any = None
+        self._stop_sent_at = -math.inf
 
         self._velocity_publisher = self.create_publisher(Twist, DASHBOARD_CMD_TOPIC, 10)
         map_qos = QoSProfile(
@@ -120,9 +139,44 @@ class DashboardGateway(Node):
         self._amcl_request: Any = None
         self._navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
 
+        if self._mode == 'robot':
+            self._drive_state = DriveStateCache()
+            self.create_subscription(String, '/robot/drive_state', self._on_drive_state, 1)
+            self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
+            self._drive_control = self.create_client(SetBool, '/robot/drive/set_armed')
+            self._home_services = {
+                'return_home': self.create_client(Trigger, '/robot/return_home/start'),
+                'cancel_return_home': self.create_client(Trigger, '/robot/return_home/cancel'),
+                'set_home': self.create_client(Trigger, '/robot/return_home/set_home'),
+            }
+            self._navigation_stop = self.create_client(Trigger, '/robot/navigation/stop')
+            self._last_operator_at = -math.inf
+            self._operator_publisher = self.create_publisher(Bool, '/robot/operator_present', 1)
+            self.create_timer(0.2, self._publish_operator_presence)
+            self._hardware_status = HardwareStatusCache()
+            self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
+            self._maps_directory = str(self.get_parameter('maps_directory').value)
+            self._map_save_pending: tuple[float, Future] | None = None
+            self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
+            self._serialize_map_client = self.create_client(
+                SerializePoseGraph, '/slam_toolbox/serialize_map'
+            )
+
         self.create_timer(0.05, self._control_tick)
         self.create_timer(0.1, self._transform_tick)
         self.create_timer(0.25, self._health_tick)
+
+        # LiDAR motor control is a real-robot feature only; Gazebo has none.
+        radar_url = str(self.get_parameter('lidar_radar_url').value)
+        self._lidar_link: LidarMotorLink | None = None
+        self._lidar_state: dict[str, Any] | None = None
+        self._lidar_requests: deque[tuple[str, Future[dict[str, Any]]]] = deque()
+        self._lidar_wake = threading.Event()
+        self._lidar_stop = threading.Event()
+        if self._mode == 'robot' and radar_url:
+            self._lidar_link = LidarMotorLink(
+                radar_url, str(self.get_parameter('lidar_radar_token').value)
+            )
 
         token = secrets.token_urlsafe(32)
         static_directory = str(self.get_parameter('static_directory').value)
@@ -131,14 +185,44 @@ class DashboardGateway(Node):
             static_directory=static_directory,
             dispatch=self.dispatch,
             snapshot=self.snapshot,
+            extra_messages=self._extra_messages,
         )
         self._web.start()
+        if self._lidar_link is not None:
+            threading.Thread(target=self._lidar_worker, daemon=True).start()
         self.get_logger().info('Dashboard gateway is listening on loopback only.')
         self.get_logger().info(f'Open this private session URL: {self._web.launch_url}')
 
     def _seen(self, source: str) -> None:
         with self._lock:
             self._last_seen[source] = time.monotonic()
+
+    def _on_hardware_status(self, message: String) -> None:
+        with self._lock:
+            self._hardware_status.update(message.data, time.monotonic())
+
+    def _on_drive_state(self, message: String) -> None:
+        with self._lock:
+            now = time.monotonic()
+            if self._drive_state.update(message.data, now):
+                if self._drive_state.linked:
+                    self._last_seen['drive_state'] = now
+                else:
+                    self._last_seen.pop('drive_state', None)
+
+    def _publish_operator_presence(self) -> None:
+        present = self._web.has_clients
+        if present:
+            with self._lock:
+                self._last_operator_at = time.monotonic()
+        self._operator_publisher.publish(Bool(data=present))
+
+    def _on_return_home(self, message: String) -> None:
+        with self._lock:
+            now = time.monotonic()
+            updated = self._drive_state.update_return_home(message.data, now)
+            if updated and self._drive_state.returning_home(now):
+                self._teleop.watchdog.stop()
 
     def _on_map(self, message: OccupancyGrid) -> None:
         try:
@@ -250,7 +334,10 @@ class DashboardGateway(Node):
                 'lidar': copy.deepcopy(self._lidar),
                 'health': {
                     'ros': teleop_ready,
-                    'controller': self._controller_active,
+                    'controller': (
+                        self._teleop.gate.is_fresh('drive_state', now, freshness)
+                        if self._mode == 'robot' else self._controller_active
+                    ),
                     'odometry': odometry_fresh,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
                     'localization': pose_fresh,
@@ -277,9 +364,23 @@ class DashboardGateway(Node):
         with self._lock:
             while self._commands:
                 queued.append(self._commands.popleft())
-        for command, future in queued:
+        stop_types = {'soft_stop', 'drive_disarm'} if self._mode == 'robot' else {'soft_stop'}
+        last_stop = max(
+            (i for i, (cmd, _) in enumerate(queued) if cmd['type'] in stop_types), default=-1,
+        )
+        ordered = sorted(
+            enumerate(queued), key=lambda entry: entry[1][0]['type'] not in stop_types,
+        )
+        for i, (command, future) in ordered:
+            if future.cancelled():
+                continue
             try:
-                response = self._handle_command(command, future)
+                if i < last_stop and command['type'] in {
+                    'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
+                } and (self._mode == 'robot' or command['type'] == 'teleop_heartbeat'):
+                    response = {'error': 'command superseded by Stop'}
+                else:
+                    response = self._handle_command(command, future)
             except Exception as exc:  # keep malformed/runtime failures off web loop
                 self.get_logger().error(f'Dashboard command failed: {exc}')
                 response = {'error': str(exc)}
@@ -288,7 +389,11 @@ class DashboardGateway(Node):
 
         with self._lock:
             freshness = dict(self._last_seen)
-        next_command = self._teleop.poll(time.monotonic(), freshness)
+        if self._stop_needed:
+            self._request_navigation_stop()
+            next_command = (0.0, 0.0, 0.0)
+        else:
+            next_command = self._teleop.poll(time.monotonic(), freshness)
         if next_command is not None:
             self._velocity_publisher.publish(self._twist(next_command))
 
@@ -298,9 +403,15 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        if self._stop_needed and kind in {
+            'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
+        }:
+            return {'error': 'waiting for navigation to stop'}
         if kind == 'teleop_heartbeat':
             now = time.monotonic()
             with self._lock:
+                if self._mode == 'robot' and self._drive_state.returning_home(now):
+                    return {'error': 'return home is in progress'}
                 freshness = dict(self._last_seen)
             missing = self._teleop.heartbeat(
                 now,
@@ -311,8 +422,39 @@ class DashboardGateway(Node):
             if missing:
                 return {'error': 'required ROS input stale: ' + ', '.join(missing)}
             return {}
+        if kind == 'lidar_motor':
+            if self._lidar_link is None:
+                return {'error': 'LiDAR motor control is not configured'}
+            with self._lock:
+                self._lidar_requests.append((command['action'], completion))
+            self._lidar_wake.set()
+            return None
+        if kind == 'save_map':
+            return self._save_map(completion)
+        if kind in {'drive_arm', 'drive_disarm'}:
+            if self._mode != 'robot':
+                return {'error': 'drive control is available on the real robot'}
+            if kind == 'drive_disarm':
+                self._stop_robot_motion()
+            return self._request_service(
+                self._drive_control, SetBool.Request(data=kind == 'drive_arm'), completion,
+            )
+        if kind in {'return_home', 'cancel_return_home', 'set_home'}:
+            if self._mode != 'robot':
+                return {'error': 'return home is available on the real robot'}
+            if self._return_start is not None:
+                if kind == 'return_home':
+                    return {'error': 'a return home request is already in progress'}
+                if kind == 'cancel_return_home':
+                    self._stop_robot_motion()
+            return self._request_service(
+                self._home_services[kind], Trigger.Request(), completion, kind == 'return_home',
+            )
         if kind in {'soft_stop', '_disconnect_stop'}:
-            self._teleop.watchdog.stop(force=kind == 'soft_stop')
+            if kind == 'soft_stop' and self._mode == 'robot':
+                self._stop_robot_motion()
+            else:
+                self._teleop.watchdog.stop(force=kind == 'soft_stop')
             return {}
         if kind == 'navigate_goal':
             return self._send_navigation_goal(command, completion)
@@ -333,6 +475,159 @@ class DashboardGateway(Node):
             )
             return None
         return {'error': 'unsupported command'}
+
+    def _request_service(
+        self, client: Any, request: Any, completion: Future[dict[str, Any]],
+        starts_return: bool = False,
+    ) -> dict[str, Any] | None:
+        if not client.service_is_ready():
+            return {'error': f'{client.srv_name} service is unavailable'}
+        if completion.set_running_or_notify_cancel():
+            response = client.call_async(request)
+            if starts_return:
+                self._return_start = response
+                self._motion_pending.add(response)
+            response.add_done_callback(
+                lambda result: self._on_service_response(result, completion)
+            )
+        return None
+
+    def _on_service_response(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+        try:
+            result = future.result()
+            response = {}
+            if not result.success:
+                response = {'error': result.message or 'service request failed'}
+        except Exception as exc:
+            response = {'error': f'service request failed: {exc}'}
+        if self._motion_response(future):
+            response = {'error': 'command superseded by Stop'}
+        completion.set_result(response)
+
+    def _stop_robot_motion(self) -> None:
+        self._teleop.watchdog.stop(force=True)
+        self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        now = time.monotonic()
+        if (self._navigation_stop.service_is_ready() or self._motion_pending
+                or self._goal_handle is not None or self._drive_state.returning_home(now)
+                or self._drive_state.armed(now)):
+            self._stop_needed = True
+            self._request_navigation_stop(force=True)
+
+    def _request_navigation_stop(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        pending = self._stop_response
+        if pending is not None and (force or (not pending.done()
+                                               and now - self._stop_sent_at >= 2.0)):
+            self._stop_response = None
+            if not pending.done():
+                pending.cancel()
+        if self._stop_response is None and self._navigation_stop.service_is_ready():
+            try:
+                response = self._navigation_stop.call_async(Trigger.Request())
+            except Exception as exc:
+                self._stop_response = None
+                self.get_logger().warning(f'Cannot request navigation stop: {exc}')
+                return
+            self._stop_response = response
+            self._stop_sent_at = now
+            response.add_done_callback(self._on_navigation_stop)
+
+    def _on_navigation_stop(self, future: Any) -> None:
+        if future is not self._stop_response:
+            return
+        try:
+            success = future.result().success
+            if success and self._motion_pending:
+                return  # Wait for the in-flight response before repeating the stop.
+            self._stop_needed = not success
+        except Exception as exc:
+            self.get_logger().warning(f'Navigation stop request failed: {exc}')
+        self._stop_response = None
+
+    def _motion_response(self, future: Any) -> bool:
+        if future not in self._motion_pending:
+            return False
+        self._motion_pending.remove(future)
+        if future is self._return_start:
+            self._return_start = None
+        superseded = self._stop_needed
+        if superseded:
+            # A start may have reached ROS after the first stop. Keep
+            # publishing mux-priority zero until the follow-up stops it.
+            self._request_navigation_stop(force=True)
+        return superseded
+
+    def _save_map(self, completion: Future[dict[str, Any]]) -> dict[str, Any] | None:
+        if self._mode != 'robot':
+            return {'error': 'map saving is available on the real robot'}
+        now = time.monotonic()
+        if self._map_save_pending is not None:
+            started, pending = self._map_save_pending
+            if now - started < 15.0 and not pending.done():
+                return {'error': 'a map save is already in progress'}
+        if not self._save_map_client.service_is_ready():
+            return {'error': '/slam_toolbox/save_map service is unavailable'}
+        if not self._serialize_map_client.service_is_ready():
+            return {'error': '/slam_toolbox/serialize_map service is unavailable'}
+        # Directory creation can block on disk. Keep it off the executor and web loop.
+        if completion.set_running_or_notify_cancel():
+            self._map_save_pending = (now, completion)
+            threading.Thread(target=self._start_map_save, args=(completion,), daemon=True).start()
+        return None
+
+    def _start_map_save(self, completion: Future[dict[str, Any]]) -> None:
+        try:
+            base_path = Path(map_base_path(self._maps_directory, datetime.now())).absolute()
+            base_path.parent.mkdir(parents=True, exist_ok=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            completion.set_result({'error': f'failed to create maps directory: {exc}'})
+            return
+        try:
+            request = SaveMap.Request()
+            request.name.data = str(base_path)
+            future = self._save_map_client.call_async(request)
+            future.add_done_callback(
+                lambda response: self._on_map_saved(response, str(base_path), completion)
+            )
+        except Exception as exc:
+            completion.set_result({'error': f'failed to call /slam_toolbox/save_map: {exc}'})
+
+    def _on_map_saved(
+        self, future: Any, base_path: str, completion: Future[dict[str, Any]]
+    ) -> None:
+        try:
+            result = future.result().result
+            if result == SaveMap.Response.RESULT_NO_MAP_RECEIEVD:
+                completion.set_result({'error': 'slam_toolbox has no map to save yet'})
+                return
+            if result != SaveMap.Response.RESULT_SUCCESS:
+                completion.set_result({'error': f'failed to write map image and YAML ({result})'})
+                return
+            if not self._serialize_map_client.service_is_ready():
+                completion.set_result({
+                    'error': '/slam_toolbox/serialize_map service is unavailable',
+                })
+                return
+            request = SerializePoseGraph.Request()
+            request.filename = base_path
+            serialized = self._serialize_map_client.call_async(request)
+            serialized.add_done_callback(
+                lambda response: self._on_map_serialized(response, completion)
+            )
+        except Exception as exc:
+            completion.set_result({'error': f'map save service failed: {exc}'})
+
+    def _on_map_serialized(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+        try:
+            result = future.result().result
+        except Exception as exc:
+            completion.set_result({'error': f'pose graph serialization failed: {exc}'})
+            return
+        if result == SerializePoseGraph.Response.RESULT_SUCCESS:
+            completion.set_result({})
+        else:
+            completion.set_result({'error': f'failed to write pose graph ({result})'})
 
     def _send_navigation_goal(
         self,
@@ -362,6 +657,8 @@ class DashboardGateway(Node):
         except Exception as exc:
             with self._lock:
                 return self._navigation.goal_response(False, str(exc))
+        if self._mode == 'robot':
+            self._motion_pending.add(future)
         future.add_done_callback(
             lambda response: self._on_goal_response(response, completion)
         )
@@ -372,6 +669,7 @@ class DashboardGateway(Node):
         future: Any,
         completion: Future[dict[str, Any]],
     ) -> None:
+        superseded = self._motion_response(future)
         try:
             handle = future.result()
         except Exception as exc:
@@ -391,7 +689,9 @@ class DashboardGateway(Node):
             self._goal_handle = handle
             response = self._navigation.goal_response(True)
         if not completion.done():
-            completion.set_result(response)
+            completion.set_result(
+                {'error': 'command superseded by Stop'} if superseded else response
+            )
         result = handle.get_result_async()
         result.add_done_callback(self._on_nav_result)
 
@@ -466,7 +766,50 @@ class DashboardGateway(Node):
         with self._lock:
             self._localization_active = active
 
+    def _extra_messages(self) -> list[dict[str, Any]]:
+        with self._lock:
+            messages = []
+            if self._lidar_link is not None and self._lidar_state is not None:
+                messages.append({'type': 'lidar_motor', 'payload': dict(self._lidar_state)})
+            if self._mode == 'robot':
+                now = time.monotonic()
+                messages.append(self._hardware_status.message(now))
+                messages.append(self._drive_state.message(now))
+            return messages
+
+    def _should_poll_lidar(self) -> bool:
+        if self._web.has_clients:
+            return True
+        now = time.monotonic()
+        with self._lock:
+            # Bridge the five-second L1 delay plus ROS publication latency.
+            return self._drive_state.armed(now) and (
+                now - self._last_operator_at <= 6.0 or self._drive_state.returning_home(now)
+            )
+
+    def _lidar_worker(self) -> None:
+        """Run radar HTTP off the ROS and web threads."""
+        assert self._lidar_link is not None
+        while not self._lidar_stop.is_set():
+            with self._lock:
+                requests = list(self._lidar_requests)
+                self._lidar_requests.clear()
+            for action, completion in requests:
+                error = self._lidar_link.command(action)
+                if not completion.done():
+                    completion.set_result({'error': error} if error else {})
+            if self._should_poll_lidar():
+                state = self._lidar_link.state()
+            else:
+                state = None
+            with self._lock:
+                self._lidar_state = state
+            self._lidar_wake.wait(timeout=1.0)
+            self._lidar_wake.clear()
+
     def destroy_node(self) -> bool:
+        self._lidar_stop.set()
+        self._lidar_wake.set()
         self._teleop.watchdog.stop(force=True)
         self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
         self._web.stop()

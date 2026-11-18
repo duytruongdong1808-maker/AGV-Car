@@ -16,3 +16,4 @@ firmware/esp32_mecanum_controller/include/wifi_secrets.h
 .playwright-cli/
 output/playwright/
 .superpowers/
+/lidar-home-test/

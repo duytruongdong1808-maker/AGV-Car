@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1750" viewBox="0 0 2200 1750"><rect width="2200" height="1750" fill="#f7f9fc"/><g font-family="Segoe UI, Arial, sans-serif">
+<text x="60" y="74" fill="#17263d" font-size="48" font-weight="750" text-anchor="start">LDS02RR + ORC CONTROL HUB + TB6612FNG</text>
+<text x="60" y="124" fill="#c72b3d" font-size="27" font-weight="700" text-anchor="start">SƠ ĐỒ ĐỀ XUẤT — XÁC NHẬN PHIÊN BẢN HUB TRƯỚC KHI CẤP ĐIỆN</text>
+<text x="60" y="166" fill="#526277" font-size="25" font-weight="400" text-anchor="start">Vẽ theo TÊN CHÂN, không theo thứ tự chân vật lý. Các điểm cùng nhãn nguồn phải nối với nhau.</text>
+<rect x="60" y="260" width="480" height="550" rx="16" fill="#eaf3ff" stroke="#c5d1df" stroke-width="2"/>
+<rect x="820" y="260" width="500" height="550" rx="16" fill="#fff0ef" stroke="#c5d1df" stroke-width="2"/>
+<rect x="1650" y="260" width="350" height="550" rx="16" fill="#eaf7f0" stroke="#c5d1df" stroke-width="2"/>
+<rect x="60" y="930" width="480" height="210" rx="16" fill="#eaf3ff" stroke="#c5d1df" stroke-width="2"/>
+<rect x="680" y="930" width="530" height="210" rx="16" fill="#fff9e7" stroke="#c5d1df" stroke-width="2"/>
+<rect x="1370" y="930" width="630" height="210" rx="16" fill="#f2eafa" stroke="#c5d1df" stroke-width="2"/>
+<text x="90" y="310" fill="#17263d" font-size="33" font-weight="750" text-anchor="start">ORC CONTROL HUB</text>
+<text x="90" y="348" fill="#526277" font-size="24" font-weight="400" text-anchor="start">ESP32-S3 / Yolo UNO</text>
+<rect x="85" y="371" width="430" height="365" rx="16" fill="#f7fbff" stroke="#c5d1df" stroke-width="2"/>
+<text x="105" y="410" fill="#17263d" font-size="27" font-weight="700" text-anchor="start">CỔNG GROVE D3–D4</text>
+<text x="105" y="443" fill="#526277" font-size="22" font-weight="400" text-anchor="start">1 cáp → 4 đầu rời; dùng 3 đầu</text>
+<text x="105" y="484" fill="#d89700" font-size="24" font-weight="700" text-anchor="start">Vàng • D3 / GPIO6 • PWM</text>
+<text x="105" y="554" fill="#087ab8" font-size="24" font-weight="700" text-anchor="start">Trắng • D4 / GPIO7 • RX</text>
+<text x="105" y="624" fill="#c72b3d" font-size="24" font-weight="700" text-anchor="start">Đỏ • nguồn Grove</text>
+<text x="105" y="694" fill="#303e50" font-size="24" font-weight="700" text-anchor="start">Đen • GND</text>
+<polyline points="500,476 540,476 640,476 640,380 820,380" fill="none" stroke="#d89700" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="540" cy="476" r="7" fill="#d89700" stroke="#f7f9fc" stroke-width="2"/>
+<text x="662" y="365" fill="#d89700" font-size="24" font-weight="700" text-anchor="start">PWM →</text>
+<polyline points="500,546 540,546 590,546 590,220 2070,220 2070,600 2000,600" fill="none" stroke="#087ab8" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="540" cy="546" r="7" fill="#087ab8" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1270" y="205" fill="#087ab8" font-size="25" font-weight="700" text-anchor="middle">TX LiDAR → RX hub • 115200 baud • logic 3,3 V</text>
+<polyline points="500,616 540,616 600,616" fill="none" stroke="#c72b3d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="540" cy="616" r="7" fill="#c72b3d" stroke="#f7f9fc" stroke-width="2"/>
+<polyline points="590,606 610,626" fill="none" stroke="#c72b3d" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="590,626 610,606" fill="none" stroke="#c72b3d" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="615" y="621" fill="#c72b3d" font-size="20" font-weight="750" text-anchor="start">ĐỂ RỜI</text>
+<text x="552" y="651" fill="#c72b3d" font-size="19" font-weight="400" text-anchor="start">Bọc cách điện</text>
+<polyline points="500,686 540,686 590,686 590,750" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="540" cy="686" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<polyline points="590,750 590,763" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="568,763 612,763" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="575,773 605,773" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="583,783 597,783" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="105" y="772" fill="#526277" font-size="23" font-weight="400" text-anchor="start">Nguồn hub: USB từ laptop</text>
+<polyline points="270,810 270,930" fill="none" stroke="#087ab8" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="270" cy="810" r="7" fill="#087ab8" stroke="#f7f9fc" stroke-width="2"/>
+<text x="292" y="878" fill="#087ab8" font-size="23" font-weight="700" text-anchor="start">USB</text>
+<text x="90" y="982" fill="#17263d" font-size="31" font-weight="750" text-anchor="start">LAPTOP WINDOWS</text>
+<text x="90" y="1025" fill="#17263d" font-size="26" font-weight="600" text-anchor="start">USB → hub ORC</text>
+<text x="90" y="1067" fill="#526277" font-size="22" font-weight="400" text-anchor="start">Không nối +5 V pin dự phòng vào hub.</text>
+<text x="90" y="1102" fill="#526277" font-size="22" font-weight="400" text-anchor="start">Sơ đồ này không đấu vào M1–M4.</text>
+<text x="850" y="310" fill="#17263d" font-size="33" font-weight="750" text-anchor="start">TB6612FNG</text>
+<text x="850" y="348" fill="#526277" font-size="23" font-weight="400" text-anchor="start">Kênh A điều khiển motor LiDAR</text>
+<circle cx="820" cy="380" r="7" fill="#d89700" stroke="#f7f9fc" stroke-width="2"/>
+<text x="843" y="388" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">PWMA</text>
+<circle cx="820" cy="450" r="7" fill="#8444b5" stroke="#f7f9fc" stroke-width="2"/>
+<text x="843" y="458" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">STBY</text>
+<circle cx="820" cy="520" r="7" fill="#8444b5" stroke="#f7f9fc" stroke-width="2"/>
+<text x="843" y="528" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">AIN1</text>
+<circle cx="820" cy="590" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<text x="843" y="598" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">AIN2</text>
+<circle cx="820" cy="670" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<text x="843" y="678" fill="#17263d" font-size="23" font-weight="650" text-anchor="start">BIN1 / BIN2 / PWMB</text>
+<circle cx="820" cy="750" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<text x="843" y="758" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">GND</text>
+<polyline points="820,450 775,450" fill="none" stroke="#8444b5" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="775,450 762,430 666,430 666,470 762,470" fill="#8444b5"/>
+<text x="716.5" y="459" fill="white" font-size="25" font-weight="700" text-anchor="middle">+3V3</text>
+<polyline points="820,520 775,520" fill="none" stroke="#8444b5" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="775,520 762,500 666,500 666,540 762,540" fill="#8444b5"/>
+<text x="716.5" y="529" fill="white" font-size="25" font-weight="700" text-anchor="middle">+3V3</text>
+<polyline points="820,590 780,590 780,610" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="780,610 780,623" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="758,623 802,623" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="765,633 795,633" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="773,643 787,643" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="820,670 780,670 780,690" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="780,690 780,703" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="758,703 802,703" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="765,713 795,713" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="773,723 787,723" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="820,750 780,750 780,770" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="780,770 780,783" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="758,783 802,783" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="765,793 795,793" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="773,803 787,803" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1320" cy="380" r="7" fill="#188365" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1297" y="388" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">AO1</text>
+<circle cx="1320" cy="450" r="7" fill="#8444b5" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1297" y="458" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">VCC</text>
+<circle cx="1320" cy="520" r="7" fill="#188365" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1297" y="528" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">AO2</text>
+<circle cx="1320" cy="670" r="7" fill="#c72b3d" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1297" y="678" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">VM</text>
+<polyline points="1320,450 1400,450" fill="none" stroke="#8444b5" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="1400,450 1413,430 1509,430 1509,470 1413,470" fill="#8444b5"/>
+<text x="1458.5" y="459" fill="white" font-size="25" font-weight="700" text-anchor="middle">+3V3</text>
+<text x="850" y="784" fill="#526277" font-size="21" font-weight="400" text-anchor="start">BO1 / BO2: để trống</text>
+<text x="1080" y="602" fill="#c72b3d" font-size="24" font-weight="750" text-anchor="middle">AO2 KHÔNG nối GND</text>
+<text x="1675" y="310" fill="#17263d" font-size="29" font-weight="750" text-anchor="start">LiDAR LDS02RR</text>
+<text x="1675" y="346" fill="#526277" font-size="23" font-weight="400" text-anchor="start">Đấu theo tên tín hiệu</text>
+<circle cx="1650" cy="380" r="7" fill="#188365" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1673" y="388" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">MOT+</text>
+<circle cx="1650" cy="450" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1673" y="458" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">GND</text>
+<circle cx="1650" cy="520" r="7" fill="#188365" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1673" y="528" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">MOT−</text>
+<circle cx="2000" cy="600" r="7" fill="#087ab8" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1977" y="608" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">TX</text>
+<circle cx="1650" cy="670" r="7" fill="#c72b3d" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1673" y="678" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">VCC</text>
+<circle cx="1650" cy="750" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1673" y="758" fill="#17263d" font-size="25" font-weight="650" text-anchor="start">GND</text>
+<polyline points="1320,380 1650,380" fill="none" stroke="#188365" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1485" y="365" fill="#188365" font-size="23" font-weight="700" text-anchor="middle">MOTOR +</text>
+<polyline points="1320,520 1650,520" fill="none" stroke="#188365" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1485" y="505" fill="#188365" font-size="23" font-weight="700" text-anchor="middle">MOTOR −</text>
+<polyline points="1650,450 1580,450 1580,470" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1580,470 1580,483" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1558,483 1602,483" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1565,493 1595,493" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1573,503 1587,503" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1650,750 1580,750 1580,770" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1580,770 1580,783" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1558,783 1602,783" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1565,793 1595,793" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1573,803 1587,803" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1320,670 1650,670" fill="none" stroke="#c72b3d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1480" cy="670" r="7" fill="#c72b3d" stroke="#f7f9fc" stroke-width="2"/>
+<polyline points="1480,670 1480,645" fill="none" stroke="#c72b3d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="1480,645 1493,625 1589,625 1589,665 1493,665" fill="#c72b3d"/>
+<text x="1538.5" y="654" fill="white" font-size="25" font-weight="700" text-anchor="middle">+5V</text>
+<text x="1675" y="792" fill="#526277" font-size="21" font-weight="400" text-anchor="start">Giữ giắc motor nội bộ.</text>
+<text x="710" y="982" fill="#17263d" font-size="31" font-weight="750" text-anchor="start">PIN DỰ PHÒNG</text>
+<text x="710" y="1025" fill="#17263d" font-size="26" font-weight="600" text-anchor="start">USB OUT 5 V / 2 A</text>
+<text x="710" y="1070" fill="#526277" font-size="23" font-weight="400" text-anchor="start">Nguồn riêng cho LiDAR + TB6612</text>
+<circle cx="1210" cy="1000" r="7" fill="#c72b3d" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1187" y="1008" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">+5 V</text>
+<circle cx="1210" cy="1090" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1187" y="1098" fill="#17263d" font-size="25" font-weight="650" text-anchor="end">GND / cực −</text>
+<polyline points="1210,1000 1370,1000" fill="none" stroke="#c72b3d" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1290" y="981" fill="#c72b3d" font-size="25" font-weight="750" text-anchor="middle">+5V</text>
+<polyline points="1210,1090 1270,1090 1270,1130" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1270,1130 1270,1143" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1248,1143 1292,1143" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1255,1153 1285,1153" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1263,1163 1277,1163" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1400" y="975" fill="#17263d" font-size="30" font-weight="750" text-anchor="start">MODULE ỔN ÁP 5 V → 3,3 V</text>
+<circle cx="1370" cy="1000" r="7" fill="#c72b3d" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1393" y="1008" fill="#17263d" font-size="23" font-weight="650" text-anchor="start">IN +5V</text>
+<circle cx="2000" cy="1040" r="7" fill="#8444b5" stroke="#f7f9fc" stroke-width="2"/>
+<text x="1977" y="1048" fill="#17263d" font-size="24" font-weight="650" text-anchor="end">OUT 3V3</text>
+<polyline points="2000,1040 2040,1040" fill="none" stroke="#8444b5" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<polygon points="2040,1040 2053,1020 2149,1020 2149,1060 2053,1060" fill="#8444b5"/>
+<text x="2098.5" y="1049" fill="white" font-size="25" font-weight="700" text-anchor="middle">+3V3</text>
+<polyline points="1685,1140 1685,1160" fill="none" stroke="#303e50" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1685" cy="1140" r="7" fill="#303e50" stroke="#f7f9fc" stroke-width="2"/>
+<polyline points="1685,1160 1685,1173" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1663,1173 1707,1173" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1670,1183 1700,1183" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1678,1193 1692,1193" fill="none" stroke="#303e50" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1685" y="1125" fill="#303e50" font-size="22" font-weight="700" text-anchor="middle">GND</text>
+<text x="1410" y="1085" fill="#526277" font-size="23" font-weight="400" text-anchor="start">Đo OUT = 3,3 V trước khi nối TB6612.</text>
+<rect x="60" y="1240" width="2080" height="335" rx="14" fill="white" stroke="#c5d1df" stroke-width="2"/>
+<rect x="60" y="1240" width="2080" height="62" rx="14" fill="#e5edf7" stroke="#c5d1df" stroke-width="2"/>
+<text x="90" y="1283" fill="#17263d" font-size="29" font-weight="750" text-anchor="start">ĐẤU CÁC ĐIỂM CÙNG NHÃN VỚI NHAU</text>
+<rect x="61" y="1302" width="2078" height="70" fill="#f5f8fc"/>
+<text x="105" y="1349" fill="#c72b3d" font-size="31" font-weight="750" text-anchor="start">+5V</text>
+<text x="330" y="1347" fill="#17263d" font-size="27" font-weight="500" text-anchor="start">Pin dự phòng (+) → VM TB6612 + VCC LiDAR + IN module ổn áp</text>
+<text x="105" y="1419" fill="#8444b5" font-size="31" font-weight="750" text-anchor="start">+3V3</text>
+<text x="330" y="1417" fill="#17263d" font-size="27" font-weight="500" text-anchor="start">OUT module ổn áp → VCC + STBY + AIN1 của TB6612</text>
+<rect x="61" y="1442" width="2078" height="70" fill="#f5f8fc"/>
+<text x="105" y="1489" fill="#303e50" font-size="31" font-weight="750" text-anchor="start">GND</text>
+<text x="330" y="1487" fill="#17263d" font-size="27" font-weight="500" text-anchor="start">Pin (−) + hub + TB6612 + cả hai GND LiDAR + GND module ổn áp</text>
+<text x="90" y="1551" fill="#c72b3d" font-size="26" font-weight="700" text-anchor="start">Dây đỏ của cáp Grove: KHÔNG NỐI. Đây không phải dây đỏ +5 V từ pin dự phòng.</text>
+<text x="60" y="1621" fill="#526277" font-size="25" font-weight="400" text-anchor="start">• D3/GPIO6 và D4/GPIO7 theo profile Yolo UNO; cần đối chiếu đúng hub và dây Grove thực tế.</text>
+<text x="60" y="1662" fill="#526277" font-size="25" font-weight="400" text-anchor="start">• Các ký hiệu GND là cùng mass. Không cấp 7–12 V cho LiDAR. Ngắt nguồn khi đấu dây.</text>
+<text x="60" y="1703" fill="#526277" font-size="25" font-weight="400" text-anchor="start">• Firmware cần đổi PWM → GPIO6 và UART RX → GPIO7; giữ giao thức LDS02RR đang chạy.</text>
+<text x="2140" y="1737" fill="#526277" font-size="21" font-weight="400" text-anchor="end">Chấm tròn = có nối; giao nhau không chấm = không nối.</text>
+</g></svg>

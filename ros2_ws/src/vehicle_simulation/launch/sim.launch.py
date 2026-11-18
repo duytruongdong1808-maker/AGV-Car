@@ -16,12 +16,18 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (
+    AppendEnvironmentVariable,
+    DeclareLaunchArgument,
+    IncludeLaunchDescription,
+    OpaqueFunction,
+)
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from vehicle_lidar.footprint_filter import footprint_parameters
 
 MODEL_NAME = 'mecanum_vehicle'
 
@@ -34,8 +40,16 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time')
     world = LaunchConfiguration('world')
     headless = LaunchConfiguration('headless')
+    robot_params_file = LaunchConfiguration('robot_params_file')
 
     args = [
+        DeclareLaunchArgument(
+            'robot_params_file',
+            default_value=os.path.join(
+                desc_share, 'config', 'robot', 'robot_params.yaml'
+            ),
+            description='Robot geometry YAML expanded into the xacro model.',
+        ),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument(
             'world', default_value=os.path.join(sim_share, 'worlds', 'test_world.sdf')
@@ -53,6 +67,8 @@ def generate_launch_description():
         Command([
             'xacro ',
             PathJoinSubstitution([desc_share, 'urdf', 'vehicle.urdf.xacro']),
+            ' robot_params_file:=',
+            robot_params_file,
         ]),
         value_type=str,
     )
@@ -101,8 +117,20 @@ def generate_launch_description():
             '/ground_truth/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry',
         ],
         parameters=[{'use_sim_time': use_sim_time}],
+        # Raw returns include the rear support bars; footprint_filter strips
+        # them and owns /scan.
+        remappings=[('/scan', '/scan_raw')],
         output='screen',
     )
+
+    def footprint_filter(context):
+        box = footprint_parameters(robot_params_file.perform(context))
+        return [Node(
+            package='vehicle_lidar',
+            executable='footprint_filter',
+            parameters=[dict(box, use_sim_time=use_sim_time)],
+            output='screen',
+        )]
 
     # Activate both controllers together so cold Gazebo launches cannot race
     # independent switch requests.
@@ -126,11 +154,19 @@ def generate_launch_description():
         output='screen',
     )
 
+    # Gazebo resolves package://vehicle_description/... mesh URIs through its
+    # resource path, which must contain the install "share" directory.
+    mesh_resource_path = AppendEnvironmentVariable(
+        'GZ_SIM_RESOURCE_PATH', os.path.dirname(desc_share)
+    )
+
     return LaunchDescription(args + [
+        mesh_resource_path,
         gz_gui,
         gz_headless,
         robot_state_publisher,
         spawn,
         bridge,
+        OpaqueFunction(function=footprint_filter),
         controllers,
     ])

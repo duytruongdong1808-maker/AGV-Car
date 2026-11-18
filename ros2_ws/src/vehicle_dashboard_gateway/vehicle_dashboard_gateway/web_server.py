@@ -7,12 +7,12 @@ from concurrent.futures import Future
 import hmac
 from pathlib import Path
 import threading
-from typing import Any, Callable
+from typing import Any, AsyncIterator, Callable
 
 from aiohttp import web, WSMsgType
 
+from .command_session import run_commands
 from .protocol import ack, MAX_MESSAGE_BYTES, ProtocolError, validate_authenticate
-from .protocol import validate_command
 from .security import ALLOWED_HOSTS, LOOPBACK_HOST, LOOPBACK_PORT
 from .security import load_json_object, valid_origin
 
@@ -31,8 +31,12 @@ class DashboardWebServer:
         static_directory: str,
         dispatch: Callable[[dict[str, Any]], Future[dict[str, Any]]],
         snapshot: Callable[[], dict[str, Any]],
+        extra_messages: Callable[[], list[dict[str, Any]]] = lambda: [],
     ) -> None:
         self.token = token
+        # Sent every tick even without a valid map (e.g. LiDAR motor state:
+        # the map cannot exist until the LiDAR has been started).
+        self._extra_messages = extra_messages
         self.static_directory = (
             Path(static_directory).expanduser().resolve()
             if static_directory
@@ -85,11 +89,18 @@ class DashboardWebServer:
             raise web.HTTPNotFound()
         return web.FileResponse(candidate)
 
-    async def _await_dispatch(self, command: dict[str, Any]) -> dict[str, Any]:
-        return await asyncio.wait_for(
-            asyncio.wrap_future(self.dispatch(command)),
-            timeout=2.0,
-        )
+    @property
+    def has_clients(self) -> bool:
+        """True while an authenticated dashboard is connected."""
+        return bool(self._clients)
+
+    @staticmethod
+    async def _text_frames(socket: web.WebSocketResponse) -> AsyncIterator[str]:
+        async for message in socket:
+            if message.type is WSMsgType.TEXT:
+                yield message.data
+            elif message.type in {WSMsgType.ERROR, WSMsgType.CLOSE, WSMsgType.CLOSED}:
+                break
 
     async def _websocket(self, request: web.Request) -> web.StreamResponse:
         if not valid_origin(request.headers.get('Origin')):
@@ -122,6 +133,8 @@ class DashboardWebServer:
             authenticated = True
             initial_snapshot = self.snapshot()
             await socket.send_json(ack('authenticate'))
+            for extra in self._extra_messages():
+                await socket.send_json(extra)
             if initial_snapshot.get('valid', True):
                 await socket.send_json({'type': 'snapshot', 'payload': initial_snapshot})
                 revision = initial_snapshot.get('map_revision')
@@ -130,22 +143,7 @@ class DashboardWebServer:
             # Make the socket broadcast-eligible only after its initial full
             # snapshot is sent. Keep this registration block await-free.
             self._clients.add(socket)
-            async for message in socket:
-                if message.type is WSMsgType.TEXT:
-                    request_id = 'invalid'
-                    try:
-                        parsed = load_json_object(message.data)
-                        if isinstance(parsed.get('requestId'), str):
-                            request_id = parsed['requestId'][:128]
-                        command = validate_command(parsed)
-                        result = await self._await_dispatch(command)
-                        await socket.send_json(
-                            ack(command['requestId'], error=result.get('error'))
-                        )
-                    except (ProtocolError, asyncio.TimeoutError) as exc:
-                        await socket.send_json(ack(request_id, error=str(exc)))
-                elif message.type in {WSMsgType.ERROR, WSMsgType.CLOSE, WSMsgType.CLOSED}:
-                    break
+            await run_commands(self._text_frames(socket), self.dispatch, socket.send_json)
         finally:
             self._connecting = False
             self._clients.discard(socket)
@@ -161,6 +159,12 @@ class DashboardWebServer:
             await asyncio.sleep(0.2)
             if not self._clients:
                 continue
+            for extra in self._extra_messages():
+                for socket in tuple(self._clients):
+                    try:
+                        await socket.send_json(extra)
+                    except (ConnectionError, RuntimeError):
+                        self._clients.discard(socket)
             snapshot = self.snapshot()
             if not snapshot.get('valid', True):
                 continue

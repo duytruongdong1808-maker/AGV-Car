@@ -2,6 +2,7 @@
 
 #include "control_loop/runtime_controller.h"
 #include "drivers/motor_command_adapter.h"
+#include "teleop/remote_mailbox.h"
 
 namespace {
 class RuntimeDriver {
@@ -336,5 +337,176 @@ TEST_F(RuntimeControllerTest, OdometryDiscardsTickGapAfterMissingEncoderSample) 
     EXPECT_TRUE(runtime.snapshot().odometry.valid);
     EXPECT_NEAR(runtime.snapshot().odometry.body_velocity.vx,
                 2.0f * 2.0f * 3.14159265f * 0.03f / 1498.0f / 0.02f, 1e-6f);
+}
+class RuntimeRemoteTest : public RuntimeControllerTest {
+protected:
+    RemoteMailbox<std::mutex> box;
+    void cycle(uint32_t ms, bool watchdog = true, bool late = false) {
+        const uint32_t us = ms * 1000;
+        sample.gamepad_packet_us = us;
+        runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take()});
+        runtime.finish({us + 1000});
+    }
+    void drive() {
+        box.replace_session(41);
+        cycle(100);
+        box.command({2, 120, {}});
+        box.arm(120);
+        cycle(120);
+        ASSERT_TRUE(runtime.snapshot().remote.armed);
+        box.command({4, 140, {.1f, 0, 0}});
+        cycle(140);
+        ASSERT_GT(motors.get_commanded_duty(0), 0);
+        ASSERT_EQ(runtime.snapshot().state, RuntimeState::kDriving);
+    }
+    void interlocked() {
+        expect_stopped();
+        EXPECT_FALSE(runtime.snapshot().remote.armed);
+        EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+        EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Interlock);
+    }
+};
+
+TEST_F(RuntimeRemoteTest, IdlePadAllowsRemoteAndStickTakesOverOnFirstActiveCycle) {
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = -12;
+    drive();
+    sample.gamepad.leftY = -13;
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().ps4_active);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    sample.gamepad_live = false;
+    box.command({5, 180, {.1f, 0, 0}});
+    cycle(180);
+    expect_stopped();
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+}
+
+TEST_F(RuntimeRemoteTest, RightStickYButtonsAndSmallTriggersCountAsActivity) {
+    for (unsigned i = 0; i < 5; ++i) {
+        const uint32_t ms = 100 + i * 160;
+        sample.gamepad_live = true;
+        sample.gamepad = {};
+        box.replace_session(i + 1);
+        cycle(ms);
+        box.command({2, ms + 10, {}});
+        box.arm(ms + 10);
+        cycle(ms + 10);
+        ASSERT_TRUE(runtime.snapshot().remote.armed);
+        if (i == 0) sample.gamepad.rightY = 13;
+        if (i == 1) sample.gamepad.other_button = true;
+        if (i == 2) sample.gamepad.circle = true;
+        if (i == 3) sample.gamepad.leftTriggerAnalog = 1;
+        if (i == 4) sample.gamepad.rightTriggerAnalog = 1;
+        cycle(ms + 20);
+        EXPECT_TRUE(runtime.snapshot().ps4_active);
+        EXPECT_FALSE(runtime.snapshot().remote.armed);
+        EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+        expect_stopped();
+    }
+}
+
+TEST_F(RuntimeRemoteTest, StopOverridesPendingCommandAndLocalActuatorsForThisCycle) {
+    drive();
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = 100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    box.stop();
+    box.command({6, 160, {.1f, 0, 0}});
+    cycle(160);
+    expect_stopped();
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::OperatorStop);
+}
+
+TEST_F(RuntimeRemoteTest, DriverIoLossRevokesLease) {
+    drive();
+    hw.motor_driver_io_ok = false;
+    cycle(160);
+    interlocked();
+    hw.motor_driver_io_ok = true;
+    cycle(180);
+    expect_stopped();
+}
+
+TEST_F(RuntimeRemoteTest, MissingWatchdogRevokesLease) {
+    drive();
+    cycle(160, false);
+    interlocked();
+}
+
+TEST_F(RuntimeRemoteTest, FeedFailureRevokesLeaseBeforePublication) {
+    drive();
+    runtime.watchdog_failure(142000);
+    interlocked();
+}
+
+TEST_F(RuntimeRemoteTest, HeartbeatStallRevokesLeaseEvenWithFreshCommand) {
+    drive();
+    box.command({5, 390, {.1f, 0, 0}});
+    cycle(390);
+    interlocked();
+}
+
+TEST_F(RuntimeRemoteTest, LateWakeRevokesLease) {
+    drive();
+    cycle(160, true, true);
+    interlocked();
+}
+
+TEST_F(RuntimeRemoteTest, DeadlineDuringSelectionPreventsNextMotorWrite) {
+    drive();
+    const auto writes = driver.writes;
+    static unsigned clock_reads;
+    clock_reads = 0;
+    runtime.step({160000, 160000, sample, hw, true, false,
+                  []() -> uint32_t { return ++clock_reads == 1 ? 160000 : 180000; }, box.take()});
+    interlocked();
+    EXPECT_EQ(driver.writes, writes);
+}
+
+TEST_F(RuntimeRemoteTest, WriteOverrunRevokesLeaseBeforePublication) {
+    drive();
+    runtime.finish({160000, 1});
+    interlocked();
+}
+
+TEST_F(RuntimeRemoteTest, ArmQueuedDuringAFailedCycleCannotRearmOnRecovery) {
+    drive();
+    box.command({5, 145, {}});
+    box.arm(146);
+    runtime.finish({160000, 1});
+    interlocked();
+    cycle(165);
+    expect_stopped();
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    box.arm(170);
+    cycle(180);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+}
+
+TEST_F(RuntimeRemoteTest, MotorWriteFailureRevokesLeaseBeforePublication) {
+    drive();
+    driver.fail_write = true;
+    cycle(160);
+    interlocked();
+}
+
+TEST_F(RuntimeRemoteTest, CalibrationAndDiagnosticImagesRejectArm) {
+    for (bool diagnostic : {false, true}) {
+        RuntimeController locked(motors, motors, control, odometry, mapper, diagnostic, diagnostic);
+        locked.begin(100000);
+        box.replace_session(1);
+        locked.step({100000, 100000, sample, hw, true, false, nullptr, box.take()});
+        box.command({2, 120, {}});
+        box.arm(120);
+        box.command({4, 120, {.1f, 0, 0}});
+        locked.step({120000, 120000, sample, hw, true, false, nullptr, box.take()});
+        expect_stopped();
+        EXPECT_FALSE(locked.snapshot().remote.armed);
+        EXPECT_EQ(locked.snapshot().remote.reason, RemoteReason::Interlock);
+    }
 }
 }  // namespace

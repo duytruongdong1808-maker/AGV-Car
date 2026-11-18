@@ -160,6 +160,7 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     status_.last_run_duty_raw = pwm_.lidar_raw();
     status_.last_run_pwm_hz = 0;
     stop_epoch_ = pwm_.stop_epoch();
+    set_m4_on(true);
     return true;
 }
 void LidarRuntime::emergency_stop(const char* reason) {
@@ -169,6 +170,7 @@ void LidarRuntime::emergency_stop(const char* reason) {
     packet_gate_.begin_packet(false);
     decoder_.stop();
     pwm_.emergency_stop();
+    set_m4_on(false);
     control_source_ = lidar::ControlSource::None;
     stop_epoch_ = pwm_.stop_epoch();
     channels_.clear_frames();

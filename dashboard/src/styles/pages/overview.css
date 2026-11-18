@@ -464,3 +464,115 @@
     display: none;
   }
 }
+
+.lidar-motor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+}
+
+.lidar-motor-state {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.lidar-motor-error {
+  color: var(--bad);
+  font-size: 0.8125rem;
+}
+
+.lidar-motor-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.drive-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+}
+
+.drive-panel-header,
+.drive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.drive-panel-header {
+  justify-content: space-between;
+}
+
+.drive-panel h2,
+.drive-panel p {
+  margin: 0;
+}
+
+.drive-panel h2 {
+  font-size: 1rem;
+}
+
+.drive-panel p,
+.map-goal-actions {
+  font-size: 0.8125rem;
+}
+
+.drive-panel .button.drive-stop {
+  min-width: 88px;
+  min-height: 48px;
+  font-weight: 700;
+}
+
+.drive-panel .drive-stop:not(:disabled) {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.drive-pad .button {
+  min-height: 44px;
+  touch-action: none;
+  user-select: none;
+}
+
+.drive-pad kbd {
+  margin-inline-start: 3px;
+}
+
+.drive-returning {
+  padding: 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  color: var(--warn);
+}
+
+.drive-error {
+  color: var(--bad);
+}
+
+.map-canvas-viewport.can-pick-goal:not(:active) {
+  cursor: crosshair;
+}
+
+@media (min-width: 1161px) {
+  .main-column:has(.overview-page.has-robot-drive) {
+    height: auto;
+  }
+
+  .has-robot-drive .overview-drive {
+    height: auto;
+    grid-template-rows: none;
+  }
+
+  .has-robot-drive .overview-drive .map-canvas-viewport {
+    min-height: 320px;
+  }
+}

@@ -9,11 +9,19 @@
 inline void force_hub_motor_pins_low() {
     gpio_deep_sleep_hold_dis();
     for (int pin : {orc_profile::kM3In1Pin, orc_profile::kM3In2Pin,
-                    orc_profile::kLidarPwmPin}) {
+                    orc_profile::kLidarPwmPin, orc_profile::kM4In1Pin,
+                    orc_profile::kM4In2Pin}) {
         gpio_hold_dis(static_cast<gpio_num_t>(pin));
         digitalWrite(pin, LOW);
         pinMode(pin, OUTPUT);
     }
+}
+
+inline void set_m4_on(bool on) {
+    digitalWrite(orc_profile::kM4In2Pin, LOW);
+    pinMode(orc_profile::kM4In2Pin, OUTPUT);
+    digitalWrite(orc_profile::kM4In1Pin, on ? HIGH : LOW);
+    pinMode(orc_profile::kM4In1Pin, OUTPUT);
 }
 
 class LocalMotorPwm {

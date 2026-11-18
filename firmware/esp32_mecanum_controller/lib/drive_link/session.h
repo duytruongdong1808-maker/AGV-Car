@@ -1,0 +1,188 @@
+#pragma once
+
+#include "app/telemetry.h"
+#include "protocol.h"
+#include "teleop/remote_mailbox.h"
+
+namespace drive_link {
+
+struct Peer {
+    uint32_t ip;
+    uint16_t port;
+};
+
+struct Command {
+    Type type{};
+    uint32_t session = 0;
+    uint32_t seq = 0;
+    uint64_t received_ms = 0;
+    TwistCmd twist{};
+};
+
+struct Counters {
+    uint32_t malformed = 0;
+    uint32_t wrong_session_or_peer = 0;
+    uint16_t bad_tag = 0;
+    uint16_t replay = 0;
+    uint32_t accepted_commands = 0;  // CMD, ARM and STOP
+};
+
+enum class Received { Dropped, Welcome, Command, InvalidCommand };
+
+class Session {
+public:
+    using RandomId = uint32_t (*)();
+
+    Session(const char* secret, uint32_t boot_id, RandomId random)
+        : key_(secret), random_(random), boot_id_(boot_id) {}
+
+    uint32_t id() const { return id_; }
+    Peer peer() const { return peer_; }
+    const Counters& counters() const { return counters_; }
+    // Owned by the Wi-Fi task. Copied to the control channel after acceptance.
+    const Command& latest_command() const { return latest_; }
+
+    void disconnect() {
+        id_ = 0;
+        peer_ = {};
+        latest_ = {};
+        last_cmd_seq_ = 0;
+    }
+
+    template <typename Lock>
+    Received receive(const uint8_t* data, size_t size, Peer source, uint64_t now_ms,
+                     Datagram& welcome, RemoteMailbox<Lock>& channel) {
+        const PacketStatus status = authenticate(key_, data, size);
+        if (status == PacketStatus::BadTag) {
+            if (counters_.bad_tag != UINT16_MAX) ++counters_.bad_tag;
+            return Received::Dropped;
+        }
+        if (status == PacketStatus::Malformed) {
+            // Only a signed, identifiable CMD from the current owner can
+            // revoke authority. Never inspect a missing header or tag.
+            if (size >= kHeaderSize + kTagSize && size <= kMaxDatagram &&
+                std::memcmp(data, "ORCD", 4) == 0 && data[4] == 1 &&
+                data[5] == static_cast<uint8_t>(Type::Cmd) && id_ &&
+                read_u32(data + 8) == id_ && source.ip == peer_.ip && source.port == peer_.port &&
+                read_u32(data + 12) > rx_seq_ &&
+                key_.verify(data, size - kTagSize, data + size - kTagSize)) {
+                rx_seq_ = read_u32(data + 12);
+                ++counters_.malformed;
+                channel.invalid_command();
+                return Received::InvalidCommand;
+            }
+            return malformed();
+        }
+
+        const Type type = static_cast<Type>(data[5]);
+        const uint32_t session = read_u32(data + 8);
+        const uint32_t seq = read_u32(data + 12);
+        const uint8_t* payload = data + kHeaderSize;
+        if (type == Type::Hello) {
+            if (session != 0 || seq != 1) return malformed();
+            uint32_t next;
+            do { next = random_(); } while (next == 0 || next == id_);
+            disconnect();
+            id_ = next;
+            peer_ = source;
+            channel.replace_session(id_);
+            rx_seq_ = tx_seq_ = 1;
+            uint8_t* reply = welcome.payload();
+            std::memcpy(reply, payload, 16);
+            put_u32(reply + 16, boot_id_);
+            put_float(reply + 20, orc_profile::kRemoteMaxLinearMps);
+            put_float(reply + 24, orc_profile::kRemoteMaxYawRadps);
+            put_u16(reply + 28, orc_profile::kRemoteLeaseStopMs);
+            put_u16(reply + 30, orc_profile::kRemoteLeaseDisarmMs);
+            welcome.seal(key_, Type::Welcome, id_, tx_seq_);
+            return Received::Welcome;
+        }
+
+        if (type != Type::Cmd && type != Type::Arm && type != Type::Stop) return malformed();
+        if (id_ == 0 || session != id_ || source.ip != peer_.ip || source.port != peer_.port) {
+            ++counters_.wrong_session_or_peer;
+            return Received::Dropped;
+        }
+        if (seq <= rx_seq_) {
+            if (counters_.replay != UINT16_MAX) ++counters_.replay;
+            return Received::Dropped;
+        }
+        Command command{type, id_, seq, now_ms, {}};
+        if (type == Type::Cmd) {
+            command.twist = {read_float(payload), read_float(payload + 4), read_float(payload + 8)};
+            if (!twist_is_finite(command.twist)) {
+                rx_seq_ = seq;
+                ++counters_.malformed;
+                channel.invalid_command();
+                return Received::InvalidCommand;
+            }
+            last_cmd_seq_ = seq;
+            last_cmd_ms_ = now_ms;
+            channel.command({seq, now_ms, command.twist});
+        } else if (type == Type::Arm) {
+            channel.arm(now_ms);
+        } else {
+            channel.stop();
+        }
+        latest_ = command;
+        rx_seq_ = seq;
+        ++counters_.accepted_commands;
+        return Received::Command;
+    }
+
+    bool state(const TelemetrySnapshot& snapshot, uint64_t now_ms, Datagram& packet) {
+        if (id_ == 0) return false;
+        if (tx_seq_ == UINT32_MAX) {
+            disconnect();
+            return false;
+        }
+        uint8_t* p = packet.payload();
+        put_u32(p, boot_id_);
+        put_u32(p + 4, snapshot.captured_at_us);
+        put_u32(p + 8, last_cmd_seq_);
+        const bool odom_valid = !snapshot.stale && snapshot.odometry.valid;
+        const auto& remote = snapshot.remote;
+        const bool current = remote.session == id_;
+        const bool live = current && !snapshot.stale;
+        p[12] = (live && remote.armed ? 1 : 0) | (odom_valid ? 2 : 0) |
+                (!snapshot.stale && snapshot.ps4_active ? 4 : 0) |
+                (live && remote.motion_enabled ? 8 : 0);
+        const auto reason = !current ? RemoteReason::SessionReplaced :
+                            snapshot.stale ? RemoteReason::Interlock : remote.reason;
+        p[13] = static_cast<uint8_t>(reason);
+        // Age and sequence describe the same accepted CMD, including while
+        // the control snapshot is stale or the next control cycle is pending.
+        put_u16(p + 14, last_cmd_seq_ ?
+            std::min<uint64_t>(now_ms - last_cmd_ms_, UINT16_MAX - 1) : UINT16_MAX);
+        const auto& pose = snapshot.odometry.pose;
+        const auto& twist = snapshot.odometry.body_velocity;
+        put_float(p + 16, pose.x);
+        put_float(p + 20, pose.y);
+        put_float(p + 24, pose.theta);
+        put_float(p + 28, twist.vx);
+        put_float(p + 32, twist.vy);
+        put_float(p + 36, twist.wz);
+        put_u16(p + 40, counters_.bad_tag);
+        put_u16(p + 42, counters_.replay);
+        packet.seal(key_, Type::State, id_, ++tx_seq_);
+        return true;
+    }
+
+private:
+    Received malformed() {
+        ++counters_.malformed;
+        return Received::Dropped;
+    }
+
+    HmacSha256 key_;
+    RandomId random_;
+    const uint32_t boot_id_;
+    uint32_t id_ = 0;
+    Peer peer_{};
+    uint32_t rx_seq_ = 0, tx_seq_ = 0, last_cmd_seq_ = 0;
+    uint64_t last_cmd_ms_ = 0;
+    Command latest_{};
+    Counters counters_{};
+};
+
+}  // namespace drive_link

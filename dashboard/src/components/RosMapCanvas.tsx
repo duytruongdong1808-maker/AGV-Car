@@ -11,6 +11,7 @@ import {
   gridToScreen,
   niceDistance,
   robotGridHeading,
+  screenToMapPoint,
   worldToGrid,
 } from "../lib/rosMap";
 import type {
@@ -27,6 +28,9 @@ interface RosMapCanvasProps {
   lidarStatus: RosDataStatus;
   stale: boolean;
   theme: string;
+  home?: Pose | null;
+  goal?: Pose | null;
+  onPickGoal?: (goal: Pose) => void;
 }
 
 interface CameraState {
@@ -41,9 +45,12 @@ interface DragState {
   startY: number;
   offsetX: number;
   offsetY: number;
+  moved: boolean;
+  canPickGoal: boolean;
 }
 
 const INITIAL_CAMERA: CameraState = { zoom: 1, offsetX: 0, offsetY: 0 };
+const GOAL_CLICK_THRESHOLD_PX = 5;
 const occupancyRasterCache = new WeakMap<
   OccupancyGrid,
   Map<string, HTMLCanvasElement>
@@ -127,6 +134,9 @@ export function RosMapCanvas({
   lidarStatus,
   stale,
   theme,
+  home,
+  goal,
+  onPickGoal,
 }: RosMapCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -257,6 +267,26 @@ export function RosMapCanvas({
       }
     }
 
+    for (const marker of [
+      { point: home, label: "H", color: "#08735f" },
+      { point: goal, label: "G", color: "#6d3ac7" },
+    ]) {
+      if (!marker.point) continue;
+      const screen = gridToScreen(worldToGrid(marker.point, map), map, view);
+      context.beginPath();
+      context.arc(screen.x, screen.y, 10, 0, Math.PI * 2);
+      context.fillStyle = marker.color;
+      context.fill();
+      context.strokeStyle = "#fff";
+      context.lineWidth = 2;
+      context.stroke();
+      context.fillStyle = "#fff";
+      context.font = "bold 11px sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(marker.label, screen.x, screen.y);
+    }
+
     let poseOnMap = false;
     if (pose) {
       const grid = worldToGrid(pose, map);
@@ -287,6 +317,8 @@ export function RosMapCanvas({
     context.restore();
     setPoseOnMap(poseOnMap);
   }, [
+    goal,
+    home,
     lidarAvailable,
     lidarPoints,
     map,
@@ -364,6 +396,7 @@ export function RosMapCanvas({
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!map) return;
+    if (onPickGoal && (!event.isPrimary || event.button !== 0)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       pointerId: event.pointerId,
@@ -371,18 +404,53 @@ export function RosMapCanvas({
       startY: event.clientY,
       offsetX: camera.offsetX,
       offsetY: camera.offsetY,
+      moved: false,
+      canPickGoal: !!onPickGoal,
     };
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (
+      drag.canPickGoal &&
+      !drag.moved &&
+      Math.hypot(dx, dy) <= GOAL_CLICK_THRESHOLD_PX
+    ) return;
+    drag.moved = true;
     setCamera((current) => ({
       ...current,
-      offsetX: drag.offsetX + event.clientX - drag.startX,
-      offsetY: drag.offsetY + event.clientY - drag.startY,
+      offsetX: drag.offsetX + dx,
+      offsetY: drag.offsetY + dy,
     }));
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (
+      !drag.canPickGoal ||
+      !onPickGoal ||
+      !map ||
+      !view ||
+      !pose ||
+      drag.moved ||
+      Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >
+        GOAL_CLICK_THRESHOLD_PX
+    ) return;
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    const point = screenToMapPoint(
+      {
+        x: event.clientX - left - event.currentTarget.clientLeft,
+        y: event.clientY - top - event.currentTarget.clientTop,
+      },
+      map,
+      view,
+    );
+    if (point) onPickGoal({ ...point, yaw: pose.yaw });
+  };
+  const cancelDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -483,13 +551,14 @@ export function RosMapCanvas({
 
       <div
         ref={viewportRef}
-        className={`map-canvas-viewport ${map ? "has-map" : "is-empty"}`}
+        className={`map-canvas-viewport ${map ? "has-map" : "is-empty"}${onPickGoal ? " can-pick-goal" : ""}`}
         tabIndex={map ? 0 : -1}
         aria-label="Occupancy map. Drag to pan. Use arrow keys to pan and plus or minus to zoom."
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={cancelDrag}
+        onLostPointerCapture={cancelDrag}
         onKeyDown={onKeyDown}
       >
         {map ? (
@@ -549,6 +618,8 @@ export function RosMapCanvas({
             <i className="legend-robot" />
             Robot
           </span>
+          {home && <span>H · Home</span>}
+          {goal && <span>G · Pending goal</span>}
         </div>
         {map && view ? (
           <div

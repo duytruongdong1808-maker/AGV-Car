@@ -1,4 +1,4 @@
-import type { DataSource } from "../types/telemetry";
+import type { DataSource, RosSessionMode } from "../types/telemetry";
 import type { HealthPanelModel, HealthRow } from "./healthPanel";
 import type { OperatorStatusTone } from "./operatorStatus";
 
@@ -40,7 +40,7 @@ const PARTS: {
     key: "lidar",
     label: "LiDAR",
     hint: "Front sensor",
-    rows: { ros2: ["LiDAR"], esp32: [] },
+    rows: { ros2: ["LiDAR"], esp32: ["LiDAR"] },
   },
   {
     key: "imu",
@@ -58,7 +58,7 @@ const PARTS: {
     key: "battery",
     label: "Battery",
     hint: "Rear pack",
-    rows: { ros2: ["battery"], esp32: ["battery"] },
+    rows: { ros2: [], esp32: ["battery"] },
   },
   {
     key: "controller",
@@ -131,10 +131,15 @@ function summarise(
 export function buildRobotTwin(
   health: HealthPanelModel,
   source: DataSource,
+  mode: RosSessionMode | undefined = health.mode,
 ): RobotTwinModel {
   const byKey = new Map(health.rows.map((row) => [row.key, row]));
   const parts = PARTS.map(({ key, label, hint, rows }): TwinPart => {
-    const mapped = rows[source];
+    const simulation = source === "ros2" && mode === "simulation";
+    const mapped =
+      source === "ros2" && !simulation
+        ? [...new Set([...rows.ros2, ...rows.esp32])]
+        : rows[source];
     const found = mapped.flatMap((k) => byKey.get(k) ?? []);
     if (found.length === 0)
       return {
@@ -142,7 +147,12 @@ export function buildRobotTwin(
         label,
         hint,
         tone: "neutral",
-        value: mapped.length === 0 ? "Not on this source" : "No data",
+        value:
+          mapped.length > 0
+            ? "No data"
+            : simulation
+              ? "Not in simulation"
+              : "Not on this source",
         available: false,
         rows: [],
       };

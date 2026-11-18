@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -57,126 +56,168 @@ def _joint(root: ET.Element, name: str) -> ET.Element:
     return joint
 
 
-def test_xacro_expands_the_installed_shared_robot_params():
+@pytest.fixture(scope='module')
+def model():
     xacro = pytest.importorskip('xacro')
     params_path, xacro_path = _installed_description_files()
     params = yaml.safe_load(params_path.read_text(encoding='utf-8'))
+    root = ET.fromstring(xacro.process_file(str(xacro_path)).toxml())
+    return params, root
 
-    document = xacro.process_file(str(xacro_path))
-    root = ET.fromstring(document.toxml())
 
-    base_link = _link(root, 'base_link')
-    base_box = base_link.find('./visual/geometry/box')
-    assert base_box is not None
-    assert [float(value) for value in base_box.attrib['size'].split()] == [
-        params['chassis_length'],
-        params['chassis_width'],
-        params['chassis_height'],
-    ]
-    base_mass = base_link.find('./inertial/mass')
-    assert base_mass is not None
-    assert _float_attribute(base_mass, 'value') == params['mass_base_link']
-
-    conveyor = _link(root, 'conveyor_link')
-    conveyor_mass = conveyor.find('./inertial/mass')
-    assert conveyor_mass is not None
-    assert _float_attribute(conveyor_mass, 'value') == params['mass_conveyor_link']
-    conveyor_collision = conveyor.find('./collision/geometry/box')
-    assert conveyor_collision is not None
-    assert [float(value) for value in conveyor_collision.attrib['size'].split()] == [
-        params['conveyor_length'],
-        params['conveyor_width'],
-        params['conveyor_height'],
-    ]
-    conveyor_origin = _joint(root, 'conveyor_joint').find('./origin')
-    assert conveyor_origin is not None
-    assert [float(value) for value in conveyor_origin.attrib['xyz'].split()] == [
-        params['conveyor_offset_x'], 0.0, params['conveyor_offset_z'],
-    ]
-
-    expected_wheel_positions = {
-        'front_left': (params['wheel_base_x'], params['wheel_base_y']),
-        'front_right': (params['wheel_base_x'], -params['wheel_base_y']),
-        'rear_left': (-params['wheel_base_x'], params['wheel_base_y']),
-        'rear_right': (-params['wheel_base_x'], -params['wheel_base_y']),
-    }
-    for wheel_name, (expected_x, expected_y) in expected_wheel_positions.items():
-        wheel = _link(root, f'{wheel_name}_wheel_link')
-        cylinder = wheel.find('./visual/geometry/cylinder')
-        assert cylinder is not None
-        assert _float_attribute(cylinder, 'radius') < params['wheel_radius']
-        assert _float_attribute(cylinder, 'length') == params['wheel_width']
-
-        origin = _joint(root, f'{wheel_name}_wheel_joint').find('./origin')
-        assert origin is not None
-        x, y, _z = (float(value) for value in origin.attrib['xyz'].split())
-        assert x == expected_x
-        assert y == expected_y
-
-        mass = wheel.find('./inertial/mass')
-        assert mass is not None
-        roller_links = root.findall('./link')
-        roller_links = [
-            link for link in roller_links
-            if link.attrib['name'].startswith(f'{wheel_name}_roller_')
+def test_xacro_expands_the_installed_shared_robot_params(model):
+    params, root = model
+    for name, prefix in (('base_link', 'chassis'), ('conveyor_link', 'conveyor')):
+        link = _link(root, name)
+        box = link.find('./collision/geometry/box')
+        assert box is not None
+        assert [float(value) for value in box.attrib['size'].split()] == [
+            params[f'{prefix}_length'], params[f'{prefix}_width'],
+            params[f'{prefix}_height'],
         ]
-        total_mass = _float_attribute(mass, 'value') + sum(
-            _float_attribute(link.find('./inertial/mass'), 'value')
-            for link in roller_links
+        assert _float_attribute(link.find('./inertial/mass'), 'value') == (
+            params[f'mass_{name}']
         )
-        assert total_mass == pytest.approx(params['mass_wheel_link'])
+        mass = params[f'mass_{name}']
+        length, width, height = (
+            params[f'{prefix}_{dimension}']
+            for dimension in ('length', 'width', 'height')
+        )
+        inertia = link.find('./inertial/inertia')
+        for axis, expected in (
+            ('ixx', mass * (width**2 + height**2) / 12),
+            ('iyy', mass * (length**2 + height**2) / 12),
+            ('izz', mass * (length**2 + width**2) / 12),
+        ):
+            assert _float_attribute(inertia, axis) == pytest.approx(expected)
+
+    for name, expected in (
+        ('base_footprint_joint', [0.0, 0.0, params['chassis_center_z']]),
+        ('conveyor_joint', [params['conveyor_offset_x'], 0.0,
+                            params['conveyor_offset_z']]),
+        ('lidar_joint', [params['lidar_offset_x'], params['lidar_offset_y'],
+                         params['lidar_offset_z']]),
+    ):
+        origin = _joint(root, name).find('./origin')
+        assert [float(value) for value in origin.attrib['xyz'].split()] == expected
 
     lidar = _link(root, 'lidar_link')
-    lidar_mass = lidar.find('./inertial/mass')
-    assert lidar_mass is not None
-    assert _float_attribute(lidar_mass, 'value') == params['mass_lidar_link']
-    lidar_origin = _joint(root, 'lidar_joint').find('./origin')
-    assert lidar_origin is not None
-    assert [float(value) for value in lidar_origin.attrib['xyz'].split()] == [
-        params['lidar_offset_x'],
-        params['lidar_offset_y'],
-        params['lidar_offset_z'],
-    ]
+    assert _float_attribute(lidar.find('./inertial/mass'), 'value') == (
+        params['mass_lidar_link']
+    )
+    cylinder = lidar.find('./collision/geometry/cylinder')
+    assert _float_attribute(cylinder, 'radius') == 0.035
+    assert _float_attribute(cylinder, 'length') == 0.026
+    inertia = lidar.find('./inertial/inertia')
+    transverse = params['mass_lidar_link'] * (3 * 0.035**2 + 0.026**2) / 12
+    assert _float_attribute(inertia, 'ixx') == pytest.approx(transverse)
+    assert _float_attribute(inertia, 'iyy') == pytest.approx(transverse)
+    assert _float_attribute(inertia, 'izz') == pytest.approx(
+        params['mass_lidar_link'] * 0.035**2 / 2
+    )
+    assert not any('conveyor_support' in link.attrib['name']
+                   for link in root.findall('./link'))
 
 
-def test_mecanum_contact_rolls_on_passive_45_degree_rollers():
-    xacro = pytest.importorskip('xacro')
-    params_path, xacro_path = _installed_description_files()
-    params = yaml.safe_load(params_path.read_text(encoding='utf-8'))
-    params.update(yaml.safe_load(params_path.with_name('mecanum_wheels.yaml').read_text()))
-    root = ET.fromstring(xacro.process_file(str(xacro_path)).toxml())
-    handedness = {}
-    for wheel_name in ('front_left', 'front_right', 'rear_left', 'rear_right'):
-        hub = _link(root, f'{wheel_name}_wheel_link')
-        hub_radius = float(hub.find('./collision/geometry/cylinder').attrib['radius'])
-        assert hub_radius < params['wheel_radius'] - params['wheel_roller_radius']
-        joints = [
-            joint for joint in root.findall('./joint')
-            if joint.find('./parent').attrib['link'] == f'{wheel_name}_wheel_link'
+def test_meshes_use_world_frame_millimetre_contract(model):
+    params, root = model
+    base_z = params['chassis_center_z']
+    expected = {
+        'base_link': (['chassis', 'motors', 'electronics', 'lidar_box', 'lidar_rails'],
+                      [0.0, 0.0, -base_z]),
+        'conveyor_link': (['conveyor_belt', 'conveyor_frame', 'conveyor_rollers',
+                           'conveyor_supports', 'conveyor_hardware'],
+                          [-params['conveyor_offset_x'], 0.0,
+                           -base_z - params['conveyor_offset_z']]),
+        'lidar_link': (['lds02rr'],
+                       [-params['lidar_offset_x'],
+                        -params['lidar_offset_y'],
+                        -base_z - params['lidar_offset_z']]),
+    }
+    for name, short, x_sign, y_sign in (
+        ('front_left', 'fl', 1, 1), ('front_right', 'fr', 1, -1),
+        ('rear_left', 'rl', -1, 1), ('rear_right', 'rr', -1, -1),
+    ):
+        expected[f'{name}_wheel_link'] = (
+            [f'wheel_{short}'],
+            [-x_sign * params['wheel_base_x'],
+             -y_sign * params['wheel_base_y'],
+             -params['wheel_radius']],
+        )
+    assert len(root.findall('./link/visual/geometry/mesh')) == 15
+    for link_name, (files, origin) in expected.items():
+        visuals = _link(root, link_name).findall('./visual')
+        assert len(visuals) == len(files)
+        assert {visual.find('./geometry/mesh').attrib['filename']
+                for visual in visuals} == {
+            f'package://vehicle_description/meshes/orc_k2/{file}.stl'
+            for file in files
+        }
+        for visual in visuals:
+            mesh = visual.find('./geometry/mesh')
+            assert mesh.attrib['scale'] == '0.001 0.001 0.001'
+            transform = visual.find('./origin')
+            assert [float(v) for v in transform.attrib['xyz'].split()] == (
+                pytest.approx(origin)
+            )
+            assert [float(v) for v in transform.attrib['rpy'].split()] == [0, 0, 0]
+
+
+def test_mecanum_cylindrical_contact_and_friction_are_preserved(model):
+    params, root = model
+    for name, x_sign, y_sign, fdir in (
+        ('front_left', 1, 1, '1 -1 0'), ('front_right', 1, -1, '1 1 0'),
+        ('rear_left', -1, 1, '1 1 0'), ('rear_right', -1, -1, '1 -1 0'),
+    ):
+        wheel = _link(root, f'{name}_wheel_link')
+        cylinder = wheel.find('./collision/geometry/cylinder')
+        assert _float_attribute(cylinder, 'radius') == params['wheel_radius']
+        assert _float_attribute(cylinder, 'length') == params['wheel_width']
+        assert wheel.find('./collision/origin').attrib['rpy'] == '1.5708 0 0'
+        joint = _joint(root, f'{name}_wheel_joint')
+        assert joint.attrib['type'] == 'continuous'
+        assert joint.find('./axis').attrib['xyz'] == '0 1 0'
+        assert [float(v) for v in joint.find('./origin').attrib['xyz'].split()] == [
+            x_sign * params['wheel_base_x'], y_sign * params['wheel_base_y'],
+            params['wheel_radius'] - params['chassis_center_z'],
         ]
-        assert len(joints) == params['wheel_roller_count']
-        for joint in joints:
-            assert joint.attrib['type'] == 'continuous'
-            axis = tuple(float(value) for value in joint.find('./axis').attrib['xyz'].split())
-            assert sum(value**2 for value in axis) == pytest.approx(1.0)
-            assert abs(axis[1]) == pytest.approx(math.cos(math.pi / 4))
-            assert axis[2] == pytest.approx(0.0)
-            origin = joint.find('./origin')
-            x, y, z = (float(value) for value in origin.attrib['xyz'].split())
-            angle = float(origin.attrib['rpy'].split()[1])
-            # The roller axle stays tangent to the rim and inclined to the
-            # driven wheel axle as the roller position moves around the rim.
-            assert x * math.cos(angle) - z * math.sin(angle) == pytest.approx(0.0)
-            assert y == 0.0
-            roller = _link(root, joint.find('./child').attrib['link'])
-            radius = float(roller.find('./collision/geometry/cylinder').attrib['radius'])
-            assert math.hypot(x, z) + radius == pytest.approx(params['wheel_radius'])
-            hardware_joint = root.find(f'./ros2_control/joint[@name="{joint.attrib["name"]}"]')
-            assert hardware_joint is not None
-            assert hardware_joint.find('./command_interface') is None
-            assert hardware_joint.find('./state_interface[@name="position"]') is not None
-            assert float(joint.find('./dynamics').attrib['friction']) == 0.0
-        handedness[wheel_name] = math.copysign(1, axis[1])
-    assert handedness['front_left'] == handedness['rear_right']
-    assert handedness['front_right'] == handedness['rear_left']
-    assert handedness['front_left'] == -handedness['front_right']
+        assert _float_attribute(wheel.find('./inertial/mass'), 'value') == (
+            params['mass_wheel_link']
+        )
+        inertia = wheel.find('./inertial/inertia')
+        transverse = params['mass_wheel_link'] * (
+            3 * params['wheel_radius']**2 + params['wheel_width']**2
+        ) / 12
+        for axis in ('ixx', 'izz'):
+            assert _float_attribute(inertia, axis) == pytest.approx(transverse)
+        assert _float_attribute(inertia, 'iyy') == pytest.approx(
+            params['mass_wheel_link'] * params['wheel_radius']**2 / 2
+        )
+        assert wheel.find('./inertial/origin').attrib.get('rpy', '0 0 0') == '0 0 0'
+        ode = root.find(
+            f'./gazebo[@reference="{name}_wheel_link"]/collision/surface/friction/ode'
+        )
+        assert float(ode.findtext('mu')) == 1.0
+        assert float(ode.findtext('mu2')) == 0.08
+        assert ode.findtext('fdir1') == fdir
+        assert list(ode.find('fdir1').attrib.values()) == ['base_footprint']
+        assert float(ode.findtext('slip1')) == 0.0
+        assert float(ode.findtext('slip2')) == 0.02
+
+
+def test_gpu_lidar_matches_real_scan_layout(model):
+    _, root = model
+    sensor = root.find('./gazebo[@reference="lidar_link"]/sensor')
+    assert sensor.attrib['type'] == 'gpu_lidar'
+    assert float(sensor.findtext('update_rate')) == 5
+    assert sensor.findtext('topic') == 'scan'
+    assert sensor.findtext('gz_frame_id') == 'lidar_link'
+    for path, expected in (
+        ('scan/horizontal/samples', 360), ('scan/horizontal/resolution', 1),
+        ('scan/horizontal/min_angle', 0.0),
+        ('scan/horizontal/max_angle', 6.265732),
+        ('range/min', 0.05), ('range/max', 6.0), ('range/resolution', 0.01),
+        ('noise/mean', 0.0), ('noise/stddev', 0.01),
+    ):
+        assert float(sensor.findtext(f'lidar/{path}')) == expected
+    assert sensor.find('./lidar/noise').attrib['type'] == 'gaussian'

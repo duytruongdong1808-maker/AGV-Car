@@ -1,9 +1,12 @@
 import type { EffectiveTheme } from "../app/useTheme";
 import type { HealthPanelModel } from "../lib/healthPanel";
+import type { DriveCommand, DriveState } from "../lib/robotDrive";
+import type { LidarMotorAction, LidarMotorState } from "../lib/lidarMotor";
 import type {
   ConnectionState,
   DataSource,
   RobotTelemetry,
+  RosSessionMode,
   TrendSample,
 } from "../types/telemetry";
 
@@ -11,9 +14,17 @@ import type {
 export interface PageProps {
   source: DataSource;
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   connection: ConnectionState;
   endpoint: string;
   history: TrendSample[];
   theme: EffectiveTheme;
   health: HealthPanelModel;
+  /** ROS sessions only: LiDAR motor state and its start/stop command. */
+  lidarMotor?: LidarMotorState | null;
+  onLidarMotor?: (action: LidarMotorAction) => Promise<string | null>;
+  onSaveMap?: () => Promise<string | null>;
+  driveState?: DriveState | null;
+  onDriveCommand?: (command: DriveCommand) => Promise<string | null>;
 }

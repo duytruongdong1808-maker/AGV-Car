@@ -49,7 +49,7 @@ def validate_telemetry_url(url: str) -> str:
     return url
 
 
-def fetch_odometry(url: str, timeout_s: float) -> OdometrySample:
+def fetch_status(url: str, timeout_s: float) -> tuple[dict, float]:
     # The robot is a direct LAN endpoint, independent of system HTTP proxies.
     opener = build_opener(ProxyHandler({}))
     started = time.monotonic()
@@ -59,7 +59,25 @@ def fetch_odometry(url: str, timeout_s: float) -> OdometrySample:
     if len(raw) > 65536:
         raise ValueError("Telemetry response exceeds 64 KiB")
     # Current firmware exposes freshness but no acquisition timestamp in /status.
-    return validate_odometry(json.loads(raw), (started + received) / 2.0)
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        raise ValueError("Telemetry must be a JSON object")
+    return payload, (started + received) / 2.0
+
+
+def fetch_odometry(url: str, timeout_s: float) -> OdometrySample:
+    return validate_odometry(*fetch_status(url, timeout_s))
+
+
+def hardware_status_message(status: dict, age_s: float) -> str | None:
+    if not isinstance(status, dict):
+        return None
+    keys = ("protocol", "firmware", "state", "fault", "stop_reason", "control",
+            "calibration", "hardware", "battery_v", "command", "motor_duty", "encoders",
+            "imu", "odometry", "resources")
+    message = json.dumps({"version": 1, "age_s": round(age_s, 3),
+                          "status": {key: status[key] for key in keys if key in status}})
+    return message if len(message.encode("utf-8")) <= 16384 else None
 
 
 def yaw_quaternion(yaw: float) -> tuple[float, float]:

@@ -14,9 +14,11 @@ import type { PageProps } from "./types";
 export function DetailsPage({
   source,
   telemetry,
+  hardware,
   connection,
   history,
 }: PageProps) {
+  const hardwareTelemetry = hardware ?? telemetry;
   return (
     <div className="page details-page">
       <section className="details-group">
@@ -37,10 +39,13 @@ export function DetailsPage({
       <section className="details-group">
         <h2>Hardware</h2>
         <div className="details-grid">
-          <ImuCard telemetry={telemetry} />
-          <MotorDutyCard telemetry={telemetry} />
-          <EncoderCard telemetry={telemetry} />
-          <HardwareResourcesCard source={source} telemetry={telemetry} />
+          <ImuCard telemetry={hardwareTelemetry} />
+          <MotorDutyCard telemetry={hardwareTelemetry} />
+          <EncoderCard telemetry={hardwareTelemetry} />
+          <HardwareResourcesCard
+            source={hardwareTelemetry?.source ?? source}
+            telemetry={hardwareTelemetry}
+          />
         </div>
       </section>
     </div>

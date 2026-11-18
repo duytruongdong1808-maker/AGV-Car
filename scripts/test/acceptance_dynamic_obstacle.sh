@@ -139,8 +139,10 @@ until ros2 action info /navigate_to_pose 2>/dev/null \
   sleep 2
 done
 
+# The simulated LDS02RR reaches 6 m, so the stationary start pose maps only its
+# surroundings (see acceptance_headless.sh); the goal below is the real check.
 python3 "${REPO_ROOT}/scripts/test/validate_map_tf.py" \
-  --min-width 250 --min-height 250 --timeout 45
+  --min-width 50 --min-height 50 --timeout 45
 
 # Same goal as the static mapping stage, so a failure here points at the moving
 # obstacle rather than at a goal the robot could never reach anyway.

@@ -1,3 +1,5 @@
+import type { LidarMotorState } from "../lib/lidarMotor";
+import type { DriveState } from "../lib/robotDrive";
 export type DataSource = "esp32" | "ros2";
 
 export interface Velocity {
@@ -114,11 +116,18 @@ export interface TrendSample extends Velocity {
 export type ConnectionState =
   "connecting" | "connected" | "disconnected" | "stale";
 
+export type RosSessionMode = "simulation" | "robot";
+
 export interface TelemetryState {
   connection: ConnectionState;
   source: DataSource;
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   history: TrendSample[];
   lastPacketAt: number | null;
   error: string | null;
+  /** ROS sessions only: LiDAR motor state relayed by the gateway. */
+  lidarMotor?: LidarMotorState | null;
+  driveState?: DriveState | null;
 }

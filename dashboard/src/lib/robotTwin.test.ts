@@ -99,13 +99,60 @@ describe("robot twin", () => {
     });
   });
 
-  it("never reports a part as OK when the source does not cover it", () => {
+  it("shows the radar's LiDAR row on the ESP32 source", () => {
+    const rows = [row("LiDAR", "Scanning 5.0 Hz", "good")];
+    expect(part(buildRobotTwin(model(rows), "esp32"), "lidar")).toMatchObject({
+      tone: "good",
+      available: true,
+      value: "Scanning 5.0 Hz",
+    });
+  });
+
+  it("shows no data for hardware parts before hardware status arrives", () => {
     const twin = buildRobotTwin(model(ROS_ROWS), "ros2");
     expect(part(twin, "imu")).toMatchObject({
       tone: "neutral",
       available: false,
-      value: "Not on this source",
+      value: "No data",
     });
+  });
+
+  it("places hardware rows on ROS parts", () => {
+    const rows = [
+      ...ROS_ROWS,
+      row("IMU", "Missing", "warn"),
+      row("Motor driver", "Ready", "good"),
+      row("Odometry calibration", "Required", "warn"),
+      row("Fault state", "None", "good"),
+      row("ps4", "Connected", "neutral", "info"),
+    ];
+    const twin = buildRobotTwin(model(rows), "ros2", "robot");
+    expect(part(twin, "imu").value).toBe("Missing");
+    expect(part(twin, "driver").rows.map((r) => r.key)).toContain("Motor driver");
+    expect(part(twin, "battery").value).toBe("11.80 V");
+    expect(part(twin, "wheels").rows.map((r) => r.key)).toContain(
+      "Odometry calibration",
+    );
+    expect(part(twin, "controller").rows.map((r) => r.key)).toContain(
+      "Fault state",
+    );
+    expect(part(twin, "link").rows.map((r) => r.key)).toContain("ps4");
+    expect(twin.parts.flatMap((p) => p.rows.map((r) => r.key)).sort()).toEqual(
+      rows.map((r) => r.key).sort(),
+    );
+  });
+
+  it("marks hardware parts inapplicable in simulation", () => {
+    const twin = buildRobotTwin(model(ROS_ROWS), "ros2", "simulation");
+    for (const key of ["imu", "battery"]) {
+      expect(part(twin, key)).toMatchObject({
+        tone: "neutral",
+        available: false,
+        value: "Not in simulation",
+        rows: [],
+      });
+    }
+    expect(part(twin, "localization").value).toBe("Live");
   });
 
   it("marks parts without data yet as waiting, not passing", () => {
