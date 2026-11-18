@@ -15,7 +15,7 @@ inline int payload_size(Type type) {
     switch (type) {
         case Type::Hello: return 16;
         case Type::Welcome: return 32;
-        case Type::Cmd: return 12;
+        case Type::Cmd: return 16;
         case Type::Arm:
         case Type::Stop: return 0;
         case Type::State: return 44;
@@ -70,7 +70,7 @@ struct Datagram {
             return;
         }
         std::memcpy(bytes, "ORCD", 4);
-        bytes[4] = 1;
+        bytes[4] = 2;
         bytes[5] = static_cast<uint8_t>(type);
         put_u16(bytes + 6, 0);
         put_u32(bytes + 8, session);
@@ -86,7 +86,7 @@ enum class PacketStatus { Valid, Malformed, BadTag };
 
 inline PacketStatus authenticate(const HmacSha256& key, const uint8_t* data, size_t size) {
     if (size < kHeaderSize + kTagSize || size > kMaxDatagram ||
-        std::memcmp(data, "ORCD", 4) != 0 || data[4] != 1 ||
+        std::memcmp(data, "ORCD", 4) != 0 || data[4] != 2 ||
         read_u16(data + 6) != 0 || read_u16(data + 18) != 0)
         return PacketStatus::Malformed;
     const uint16_t length = read_u16(data + 16);

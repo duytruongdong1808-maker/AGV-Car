@@ -143,8 +143,9 @@ OrcHardwareSample OrcHardware::poll(uint32_t now_us) {
                          pad.leftTriggerAnalog, pad.rightTriggerAnalog,
                          pad.circle, pad.rightY,
                          pad.up || pad.down || pad.left || pad.right || pad.square ||
-                         pad.triangle || pad.cross || pad.l1 || pad.r1 || pad.l2 ||
-                         pad.r2 || pad.thumbL || pad.thumbR || pad.m1 || pad.m2};
+                         pad.triangle || pad.l1 || pad.r1 || pad.l2 ||
+                         pad.r2 || pad.thumbL || pad.thumbR || pad.m1 || pad.m2,
+                         pad.cross};
     }
 
     if (status_.imu_ready) {

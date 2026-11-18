@@ -96,8 +96,9 @@ inline CycleDecision arbitrate_cycle(bool active, ControlSource owner,
 
 class CircleToggle {
 public:
-    ToggleAction update(bool gamepad_live, bool pressed, bool lidar_active) {
-        if (!gamepad_live) {
+    ToggleAction update(bool gamepad_live, bool pressed, bool lidar_active,
+                        bool auto_locked = false) {
+        if (!gamepad_live || auto_locked) {
             armed_ = false;
             return ToggleAction::None;
         }

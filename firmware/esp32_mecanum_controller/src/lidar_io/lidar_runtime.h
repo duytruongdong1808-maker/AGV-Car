@@ -86,7 +86,7 @@ public:
         : hardware_(hardware), pwm_(hardware.local_pwm()), channels_(channels), policy_(lidar::effective_max_duty(
               orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride)) {}
     void begin(bool diagnostic);
-    void step(bool hardware_healthy, const OrcHardwareSample& sample);
+    void step(bool hardware_healthy, const OrcHardwareSample& sample, bool auto_locked);
     void emergency_stop(const char* reason);
 private:
     static LidarRuntime* instance_;

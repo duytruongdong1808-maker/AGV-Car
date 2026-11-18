@@ -26,6 +26,30 @@ TEST(LidarPs4Control, ReconnectRequiresReleaseBeforeAnotherToggle) {
     EXPECT_EQ(toggle.update(true, true, false), lidar::ToggleAction::Start);
 }
 
+TEST(LidarPs4Control, AutoIgnoresCircleWithoutStoppingAnExistingScan) {
+    lidar::CircleToggle toggle;
+    EXPECT_EQ(toggle.update(true, false, false), lidar::ToggleAction::None);
+    ASSERT_EQ(toggle.update(true, true, false), lidar::ToggleAction::Start);
+    EXPECT_EQ(toggle.update(true, false, true, true), lidar::ToggleAction::None);
+    const auto ignored = toggle.update(true, true, true, true);
+    EXPECT_EQ(ignored, lidar::ToggleAction::None);
+    const auto decision = lidar::arbitrate_cycle(
+        true, lidar::ControlSource::Ps4, true, ignored, false, false, nullptr, 0);
+    EXPECT_EQ(decision.stop, lidar::StopRequest::None);
+    EXPECT_FALSE(decision.start_from_ps4);
+    // A held press ignored during Auto cannot toggle on return to Manual.
+    EXPECT_EQ(toggle.update(true, true, true, false), lidar::ToggleAction::None);
+    EXPECT_EQ(toggle.update(true, false, true, false), lidar::ToggleAction::None);
+    EXPECT_EQ(toggle.update(true, true, true, false), lidar::ToggleAction::Stop);
+}
+
+TEST(LidarPs4Control, AutoCannotStartLidarWithCircle) {
+    lidar::CircleToggle toggle;
+    EXPECT_EQ(toggle.update(true, false, false), lidar::ToggleAction::None);
+    EXPECT_EQ(toggle.update(true, true, false, true), lidar::ToggleAction::None);
+    EXPECT_EQ(toggle.update(true, true, false, false), lidar::ToggleAction::None);
+}
+
 TEST(LidarPs4Control, OnlyTheCurrentOwnerCanRefreshItsHeartbeat) {
     EXPECT_FALSE(lidar::owns_heartbeat(lidar::ControlSource::None,
                                        lidar::ControlSource::Usb));

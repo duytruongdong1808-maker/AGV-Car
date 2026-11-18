@@ -13,8 +13,8 @@ protected:
     void tick(uint64_t ms, bool safe = true, bool ps4 = false) {
         lease.update(box.take(), ms, safe, ps4, ms);
     }
-    void cmd(uint64_t ms, TwistCmd twist = {}) {
-        box.command({++seq, ms, twist});
+    void cmd(uint64_t ms, TwistCmd twist = {}, bool auto_mode = false) {
+        box.command({++seq, ms, twist, auto_mode});
     }
     void start(uint64_t ms = 100) {
         box.replace_session(17);
@@ -97,6 +97,92 @@ TEST_F(RemoteLeaseTest, NewPacketAtDisarmDeadlineCannotRefreshExpiredLease) {
     tick(1100);
     EXPECT_FALSE(lease.status().armed);
     EXPECT_EQ(lease.status().reason, RemoteReason::LeaseDisarm);
+}
+
+TEST_F(RemoteLeaseTest, AutoRequiresAnArmedHealthyFreshMotionLease) {
+    box.replace_session(17);
+    tick(100);
+    cmd(120, {}, true);
+    tick(120);
+    EXPECT_FALSE(lease.status().auto_locked);
+    box.arm(120);
+    tick(120);
+    ASSERT_TRUE(lease.status().armed);
+    EXPECT_TRUE(lease.status().motion_enabled);
+    EXPECT_TRUE(lease.status().auto_locked);
+    tick(319);
+    EXPECT_TRUE(lease.status().auto_locked);
+    tick(320);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_FALSE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(340, {}, true);
+    tick(340);
+    EXPECT_TRUE(lease.status().auto_locked);
+    tick(360, false);
+    EXPECT_FALSE(lease.status().auto_locked);
+    EXPECT_EQ(lease.status().reason, RemoteReason::Interlock);
+}
+
+TEST_F(RemoteLeaseTest, AutoIgnoresActivityUntilTheLatestFlagIsCleared) {
+    start();
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(120, {.1f, 0, 0}, true);
+    tick(120, true, true);
+    ASSERT_TRUE(lease.status().auto_locked);
+    EXPECT_EQ(lease.status().reason, RemoteReason::None);
+    EXPECT_GT(lease.output().vx, 0);
+    cmd(140, {}, false);
+    tick(140, true, true);
+    EXPECT_FALSE(lease.status().auto_locked);
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_EQ(lease.status().reason, RemoteReason::Ps4Takeover);
+}
+
+TEST_F(RemoteLeaseTest, StopReplacementAndDisarmDiscardAutoAuthority) {
+    start();
+    cmd(120, {}, true);
+    tick(120);
+    ASSERT_TRUE(lease.status().auto_locked);
+    box.stop();
+    tick(140);
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(160, {}, true);
+    tick(160);
+    EXPECT_FALSE(lease.status().auto_locked);
+    box.arm(160);
+    tick(160);
+    ASSERT_TRUE(lease.status().auto_locked);
+    box.replace_session(18);
+    tick(180);
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(200);
+    box.arm(200);
+    tick(200);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(220, {}, true);
+    tick(220);
+    ASSERT_TRUE(lease.status().auto_locked);
+    lease.disarm(RemoteReason::Interlock);
+    EXPECT_FALSE(lease.status().auto_locked);
+}
+
+TEST_F(RemoteLeaseTest, MailboxKeepsTheLatestAutoFlagWhenCommandsCoalesce) {
+    start();
+    cmd(120, {}, true);
+    cmd(121, {}, false);
+    tick(140);
+    EXPECT_TRUE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(150, {}, false);
+    cmd(151, {}, true);
+    tick(160);
+    EXPECT_TRUE(lease.status().auto_locked);
+    cmd(180, {}, false);
+    tick(180);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_FALSE(lease.status().auto_locked);
 }
 
 TEST_F(RemoteLeaseTest, TimelyRefreshIsPreservedWhenTwoCommandsArriveBeforeTick) {

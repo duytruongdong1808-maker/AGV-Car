@@ -347,14 +347,14 @@ protected:
         runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take()});
         runtime.finish({us + 1000});
     }
-    void drive() {
+    void drive(bool auto_mode = false) {
         box.replace_session(41);
         cycle(100);
         box.command({2, 120, {}});
         box.arm(120);
         cycle(120);
         ASSERT_TRUE(runtime.snapshot().remote.armed);
-        box.command({4, 140, {.1f, 0, 0}});
+        box.command({4, 140, {.1f, 0, 0}, auto_mode});
         cycle(140);
         ASSERT_GT(motors.get_commanded_duty(0), 0);
         ASSERT_EQ(runtime.snapshot().state, RuntimeState::kDriving);
@@ -363,6 +363,7 @@ protected:
         expect_stopped();
         EXPECT_FALSE(runtime.snapshot().remote.armed);
         EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+        EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
         EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Interlock);
     }
 };
@@ -419,6 +420,165 @@ TEST_F(RuntimeRemoteTest, StopOverridesPendingCommandAndLocalActuatorsForThisCyc
     expect_stopped();
     EXPECT_FALSE(runtime.snapshot().remote.armed);
     EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::OperatorStop);
+}
+
+TEST_F(RuntimeRemoteTest, AutoIgnoresSticksCircleTriggersAndOtherButtons) {
+    sample.gamepad_live = true;
+    drive(true);
+    sample.gamepad.leftX = 100;
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightX = 100;
+    sample.gamepad.rightY = 100;
+    sample.gamepad.circle = true;
+    sample.gamepad.other_button = true;
+    sample.gamepad.leftTriggerAnalog = 1023;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::None);
+    EXPECT_TRUE(runtime.snapshot().ps4_active);
+    EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.vx, .02f);
+    EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.vy, 0);
+    EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.wz, 0);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+    EXPECT_EQ(motors.get_commanded_percent(), 0);
+}
+
+TEST_F(RuntimeRemoteTest, LockStopsRunningConveyorAndKeepsBothTriggersDisabled) {
+    drive();
+    sample.gamepad_live = true;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(160);
+    ASSERT_EQ(motors.get_commanded_percent(), 100);
+    sample.gamepad = {};
+    box.command({5, 300, {}});
+    box.arm(300);
+    box.command({7, 300, {.1f, 0, 0}, true});
+    cycle(300);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(motors.get_commanded_percent(), 0);
+    sample.gamepad.leftTriggerAnalog = 1023;
+    cycle(320);
+    EXPECT_EQ(motors.get_commanded_percent(), 0);
+    sample.gamepad.leftTriggerAnalog = 0;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(340);
+    EXPECT_EQ(motors.get_commanded_percent(), 0);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+}
+
+TEST_F(RuntimeRemoteTest, CrossEdgeStopsSameCycleAndNextCycleAllowsManualDrive) {
+    sample.gamepad_live = true;
+    sample.gamepad_connected = true;
+    drive(true);
+    const auto writes = driver.writes;
+    sample.gamepad.cross = true;
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(160);
+    expect_stopped();
+    EXPECT_EQ(driver.writes, writes);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4EStop);
+    EXPECT_EQ(static_cast<uint8_t>(runtime.snapshot().remote.reason), 10);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+    EXPECT_TRUE(runtime.snapshot().ps4_active);
+    cycle(180);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    EXPECT_EQ(motors.get_commanded_percent(), 100);
+}
+
+TEST_F(RuntimeRemoteTest, CrossHeldAcrossLockNeedsReleaseThenPress) {
+    sample.gamepad.cross = true;
+    drive(true);
+    sample.gamepad_live = true;
+    sample.gamepad_connected = true;
+    cycle(160);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    cycle(180);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    sample.gamepad.cross = false;
+    cycle(200);
+    sample.gamepad.cross = true;
+    cycle(220);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4EStop);
+    expect_stopped();
+}
+
+TEST_F(RuntimeRemoteTest, StaleCrossDoesNotStopAutoAndReconnectNeedsRelease) {
+    sample.gamepad_live = true;
+    sample.gamepad_connected = true;
+    drive(true);
+    sample.gamepad.cross = true;
+    sample.gamepad_packet_us = 34999;  // 125001 us old at selection.
+    runtime.step({160000, 160000, sample, hw, true});
+    runtime.finish({161000});
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_FALSE(runtime.snapshot().ps4_active);
+    cycle(180);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    sample.gamepad.cross = false;
+    cycle(200);
+    sample.gamepad.cross = true;
+    sample.gamepad_packet_us = 95000;  // Exactly 125 ms old is still fresh.
+    runtime.step({220000, 220000, sample, hw, true});
+    runtime.finish({221000});
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4EStop);
+    expect_stopped();
+}
+
+TEST_F(RuntimeRemoteTest, BriefDisconnectInvalidatesCrossReleaseHistory) {
+    sample.gamepad_live = true;
+    sample.gamepad_connected = true;
+    drive(true);
+    sample.gamepad_connected = false;
+    sample.gamepad_packet_us = 140000;  // Cached release is still fresh.
+    runtime.step({160000, 160000, sample, hw, true});
+    runtime.finish({161000});
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    sample.gamepad_connected = true;
+    sample.gamepad.cross = true;
+    cycle(180);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::None);
+    sample.gamepad.cross = false;
+    cycle(200);
+    sample.gamepad.cross = true;
+    cycle(220);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4EStop);
+    expect_stopped();
+}
+
+TEST_F(RuntimeRemoteTest, CrossInManualKeepsExistingTakeoverAndStickBehavior) {
+    sample.gamepad_live = true;
+    drive();
+    sample.gamepad.cross = true;
+    sample.gamepad.leftY = -100;
+    cycle(160);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    EXPECT_TRUE(runtime.snapshot().ps4_active);
+}
+
+TEST_F(RuntimeRemoteTest, StaleAutoCommandGivesThePs4BackAt200Ms) {
+    sample.gamepad_live = true;
+    drive(true);
+    sample.gamepad.leftY = -100;
+    cycle(339);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+    cycle(340);
+    EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, LateFaultsClearTheAutoLockBeforePublication) {
+    drive(true);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    runtime.finish({160000, 1});
+    interlocked();
 }
 
 TEST_F(RuntimeRemoteTest, DriverIoLossRevokesLease) {

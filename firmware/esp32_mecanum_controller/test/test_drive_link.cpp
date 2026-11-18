@@ -59,21 +59,116 @@ unsigned DriveLink::draw = 0;
 TEST_F(DriveLink, HelloAndCmdMatchPublishedGoldenVectors) {
     const auto hello = make(Type::Hello, 0, 1);
     EXPECT_EQ(hex(hello.bytes, hello.size),
-        "4f52434401010000000000000100000010000000000102030405060708090a0b0c0d0e0f"
-        "081b239e6ccf87e0cd5885120489183c0bb898a0e1460ed9a07e0da7361dee0c");
+        "4f52434402010000000000000100000010000000000102030405060708090a0b0c0d0e0f"
+        "4a4111b045087f6b32ed5b1f5ea176b52a77fd67ce4a1d6c1390e3b05bddb9ef");
     const auto cmd = make(Type::Cmd, kSession, 7);
     EXPECT_EQ(hex(cmd.bytes, cmd.size),
-        "4f5243440103000044332211070000000c000000cdcccc3dcdcc4cbd9a99993e"
-        "c7c56794dd7d4fcd664c61a4eec667162acddc11582f3f319eb3c47a52ef446b");
+        "4f52434402030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e00000000"
+        "98d60d1e332b21c40e7e09089598d91d73a22eb131133583eb0a85d5a118da20");
+}
+
+TEST_F(DriveLink, VersionOneCommandIsMalformedAndCannotReachTheMailbox) {
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    channel.take();
+    auto old = make(Type::Cmd, kSession, 2);
+    old.bytes[4] = 1;
+    put_u16(old.bytes + 16, 12);
+    old.size = kHeaderSize + 12 + kTagSize;
+    key.sign(old.bytes, old.size - kTagSize, old.bytes + old.size - kTagSize);
+    EXPECT_EQ(authenticate(key, old.bytes, old.size), PacketStatus::Malformed);
+    EXPECT_EQ(deliver(old), Received::Dropped);
+    EXPECT_EQ(session.counters().malformed, 1u);
+    EXPECT_EQ(channel.take().latest.seq, 0u);
 }
 
 TEST_F(DriveLink, WelcomeEchoesNonceAndAdvertisesFirmwareLimits) {
     ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
     EXPECT_EQ(session.id(), kSession);
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f52434401020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
+        "4f52434402020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
         "ddccbbaacdcccc3d9a99993ec800e803"
-        "eb9e04b11ca78aa48b2312a8ad19dc61acb0a5554feac4750f9394f7cdc10808");
+        "e1511cd0555d00e76a894a0f23fc64ac48b24dbaf1c5bf95365b09f8e426fbae");
+}
+
+TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    channel.take();
+    auto cmd = make(Type::Cmd, kSession, 2);
+    cmd.payload()[12] = 1;
+    cmd.seal(key, Type::Cmd, kSession, 2);
+    EXPECT_EQ(cmd.bytes[4], 2);
+    EXPECT_EQ(read_u16(cmd.bytes + 16), 16);
+    EXPECT_EQ(cmd.payload()[13], 0);
+    EXPECT_EQ(cmd.payload()[14], 0);
+    EXPECT_EQ(cmd.payload()[15], 0);
+    ASSERT_EQ(deliver(cmd), Received::Command);
+    EXPECT_TRUE(session.latest_command().auto_mode);
+    ASSERT_EQ(deliver(make(Type::Arm, kSession, 3)), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 4)), Received::Command);
+    const auto input = channel.take();
+    EXPECT_TRUE(input.before_arm.auto_mode);
+    EXPECT_FALSE(input.latest.auto_mode);
+    EXPECT_FLOAT_EQ(input.before_arm.twist.vx, .1f);
+    EXPECT_EQ(input.before_arm.seq, 2u);
+    EXPECT_EQ(input.latest.seq, 4u);
+}
+
+TEST_F(DriveLink, NonzeroReservedCommandBitsRevokeTheOwnerLease) {
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    channel.take();
+    uint32_t seq = 1;
+    for (unsigned offset = 12; offset < 16; ++offset) {
+        auto cmd = make(Type::Cmd, kSession, ++seq);
+        cmd.payload()[offset] = offset == 12 ? 2 : 1;
+        cmd.seal(key, Type::Cmd, kSession, seq);
+        EXPECT_EQ(deliver(cmd), Received::InvalidCommand);
+        EXPECT_TRUE(channel.take().invalid);
+        EXPECT_EQ(session.latest_command().seq, 0u);
+    }
+}
+
+TEST_F(DriveLink, StateAutoBitMirrorsTheActualLeaseAndClearsForStaleOrReplacedState) {
+    RemoteLease lease;
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    lease.update(channel.take(), 1234, true, false, 0);
+    auto cmd = make(Type::Cmd, kSession, 2);
+    std::memset(cmd.payload(), 0, 16);
+    cmd.payload()[12] = 1;
+    cmd.seal(key, Type::Cmd, kSession, 2);
+    ASSERT_EQ(deliver(cmd), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Arm, kSession, 3)), Received::Command);
+    lease.update(channel.take(), 1234, true, false, 0);
+    TelemetrySnapshot snapshot{};
+    snapshot.stale = false;
+    snapshot.remote = lease.status();
+    ASSERT_TRUE(session.state(snapshot, 1234, reply));
+    EXPECT_EQ(reply.payload()[12], 25);
+    lease.update({}, 1433, true, false, 0);
+    snapshot.remote = lease.status();
+    ASSERT_TRUE(session.state(snapshot, 1433, reply));
+    EXPECT_EQ(reply.payload()[12] & 16, 16);
+    lease.update({}, 1434, true, false, 0);
+    snapshot.remote = lease.status();
+    ASSERT_TRUE(session.state(snapshot, 1434, reply));
+    EXPECT_EQ(reply.payload()[12], 1);
+    cmd.seal(key, Type::Cmd, kSession, 4);
+    ASSERT_EQ(session.receive(cmd.bytes, cmd.size, kPeer, 1474, reply, channel), Received::Command);
+    lease.update(channel.take(), 1474, true, false, 0);
+    snapshot.remote = lease.status();
+    ASSERT_TRUE(snapshot.remote.auto_locked);
+    snapshot.stale = true;
+    ASSERT_TRUE(session.state(snapshot, 1474, reply));
+    EXPECT_EQ(reply.payload()[12], 0);
+    snapshot.stale = false;
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_TRUE(session.state(snapshot, 1234, reply));
+    EXPECT_EQ(reply.payload()[12], 0);
+    lease.disarm(RemoteReason::Ps4EStop);
+    snapshot.remote = lease.status();
+    snapshot.remote.session = session.id();
+    ASSERT_TRUE(session.state(snapshot, 1234, reply));
+    EXPECT_EQ(reply.payload()[12], 0);
+    EXPECT_EQ(reply.payload()[13], 10);
 }
 
 TEST_F(DriveLink, RejectsBadTagsAndMalformedFramesBeforeBinding) {
@@ -173,9 +268,9 @@ TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
     snapshot.odometry.body_velocity = {-0.25f, 0.125f, -1};
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f5243440106000044332211020000002c000000ddccbbaa010203040700000006020600"
+        "4f5243440206000044332211020000002c000000ddccbbaa010203040700000006020600"
         "0000803f000000c00000003f000080be0000003e000080bf01000100"
-        "43eefa90dd01ff66431a4cd80f81f7e7b2ef0af749ade8fe5ba18c9b412ddf21");
+        "d310e1dc5f6665e58683076ea7399a2d0d6d36c0009b34133eaa66c454590ee5");
     snapshot.ps4_active = false;
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(reply.payload()[12], 2u);

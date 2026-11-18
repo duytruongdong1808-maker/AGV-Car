@@ -218,14 +218,14 @@ void LidarRuntime::publish_status() {
     status_.rx_gpio_level = gpio_ll_get_level(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarRxPin)) != 0;
     channels_.status(static_cast<const LidarStatus&>(status_));
 }
-void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample) {
+void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, bool auto_locked) {
     healthy_ = hardware_healthy;
     const bool hardware_stop = policy_.active() &&
         (!healthy_ || stop_epoch_ != pwm_.stop_epoch());
 
     const lidar::ToggleAction circle_action = circle_toggle_.update(
         sample.gamepad_live && sample.gamepad_connected,
-        sample.gamepad.circle, policy_.active());
+        sample.gamepad.circle, policy_.active(), auto_locked);
     if (policy_.active() && control_source_ == lidar::ControlSource::Ps4 &&
         sample.gamepad_live) {
         // The PS4 packet freshness window is the lease; USB traffic cannot

@@ -215,7 +215,8 @@ void control_task(void*) {
             static_cast<TickType_t>(xTaskGetTickCount() - previous_wake) >= period;
         g_runtime.step(g_remote_channel, wake_late);
         g_lidar.step(lidar_hardware_ready(g_runtime.latest_snapshot()) && !wake_late,
-                     g_runtime.latest_hardware_sample());
+                     g_runtime.latest_hardware_sample(),
+                     g_runtime.latest_snapshot().remote.auto_locked);
         // Stop on overrun before feeding the watchdog and publishing state.
         const TickType_t skipped = skip_missed_task_periods(
             previous_wake, xTaskGetTickCount(), period);
