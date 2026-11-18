@@ -44,7 +44,8 @@ safety is the primary design concern.
 - The robot can move when no operator has deliberately armed it during this power cycle.
 - After losing the operator it does anything other than stop or the bounded return-home of G5
   (no continuing the old goal, no free exploration, no return without an armed session).
-- A PS4 operator cannot take over instantly.
+- A PS4 operator cannot take over instantly (revised 2026-11-18: in Auto mode the PS4 only has an
+  emergency stop on Cross; see `2026-11-18-drive-modes-design.md`).
 - Anyone on the lab Wi-Fi can drive the robot.
 - Firmware control timing degrades (control deadline misses) because of network work.
 
