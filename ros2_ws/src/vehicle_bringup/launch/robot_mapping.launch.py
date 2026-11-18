@@ -17,15 +17,20 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import (
+    DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction,
+)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from vehicle_lidar.footprint_filter import footprint_parameters
 
 
 def _mapping_actions(context):
-    value = lambda name: LaunchConfiguration(name).perform(context)
+    def value(name):
+        return LaunchConfiguration(name).perform(context)
+
     xyz, rpy = value('lidar_xyz').split(), value('lidar_rpy').split()
     try:
         valid_mount = len(xyz) == 3 and len(rpy) == 3 and all(
@@ -40,6 +45,10 @@ def _mapping_actions(context):
     localization = Path(get_package_share_directory('vehicle_localization'))
     gateway = Path(get_package_share_directory('vehicle_dashboard_gateway'))
     bringup = Path(get_package_share_directory('vehicle_bringup'))
+    lidar = Path(get_package_share_directory('vehicle_lidar'))
+    box = footprint_parameters(str(lidar / 'config' / 'robot' / 'robot_params_real.yaml'))
+    # base_footprint and base_link share x/y, so the measured mount wins.
+    box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
     return [
         ExecuteProcess(
             cmd=['ros2', 'run', 'vehicle_lidar', 'radar', '--robot-host', host,
@@ -47,7 +56,10 @@ def _mapping_actions(context):
         ),
         Node(package='vehicle_lidar', executable='scan_node', output='screen',
              parameters=[{'host': '127.0.0.1', 'port': 8769,
-                          'frame_id': 'lidar_link', 'use_sim_time': False}]),
+                          'frame_id': 'lidar_link', 'use_sim_time': False}],
+             remappings=[('/scan', '/scan_raw')]),
+        Node(package='vehicle_lidar', executable='footprint_filter', output='screen',
+             parameters=[dict(box, use_sim_time=False)]),
         Node(package='vehicle_lidar', executable='odom_node', output='screen',
              parameters=[{'telemetry_url': f'http://{host}/status', 'use_sim_time': False}]),
         Node(package='tf2_ros', executable='static_transform_publisher',
@@ -76,8 +88,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
-        DeclareLaunchArgument('lidar_xyz', default_value='', description='Measured mount xyz in metres'),
-        DeclareLaunchArgument('lidar_rpy', default_value='', description='Measured mount roll pitch yaw in radians'),
+        DeclareLaunchArgument('lidar_xyz', default_value='',
+                              description='Measured mount xyz in metres'),
+        DeclareLaunchArgument('lidar_rpy', default_value='',
+                              description='Measured mount roll pitch yaw in radians'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('gateway', default_value='true'),
         OpaqueFunction(function=_mapping_actions),

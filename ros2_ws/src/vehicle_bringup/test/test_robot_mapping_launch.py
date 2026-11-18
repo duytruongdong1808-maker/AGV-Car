@@ -43,11 +43,21 @@ def _context(**overrides):
     return context
 
 
+FOOTPRINT = {
+    'lidar_x': 9.0, 'lidar_y': 9.0, 'lidar_yaw': 0.0,
+    'half_length': 0.293, 'half_width': 0.181,
+}
+
+
 def _actions(module, context):
+    def include(*args, **kwargs):
+        return ('include', kwargs)
+
     with patch.object(module, 'Node', side_effect=lambda **kw: ('node', kw)), \
             patch.object(module, 'ExecuteProcess', side_effect=lambda **kw: ('process', kw)), \
-            patch.object(module, 'IncludeLaunchDescription', side_effect=lambda *a, **kw: ('include', kw)), \
-            patch.object(module, 'get_package_share_directory', return_value='/share'):
+            patch.object(module, 'IncludeLaunchDescription', side_effect=include), \
+            patch.object(module, 'get_package_share_directory', return_value='/share'), \
+            patch.object(module, 'footprint_parameters', return_value=dict(FOOTPRINT)):
         return module._mapping_actions(context)
 
 
@@ -69,6 +79,15 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     assert nodes['odom_node']['parameters'][0]['telemetry_url'] == 'http://10.0.0.5/status'
     scan = nodes['scan_node']['parameters'][0]
     assert (scan['host'], scan['port'], scan['frame_id']) == ('127.0.0.1', 8769, 'lidar_link')
+
+
+def test_robot_mapping_filters_footprint_before_slam(mapping_module):
+    actions = _actions(mapping_module, _context(lidar_rpy='0 0 1.5'))
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    assert nodes['scan_node']['remappings'] == [('/scan', '/scan_raw')]
+    box = nodes['footprint_filter']['parameters'][0]
+    assert (box['lidar_x'], box['lidar_y'], box['lidar_yaw']) == (0.1, 0.2, 1.5)
+    assert (box['half_length'], box['half_width']) == (0.293, 0.181)
 
 
 def test_robot_mapping_requires_measured_mount(mapping_module):

@@ -201,7 +201,8 @@ ros2 launch vehicle_bringup robot_mapping.launch.py \
   robot_host:=orc-k2.local lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0"
 ```
 
-This starts radar (robot link, headless), `scan_node`, `odom_node`, the mount
+This starts radar (robot link, headless), `scan_node` (on `/scan_raw`),
+`footprint_filter` (to `/scan`, using the measured mount), `odom_node`, the mount
 TF, `slam_toolbox` on wall-clock time, the dashboard gateway and RViz. Press the
 PS4 **Circle** button to start the LiDAR, drive the room, and watch the map in
 RViz or on the dashboard Overview (ROS 2 source). Save it with:
