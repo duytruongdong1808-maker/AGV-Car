@@ -93,3 +93,18 @@ def test_http_response_is_bounded_and_stamped_at_request_midpoint(monkeypatch, o
             fetch_odometry("http://robot/status", 0.5)
     else:
         assert fetch_odometry("http://robot/status", 0.5).acquired_monotonic == pytest.approx(10.1)
+
+
+def test_hardware_status_message_allowlists_keys():
+    from vehicle_lidar.odometry import hardware_status_message
+
+    message = json.loads(hardware_status_message(
+        {"source_revision": "private", "hardware": {"ready": True}}, 0.12356))
+    assert message == {"version": 1, "age_s": 0.124, "status": {"hardware": {"ready": True}}}
+
+
+def test_hardware_status_message_rejects_oversize():
+    from vehicle_lidar.odometry import hardware_status_message
+
+    assert hardware_status_message({"resources": "x" * 20000}, 0.0) is None
+    assert hardware_status_message([], 0.0) is None

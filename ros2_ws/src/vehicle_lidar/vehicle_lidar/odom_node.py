@@ -5,7 +5,8 @@ import math
 import time
 
 from .odometry import (
-    fetch_odometry, planar_covariance, validate_telemetry_url, yaw_quaternion,
+    fetch_status, hardware_status_message, planar_covariance, validate_odometry,
+    validate_telemetry_url, yaw_quaternion,
 )
 
 
@@ -14,6 +15,7 @@ def main(args=None):
     from rclpy.duration import Duration
     from rclpy.node import Node
     from nav_msgs.msg import Odometry
+    from std_msgs.msg import String
     from geometry_msgs.msg import TransformStamped
     from tf2_ros import TransformBroadcaster
 
@@ -27,6 +29,7 @@ def main(args=None):
             self.declare_parameter("odom_frame", "odom")
             self.declare_parameter("base_frame", "base_footprint")
             self.declare_parameter("publish_tf", True)
+            self.declare_parameter("publish_hardware_status", True)
             self.declare_parameter("pose_variances", [0.05, 0.05, 0.1])
             self.declare_parameter("twist_variances", [0.1, 0.1, 0.2])
             if self.get_parameter("use_sim_time").value:
@@ -44,6 +47,9 @@ def main(args=None):
             self.pose_cov = planar_covariance(self.get_parameter("pose_variances").value)
             self.twist_cov = planar_covariance(self.get_parameter("twist_variances").value)
             self.publisher = self.create_publisher(Odometry, "/odom", 10)
+            self.health_publisher = (self.create_publisher(String, "/robot/hardware_status", 1)
+                                     if self.get_parameter("publish_hardware_status").value
+                                     else None)
             self.broadcaster = (TransformBroadcaster(self)
                                 if self.get_parameter("publish_tf").value else None)
             self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orc-telemetry")
@@ -57,8 +63,13 @@ def main(args=None):
         def poll(self):
             if self.pending is not None and self.pending.done():
                 try:
-                    sample = self.pending.result()
-                    age = time.monotonic() - sample.acquired_monotonic
+                    status, acquired = self.pending.result()
+                    age = time.monotonic() - acquired
+                    if self.health_publisher:
+                        data = hardware_status_message(status, age)
+                        if data is not None:
+                            self.health_publisher.publish(String(data=data))
+                    sample = validate_odometry(status, acquired)
                     if not 0 <= age <= self.max_age:
                         raise ValueError(f"Telemetry sample is too old ({age:.3f}s)")
                     self.publish_sample(sample, age)
@@ -73,7 +84,7 @@ def main(args=None):
                 self.pending = None
             if self.pending is None and time.monotonic() >= self.next_poll:
                 self.next_poll = time.monotonic() + self.period
-                self.pending = self.worker.submit(fetch_odometry, self.url, self.timeout)
+                self.pending = self.worker.submit(fetch_status, self.url, self.timeout)
 
         def publish_sample(self, sample, age):
             stamp = (self.get_clock().now() - Duration(seconds=age)).to_msg()
