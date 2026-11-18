@@ -46,6 +46,10 @@ health state and navigation state. In robot mode the gateway also sends, every
 0.2 s and even before a map exists, `hardware_status` (cleared 1.5 s after the
 last sample), `drive_state` (cleared after 1 s, merged with return-home state)
 and `lidar_motor` messages, and publishes `/robot/operator_present` at 5 Hz.
+Drive state uses JSON version 2 with the robot's `auto_locked` flag, plus
+`returning_home`, `home` and the gateway's requested `drive_mode` (`manual` or
+`auto`). The gateway publishes the requested mode as a transient-local, depth-1
+`std_msgs/Bool` on `/robot/drive/auto`, starting with false.
 
 ## Dashboard commands
 
@@ -54,6 +58,7 @@ Supported command families include:
 - teleoperation heartbeat with dead-man state (`/cmd_vel_dashboard`);
 - soft stop;
 - Nav2 navigation goal and cancellation;
+- `set_drive_mode` with `mode: "manual" | "auto"`;
 - robot mode only: `drive_arm` / `drive_disarm` (through the drive bridge),
   `return_home`, `cancel_return_home`, `set_home`, `save_map` (pgm/yaml plus a
   slam_toolbox pose graph under `maps_directory`), `lidar_motor` start/stop
@@ -69,6 +74,23 @@ stop; in robot mode it does not disarm — the return-home supervisor decides
 (5 s grace, then drive home). In robot mode teleop is allowed only while
 `/odom`, `map -> base_footprint` and a linked `/robot/drive_state` are fresh,
 so the LiDAR and SLAM must be running before the robot can be driven.
+
+Drive mode starts in Manual. Send
+`{"type":"set_drive_mode","mode":"auto","requestId":"mode-1"}` to select
+Auto; command handling returns `{}` on success or `{"error":"..."}` (the
+WebSocket layer sends the usual correlated acknowledgement). On the real robot,
+Auto requires fresh linked and armed drive feedback and no return-home request
+in progress. Switching to Auto clears any held teleop command. Switching back
+to Manual publishes a zero and cancels navigation while staying armed, including
+goals accepted after the switch. Disarm, link loss, expired feedback, session
+replacement or a new robot boot resets the requested mode to Manual.
+
+In Auto, `teleop_heartbeat` is rejected with `teleop is disabled in Auto mode`.
+In Manual, `navigate_goal` is rejected with `navigation goals need Auto mode`.
+Stop and return home remain available in either mode. `robot_mode` continues
+to mean `simulation` or `robot`: simulation enforces the same command gates
+without needing drive-link feedback or arming, and still sends no drive-state
+message.
 
 ## Launch
 

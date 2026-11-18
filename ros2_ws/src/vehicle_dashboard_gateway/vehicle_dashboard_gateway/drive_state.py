@@ -8,7 +8,7 @@ DRIVE_STATE_MAX_AGE = 1.0
 RETURN_HOME_STATE_MAX_AGE = 1.5
 DRIVE_STATE_FIELDS = {
     'version', 'linked', 'armed', 'lease_age_ms', 'stop_reason', 'rtt_ms_p95', 'loss',
-    'state_age_s', 'boot_id',
+    'state_age_s', 'boot_id', 'auto_locked',
 }
 
 
@@ -23,16 +23,17 @@ class DriveStateCache:
         self._home_sample_at = -math.inf
 
     def update(self, data: str, now: float) -> bool:
-        """Record a complete v1 message and report whether it is valid."""
+        """Record a complete v2 message and report whether it is valid."""
         try:
             sample = json.loads(data)
             if (
                 not isinstance(sample, dict)
                 or sample.keys() != DRIVE_STATE_FIELDS
                 or type(sample.get('version')) is not int
-                or sample['version'] != 1
+                or sample['version'] != 2
                 or type(sample['linked']) is not bool
                 or type(sample['armed']) is not bool
+                or type(sample['auto_locked']) is not bool
                 or not isinstance(sample['stop_reason'], str)
                 or type(sample['loss']) not in (int, float)
                 or not 0 <= sample['loss'] <= 1

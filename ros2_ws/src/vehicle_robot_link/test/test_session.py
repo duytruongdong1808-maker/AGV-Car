@@ -78,12 +78,12 @@ class FakeRobot:
         self.welcome(hello.payload)
         return hello.payload
 
-    def state(self, *, flags=2, last_cmd=0, boot=123, x=1.2, **overrides):
+    def state(self, *, flags=2, last_cmd=0, boot=123, x=1.2, reason=0, **overrides):
         """Send a STATE update, permitting test overrides of its sequence or session."""
         self.seq += 1
         seq = overrides.pop('seq', self.seq)
         payload = STATE.pack(boot, int(self.now * 1e6), last_cmd,
-                             flags, 0, 12, x, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0)
+                             flags, reason, 12, x, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0)
         self.send(Kind.STATE, seq, payload, **overrides)
 
 
@@ -163,7 +163,7 @@ def test_arm_primes_zero_and_keepalive_never_repeats_stale_nonzero(robot):
     robot.link.set_command(9.0, 0.0, 0.0)
     robot.link.tick()
     priming = robot.read(Kind.CMD)
-    assert COMMAND.unpack(priming.payload) == (0.0, 0.0, 0.0)
+    assert COMMAND.unpack(priming.payload) == (0.0, 0.0, 0.0, 0)
     robot.expect_quiet()
     robot.now = 0.05
     robot.state(last_cmd=priming.seq)
@@ -172,14 +172,14 @@ def test_arm_primes_zero_and_keepalive_never_repeats_stale_nonzero(robot):
     robot.now = 0.1
     robot.state(flags=3)
     robot.link.tick()
-    assert COMMAND.unpack(robot.read(Kind.CMD).payload) == (0.0, 0.0, 0.0)
+    assert COMMAND.unpack(robot.read(Kind.CMD).payload) == (0.0, 0.0, 0.0, 0)
     robot.link.set_command(0.1, -0.05, 0.3)
     for now in (0.15, 0.35, 0.36, 0.41, 0.46):
         robot.now = now
         robot.link.tick()
         command = COMMAND.unpack(robot.read(Kind.CMD).payload)
         expected = (0.1, -0.05, 0.3) if now <= 0.35 else (0.0, 0.0, 0.0)
-        assert command == pytest.approx(expected)
+        assert command == pytest.approx((*expected, 0))
 
 
 def test_disarm_and_shutdown_send_four_sequenced_stop_packets(robot, monkeypatch):
@@ -248,4 +248,74 @@ def test_boot_change_discards_old_odom_and_command(robot):
     robot.now = 0.1
     robot.state(boot=124, flags=3, x=0)
     assert robot.link.tick().x == 0
-    assert COMMAND.unpack(robot.read(Kind.CMD).payload) == (0.0, 0.0, 0.0)
+    assert COMMAND.unpack(robot.read(Kind.CMD).payload) == (0.0, 0.0, 0.0, 0)
+
+
+def test_auto_flag_applies_to_fresh_and_zero_keepalives_only_while_armed(robot):
+    robot.start()
+    robot.state()
+    robot.link.tick()
+    robot.link.set_auto(True)
+    assert robot.link.arm()
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload == bytes(16)
+    robot.state(flags=3)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload[12:] == b'\x01\x00\x00\x00'
+    robot.link.set_command(0.1, -0.05, 0.3)
+    robot.link.tick()
+    payload = robot.read(Kind.CMD).payload
+    assert COMMAND.unpack(payload) == pytest.approx((0.1, -0.05, 0.3, 1))
+    robot.now = 0.3
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload == bytes(12) + b'\x01\x00\x00\x00'
+    robot.link.set_auto(False)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload == bytes(16)
+
+
+@pytest.mark.parametrize('event', ['disarm', 'feedback_disarm', 'timeout', 'boot'])
+def test_auto_does_not_survive_disarm_or_session_reset(robot, event):
+    robot.start()
+    robot.state(flags=19)
+    robot.link.tick()
+    robot.read(Kind.CMD)
+    robot.link.set_auto(True)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload[12] == 1
+    if event == 'disarm':
+        assert robot.link.disarm()
+        robot.read(Kind.STOP)
+        for _ in range(3):
+            robot.link.tick()
+            robot.read(Kind.STOP)
+    elif event == 'timeout':
+        robot.now = 1.0
+        robot.link.tick()
+        hello = robot.read(Kind.HELLO)
+        assert not robot.link.status()['auto_locked']
+        robot.welcome(hello.payload)
+    elif event == 'boot':
+        robot.state(flags=3, boot=124)
+        robot.link.tick()
+        assert robot.read(Kind.CMD).payload[12] == 0
+        return
+    robot.state(flags=2)
+    robot.link.tick()
+    robot.state(flags=3)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload[12:] == bytes(4)
+
+
+def test_status_reports_v2_auto_lock_and_ps4_estop(robot):
+    assert robot.link.status()['version'] == 2
+    assert robot.link.status()['auto_locked'] is False
+    robot.start()
+    robot.state(flags=19)
+    robot.link.tick()
+    robot.read(Kind.CMD)
+    assert robot.link.status()['auto_locked'] is True
+    robot.state(flags=2, reason=10)
+    robot.link.tick()
+    assert robot.link.status()['stop_reason'] == 'ps4_estop'
+    assert robot.link.status()['auto_locked'] is False

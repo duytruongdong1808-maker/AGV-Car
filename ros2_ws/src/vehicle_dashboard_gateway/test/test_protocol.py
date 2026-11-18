@@ -94,3 +94,26 @@ def test_drive_controls_are_allowlisted(kind):
     assert validate_command(command) == command
     with pytest.raises(ProtocolError, match='unknown field'):
         validate_command({**command, 'vx': 0})
+
+
+@pytest.mark.parametrize('mode', ['manual', 'auto'])
+def test_drive_mode_command_accepts_only_exact_schema(mode):
+    command = {'type': 'set_drive_mode', 'requestId': 'mode-1', 'mode': mode}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'armed': True})
+
+
+@pytest.mark.parametrize('mode', ['Auto', '', None, True, 1, [], {}])
+def test_drive_mode_rejects_invalid_values(mode):
+    with pytest.raises(ProtocolError, match='mode'):
+        validate_command({'type': 'set_drive_mode', 'requestId': 'mode-1', 'mode': mode})
+
+
+def test_drive_mode_requires_mode_and_request_id():
+    for command in (
+        {'type': 'set_drive_mode', 'requestId': 'mode-1'},
+        {'type': 'set_drive_mode', 'mode': 'auto'},
+    ):
+        with pytest.raises(ProtocolError):
+            validate_command(command)

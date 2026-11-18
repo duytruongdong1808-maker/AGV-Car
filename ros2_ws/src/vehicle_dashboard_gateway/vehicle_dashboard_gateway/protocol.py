@@ -63,6 +63,12 @@ def validate_command(message: Any) -> dict[str, Any]:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
 
+    if kind == 'set_drive_mode':
+        _exact_keys(message, {'type', 'requestId', 'mode'})
+        if not isinstance(message['mode'], str) or message['mode'] not in {'manual', 'auto'}:
+            raise ProtocolError('mode must be manual or auto')
+        return {'type': kind, 'requestId': request_id, 'mode': message['mode']}
+
     if kind == 'lidar_motor':
         _exact_keys(message, {'type', 'requestId', 'action'})
         if message['action'] not in {'start', 'stop'}:

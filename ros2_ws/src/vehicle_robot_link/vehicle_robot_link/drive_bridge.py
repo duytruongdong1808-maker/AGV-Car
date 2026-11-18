@@ -22,7 +22,8 @@ from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from std_msgs.msg import String
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
@@ -48,6 +49,10 @@ class DriveBridge(Node):
         self._tf = TransformBroadcaster(self)
         self._status = self.create_publisher(String, '/robot/drive_state', 1)
         self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
+        self.create_subscription(
+            Bool, '/robot/drive/auto', self._on_auto,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         self.create_service(Trigger, '/robot/drive/arm', self._arm)
         self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
         # A single gateway client orders arm/disarm requests on one DDS writer.
@@ -57,6 +62,9 @@ class DriveBridge(Node):
 
     def _on_command(self, message: Twist) -> None:
         self._link.set_command(message.linear.x, message.linear.y, message.angular.z)
+
+    def _on_auto(self, message: Bool) -> None:
+        self._link.set_auto(message.data)
 
     def _arm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
         response.success = self._link.arm()

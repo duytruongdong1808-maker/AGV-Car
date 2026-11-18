@@ -76,7 +76,7 @@ def test_disarmed_time_does_not_count_and_missing_home_cannot_start():
     assert policy.start('manual') is None
 
 
-@pytest.mark.parametrize('end', ['cancel', 'disarm', 'ps4_takeover', 'succeeded'])
+@pytest.mark.parametrize('end', ['cancel', 'disarm', 'ps4_takeover', 'ps4_estop', 'succeeded'])
 def test_ending_return_restores_speed_and_does_not_restart_in_same_outage(end):
     policy = ReturnHomePolicy()
     policy.update(0, armed=True, present=False, loss=0.5, pose=HOME)
@@ -84,8 +84,11 @@ def test_ending_return_restores_speed_and_does_not_restart_in_same_outage(end):
     assert policy.start('l2') is None
     if end == 'disarm':
         policy.update(4, armed=False, present=False, loss=0.5)
-    elif end == 'ps4_takeover':
+    elif end in {'ps4_takeover', 'ps4_estop'}:
         policy.update(4, armed=True, present=False, loss=0.5, stop_reason=end)
+        assert not policy.armed
+        assert policy.reason == end
+        assert policy.start('manual') == 'Drive is not armed'
     else:
         policy.finish(end)
         assert policy.update(20, armed=True, present=False, loss=0.5) is None

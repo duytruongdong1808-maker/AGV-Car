@@ -12,9 +12,10 @@ from vehicle_dashboard_gateway.safety import ROBOT_ROS_MAX_AGE, RosFreshnessGate
 
 
 STATE = {
-    'version': 1,
+    'version': 2,
     'linked': True,
     'armed': False,
+    'auto_locked': False,
     'lease_age_ms': 14,
     'stop_reason': 'not_armed',
     'rtt_ms_p95': None,
@@ -35,6 +36,8 @@ def test_drive_state_web_message_uses_contract_and_expires():
         'type': 'drive_state', 'payload': dict(STATE, returning_home=False, home=None),
     }
     for malformed in ('{', '{}', json.dumps(dict(STATE, linked=1)),
+                      json.dumps(dict(STATE, version=1)),
+                      json.dumps(dict(STATE, auto_locked=1)),
                       json.dumps(dict(STATE, loss=float('nan')))):
         assert not cache.update(malformed, 4.9)
     assert cache.message(5.001) == absent
@@ -84,6 +87,7 @@ def gateway():
     messages = []
     node = SimpleNamespace(
         _mode='robot',
+        drive_mode='manual', _drive_boot_id=None, _mode_canceled_goals=set(),
         _lock=Lock(),
         _last_seen={},
         _drive_state=DriveStateCache(),
@@ -98,6 +102,7 @@ def gateway():
         _twist=lambda vector: vector,
         _web=SimpleNamespace(has_clients=False),
         _operator_publisher=SimpleNamespace(publish=messages.append),
+        _drive_auto_publisher=SimpleNamespace(publish=messages.append),
         messages=messages,
     )
     for name in (
@@ -105,6 +110,7 @@ def gateway():
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',
         '_should_poll_lidar',
+        '_change_drive_mode', '_reset_drive_mode_if_needed',
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node
