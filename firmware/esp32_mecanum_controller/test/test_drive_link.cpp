@@ -46,12 +46,13 @@ protected:
     }
 
     Received deliver(const Datagram& packet, Peer source = kPeer) {
-        return session.receive(packet.bytes, packet.size, source, 1234, reply);
+        return session.receive(packet.bytes, packet.size, source, 1234, reply, channel);
     }
 
     HmacSha256 key{kSecret};
     Session session{kSecret, kBoot, random_id};
     Datagram reply;
+    RemoteMailbox<std::mutex> channel;
 };
 unsigned DriveLink::draw = 0;
 
@@ -92,14 +93,14 @@ TEST_F(DriveLink, RejectsBadTagsAndMalformedFramesBeforeBinding) {
     }
     uint8_t oversized[kMaxDatagram + 1]{};
     std::memcpy(oversized, good.bytes, good.size);
-    EXPECT_EQ(session.receive(oversized, sizeof(oversized), kPeer, 0, reply), Received::Dropped);
-    EXPECT_EQ(session.receive(good.bytes, 19, kPeer, 0, reply), Received::Dropped);
-    EXPECT_EQ(session.receive(good.bytes, good.size - 1, kPeer, 0, reply), Received::Dropped);
+    EXPECT_EQ(session.receive(oversized, sizeof(oversized), kPeer, 0, reply, channel), Received::Dropped);
+    EXPECT_EQ(session.receive(good.bytes, 19, kPeer, 0, reply, channel), Received::Dropped);
+    EXPECT_EQ(session.receive(good.bytes, good.size - 1, kPeer, 0, reply, channel), Received::Dropped);
     EXPECT_EQ(deliver(make(Type::Hello, 1, 1)), Received::Dropped);
     EXPECT_EQ(deliver(make(Type::Hello, 0, 2)), Received::Dropped);
     EXPECT_EQ(session.counters().malformed, 11u);
     EXPECT_EQ(session.id(), 0u);
-    EXPECT_FALSE(session.state({}, reply));
+    EXPECT_FALSE(session.state({}, 1240, reply));
 }
 
 TEST_F(DriveLink, CommandsRequireBoundPeerSessionAndIncreasingSequence) {
@@ -142,13 +143,13 @@ TEST_F(DriveLink, NewHelloReplacesPeerAndClearsMailboxAndSequences) {
     EXPECT_EQ(session.peer().port, other.port);
     EXPECT_EQ(session.latest_command().seq, 0u);
     EXPECT_EQ(deliver(make(Type::Stop, kSession, 43)), Received::Dropped);
-    ASSERT_TRUE(session.state({}, reply));
+    ASSERT_TRUE(session.state({}, 1240, reply));
     EXPECT_EQ(read_u32(reply.bytes + 12), 2u);
     EXPECT_EQ(read_u32(reply.payload() + 8), 0u);
     EXPECT_EQ(deliver(make(Type::Arm, session.id(), 1), other), Received::Dropped);
     EXPECT_EQ(deliver(make(Type::Arm, session.id(), 2), other), Received::Command);
     session.disconnect();
-    EXPECT_FALSE(session.state({}, reply));
+    EXPECT_FALSE(session.state({}, 1240, reply));
     EXPECT_EQ(session.latest_command().seq, 0u);
 }
 
@@ -165,20 +166,103 @@ TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
     snapshot.stale = false;
     snapshot.odometry.valid = true;
     snapshot.ps4_connected = true;
-    snapshot.teleop.direction = Ps4Direction::kForward;
+    snapshot.ps4_active = true;
+    snapshot.remote.session = kSession;
+    snapshot.remote.reason = RemoteReason::NotArmed;
     snapshot.odometry.pose = {1, -2, 0.5f};
     snapshot.odometry.body_velocity = {-0.25f, 0.125f, -1};
-    ASSERT_TRUE(session.state(snapshot, reply));
+    ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f5243440106000044332211020000002c000000ddccbbaa01020304070000000602ffff"
+        "4f5243440106000044332211020000002c000000ddccbbaa010203040700000006020600"
         "0000803f000000c00000003f000080be0000003e000080bf01000100"
-        "5e202fd664e57617b807ea6c9c98c26f9ee1c4a27708677be2865db2f3191850");
-    snapshot.teleop.direction = Ps4Direction::kStopped;
-    ASSERT_TRUE(session.state(snapshot, reply));
+        "43eefa90dd01ff66431a4cd80f81f7e7b2ef0af749ade8fe5ba18c9b412ddf21");
+    snapshot.ps4_active = false;
+    ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(reply.payload()[12], 2u);
     snapshot.stale = true;
-    ASSERT_TRUE(session.state(snapshot, reply));
+    ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(reply.payload()[12], 0u);
+}
+
+TEST_F(DriveLink, AuthenticatedEventsReachTheLeaseInControlCycleOrder) {
+    RemoteLease lease;
+    auto cycle = [&] { lease.update(channel.take(), 1234, true, false, 0); };
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    cycle();
+    EXPECT_EQ(lease.status().reason, RemoteReason::SessionReplaced);
+    auto zero = make(Type::Cmd, kSession, 2);
+    std::memset(zero.payload(), 0, 12);
+    zero.seal(key, Type::Cmd, kSession, 2);
+    ASSERT_EQ(deliver(zero), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Arm, kSession, 3)), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 4)), Received::Command);
+    cycle();
+    EXPECT_TRUE(lease.status().motion_enabled);
+    ASSERT_EQ(deliver(make(Type::Stop, kSession, 5)), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 6)), Received::Command);
+    cycle();
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_EQ(lease.status().reason, RemoteReason::OperatorStop);
+    auto invalid = make(Type::Cmd, kSession, 7);
+    put_float(invalid.payload(), std::numeric_limits<float>::quiet_NaN());
+    invalid.seal(key, Type::Cmd, kSession, 7);
+    ASSERT_EQ(deliver(invalid), Received::InvalidCommand);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 8)), Received::Command);
+    cycle();
+    EXPECT_EQ(lease.status().reason, RemoteReason::InvalidCommand);
+}
+
+TEST_F(DriveLink, StateReportsOnlyTheCurrentControlLease) {
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    TelemetrySnapshot snapshot{};
+    snapshot.stale = false;
+    snapshot.remote.session = kSession;
+    ASSERT_TRUE(session.state(snapshot, 1240, reply));
+    EXPECT_EQ(reply.payload()[12], 0);
+    EXPECT_EQ(read_u16(reply.payload() + 14), 0xffff);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 2)), Received::Command);
+    snapshot.remote = {kSession, 6, RemoteReason::None, true, true};
+    ASSERT_TRUE(session.state(snapshot, 1240, reply));
+    EXPECT_EQ(reply.payload()[12], 9);
+    EXPECT_EQ(reply.payload()[13], 0);
+    EXPECT_EQ(read_u16(reply.payload() + 14), 6);
+    snapshot.remote.reason = RemoteReason::LeaseStop;
+    snapshot.remote.motion_enabled = false;
+    ASSERT_TRUE(session.state(snapshot, 1434, reply));
+    EXPECT_EQ(reply.payload()[12], 1);
+    EXPECT_EQ(reply.payload()[13], 3);
+    EXPECT_EQ(read_u16(reply.payload() + 14), 200);
+    snapshot.stale = true;
+    ASSERT_TRUE(session.state(snapshot, 100000, reply));
+    EXPECT_EQ(reply.payload()[12], 0);
+    EXPECT_EQ(reply.payload()[13], 8);
+    EXPECT_EQ(read_u16(reply.payload() + 14), 0xfffe);
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    snapshot.stale = false;
+    ASSERT_TRUE(session.state(snapshot, 100001, reply));
+    EXPECT_EQ(reply.payload()[12], 0);
+    EXPECT_EQ(reply.payload()[13], 7);
+    EXPECT_EQ(read_u16(reply.payload() + 14), 0xffff);
+}
+
+TEST_F(DriveLink, InvalidOwnerCommandRevokesWithoutAdvancingLastValidCmd) {
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 2)), Received::Command);
+    auto bad = make(Type::Cmd, kSession, 3);
+    put_float(bad.payload(), std::numeric_limits<float>::infinity());
+    bad.seal(key, Type::Cmd, kSession, 3);
+    EXPECT_EQ(deliver(bad, {kPeer.ip, 1}), Received::Dropped);
+    EXPECT_EQ(deliver(bad), Received::InvalidCommand);
+    EXPECT_EQ(deliver(bad), Received::Dropped);
+    auto malformed = make(Type::Cmd, kSession, 4);
+    put_u16(malformed.bytes + 16, 8);
+    EXPECT_EQ(deliver(malformed), Received::Dropped);
+    key.sign(malformed.bytes, malformed.size - kTagSize, malformed.bytes + malformed.size - kTagSize);
+    EXPECT_EQ(deliver(malformed), Received::InvalidCommand);
+    EXPECT_EQ(deliver(malformed), Received::Dropped);
+    ASSERT_TRUE(session.state({}, 1334, reply));
+    EXPECT_EQ(read_u32(reply.payload() + 8), 2u);
+    EXPECT_EQ(read_u16(reply.payload() + 14), 100u);
 }
 
 TEST(DriveLinkHmac, LongSecretAndTwoBlockPaddingMatchReference) {

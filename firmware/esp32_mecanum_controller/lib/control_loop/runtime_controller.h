@@ -20,6 +20,9 @@ struct ControlCycleInput {
     bool wake_late = false;
     ControlClock clock_us = nullptr;
 
+    RemoteInput remote{};
+    uint64_t (*clock_ms)() = nullptr;
+
     uint32_t current_us() const { return clock_us != nullptr ? clock_us() : now_us; }
 };
 
@@ -54,8 +57,14 @@ public:
         update_odometry(input.sample);
         const uint32_t command_us = input.current_us();
         recheck_command_health(input.sample, command_us);
-        select_command(input.sample);
-        update_actuators(input.sample, command_us);
+        select_command(input, command_us);
+        const uint32_t actuation_us = input.current_us();
+        recheck_command_health(input.sample, actuation_us);
+        if (!health_.control_deadline_ok ||
+            (!health_.ps4_connected && !remote_.status().motion_enabled)) {
+            control_.set_agent_connected(false);
+        }
+        update_actuators(input.sample, actuation_us);
         refresh_snapshot(input.current_us());
     }
 
@@ -154,14 +163,26 @@ private:
         health_.ps4_connected = ps4_live(sample, now_us);
     }
 
-    void select_command(const OrcHardwareSample& sample) {
-        const bool ps4_command_live = outputs_safe() && health_.ps4_connected;
-        control_.set_agent_connected(ps4_command_live);
-        if (ps4_command_live) {
+    void select_command(const ControlCycleInput& input, uint32_t now_us) {
+        const auto& sample = input.sample;
+        const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
+        latest_.ps4_active = health_.ps4_connected && sample.gamepad.active();
+        remote_.update(input.remote, now_ms, outputs_safe() && calibration_ready_,
+                       latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000);
+        const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced;
+        const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected && !force_stop;
+        control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
+        if (remote_.status().motion_enabled) {
+            latest_.teleop.twist = remote_.output();
+            latest_.teleop.translation_speed_mps = std::hypot(remote_.output().vx, remote_.output().vy);
+            latest_.teleop.yaw_radps = remote_.output().wz;
+            control_.on_command(remote_.output(), now_us);
+        } else if (ps4_live) {
             latest_.teleop = mapper_.map_with_details(
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
         }
+        suppress_conveyor_ = force_stop;
     }
 
     void update_actuators(const OrcHardwareSample& sample, uint32_t now_us) {
@@ -169,6 +190,10 @@ private:
             request_stop(StopReason::kDiagnosticMode);
         } else {
             latest_.stop_reason = control_.update(now_us);
+            if (latest_.stop_reason == StopReason::kHardwareNotMeasured ||
+                latest_.stop_reason == StopReason::kInvalidCommand) {
+                remote_.disarm(RemoteReason::Interlock);
+            }
             wheel_stop_attempted_ = control_.stop_attempted();
             motor_faulted_ = latest_.stop_reason == StopReason::kMotorIoFailure;
             update_conveyor(sample);
@@ -181,7 +206,7 @@ private:
 
     void update_conveyor(const OrcHardwareSample& sample) {
         ConveyorInterlocks interlocks;
-        interlocks.ps4_live = health_.ps4_connected;
+        interlocks.ps4_live = health_.ps4_connected && !suppress_conveyor_;
         interlocks.motor_driver_ready = health_.motor_driver_ready;
         interlocks.motor_driver_io_ok = last_hw_.motor_driver_io_ok;
         interlocks.heartbeat_alive = health_.heartbeat_alive && health_.control_deadline_ok;
@@ -197,6 +222,7 @@ private:
     // The only full-stop policy in this controller. Lower-level stop attempts
     // are recorded, including failures; retry is on the next control cycle.
     void request_stop(StopReason reason) {
+        remote_.disarm(RemoteReason::Interlock);
         control_.set_agent_connected(false);
         if (!wheel_stop_attempted_) {
             wheel_stop_attempted_ = true;
@@ -226,6 +252,8 @@ private:
         const TwistCmd& command = latest_.teleop.twist;
         const bool active = std::fabs(command.vx) > 1e-4f ||
             std::fabs(command.vy) > 1e-4f || std::fabs(command.wz) > 1e-4f;
+        latest_.remote = remote_.status();
+        health_.remote_enabled = latest_.remote.motion_enabled;
         latest_.state = state_machine_.update(diagnostic_, calibration_ready_,
             health_, active && latest_.stop_reason == StopReason::kNone);
         latest_.fault = state_machine_.fault();
@@ -251,6 +279,8 @@ private:
     Odometry& odometry_;
     Ps4Mapper& mapper_;
     ConveyorControl conveyor_control_;
+    RemoteLease remote_;
+    bool suppress_conveyor_ = false;
     const bool calibration_ready_;
     const bool diagnostic_;
     RuntimeHeartbeat heartbeat_{250000};

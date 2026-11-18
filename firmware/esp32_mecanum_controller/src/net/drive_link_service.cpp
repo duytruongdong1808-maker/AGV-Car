@@ -2,6 +2,7 @@
 
 #include <WiFi.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 
 #if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
@@ -24,8 +25,8 @@ bool secret_configured() {
 
 }  // namespace
 
-DriveLinkService::DriveLinkService(const ITelemetrySource& telemetry, Print& log)
-    : telemetry_(telemetry), session_(kSecret, esp_random(), esp_random), enabled_(secret_configured()) {
+DriveLinkService::DriveLinkService(const ITelemetrySource& telemetry, RemoteChannel& channel, Print& log)
+    : telemetry_(telemetry), channel_(channel), session_(kSecret, esp_random(), esp_random), enabled_(secret_configured()) {
     if (!enabled_)
         log.println("Drive link disabled: ORC_DRIVE_LINK_SECRET requires at least 32 ASCII characters.");
 }
@@ -45,6 +46,7 @@ void DriveLinkService::service() {
         if (listening_) {
             udp_.stop();
             session_.disconnect();
+            channel_.replace_session(0);
             listening_ = false;
         }
         next_bind_ms_ = now;
@@ -69,16 +71,21 @@ void DriveLinkService::service() {
         const int count = std::min(size, static_cast<int>(sizeof(input)));
         const int received = udp_.read(input, count);
         udp_.flush();  // Discard the remainder of an oversized datagram.
-        if (received == count &&
-            session_.receive(input, count, source, now, reply) == drive_link::Received::Welcome) {
-            send(reply);
-            next_state_ms_ = now + kStatePeriodMs;
+        if (received == count) {
+            const auto result = session_.receive(input, count, source,
+                                                 esp_timer_get_time() / 1000, reply, channel_);
+            if (result == drive_link::Received::Welcome) {
+                send(reply);
+                next_state_ms_ = now + kStatePeriodMs;
+            }
         }
     }
 
     if (session_.id() && static_cast<int32_t>(now - next_state_ms_) >= 0) {
         // Keep the 20 Hz phase, skipping missed slots after a slow HTTP poll.
         next_state_ms_ += ((now - next_state_ms_) / kStatePeriodMs + 1) * kStatePeriodMs;
-        if (session_.state(telemetry_.read_snapshot(micros()), reply)) send(reply);
+        if (session_.state(telemetry_.read_snapshot(micros()), esp_timer_get_time() / 1000, reply))
+            send(reply);
+        else channel_.replace_session(0);
     }
 }

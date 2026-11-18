@@ -5,6 +5,7 @@
 #include "control_loop/runtime_state.h"
 #include "diagnostic/resource_metrics.h"
 #include "teleop/ps4_mapper.h"
+#include "teleop/remote_lease.h"
 
 struct TelemetrySnapshot {
     uint32_t captured_at_us = 0;
@@ -32,6 +33,8 @@ struct TelemetrySnapshot {
 
     float battery_v = 0.0f;
     Ps4MapResult teleop{};
+    RemoteStatus remote{};
+    bool ps4_active = false;
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int conveyor_percent = 0;
     OdometryTelemetry odometry{};

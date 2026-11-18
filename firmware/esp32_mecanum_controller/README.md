@@ -304,7 +304,7 @@ The serial console reports the Wi-Fi state and IP every 10 seconds. Set
 `VITE_ROBOT_BASE_URL` in `dashboard/.env.local` to the printed IP if
 `orc-k2.local` does not resolve on the PC, then restart the dashboard.
 
-### ROS drive link (observe only)
+### Remote driving over the ROS drive link
 
 Set `ORC_DRIVE_LINK_SECRET` in the ignored `include/wifi_secrets.h` to a
 per-robot secret of at least 32 ASCII characters, then rebuild. Put the same
@@ -315,7 +315,25 @@ The bridge sends an HMAC-SHA256 authenticated HELLO to UDP port 8771. WELCOME
 echoes its nonce and assigns a session to that source IP and port. A new HELLO
 replaces the session. The Wi-Fi task streams authenticated STATE to the current
 peer at 20 Hz, including odometry, PS4 activity and the last accepted CMD sequence.
-CMD, ARM and STOP update a Wi-Fi-task mailbox. Remote motion stays disabled.
+On the normal firmware, send a zero body-frame CMD, then ARM while that CMD
+is at most 200 ms old. Check STATE bit 0 for arm acceptance and bit 3 for a
+fresh, enabled lease. A connected, idle PS4 allows arming. Any live stick
+outside the 12% dead zone, digital button or analog trigger disarms remote
+control in the same cycle. Arming requires 125 ms without PS4 activity.
+
+Send CMD at 20 Hz, including zeros while idle. At 200 ms without a valid CMD
+the wheels stop. A fresh CMD can resume motion until the 1000 ms disarm
+deadline. STOP, session replacement, an invalid owner CMD, or a drive
+interlock fault requires another explicit ARM. After an interlock fault,
+allow one healthy control cycle before sending ARM. Boot starts disarmed.
+STATE reports CMD age in milliseconds (0xFFFF before the first valid CMD)
+and the numeric stop reason defined by drive link v1.
+
+The ESP32 limits translation to 0.10 m/s across both axes and yaw to
+0.30 rad/s. Speed increases are limited to 0.5 m/s² and 1.5 rad/s².
+Reductions and stops take effect immediately. Remote CMD controls the wheels
+only. For bench qualification, lift the wheels and verify stop latency and
+PS4 takeover with a physical cutoff available.
 
 ## Key source files
 

@@ -2,17 +2,19 @@
 
 #include <WiFiUdp.h>
 
+#include "app/task_channels.h"
 #include "drive_link/session.h"
 
 class DriveLinkService {
 public:
-    DriveLinkService(const ITelemetrySource& telemetry, Print& log);
+    DriveLinkService(const ITelemetrySource& telemetry, RemoteChannel& channel, Print& log);
     void service();
 
 private:
     void send(const drive_link::Datagram& packet);
 
     const ITelemetrySource& telemetry_;
+    RemoteChannel& channel_;
     drive_link::Session session_;
     WiFiUDP udp_;
     bool enabled_;

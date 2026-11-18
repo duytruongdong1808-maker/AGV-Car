@@ -45,6 +45,13 @@ constexpr int kTeleopDeadzonePercent = 12;
 // PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
 constexpr int8_t kTeleopTurnDirection = -1;
 
+constexpr float kRemoteMaxLinearMps = 0.10f;
+constexpr float kRemoteMaxYawRadps = 0.30f;
+constexpr float kRemoteMaxLinearAccelMps2 = 0.5f;
+constexpr float kRemoteMaxYawAccelRadps2 = 1.5f;
+constexpr uint16_t kRemoteLeaseStopMs = 200;
+constexpr uint16_t kRemoteLeaseDisarmMs = 1000;
+
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,
 // not vehicle measurements and never unlock the drivetrain or odometry.
 constexpr float kEncoderSafetyMaxWheelVelocityMps = 3.0f;

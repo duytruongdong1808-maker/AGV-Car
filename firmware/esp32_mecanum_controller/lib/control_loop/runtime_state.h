@@ -25,6 +25,7 @@ enum class RuntimeFault : uint8_t {
 struct RuntimeHealth {
     bool motor_driver_ready = false;
     bool ps4_connected = false;
+    bool remote_enabled = false;
     bool imu_ready = false;
     bool odometry_degraded = false;
     bool heartbeat_alive = true;
@@ -84,7 +85,7 @@ public:
         } else if (!health.control_deadline_ok) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kControlDeadlineMissed;
-        } else if (!health.ps4_connected) {
+        } else if (!health.ps4_connected && !health.remote_enabled) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kCommandSourceUnavailable;
         } else if (!health.heartbeat_alive) {
