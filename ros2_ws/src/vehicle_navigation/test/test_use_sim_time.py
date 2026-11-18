@@ -299,6 +299,8 @@ def test_direct_launch_nodes_receive_selected_sim_time(
         'map': '/tmp/test-map.yaml',
         'autostart': 'true',
         'params_file': '/tmp/test-nav2-params.yaml',
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+        'real_robot': 'false',
     })
 
     bringup_actions = (
@@ -308,7 +310,7 @@ def test_direct_launch_nodes_receive_selected_sim_time(
         launch_modules['simulation'].generate_launch_description().entities
     )
     navigation_actions = (
-        launch_modules['navigation'].generate_launch_description().entities
+        launch_modules['navigation']._navigation_actions(context)
     )
     slam_actions = launch_modules['slam'].generate_launch_description().entities
     localization_actions = launch_modules['localization']._start_localization(
@@ -354,3 +356,45 @@ def test_direct_launch_nodes_receive_selected_sim_time(
     )
     assert _include_use_sim_time(navigation_include, context) == requested_value
     assert _include_use_sim_time(slam_include, context) == requested_value
+
+
+def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
+    """Inspect the final live-SLAM Nav2 parameters for the real robot."""
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'false', 'autostart': 'true', 'real_robot': 'true',
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params_real.yaml'),
+    })
+    group, = launch_modules['navigation']._navigation_actions(context)
+    include = next(a for a in group.get_sub_entities() if hasattr(a, 'launch_arguments'))
+    source = include.launch_description_source
+    source.get_launch_description(context)
+    assert Path(source.location).name == 'navigation_launch.py'
+    arguments = dict(include.launch_arguments)
+    path = Path(arguments['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    for name in ('local_costmap', 'global_costmap'):
+        costmap = params[name][name]['ros__parameters']
+        assert costmap['use_sim_time'] is False
+        assert yaml.safe_load(costmap['footprint']) == [
+            [0.273, 0.161], [0.273, -0.161], [-0.273, -0.161], [-0.273, 0.161],
+        ]
+    mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert [mppi[key] for key in ('vx_max', 'vx_min', 'vy_max', 'wz_max')] == [
+        0.10, -0.10, 0.10, 0.30,
+    ]
+    smoother = params['velocity_smoother']['ros__parameters']
+    assert smoother['max_velocity'] == [0.10, 0.10, 0.30]
+    assert smoother['min_velocity'] == [-0.10, -0.10, -0.30]
+    monitor = params['collision_monitor']['ros__parameters']
+    assert monitor['cmd_vel_in_topic'] == '/robot/nav2/cmd_vel_limited'
+    assert monitor['cmd_vel_out_topic'] == '/cmd_vel_navigation'
+    navigator = params['bt_navigator']['ros__parameters']
+    assert navigator['navigators'] == ['navigate_to_pose']
+    assert navigator['navigate_to_pose']['plugin'] == 'nav2_bt_navigator::NavigateToPoseNavigator'

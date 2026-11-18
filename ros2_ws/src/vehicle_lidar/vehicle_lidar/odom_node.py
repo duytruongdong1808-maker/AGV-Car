@@ -28,6 +28,7 @@ def main(args=None):
             self.declare_parameter("max_sample_age_s", 0.5)
             self.declare_parameter("odom_frame", "odom")
             self.declare_parameter("base_frame", "base_footprint")
+            self.declare_parameter("publish_odometry", True)
             self.declare_parameter("publish_tf", True)
             self.declare_parameter("publish_hardware_status", True)
             self.declare_parameter("pose_variances", [0.05, 0.05, 0.1])
@@ -46,19 +47,23 @@ def main(args=None):
                 raise ValueError("Odometry and base frames must be non-empty and distinct")
             self.pose_cov = planar_covariance(self.get_parameter("pose_variances").value)
             self.twist_cov = planar_covariance(self.get_parameter("twist_variances").value)
-            self.publisher = self.create_publisher(Odometry, "/odom", 10)
+            publish_odometry = self.get_parameter("publish_odometry").value
+            self.publisher = (self.create_publisher(Odometry, "/odom", 10)
+                              if publish_odometry else None)
             self.health_publisher = (self.create_publisher(String, "/robot/hardware_status", 1)
                                      if self.get_parameter("publish_hardware_status").value
                                      else None)
             self.broadcaster = (TransformBroadcaster(self)
-                                if self.get_parameter("publish_tf").value else None)
+                                if publish_odometry and self.get_parameter("publish_tf").value
+                                else None)
             self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orc-telemetry")
             self.pending = None
             self.next_poll = 0.0
             self.period = 1.0 / rate
             self.last_error = None
             self.create_timer(min(self.period, 0.02), self.poll)
-            self.get_logger().info(f"Waiting for valid ORC odometry telemetry at {self.url}")
+            telemetry = "odometry telemetry" if publish_odometry else "hardware status"
+            self.get_logger().info(f"Waiting for valid ORC {telemetry} at {self.url}")
 
         def poll(self):
             if self.pending is not None and self.pending.done():
@@ -69,10 +74,11 @@ def main(args=None):
                         data = hardware_status_message(status, age)
                         if data is not None:
                             self.health_publisher.publish(String(data=data))
-                    sample = validate_odometry(status, acquired)
-                    if not 0 <= age <= self.max_age:
-                        raise ValueError(f"Telemetry sample is too old ({age:.3f}s)")
-                    self.publish_sample(sample, age)
+                    if self.publisher:
+                        sample = validate_odometry(status, acquired)
+                        if not 0 <= age <= self.max_age:
+                            raise ValueError(f"Telemetry sample is too old ({age:.3f}s)")
+                        self.publish_sample(sample, age)
                     if self.last_error:
                         self.get_logger().info("ORC odometry telemetry recovered")
                     self.last_error = None

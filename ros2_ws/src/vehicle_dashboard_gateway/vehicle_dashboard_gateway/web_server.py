@@ -7,12 +7,12 @@ from concurrent.futures import Future
 import hmac
 from pathlib import Path
 import threading
-from typing import Any, Callable
+from typing import Any, AsyncIterator, Callable
 
 from aiohttp import web, WSMsgType
 
+from .command_session import run_commands
 from .protocol import ack, MAX_MESSAGE_BYTES, ProtocolError, validate_authenticate
-from .protocol import validate_command
 from .security import ALLOWED_HOSTS, LOOPBACK_HOST, LOOPBACK_PORT
 from .security import load_json_object, valid_origin
 
@@ -94,17 +94,13 @@ class DashboardWebServer:
         """True while an authenticated dashboard is connected."""
         return bool(self._clients)
 
-    async def _await_dispatch(self, command: dict[str, Any]) -> dict[str, Any]:
-        saving_map = command['type'] == 'save_map'
-        try:
-            return await asyncio.wait_for(
-                asyncio.wrap_future(self.dispatch(command)),
-                timeout=15.0 if saving_map else 2.0,
-            )
-        except asyncio.TimeoutError:
-            if saving_map:
-                return {'error': 'map save timed out'}
-            raise
+    @staticmethod
+    async def _text_frames(socket: web.WebSocketResponse) -> AsyncIterator[str]:
+        async for message in socket:
+            if message.type is WSMsgType.TEXT:
+                yield message.data
+            elif message.type in {WSMsgType.ERROR, WSMsgType.CLOSE, WSMsgType.CLOSED}:
+                break
 
     async def _websocket(self, request: web.Request) -> web.StreamResponse:
         if not valid_origin(request.headers.get('Origin')):
@@ -147,22 +143,7 @@ class DashboardWebServer:
             # Make the socket broadcast-eligible only after its initial full
             # snapshot is sent. Keep this registration block await-free.
             self._clients.add(socket)
-            async for message in socket:
-                if message.type is WSMsgType.TEXT:
-                    request_id = 'invalid'
-                    try:
-                        parsed = load_json_object(message.data)
-                        if isinstance(parsed.get('requestId'), str):
-                            request_id = parsed['requestId'][:128]
-                        command = validate_command(parsed)
-                        result = await self._await_dispatch(command)
-                        await socket.send_json(
-                            ack(command['requestId'], error=result.get('error'))
-                        )
-                    except (ProtocolError, asyncio.TimeoutError) as exc:
-                        await socket.send_json(ack(request_id, error=str(exc)))
-                elif message.type in {WSMsgType.ERROR, WSMsgType.CLOSE, WSMsgType.CLOSED}:
-                    break
+            await run_commands(self._text_frames(socket), self.dispatch, socket.send_json)
         finally:
             self._connecting = False
             self._clients.discard(socket)

@@ -92,7 +92,7 @@ def test_http_odometry_publishes_matching_tf_and_recovers_after_invalid_data(mon
         rclpy.shutdown()
 
 
-def check_hardware_status(monkeypatch, valid=True, enabled=True):
+def check_hardware_status(monkeypatch, valid=True, enabled=True, publish_odometry=True):
     monkeypatch.setenv("ROS_DOMAIN_ID", str(200 + os.getpid() % 30))
     payload = telemetry()
     payload["odometry"]["valid"] = valid
@@ -118,8 +118,9 @@ def check_hardware_status(monkeypatch, valid=True, enabled=True):
     process = subprocess.Popen([
         sys.executable, "-m", "vehicle_lidar.odom_node", "--ros-args", "-p",
         f"telemetry_url:=http://127.0.0.1:{server.server_port}/status", "-p",
-        "poll_hz:=0.1", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
-        f"publish_hardware_status:={str(enabled).lower()}",
+        "poll_hz:=0.01", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
+        f"publish_hardware_status:={str(enabled).lower()}", "-p",
+        f"publish_odometry:={str(publish_odometry).lower()}",
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
     node = rclpy.create_node("orc_hardware_acceptance")
@@ -136,14 +137,18 @@ def check_hardware_status(monkeypatch, valid=True, enabled=True):
         return False
 
     try:
-        assert spin_until(lambda: bool(requests) and node.count_publishers("/odom") > 0 and (
-            not enabled or node.count_publishers("/robot/hardware_status") > 0))
+        assert spin_until(lambda: bool(requests) and (
+            not publish_odometry or node.count_publishers("/odom") > 0
+        ) and (not enabled or node.count_publishers("/robot/hardware_status") > 0))
         release.set()
         assert spin_until(lambda: bool(health if enabled else odometry))
         spin_until(lambda: False, timeout=0.5)
         assert requests == ["/status"]
         assert len(health) == int(enabled)
-        assert len(odometry) == int(valid)
+        assert len(odometry) == int(valid and publish_odometry)
+        if not publish_odometry:
+            assert node.count_publishers("/odom") == 0
+            assert node.count_publishers("/tf") == 0
         if enabled:
             message = json.loads(health[0].data)
             assert message["version"] == 1
@@ -169,3 +174,8 @@ def test_health_published_when_odometry_invalid(monkeypatch):
 
 def test_health_disabled_by_parameter(monkeypatch):
     check_hardware_status(monkeypatch, enabled=False)
+
+
+def test_health_only_mode_does_not_advertise_odometry_or_tf(monkeypatch):
+    """Keep hardware health available when the drive bridge owns odometry."""
+    check_hardware_status(monkeypatch, publish_odometry=False)

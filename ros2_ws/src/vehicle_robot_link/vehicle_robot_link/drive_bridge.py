@@ -1,0 +1,123 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Expose the authenticated drive link as ROS commands, odometry and services."""
+
+import json
+import math
+
+from geometry_msgs.msg import TransformStamped, Twist
+from nav_msgs.msg import Odometry
+import rclpy
+from rclpy.executors import ExternalShutdownException
+from rclpy.node import Node
+from std_msgs.msg import String
+from std_srvs.srv import SetBool, Trigger
+from tf2_ros import TransformBroadcaster
+
+from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
+from .session import DriveSession, PERIOD
+
+
+class DriveBridge(Node):
+    """Connect the robot drive link to the mux and ROS feedback consumers."""
+
+    def __init__(self) -> None:
+        """Set up the link, topic endpoints and arm/disarm services."""
+        super().__init__('drive_bridge')
+        host = self.declare_parameter('robot_host', 'orc-k2.local').value
+        path = self.declare_parameter('secret_file', DEFAULT_SECRET_FILE).value
+        try:
+            secret = read_secret(path)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.get_logger().error(f'Drive link disabled: {exc}')
+            secret = None
+        self._link = DriveSession(secret, (host, PORT))
+        self._odometry = self.create_publisher(Odometry, '/odom', 10)
+        self._tf = TransformBroadcaster(self)
+        self._status = self.create_publisher(String, '/robot/drive_state', 1)
+        self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
+        self.create_service(Trigger, '/robot/drive/arm', self._arm)
+        self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
+        # A single gateway client orders arm/disarm requests on one DDS writer.
+        self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
+        self.create_timer(PERIOD, self._tick)
+        self.create_timer(0.1, self._publish_status)
+
+    def _on_command(self, message: Twist) -> None:
+        self._link.set_command(message.linear.x, message.linear.y, message.angular.z)
+
+    def _arm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
+        response.success = self._link.arm()
+        response.message = 'Arm requested' if response.success else 'Drive is not ready to arm'
+        return response
+
+    def _disarm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
+        response.success = self._link.disarm()
+        response.message = 'Stop requested' if response.success else 'Could not send drive STOP'
+        return response
+
+    def _set_armed(self, request: SetBool.Request, response: SetBool.Response) -> SetBool.Response:
+        return self._arm(request, response) if request.data else self._disarm(request, response)
+
+    def _tick(self) -> None:
+        sample = self._link.tick()
+        if sample is not None:
+            self._publish_odometry(sample)
+
+    def _publish_status(self) -> None:
+        self._status.publish(String(data=json.dumps(self._link.status())))
+
+    def _publish_odometry(self, sample: State) -> None:
+        message = Odometry()
+        message.header.stamp = self.get_clock().now().to_msg()
+        message.header.frame_id = 'odom'
+        message.child_frame_id = 'base_footprint'
+        message.pose.pose.position.x = sample.x
+        message.pose.pose.position.y = sample.y
+        message.pose.pose.orientation.z = math.sin(sample.yaw * 0.5)
+        message.pose.pose.orientation.w = math.cos(sample.yaw * 0.5)
+        message.twist.twist.linear.x = sample.vx
+        message.twist.twist.linear.y = sample.vy
+        message.twist.twist.angular.z = sample.wz
+        self._odometry.publish(message)
+
+        transform = TransformStamped()
+        transform.header = message.header
+        transform.child_frame_id = message.child_frame_id
+        transform.transform.translation.x = sample.x
+        transform.transform.translation.y = sample.y
+        transform.transform.rotation = message.pose.pose.orientation
+        self._tf.sendTransform(transform)
+
+    def close(self) -> None:
+        """Stop the robot link before tearing down ROS interfaces."""
+        self._link.close()
+
+
+def main(args: list[str] | None = None) -> None:
+    """Run the ROS drive bridge until the process or ROS context shuts down."""
+    rclpy.init(args=args)
+    node = None
+    try:
+        node = DriveBridge()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        if node is not None:
+            node.close()
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
