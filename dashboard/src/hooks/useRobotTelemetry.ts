@@ -8,6 +8,11 @@ import {
   type LidarMotorAction,
 } from "../lib/lidarMotor";
 import {
+  driveMessage,
+  parseDriveState,
+  type DriveCommand,
+} from "../lib/robotDrive";
+import {
   connectRosGateway,
   type RosGatewayController,
 } from "../services/rosGatewayConnection";
@@ -19,8 +24,10 @@ import type {
 } from "../types/telemetry";
 
 const STALE_AFTER_MS = 1_600;
+const DRIVE_STATE_STALE_AFTER_MS = 1_000;
 const MAX_SAMPLES = 90;
 const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
+const DRIVE_COMMAND_TIMEOUT_MS = 4_000;
 // Longer than the gateway's 15 s save_map deadline so its error text arrives first.
 const SAVE_MAP_TIMEOUT_MS = 16_000;
 
@@ -73,6 +80,7 @@ export interface RobotTelemetryControls {
   /** ROS sessions only: resolves with an error message, or null on success. */
   sendLidarMotor: (action: LidarMotorAction) => Promise<string | null>;
   saveMap: () => Promise<string | null>;
+  sendDriveCommand: (command: DriveCommand) => Promise<string | null>;
 }
 
 export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
@@ -96,6 +104,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
   useEffect(() => {
     let active = true;
     let staleTimer: ReturnType<typeof setInterval> | undefined;
+    let driveStateTimer: ReturnType<typeof setTimeout> | undefined;
 
     const acceptSnapshot = (telemetry: RobotTelemetry, mode?: RosSessionMode) => {
       const receivedAt = Date.now();
@@ -177,6 +186,18 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               if (active) setState((previous) => ({ ...previous, lidarMotor }));
               return;
             }
+            if (message?.type === "drive_state") {
+              if (!active) return;
+              const driveState = parseDriveState(message.payload);
+              clearTimeout(driveStateTimer);
+              setState((previous) => ({ ...previous, driveState }));
+              if (driveState) {
+                driveStateTimer = setTimeout(() => {
+                  setState((previous) => ({ ...previous, driveState: null }));
+                }, DRIVE_STATE_STALE_AFTER_MS);
+              }
+              return;
+            }
             if (message?.type === "ack") {
               const ack = message as {
                 requestId?: string;
@@ -220,12 +241,14 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             lastSnapshotAt = 0;
             authenticatedAt = 0;
             if (!active) return;
+            clearTimeout(driveStateTimer);
             setState((previous) => ({
               ...previous,
               connection: "disconnected",
               telemetry: null,
               hardware: null,
               lidarMotor: null,
+              driveState: null,
               lastPacketAt: null,
               error,
             }));
@@ -251,6 +274,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       return () => {
         active = false;
         if (staleTimer) clearInterval(staleTimer);
+        clearTimeout(driveStateTimer);
         disconnect();
         gatewayRef.current = null;
       };
@@ -259,24 +283,43 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
   }, [gatewayToken]);
 
   const sendCommand = useCallback(
-    (type: "lidar_motor" | "save_map", action?: LidarMotorAction) =>
+    (
+      command:
+        | DriveCommand
+        | { type: "lidar_motor"; action: LidarMotorAction }
+        | { type: "save_map" },
+    ) =>
       new Promise<string | null>((resolve) => {
         nextRequest.current += 1;
-        const lidar = type === "lidar_motor";
-        const requestId = `${lidar ? "lidar" : "map"}-${nextRequest.current}`;
-        const sent = gatewayRef.current?.send({
-          type,
-          requestId,
-          ...(action === undefined ? {} : { action }),
-        });
+        const { type } = command;
+        const prefix =
+          type === "lidar_motor" ? "lidar" : type === "save_map" ? "map" : "drive";
+        const requestId = `${prefix}-${nextRequest.current}`;
+        const message =
+          command.type === "lidar_motor"
+            ? { type, requestId, action: command.action }
+            : command.type === "save_map"
+              ? { type, requestId }
+              : driveMessage(command, requestId);
+        const sent = gatewayRef.current?.send(message);
         if (!sent) {
           resolve("Not connected to the ROS gateway");
           return;
         }
+        if (type === "teleop_heartbeat") {
+          resolve(null);
+          return;
+        }
+        const timeout =
+          type === "save_map"
+            ? SAVE_MAP_TIMEOUT_MS
+            : type === "lidar_motor"
+              ? LIDAR_COMMAND_TIMEOUT_MS
+              : DRIVE_COMMAND_TIMEOUT_MS;
         const timer = setTimeout(() => {
           pendingAcks.current.delete(requestId);
           resolve("No reply from the ROS gateway");
-        }, lidar ? LIDAR_COMMAND_TIMEOUT_MS : SAVE_MAP_TIMEOUT_MS);
+        }, timeout);
         pendingAcks.current.set(requestId, (error) => {
           clearTimeout(timer);
           resolve(error);
@@ -285,10 +328,10 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     [],
   );
   const sendLidarMotor = useCallback(
-    (action: LidarMotorAction) => sendCommand("lidar_motor", action),
+    (action: LidarMotorAction) => sendCommand({ type: "lidar_motor", action }),
     [sendCommand],
   );
-  const saveMap = useCallback(() => sendCommand("save_map"), [sendCommand]);
+  const saveMap = useCallback(() => sendCommand({ type: "save_map" }), [sendCommand]);
 
-  return { ...state, sendLidarMotor, saveMap };
+  return { ...state, sendLidarMotor, saveMap, sendDriveCommand: sendCommand };
 }

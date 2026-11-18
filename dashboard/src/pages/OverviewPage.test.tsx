@@ -135,16 +135,21 @@ describe("overview map saving", () => {
         theme="dark"
         health={{ ...ATTENTION, mode }}
         onSaveMap={() => Promise.resolve(null)}
+      onDriveCommand={() => Promise.resolve(null)}
       />,
     );
 
   it("shows Save map in a robot session", () => {
-    expect(render("ros2", "robot")).toMatch(/<button[^>]*>Save map<\/button>/);
+    const markup = render("ros2", "robot");
+    expect(markup).toMatch(/<button[^>]*>Save map<\/button>/);
+    expect(markup).toContain("Robot drive");
+    expect(markup).toContain("Link lost");
   });
 
   it("omits Save map and marks hardware inapplicable in simulation", () => {
     const markup = render("ros2", "simulation");
     expect(markup).not.toContain("Save map");
+    expect(markup).not.toContain("Robot drive");
     expect(markup).toContain("Not in simulation");
   });
 

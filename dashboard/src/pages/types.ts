@@ -1,5 +1,6 @@
 import type { EffectiveTheme } from "../app/useTheme";
 import type { HealthPanelModel } from "../lib/healthPanel";
+import type { DriveCommand, DriveState } from "../lib/robotDrive";
 import type { LidarMotorAction, LidarMotorState } from "../lib/lidarMotor";
 import type {
   ConnectionState,
@@ -24,4 +25,6 @@ export interface PageProps {
   lidarMotor?: LidarMotorState | null;
   onLidarMotor?: (action: LidarMotorAction) => Promise<string | null>;
   onSaveMap?: () => Promise<string | null>;
+  driveState?: DriveState | null;
+  onDriveCommand?: (command: DriveCommand) => Promise<string | null>;
 }

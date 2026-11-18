@@ -98,6 +98,8 @@ export default function App() {
             lidarMotor={telemetryState.lidarMotor}
             onLidarMotor={telemetryState.sendLidarMotor}
             onSaveMap={telemetryState.saveMap}
+            driveState={telemetryState.driveState}
+            onDriveCommand={telemetryState.sendDriveCommand}
           />
         </div>
       </main>

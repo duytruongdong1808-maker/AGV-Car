@@ -1,4 +1,5 @@
 import { MapLocationCard } from "../components/cards";
+import { DrivePanel } from "../components/DrivePanel";
 import { LidarMotorControl } from "../components/LidarMotorControl";
 import { MotionStrip } from "../components/MotionStrip";
 import { RobotTwinPanel } from "../components/RobotTwinPanel";
@@ -15,23 +16,30 @@ export function OverviewPage({
   lidarMotor,
   onLidarMotor,
   onSaveMap,
+  driveState,
+  onDriveCommand,
 }: PageProps) {
+  const mapProps = { source, telemetry, connection, theme };
+  const robotMode = source === "ros2" && mode === "robot";
   return (
-    <div className="page overview-page">
+    <div className={`page overview-page${robotMode ? " has-robot-drive" : ""}`}>
       <RobotTwinPanel health={health} source={source} />
       <div className="overview-drive">
         {source === "ros2" && lidarMotor && onLidarMotor && (
           <LidarMotorControl state={lidarMotor} onCommand={onLidarMotor} />
         )}
-        {source === "ros2" && mode === "robot" && onSaveMap && (
+        {robotMode && onSaveMap && (
           <SaveMapButton onSaveMap={onSaveMap} />
         )}
-        <MapLocationCard
-          source={source}
-          telemetry={telemetry}
-          connection={connection}
-          theme={theme}
-        />
+        {robotMode && onDriveCommand ? (
+          <DrivePanel
+            driveState={driveState ?? null}
+            onCommand={onDriveCommand}
+            mapProps={mapProps}
+          />
+        ) : (
+          <MapLocationCard {...mapProps} />
+        )}
         <MotionStrip source={source} telemetry={telemetry} />
       </div>
     </div>
