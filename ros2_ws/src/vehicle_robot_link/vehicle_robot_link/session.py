@@ -33,6 +33,7 @@ ZERO = COMMAND.pack(0.0, 0.0, 0.0, 0)
 STOP_REASONS = (
     'none', 'boot', 'not_armed', 'lease_stop', 'lease_disarm', 'ps4_takeover',
     'operator_stop', 'session_replaced', 'interlock', 'invalid_command', 'ps4_estop',
+    'odom_fault',
 )
 
 

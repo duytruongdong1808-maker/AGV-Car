@@ -39,7 +39,9 @@ export function DrivePanel({
       ? "PS4 took over"
       : driveState?.stop_reason === "ps4_estop"
         ? "Stopped by PS4 X"
-        : "PS4 overrides dashboard driving";
+        : driveState?.stop_reason === "odom_fault"
+          ? "Auto stopped: IMU/odometry fault — check sensors, re-arm to continue"
+          : "PS4 overrides dashboard driving";
 
   useLayoutEffect(() => {
     setModeMismatch(false);
@@ -123,7 +125,7 @@ export function DrivePanel({
                 ` · Lease age ${driveState.lease_age_ms} ms`}
             </p>
             {driveState?.stop_reason &&
-              !["ps4_takeover", "ps4_estop"].includes(
+              !["ps4_takeover", "ps4_estop", "odom_fault"].includes(
                 driveState.stop_reason,
               ) && <p>{driveState.stop_reason}</p>}
           </div>

@@ -112,6 +112,14 @@ it("shows contract-derived PS4 messages", () => {
   );
 });
 
+it("explains an odometry fault and how to resume Auto", () => {
+  const html = render({ ...state, armed: false, stop_reason: "odom_fault" });
+  expect(html).toContain(
+    "Auto stopped: IMU/odometry fault — check sensors, re-arm to continue",
+  );
+  expect(html).not.toContain("<p>odom_fault</p>");
+});
+
 it("disables Auto unless linked, armed and not returning home", () => {
   for (const fields of [
     { linked: false },
