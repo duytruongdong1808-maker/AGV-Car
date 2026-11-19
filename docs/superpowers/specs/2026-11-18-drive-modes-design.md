@@ -6,6 +6,12 @@ stack, P0–P3).
 
 ## Intent
 
+> Update 2026-11-19: link protocol **v3** with **CHALLENGE/JOIN** supersedes
+> the v2 link-protocol references below. Flash firmware and update the ROS bridge
+> together (`firmware/esp32_mecanum_controller/lib/drive_link/protocol.h`,
+> `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/drive_link.py`).
+> The remaining text is the approved design record.
+
 Today one `DrivePanel` on Overview mixes everything: arm/disarm, hold-to-drive (W/A/S/D/Q/E and an
 on-screen pad), Stop, click-a-goal for Nav2, set/return home. The PS4 (Bluetooth receiver on the
 ESP32, I2C `0x55`) always wins: any PS4 input disarms the remote session (`Ps4Takeover`).

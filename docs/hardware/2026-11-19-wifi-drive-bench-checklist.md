@@ -9,9 +9,24 @@ the floor until every lifted-wheel step passes.
 - One person stands at the robot's power switch whenever the wheels can turn.
 - Wheels lifted (chassis on a stand) for sections 3–5. Floor only from section 6,
   in a clear area, at the bench speed envelope (0.10 m/s, 0.30 rad/s).
-- The PS4 is paired and in hand: any stick/button/trigger must take over.
+- Keep the PS4 paired and in hand. In **Manual**, PS4 activity takes over.
+  In **Auto**, sticks/buttons/triggers/Circle are ignored except **Cross (✕)**:
+  a fresh release-then-press stops and disarms (`ps4_estop`). PS4 can drive again
+  immediately afterward; Cross is not a latched E-stop
+  (`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`,
+  `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`,
+  `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
+- Collision Monitor protects only the Nav2 lane. Dashboard teleop and PS4 are
+  not obstacle-protected (`ros2_ws/src/vehicle_bringup/config/twist_mux.yaml`,
+  `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`).
 - A physical E-stop is not part of this session's scope yet; P4 (onboard retrace)
   stays disabled until one exists.
+
+The PS4 bench caps, Auto `odom_fault` stop, and Auto-close → L1 steps below are
+intended acceptance behavior for the parallel fixes requested on 2026-11-19.
+Verify them on the integrated firmware/ROS build before floor testing; this
+checklist does not claim those fixes have passed on hardware. Source locations
+for those changes are cited beside the steps.
 
 ## 1. Prepare (laptop)
 
@@ -23,14 +38,29 @@ the floor until every lifted-wheel step passes.
 - [ ] `cd firmware/esp32_mecanum_controller && pio test -e native && pio run -e s3_serial`.
 - [ ] `cd dashboard && npm ci && npm run build`.
 - [ ] In WSL: `cd ros2_ws && colcon build --symlink-install && source install/setup.bash`.
-- [ ] Measure the LiDAR mount (x, y, z from `base_footprint`, yaw) or use the Fusion
-      estimate `0.190 0 0.0655` / `0 0 0` and note it as an estimate.
+- [ ] Measure the LiDAR mount (x, y, z relative to `base_footprint`, roll/pitch/yaw),
+      or record the current estimate `0.200 0 0.1005` / `0 0 0`.
+      x/y were measured on 2026-11-19; z = 0.0655 above `base_link` + 0.035
+      `base_link` height. z and rpy still need measurement
+      (`config/robot/robot_params_real.yaml`,
+      `ros2_ws/src/vehicle_bringup/launch/robot_mapping.launch.py`).
 
 ## 2. Flash and link up (no motion)
 
-- [ ] Close any serial monitor and the standalone radar; flash `s3_serial` over USB.
+- [ ] Complete passive discovery with motor power disconnected and no flashing
+      ([first connection](../firmware/first-connection-checklist.md)). Then, for
+      this authorized flashing stage, close any serial monitor and standalone
+      radar; flash `s3_serial` over USB with PlatformIO's configured layout.
+      Read back and match image identity before motion
+      ([build identity](../firmware/build-identity.md)).
+- [ ] Update the ROS bridge together with firmware: both must use protocol v3
+      CHALLENGE/JOIN (`firmware/esp32_mecanum_controller/lib/drive_link/protocol.h`,
+      `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/drive_link.py`).
 - [ ] Serial log shows the Wi-Fi IP and no "Drive link disabled" line.
-- [ ] Unplug USB, power the robot from its battery only; dashboard battery > 0 V later.
+- [ ] Unplug hub USB and use robot battery power; retain the separate regulated
+      external 5 V LiDAR/TB6612 supply, never connect it to the battery rail
+      (`firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md`).
+      Check dashboard battery > 0 V later.
 - [ ] Launch (robot IP from the serial log):
 
       ros2 launch vehicle_bringup robot_mapping.launch.py \
@@ -45,10 +75,20 @@ the floor until every lifted-wheel step passes.
 
 ## 3. LiDAR and map (wheels lifted)
 
+- [ ] Before Start LiDAR, verify RX GPIO9 / PWM GPIO8, external TB6612 on Grove
+      D5/D6 (`firmware/esp32_mecanum_controller/include/hardware_map.h`). Use
+      regulated external 5 V for LiDAR/TB6612, never the battery rail; follow
+      `firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md`.
+- [ ] Identify the M4 load, verify its rating, and guard it before the first
+      START. GPIO14 IN1 HIGH / GPIO13 IN2 LOW drives M4 full on whenever LiDAR
+      runs, independently of the LiDAR PWM ceiling; both pins are LOW at boot
+      and on LiDAR emergency stop
+      (`firmware/esp32_mecanum_controller/src/drivers/local_motor_pwm.h`,
+      `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
+- [ ] Keep the default LiDAR target at 5 Hz (accepted range 5–6 Hz;
+      `firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md`).
 - [ ] Start LiDAR on Overview → "Running · started from dashboard", map appears.
 - [ ] Save map → four files in `~/maps` (`.pgm`, `.yaml`, `.posegraph`, `.data`).
-- [ ] Close the dashboard tab for 10 s with the robot **disarmed** → LiDAR motor
-      stops within ~5 s; reopen the URL.
 
 ## 4. Arm and drive (wheels lifted, someone at the power switch)
 
@@ -57,30 +97,105 @@ the floor until every lifted-wheel step passes.
 - [ ] Hold W: wheels spin forward; S back; A/D strafe; Q/E rotate. Note any wrong
       sign per wheel: ______
 - [ ] Release → wheels stop immediately.
-- [ ] Measure last-command-to-stop when releasing (target ≤ 250 ms): ______
-- [ ] Hold W and touch a PS4 stick → remote disarms at once, PS4 drives.
+- [ ] Measure last-command-to-zero when releasing (target ≤ 250 ms): ______ ms.
+- [ ] In Manual, hold W and touch a PS4 stick → remote disarms at once, PS4 drives
+      (`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`).
+- [ ] At full PS4 translation stick (including diagonal) and full yaw stick,
+      verify the bench caps: translation ≤ 0.10 m/s and |yaw| ≤ 0.30 rad/s.
+      Record observed maxima: ______ m/s, ______ rad/s
+      (`firmware/esp32_mecanum_controller/include/hardware_map.h`,
+      `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`;
+      intended parallel cap fix).
+- [ ] Re-arm with PS4 released; select Auto and a goal. Verify `auto_locked`;
+      sticks, Circle and L2/R2 cannot take over or toggle LiDAR, and the conveyor
+      is stopped, including if it was running before Auto
+      (`firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`,
+      `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
+- [ ] In Auto, release then press Cross (✕) → stop + disarm, reason `ps4_estop`,
+      goal cancelled, fallback to Manual. Confirm PS4 can drive again immediately
+      without a latched E-stop reset; release sticks after this check
+      (`firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`,
+      `ros2_ws/src/vehicle_dashboard_gateway/vehicle_dashboard_gateway/gateway.py`).
+- [ ] Re-arm, select Auto and a goal; switch Auto → Manual → stop + cancel goal,
+      remain armed (`ros2_ws/src/vehicle_dashboard_gateway/vehicle_dashboard_gateway/gateway.py`).
 - [ ] Stop button while holding W → stop + "Linked · Disarmed".
 
-## 5. Failure cases (wheels lifted, armed, holding W)
+## 5. Failure cases (wheels lifted, re-arm before each case)
 
-- [ ] Turn the laptop Wi-Fi off → wheels stop within ~200 ms; after 1 s the robot
-      disarms; Wi-Fi back on → stays disarmed until Arm.
+- [ ] Separately test Return home without home: in a fresh supervisor session,
+      arm without a map pose and verify home is unset; request Return home →
+      "No home pose is set", no motion. Do not use a disconnect to test this
+      (`ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home.py`,
+      `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home_node.py`).
+- [ ] Before **every** disconnect or return-home test below and in section 6,
+      confirm home is set and displayed. Home is recorded only on an arm edge
+      with a map pose while unset, or via Set home; merely obtaining a pose
+      while already armed does not set home. If needed, Set home or disarm and
+      re-arm with a fresh map pose
+      (`ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home.py`,
+      `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home_node.py`).
+- [ ] With home displayed, close the dashboard tab for 10 s with the robot
+      **disarmed** → LiDAR motor stops within ~5 s; reopen the URL. This checks
+      the LiDAR lease separately from the armed L1 return below
+      (`firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
+- [ ] In Manual, armed and holding W with PS4 released, induce a controlled short command interruption
+      (200–999 ms, measured at the lease): stop, stay armed, resume on fresh
+      commands. Record gap: ______ ms. Do not use an unmeasured Wi-Fi toggle
+      as evidence of this boundary
+      (`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`,
+      `firmware/esp32_mecanum_controller/test/test_remote_lease.cpp`).
+- [ ] Hold W, turn laptop Wi-Fi off for ≥ 1 s → stop at ~200 ms, disarm at 1 s;
+      restore Wi-Fi → stay disarmed, re-arm required. Repeat with an Auto goal
+      instead of W; confirm the PS4 lock drops when the command lease goes stale
+      (`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`,
+      `firmware/esp32_mecanum_controller/test/test_remote_lease.cpp`).
 - [ ] Suspend WSL (`wsl --shutdown` from PowerShell) → wheels stop; robot disarms.
 - [ ] Reboot the robot while armed → comes back disarmed.
-- [ ] Close the dashboard while armed and **not** holding a key: after 5 s the
-      return-home supervisor triggers (on lifted wheels the robot "drives" in
-      place) — confirm, then Stop from a reopened dashboard or the PS4.
+- [ ] Auto IMU/odometry fault → stop + disarm with reason `odom_fault`; recovery
+      needs re-arm. Manual remains unaffected by this fault. **Verify when a
+      fault can be induced**: no documented safe fault-injection diagnostic was
+      found; do not unplug powered hardware to provoke it
+      (`firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`,
+      `firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`;
+      intended parallel fault fix).
+- [ ] With home displayed, armed in Auto and **not** holding a key, close the
+      dashboard → fallback to Manual; after 5 s absent, L1 return home starts.
+      On lifted wheels confirm commanded motion, then Stop from the reopened
+      dashboard or take over with PS4 in Manual
+      (`ros2_ws/src/vehicle_dashboard_gateway/vehicle_dashboard_gateway/gateway.py`,
+      `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home.py`;
+      intended parallel Auto-close fix).
 
 ## 6. Floor (clear area, supervised)
 
 - [ ] Teleop around the room at 0.10 m/s while mapping; map grows; Save map.
-- [ ] Click a goal 1–2 m away, confirm → Nav2 drives there; Cancel works mid-way.
+- [ ] Select Auto, click a goal 1–2 m away, confirm → Nav2 drives there; Cancel works mid-way.
 - [ ] Place an obstacle on the path → Collision Monitor / Nav2 stops or detours.
-- [ ] Set home, drive away, Return home → robot drives back at half speed.
-- [ ] Close the dashboard while armed → after 5 s robot returns home.
-- [ ] PS4 stick during a return → return ends, PS4 drives, no automatic resume.
+- [ ] Set home and confirm it is displayed; drive away, Return home → robot drives
+      back at half speed (`ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home.py`).
+- [ ] Confirm home is displayed, then close dashboard while armed in Auto →
+      fallback to Manual, L1 return after 5 s (same acceptance as section 5).
+- [ ] During a return in Manual, PS4 stick → return ends, PS4 drives, no automatic
+      resume. In Auto, use release-then-press Cross to stop + disarm instead
+      (`ros2_ws/src/vehicle_robot_link/vehicle_robot_link/return_home.py`,
+      `firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`).
+- [ ] Measure physical stop distance from the release/stop event: ______ m;
+      record starting speed, surface and load: ______.
 
 ## Record
 
 Firmware commit: ______  ROS/dashboard commit: ______  Robot IP: ______
+
+Under concurrent LiDAR/drive load, record:
+
+- STATE gap max: ______ ms; `/odom` gap max: ______ ms.
+- Control deadline misses: ______ (must be **0**;
+  `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`).
+- Last-command-to-zero: ______ ms; physical stop distance: ______ m.
+- P3 p99 command latency: ______ ms (must be **≤ 100 ms**;
+  `docs/superpowers/specs/2026-11-18-ros-wifi-drive-design.md`, P3 acceptance).
+- p95 RTT echo: ______ ms. This is not actuation latency: it measures echoed
+  CMD timing, not motor response; record the actuation measurement method:
+  ______ (`ros2_ws/src/vehicle_robot_link/vehicle_robot_link/session.py`).
+
 Issues found:
