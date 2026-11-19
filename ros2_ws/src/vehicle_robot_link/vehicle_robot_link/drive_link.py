@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Encode and authenticate ORC drive link v2 datagrams."""
+"""Encode and authenticate ORC drive link v3 datagrams."""
 
 from enum import IntEnum
 import hmac
@@ -24,6 +24,8 @@ from typing import NamedTuple
 PORT = 8771
 MAX_DATAGRAM = 256
 TAG_SIZE = 32
+VERSION = 3
+NONCE_SIZE = 16
 DEFAULT_SECRET_FILE = '~/.config/orc_k2/drive_link_secret'
 HEADER = Struct('<4sBBHIIHH')
 WELCOME = Struct('<16sIffHH')
@@ -40,15 +42,19 @@ class Kind(IntEnum):
     ARM = 4
     STOP = 5
     STATE = 6
+    CHALLENGE = 7
+    JOIN = 8
 
 
 PAYLOAD_SIZES = {
-    Kind.HELLO: 16,
+    Kind.HELLO: NONCE_SIZE,
     Kind.WELCOME: WELCOME.size,
     Kind.CMD: COMMAND.size,
     Kind.ARM: 0,
     Kind.STOP: 0,
     Kind.STATE: STATE.size,
+    Kind.CHALLENGE: 2 * NONCE_SIZE,
+    Kind.JOIN: 2 * NONCE_SIZE,
 }
 
 
@@ -108,7 +114,7 @@ def encode(secret: bytes, kind: Kind, session_id: int, seq: int, payload: bytes 
     """Pack a packet and append its HMAC-SHA256 tag."""
     if len(payload) != PAYLOAD_SIZES[kind]:
         raise ValueError('invalid payload length')
-    body = HEADER.pack(b'ORCD', 2, kind, 0, session_id, seq, len(payload), 0) + payload
+    body = HEADER.pack(b'ORCD', VERSION, kind, 0, session_id, seq, len(payload), 0) + payload
     return body + hmac.digest(secret, body, 'sha256')
 
 
@@ -119,7 +125,7 @@ def decode(
     if not HEADER.size + TAG_SIZE <= len(datagram) <= MAX_DATAGRAM:
         raise ValueError('invalid datagram length')
     magic, version, kind, reserved, session, seq, size, tail = HEADER.unpack_from(datagram)
-    if magic != b'ORCD' or version != 2 or reserved or tail or kind not in PAYLOAD_SIZES:
+    if magic != b'ORCD' or version != VERSION or reserved or tail or kind not in PAYLOAD_SIZES:
         raise ValueError('invalid header')
     if size != PAYLOAD_SIZES[kind] or len(datagram) != HEADER.size + size + TAG_SIZE:
         raise ValueError('invalid payload length')

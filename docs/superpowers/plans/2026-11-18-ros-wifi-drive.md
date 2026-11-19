@@ -61,13 +61,13 @@ Model: Codex `gpt-6.1-terra` / medium — clear spec, one package.
 **Interfaces:**
 - Produces: `fetch_status(url: str, timeout_s: float) -> tuple[dict, float]` (parsed `/status` object, acquisition monotonic time = request midpoint); `fetch_odometry` keeps its signature and is implemented as `validate_odometry(*fetch_status(...))`; `hardware_status_message(status: dict, age_s: float) -> str | None` (JSON per the wire format, `None` if > 16384 bytes or `status` is not a dict); node parameter `publish_hardware_status` (bool, default `true`); topic `/robot/hardware_status`.
 
-- [ ] **Step 1: Write failing unit tests** in `test_odometry.py`: `test_hardware_status_message_allowlists_keys` (input with `source_revision` and `hardware` → output `status` has `hardware`, lacks `source_revision`, `version == 1`, `age_s` rounded to 3 decimals); `test_hardware_status_message_rejects_oversize` (a `resources` string of 20000 chars → `None`).
-- [ ] **Step 2: Run** `python3 -m pytest -q test/test_odometry.py` in `ros2_ws/src/vehicle_lidar` → FAIL (`hardware_status_message` undefined).
-- [ ] **Step 3: Implement** `fetch_status` and `hardware_status_message` in `odometry.py`; keep the 64 KiB read limit and proxy-free opener.
-- [ ] **Step 4: Write failing node tests** in `test_ros_odometry.py` using its fake `/status` server: `test_health_published_with_odometry` (one GET yields one `/odom` and one `/robot/hardware_status`), `test_health_published_when_odometry_invalid` (`odometry.valid=false` → no `/odom`, health still published), `test_health_disabled_by_parameter`.
-- [ ] **Step 5: Implement** in `odom_node.py`: the worker submits `fetch_status`; `poll()` publishes health from every successful fetch first, then validates and publishes odometry exactly as today. One GET per period — assert it with the fake server's request counter.
-- [ ] **Step 6: Run** `colcon test --packages-select vehicle_lidar` → all pass, flake8 clean.
-- [ ] **Step 7: Commit** `feat(lidar): publish ESP32 hardware status from the odometry poll`.
+- [x] **Step 1: Write failing unit tests** in `test_odometry.py`: `test_hardware_status_message_allowlists_keys` (input with `source_revision` and `hardware` → output `status` has `hardware`, lacks `source_revision`, `version == 1`, `age_s` rounded to 3 decimals); `test_hardware_status_message_rejects_oversize` (a `resources` string of 20000 chars → `None`).
+- [x] **Step 2: Run** `python3 -m pytest -q test/test_odometry.py` in `ros2_ws/src/vehicle_lidar` → FAIL (`hardware_status_message` undefined).
+- [x] **Step 3: Implement** `fetch_status` and `hardware_status_message` in `odometry.py`; keep the 64 KiB read limit and proxy-free opener.
+- [x] **Step 4: Write failing node tests** in `test_ros_odometry.py` using its fake `/status` server: `test_health_published_with_odometry` (one GET yields one `/odom` and one `/robot/hardware_status`), `test_health_published_when_odometry_invalid` (`odometry.valid=false` → no `/odom`, health still published), `test_health_disabled_by_parameter`.
+- [x] **Step 5: Implement** in `odom_node.py`: the worker submits `fetch_status`; `poll()` publishes health from every successful fetch first, then validates and publishes odometry exactly as today. One GET per period — assert it with the fake server's request counter.
+- [x] **Step 6: Run** `colcon test --packages-select vehicle_lidar` → all pass, flake8 clean.
+- [x] **Step 7: Commit** `feat(lidar): publish ESP32 hardware status from the odometry poll`.
 
 ### Task 2: Gateway forwards hardware status and saves maps
 
@@ -83,12 +83,12 @@ Model: Codex `gpt-6.2-sol` / medium — async service calls across rclpy and aio
 - Consumes: topic and wire format above (Task 1).
 - Produces: `class HardwareStatusCache` in `hardware_status.py` with `update(data: str, now: float) -> bool` (validates JSON object, `version == 1`, `status` dict) and `message(now: float) -> dict` (`{"type": "hardware_status", "payload": {...} | None}`, payload `None` after 1.5 s without an update; `age_s` = sample `age_s` + time since receipt); `map_base_path(directory: str, now: datetime) -> str` returning `<expanded dir>/map-YYYYmmdd-HHMMSS`; protocol type `save_map`.
 
-- [ ] **Step 1: Write failing tests** `test_hardware_status.py`: `test_hardware_status_accepts_valid_and_rejects_bad_json`, `test_hardware_status_expires` (update at t=0, `message(1.4)` has payload, `message(1.6)` payload `None`), `test_age_includes_time_since_receipt`. `test_protocol.py`: `test_save_map_is_allowlisted` (extra fields rejected). `test_map_saving.py`: `test_map_base_path_format`, `test_save_map_reports_service_failure` (fake clients: SaveMap result 1 → ack error mentions "no map"; service unavailable → error).
-- [ ] **Step 2: Run** the three test files → FAIL.
-- [ ] **Step 3: Implement** `hardware_status.py`, `save_map` in `protocol.py`, and in `gateway.py` (robot mode only): subscribe `/robot/hardware_status` into the cache under the node lock; `_extra_messages()` appends `cache.message(time.monotonic())`; `_handle_command` for `save_map` creates the directory, calls `/slam_toolbox/save_map` then `/slam_toolbox/serialize_map` asynchronously (pattern of `_send_navigation_goal`), completes the future with `{}` only if both return `RESULT_SUCCESS`. Simulation mode: no subscription, no hardware message, `save_map` returns `{'error': 'map saving is available on the real robot'}`.
-- [ ] **Step 4: Wire launches** (`maps_directory` through `robot_mapping.launch.py` → gateway include → node parameter); add `test_robot_mapping_forwards_maps_directory`.
-- [ ] **Step 5: Run** `colcon test --packages-select vehicle_dashboard_gateway vehicle_bringup` → all pass (stop any running gateway first: the web-server test needs port 8765).
-- [ ] **Step 6: Commit** `feat(gateway): forward hardware status and save maps`.
+- [x] **Step 1: Write failing tests** `test_hardware_status.py`: `test_hardware_status_accepts_valid_and_rejects_bad_json`, `test_hardware_status_expires` (update at t=0, `message(1.4)` has payload, `message(1.6)` payload `None`), `test_age_includes_time_since_receipt`. `test_protocol.py`: `test_save_map_is_allowlisted` (extra fields rejected). `test_map_saving.py`: `test_map_base_path_format`, `test_save_map_reports_service_failure` (fake clients: SaveMap result 1 → ack error mentions "no map"; service unavailable → error).
+- [x] **Step 2: Run** the three test files → FAIL.
+- [x] **Step 3: Implement** `hardware_status.py`, `save_map` in `protocol.py`, and in `gateway.py` (robot mode only): subscribe `/robot/hardware_status` into the cache under the node lock; `_extra_messages()` appends `cache.message(time.monotonic())`; `_handle_command` for `save_map` creates the directory, calls `/slam_toolbox/save_map` then `/slam_toolbox/serialize_map` asynchronously (pattern of `_send_navigation_goal`), completes the future with `{}` only if both return `RESULT_SUCCESS`. Simulation mode: no subscription, no hardware message, `save_map` returns `{'error': 'map saving is available on the real robot'}`.
+- [x] **Step 4: Wire launches** (`maps_directory` through `robot_mapping.launch.py` → gateway include → node parameter); add `test_robot_mapping_forwards_maps_directory`.
+- [x] **Step 5: Run** `colcon test --packages-select vehicle_dashboard_gateway vehicle_bringup` → all pass (stop any running gateway first: the web-server test needs port 8765).
+- [x] **Step 6: Commit** `feat(gateway): forward hardware status and save maps`.
 
 ### Task 3: Dashboard shows hardware health and Save map in ROS sessions
 
@@ -103,11 +103,11 @@ Model: Codex `gpt-6.2-sol` / medium — the health model spans several modules.
 - Consumes: gateway messages `hardware_status`, ack for `save_map`; existing `normalizeFirmwareStatus(input, receivedAt)` in `services/robotTelemetry.ts` (reuse on `payload.status`); existing `RosGatewayController.send`.
 - Produces: `TelemetryState.hardware?: RobotTelemetry | null` (normalized ESP32 status, `null` when the gateway sends `null`); `TelemetryState.mode?: "simulation" | "robot"` from snapshots; hook control `saveMap(): Promise<string | null>`; `HealthPanelInput.hardware?: RobotTelemetry | null`; `PageProps.hardware?`, `PageProps.onSaveMap?`.
 
-- [ ] **Step 1: Write failing tests:** healthPanel `combines ROS checks with hardware checks` (ros2 telemetry + hardware with `imuReady=false` → rows contain both "Localization" and "IMU"; headline counts the failing IMU); robotTwin `places hardware rows on ROS parts` (ros2 source + rows "IMU", "Motor driver", "battery" → imu/driver/battery parts available) and `marks hardware parts inapplicable in simulation` (mode simulation → imu value "Not in simulation", neutral); hook test `clears hardware when the gateway sends null` (pure helper `applyHardwareMessage(state, payload, now)` exported from the hook); OverviewPage `shows Save map in a robot session`; DetailsPage `uses hardware telemetry for the hardware cards in a ROS session`.
-- [ ] **Step 2: Run** `npx vitest run` on those files → FAIL.
-- [ ] **Step 3: Implement:** hook handles `hardware_status` (normalize with `normalizeFirmwareStatus`), stores `mode`, adds `saveMap` (same ack pattern as `sendLidarMotor`, 10 s timeout); healthPanel appends ESP32 `checkValues` rows from `hardware` when source is ros2 (labels unchanged so the twin mapping works) and counts them in the headline; robotTwin ros2 mapping adds the ESP32 labels to imu, battery, controller, wheels, driver, link parts, with "Not in simulation" when `mode === "simulation"`; Overview renders `SaveMapButton` (robot mode only) next to the LiDAR control; Details passes `hardware ?? telemetry` to IMU, motor, encoder and resource cards.
-- [ ] **Step 4: Run** dashboard checks (Global Constraints) → all pass.
-- [ ] **Step 5: Commit** `feat(dashboard): show robot hardware health and save maps in ROS sessions`.
+- [x] **Step 1: Write failing tests:** healthPanel `combines ROS checks with hardware checks` (ros2 telemetry + hardware with `imuReady=false` → rows contain both "Localization" and "IMU"; headline counts the failing IMU); robotTwin `places hardware rows on ROS parts` (ros2 source + rows "IMU", "Motor driver", "battery" → imu/driver/battery parts available) and `marks hardware parts inapplicable in simulation` (mode simulation → imu value "Not in simulation", neutral); hook test `clears hardware when the gateway sends null` (pure helper `applyHardwareMessage(state, payload, now)` exported from the hook); OverviewPage `shows Save map in a robot session`; DetailsPage `uses hardware telemetry for the hardware cards in a ROS session`.
+- [x] **Step 2: Run** `npx vitest run` on those files → FAIL.
+- [x] **Step 3: Implement:** hook handles `hardware_status` (normalize with `normalizeFirmwareStatus`), stores `mode`, adds `saveMap` (same ack pattern as `sendLidarMotor`, 10 s timeout); healthPanel appends ESP32 `checkValues` rows from `hardware` when source is ros2 (labels unchanged so the twin mapping works) and counts them in the headline; robotTwin ros2 mapping adds the ESP32 labels to imu, battery, controller, wheels, driver, link parts, with "Not in simulation" when `mode === "simulation"`; Overview renders `SaveMapButton` (robot mode only) next to the LiDAR control; Details passes `hardware ?? telemetry` to IMU, motor, encoder and resource cards.
+- [x] **Step 4: Run** dashboard checks (Global Constraints) → all pass.
+- [x] **Step 5: Commit** `feat(dashboard): show robot hardware health and save maps in ROS sessions`.
 
 ### Task 4: Remove the 5173 operator dashboard
 
@@ -121,11 +121,11 @@ Model: Codex `gpt-6.1-terra` / medium — mostly deletions with a clear list; ru
 **Interfaces:**
 - Produces: `MISSING_GATEWAY_URL` string exported from `useRobotTelemetry.ts`; `gatewaySession(port, hash)` now returns `{ token: string | null }` and the source is always `ros2`.
 
-- [ ] **Step 1: Write failing test** `never calls a robot or radar API` (hook helper on port 5173 → state error `MISSING_GATEWAY_URL`, a spied `fetch` is never called) and update `RosLidarPage.test.tsx`.
-- [ ] **Step 2: Run** → FAIL.
-- [ ] **Step 3: Delete and edit** per the file list; `npm run dev` still starts Vite for component work and the README says operators use the gateway URL.
-- [ ] **Step 4: Run** dashboard checks and `colcon test --packages-select vehicle_lidar` → pass; `git grep -n "VITE_ROBOT_BASE_URL\|lidarBridgePlugin\|api/robot\|api/lidar" -- dashboard README.md` → no matches outside CHANGELOG-like history.
-- [ ] **Step 5: Commit** `feat(dashboard)!: remove the Vite bench dashboard`.
+- [x] **Step 1: Write failing test** `never calls a robot or radar API` (hook helper on port 5173 → state error `MISSING_GATEWAY_URL`, a spied `fetch` is never called) and update `RosLidarPage.test.tsx`.
+- [x] **Step 2: Run** → FAIL.
+- [x] **Step 3: Delete and edit** per the file list; `npm run dev` still starts Vite for component work and the README says operators use the gateway URL.
+- [x] **Step 4: Run** dashboard checks and `colcon test --packages-select vehicle_lidar` → pass; `git grep -n "VITE_ROBOT_BASE_URL\|lidarBridgePlugin\|api/robot\|api/lidar" -- dashboard README.md` → no matches outside CHANGELOG-like history.
+- [x] **Step 5: Commit** `feat(dashboard)!: remove the Vite bench dashboard`.
 
 ### P0 bench check (Claude, with the user)
 
@@ -168,6 +168,11 @@ parallel, each chain sequential in its own worktree: **firmware** (F1 → F2), *
 **dashboard** (D1). The contracts below are fixed so the chains never wait on each other.
 
 ### Drive link protocol v1 (firmware ↔ `drive_bridge`)
+
+> Superseded on the wire by v3 (2026-11-19): header byte 4 is `3`, `0x07 CHALLENGE` R→B and
+> `0x08 JOIN` B→R (session 0, seq 1, `client_nonce[16]` ‖ `robot_nonce[16]`) sit between HELLO
+> and WELCOME, and only JOIN opens a session. The golden vectors below are v1; the current ones
+> live in `test_drive_link.cpp` and `test_drive_link.py`.
 
 - UDP, robot port **8771**. Little-endian. One datagram = header (20 B) + payload + tag (32 B);
   max 256 B. Header: `"ORCD"` | `u8 version=1` | `u8 type` | `u16 0` | `u32 session_id` |
@@ -298,11 +303,13 @@ ROS `colcon test` 429/429, dashboard lint/typecheck/157 tests/build. Nothing has
 run on the robot yet; the robot checklist is
 `docs/hardware/2026-11-19-wifi-drive-bench-checklist.md`.
 
+Fixed 2026-11-19: a captured HELLO replayed from another LAN host could replace the
+session and disarm the robot. Drive link v3 adds a CHALLENGE/JOIN step with a single-use
+robot nonce (see the firmware and `vehicle_robot_link` READMEs); flash the firmware and
+update the bridge together.
+
 Known issues found in review, not yet fixed:
 
-- A captured valid HELLO can be replayed from another host on the LAN; it replaces
-  the session and disarms the robot (safe stop, no control). Fix: bind HELLO to a
-  nonce cache or a time window.
 - `drive_bridge` publishes `/odom` without covariance; add before Nav2 tuning.
 - An analog PS4 trigger that rests above zero counts as PS4 activity and blocks
   arming (reported as `ps4_takeover`); check on the real controller.

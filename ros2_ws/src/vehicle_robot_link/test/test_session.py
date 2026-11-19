@@ -24,6 +24,7 @@ from vehicle_robot_link.session import DriveSession, PERIOD
 
 
 SECRET = b'0123456789abcdef0123456789abcdef'
+ROBOT_NONCE = bytes(range(0x80, 0x90))
 
 
 class FakeRobot:
@@ -46,7 +47,7 @@ class FakeRobot:
         self.address = address
         result = decode(SECRET, packet)
         assert result.kind == kind
-        assert result.session_id == (0 if kind == Kind.HELLO else self.session_id)
+        assert result.session_id == (0 if kind in (Kind.HELLO, Kind.JOIN) else self.session_id)
         return result
 
     def expect_quiet(self):
@@ -70,11 +71,23 @@ class FakeRobot:
         self.send(Kind.WELCOME, 1, WELCOME.pack(nonce, 123, 0.1, 0.3, 200, 1000),
                   session_id=session_id, sender=sender)
 
+    def challenge(self, nonce, robot_nonce=ROBOT_NONCE, *, session_id=0, sender=None):
+        """Send a CHALLENGE which echoes the given HELLO nonce."""
+        self.send(Kind.CHALLENGE, 1, nonce + robot_nonce, session_id=session_id, sender=sender)
+
+    def join(self, hello):
+        """Challenge a HELLO and check the bridge answers with a matching JOIN."""
+        self.challenge(hello.payload)
+        assert self.link.tick() is None
+        join = self.read(Kind.JOIN)
+        assert (join.seq, join.payload) == (1, hello.payload + ROBOT_NONCE)
+
     def start(self):
         """Open an authenticated session and return the HELLO nonce."""
         assert self.link.tick() is None
         hello = self.read(Kind.HELLO)
         assert hello.seq == 1
+        self.join(hello)
         self.welcome(hello.payload)
         return hello.payload
 
@@ -111,6 +124,7 @@ def test_handshake_requires_nonce_and_enforces_session_and_sequences(robot):
     """Drop wrong peer, wrong nonce, wrong session, duplicate and reordered feedback."""
     robot.link.tick()
     hello = robot.read(Kind.HELLO)
+    robot.join(hello)
     robot.welcome(b'a' * 16)
     with closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as stranger:
         robot.welcome(hello.payload, sender=stranger)
@@ -149,9 +163,28 @@ def test_stale_state_requires_new_hello_and_ignores_old_welcome(robot):
     assert robot.link.tick() is None
     robot.session_id = 99
     robot.seq = 1
+    robot.join(next_hello)
     robot.welcome(next_hello.payload)
     robot.state(x=2)
     assert robot.link.tick().x == 2
+
+
+def test_join_answers_only_a_challenge_for_the_current_hello(robot):
+    """Ignore challenges for another nonce or session, then JOIN without spending a CMD seq."""
+    robot.link.tick()
+    hello = robot.read(Kind.HELLO)
+    robot.challenge(b'a' * 16)
+    robot.challenge(hello.payload, session_id=7)
+    robot.send(Kind.WELCOME, 1, bytes(32), session_id=0)
+    assert robot.link.tick() is None
+    robot.expect_quiet()
+    robot.join(hello)
+    robot.welcome(hello.payload)
+    robot.state()
+    robot.link.tick()
+    assert robot.link.arm()
+    robot.link.tick()
+    assert robot.read(Kind.CMD).seq == 2
 
 
 def test_arm_primes_zero_and_keepalive_never_repeats_stale_nonzero(robot):
@@ -294,6 +327,7 @@ def test_auto_does_not_survive_disarm_or_session_reset(robot, event):
         robot.link.tick()
         hello = robot.read(Kind.HELLO)
         assert not robot.link.status()['auto_locked']
+        robot.join(hello)
         robot.welcome(hello.payload)
     elif event == 'boot':
         robot.state(flags=3, boot=124)

@@ -22,12 +22,22 @@ from vehicle_robot_link.drive_link import COMMAND, Kind, decode, encode, read_se
 
 SECRET = b'0123456789abcdef0123456789abcdef'
 HELLO_HEX = (
-    '4f52434402010000000000000100000010000000000102030405060708090a0b0c0d0e0f'
-    '4a4111b045087f6b32ed5b1f5ea176b52a77fd67ce4a1d6c1390e3b05bddb9ef'
+    '4f52434403010000000000000100000010000000000102030405060708090a0b0c0d0e0f'
+    '6b90b082eb11e8c2dc105be12b0f2ecd7f7e109703760f9e53cb2a9f78538f49'
+)
+CHALLENGE_HEX = (
+    '4f52434403070000000000000100000020000000000102030405060708090a0b0c0d0e0f'
+    '808182838485868788898a8b8c8d8e8f'
+    'b2b98886e27edf0d1c522b9f5ec48128c416db1f8fa6b8e842230bc1eb60de3d'
+)
+JOIN_HEX = (
+    '4f52434403080000000000000100000020000000000102030405060708090a0b0c0d0e0f'
+    '808182838485868788898a8b8c8d8e8f'
+    'd815bc7cf0a1feb8405332b3f762740a9fe1c93786fdb85a9b463becf7d30888'
 )
 COMMAND_HEX = (
-    '4f52434402030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e01000000'
-    '9bc692ea1557379d7bcd8eca1394447ce1cae1baa03484c94c3371d14357e811'
+    '4f52434403030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e01000000'
+    '896f4e54c7deb5f16d7abacc226dac43c33bdcb5c4e009ebefebb78eac8cada1'
 )
 
 
@@ -36,6 +46,13 @@ def test_golden_hello():
     nonce = bytes(range(16))
     assert encode(SECRET, Kind.HELLO, 0, 1, nonce).hex() == HELLO_HEX
     assert decode(SECRET, bytes.fromhex(HELLO_HEX)) == (Kind.HELLO, 0, 1, nonce)
+
+
+def test_golden_challenge_and_join():
+    """Decode the robot CHALLENGE and answer it with the published JOIN vector."""
+    nonces = bytes(range(16)) + bytes(range(0x80, 0x90))
+    assert decode(SECRET, bytes.fromhex(CHALLENGE_HEX)) == (Kind.CHALLENGE, 0, 1, nonces)
+    assert encode(SECRET, Kind.JOIN, 0, 1, nonces).hex() == JOIN_HEX
 
 
 def test_golden_command():
@@ -61,12 +78,13 @@ def test_decoder_rejects_bad_tag_session_replay_and_size():
             decode(SECRET, packet)
 
 
-def test_decoder_rejects_authenticated_v1_packets():
-    body = bytearray(bytes.fromhex(HELLO_HEX)[:-32])
-    body[4] = 1
-    packet = bytes(body) + hmac.digest(SECRET, body, 'sha256')
-    with pytest.raises(ValueError, match='header'):
-        decode(SECRET, packet)
+def test_decoder_rejects_authenticated_older_versions():
+    for version in (1, 2):
+        body = bytearray(bytes.fromhex(HELLO_HEX)[:-32])
+        body[4] = version
+        packet = bytes(body) + hmac.digest(SECRET, body, 'sha256')
+        with pytest.raises(ValueError, match='header'):
+            decode(SECRET, packet)
 
 
 def test_command_padding_is_zero_and_payload_is_sixteen_bytes():

@@ -11,7 +11,7 @@ public:
     void service();
 
 private:
-    void send(const drive_link::Datagram& packet);
+    void send(const drive_link::Datagram& packet, drive_link::Peer dest);
 
     const ITelemetrySource& telemetry_;
     RemoteChannel& channel_;

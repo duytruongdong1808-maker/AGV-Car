@@ -9,8 +9,10 @@ return-home supervisor. Started by
 
 ### `drive_bridge`
 
-Owns the single UDP session with the robot (port 8771, protocol v2:
-HMAC-SHA256 on every datagram, session id, increasing sequence numbers).
+Owns the single UDP session with the robot (port 8771, protocol v3:
+HMAC-SHA256 on every datagram, a HELLO → CHALLENGE → JOIN → WELCOME handshake
+in which the robot's fresh nonce blocks replayed handshakes, session id,
+increasing sequence numbers).
 
 | Interface | Type | Purpose |
 | --- | --- | --- |
@@ -29,13 +31,13 @@ CMD; STOP is sent four times on disarm and on shutdown; a new `boot_id` resets
 odometry. The robot makes the final decision (lease, PS4 takeover, clamps) —
 see `firmware/esp32_mecanum_controller/README.md`.
 
-Every v2 CMD is 16 bytes: three little-endian float32 velocities, a flags byte
+Every CMD is 16 bytes: three little-endian float32 velocities, a flags byte
 (bit 0 = Auto), and three zero padding bytes. Arm priming uses Auto=false;
 armed zero keepalives carry the requested mode. Auto is sent only while linked
 and armed, and is cleared locally on disarm, feedback disarm, link timeout or
 boot/session reset even if the latched topic still says true. STATE bit 16 is
 reported as `auto_locked` (false while unlinked); stop reason 10 is `ps4_estop`.
-Version-1 datagrams are rejected: upgrade the bridge and firmware together.
+Older datagram versions (1, 2) are rejected: upgrade the bridge and firmware together.
 The gateway adds its requested `drive_mode` to the dashboard state separately
 from the robot's actual `auto_locked` flag.
 
