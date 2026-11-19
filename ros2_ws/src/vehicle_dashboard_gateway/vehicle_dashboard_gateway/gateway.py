@@ -228,18 +228,18 @@ class DashboardGateway(Node):
                 or sample['stop_reason'] == 'session_replaced'):
             self._change_drive_mode('manual')
 
-    def _change_drive_mode(self, mode: str) -> None:
+    def _change_drive_mode(self, mode: str, *, cancel_operator_only: bool = False) -> None:
         if mode == self.drive_mode:
             return
         self.drive_mode = mode
         self._drive_auto_publisher.publish(Bool(data=mode == 'auto'))
-        if mode == 'manual' and self._mode == 'robot':
+        if mode == 'manual' and self._mode == 'robot' and not cancel_operator_only:
             self._stop_robot_motion()
         else:
             self._teleop.watchdog.stop(force=True)
             self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
             if mode == 'manual':
-                self._mode_canceled_goals.update(self._motion_pending)
+                self._mode_canceled_goals.update(self._motion_pending - {self._return_start})
                 if self._goal_handle is not None:
                     self._handle_command({
                         'type': 'cancel_navigation', 'requestId': 'drive-mode',
@@ -252,8 +252,9 @@ class DashboardGateway(Node):
                 self._last_operator_at = time.monotonic()
         elif self.drive_mode == 'auto':
             # Nobody can watch Auto any more: give the PS4 back before any
-            # return home starts.
-            self._change_drive_mode('manual')
+            # return home starts. Cancel only the browser goal so the outage
+            # policy can still trigger L1 and preserve an existing return.
+            self._change_drive_mode('manual', cancel_operator_only=True)
         self._operator_publisher.publish(Bool(data=present))
 
     def _on_return_home(self, message: String) -> None:

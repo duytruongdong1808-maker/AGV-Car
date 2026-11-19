@@ -353,3 +353,10 @@ def test_status_reports_v2_auto_lock_and_ps4_estop(robot):
     robot.link.tick()
     assert robot.link.status()['stop_reason'] == 'ps4_estop'
     assert robot.link.status()['auto_locked'] is False
+
+
+def test_status_decodes_odom_fault_from_firmware_reason_11(robot):
+    robot.start()
+    robot.state(flags=2, reason=11)
+    robot.link.tick()
+    assert robot.link.status()['stop_reason'] == 'odom_fault'
