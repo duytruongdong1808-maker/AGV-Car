@@ -44,10 +44,13 @@ def test_yaw_rotates_rays_into_base_link():
     assert mask_footprint([0.15], 0.0, STEP, **BOX)[0] == 0.15
 
 
-@pytest.mark.parametrize("profile", ["robot_params.yaml", "robot_params_real.yaml"])
-def test_parameters_come_from_robot_profiles(profile):
+@pytest.mark.parametrize("profile,lidar_x", [
+    ("robot_params.yaml", 0.19),
+    ("robot_params_real.yaml", 0.200),  # bench measurement 2026-11-19
+])
+def test_parameters_come_from_robot_profiles(profile, lidar_x):
     root = Path(__file__).resolve().parents[4]
     params = footprint_parameters(str(root / "config" / "robot" / profile))
-    assert params["lidar_x"] == pytest.approx(0.19)
+    assert params["lidar_x"] == pytest.approx(lidar_x)
     assert params["half_length"] == pytest.approx(0.273 + 0.02)
     assert params["half_width"] == pytest.approx(0.161 + 0.02)
