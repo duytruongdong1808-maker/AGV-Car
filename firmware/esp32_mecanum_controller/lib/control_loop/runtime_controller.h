@@ -173,9 +173,11 @@ private:
         cross_released_ = cross_live && !sample.gamepad.cross;
         remote_.update(input.remote, now_ms, outputs_safe() && calibration_ready_,
                        latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000,
-                       cross_edge);
+                       cross_edge, health_.imu_ready && sample.gyro_sample_valid &&
+                           !health_.odometry_degraded);
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
-            (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop);
+            (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
+            remote_.status().reason == RemoteReason::OdomFault;
         const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected && !force_stop;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {

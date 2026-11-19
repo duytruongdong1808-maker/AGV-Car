@@ -43,8 +43,11 @@ constexpr uint8_t kConveyorPort = 0x04;
 constexpr int8_t kConveyorDirection = 1;
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
-constexpr float kTeleopMaxLinearMps = 0.35f;
-constexpr float kTeleopMaxYawRadps = 1.20f;
+// Open-loop wheel duty normalization reference, not a speed limit.
+constexpr float kWheelDutyReferenceMps = 0.35f;
+// Bench envelope until floor qualification.
+constexpr float kTeleopMaxLinearMps = 0.10f;
+constexpr float kTeleopMaxYawRadps = 0.30f;
 constexpr int kTeleopDeadzonePercent = 12;
 // PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
 constexpr int8_t kTeleopTurnDirection = -1;

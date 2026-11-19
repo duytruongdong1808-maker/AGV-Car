@@ -25,7 +25,7 @@ class RuntimeControllerTest : public ::testing::Test {
 protected:
     RuntimeControllerTest()
         : motors(driver), kinematics(0.085f, 0.120f, 0.03f),
-          control(motors, kinematics, 0.35f, true),
+          control(motors, kinematics, orc_profile::kWheelDutyReferenceMps, true),
           odometry(OdometryCalibration{0.085f, 0.120f, 0.03f, 1498.0f,
                                        1, 1, 1, 0.0f, true, 3.0f, 8.0f}),
           runtime(motors, motors, control, odometry, mapper, true, false) {
@@ -344,6 +344,7 @@ protected:
     void cycle(uint32_t ms, bool watchdog = true, bool late = false) {
         const uint32_t us = ms * 1000;
         sample.gamepad_packet_us = us;
+        sample.encoder_sample_us = us;
         runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take()});
         runtime.finish({us + 1000});
     }
@@ -366,7 +367,131 @@ protected:
         EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
         EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Interlock);
     }
+    void odom_faulted() {
+        expect_stopped();
+        EXPECT_FALSE(runtime.snapshot().remote.armed);
+        EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+        EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+        EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::OdomFault);
+        EXPECT_EQ(static_cast<uint8_t>(runtime.snapshot().remote.reason), 11);
+        EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.vx, 0);
+        EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.vy, 0);
+        EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.wz, 0);
+    }
 };
+
+enum class SensorFault { ImuNotReady, GyroInvalid, EncoderInvalid, EncoderOutlier, BaselinePending };
+
+class RuntimeOdomFaultTest : public RuntimeRemoteTest,
+                             public ::testing::WithParamInterface<SensorFault> {
+protected:
+    void inject_fault() {
+        switch (GetParam()) {
+            case SensorFault::ImuNotReady: hw.imu_ready = false; break;
+            case SensorFault::GyroInvalid: sample.gyro_sample_valid = false; break;
+            case SensorFault::EncoderInvalid: sample.encoder_sample_valid = false; break;
+            case SensorFault::EncoderOutlier: sample.raw_e1_ticks = 1000000; break;
+            case SensorFault::BaselinePending: odometry.clear_tick_baseline(); break;
+        }
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(Sensors, RuntimeOdomFaultTest, ::testing::Values(
+    SensorFault::ImuNotReady, SensorFault::GyroInvalid, SensorFault::EncoderInvalid,
+    SensorFault::EncoderOutlier, SensorFault::BaselinePending));
+
+TEST_P(RuntimeOdomFaultTest, RejectsInvalidSensorsOnAutoEntryWithArmAndCommand) {
+    box.replace_session(41);
+    cycle(100);
+    box.command({2, 120, {}, true});
+    box.arm(120);
+    box.command({4, 120, {.1f, 0, 0}, true});
+    sample.gamepad_live = true;  // An idle pad must not bypass the fault stop.
+    inject_fault();
+    const auto writes = driver.writes;
+    cycle(120);
+    odom_faulted();
+    EXPECT_EQ(driver.writes, writes);
+}
+
+TEST_P(RuntimeOdomFaultTest, StopsRunningAutoBeforePs4CanReplaceItInTheFaultCycle) {
+    drive(true);
+    ASSERT_TRUE(runtime.snapshot().odometry.valid);
+    inject_fault();
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    const auto writes = driver.writes;
+    cycle(160);
+    odom_faulted();
+    EXPECT_EQ(driver.writes, writes);
+    cycle(180);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    EXPECT_EQ(motors.get_commanded_percent(), 100);
+}
+
+TEST_P(RuntimeOdomFaultTest, ManualKeepsDrivingAndAllowsPs4TakeoverWithSensorFault) {
+    drive();
+    inject_fault();
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::None);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(180);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    EXPECT_EQ(motors.get_commanded_percent(), 100);
+}
+
+TEST_F(RuntimeRemoteTest, HealthyOdometryAndFreshAutoCommandCannotRearmWithoutNewArm) {
+    drive(true);
+    sample.gyro_sample_valid = false;
+    cycle(160);
+    odom_faulted();
+    sample.gyro_sample_valid = true;
+    box.command({5, 180, {.1f, 0, 0}, true});
+    cycle(180);
+    ASSERT_TRUE(runtime.snapshot().odometry.valid);
+    odom_faulted();
+    box.command({6, 200, {}});
+    box.arm(200);
+    box.command({8, 200, {.1f, 0, 0}, true});
+    cycle(200);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, ArmQueuedAfterDrainBeforeOdomFaultCannotRearmOnRecovery) {
+    drive(true);
+    const RemoteInput drained = box.take();
+    box.command({5, 145, {}});
+    box.arm(146);
+    sample.gyro_sample_valid = false;
+    sample.encoder_sample_us = 160000;
+    runtime.step({160000, 160000, sample, hw, true, false, nullptr, drained});
+    runtime.finish({161000});
+    odom_faulted();
+    sample.gyro_sample_valid = true;
+    box.command({7, 180, {.1f, 0, 0}, true});
+    cycle(180);
+    ASSERT_TRUE(runtime.snapshot().odometry.valid);
+    odom_faulted();
+    cycle(200);
+    odom_faulted();
+    box.command({8, 220, {}});
+    box.arm(220);
+    box.command({10, 220, {.1f, 0, 0}, true});
+    cycle(220);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+}
 
 TEST_F(RuntimeRemoteTest, IdlePadAllowsRemoteAndStickTakesOverOnFirstActiveCycle) {
     sample.gamepad_live = true;
@@ -512,6 +637,7 @@ TEST_F(RuntimeRemoteTest, StaleCrossDoesNotStopAutoAndReconnectNeedsRelease) {
     drive(true);
     sample.gamepad.cross = true;
     sample.gamepad_packet_us = 34999;  // 125001 us old at selection.
+    sample.encoder_sample_us = 160000;
     runtime.step({160000, 160000, sample, hw, true});
     runtime.finish({161000});
     ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
@@ -522,6 +648,7 @@ TEST_F(RuntimeRemoteTest, StaleCrossDoesNotStopAutoAndReconnectNeedsRelease) {
     cycle(200);
     sample.gamepad.cross = true;
     sample.gamepad_packet_us = 95000;  // Exactly 125 ms old is still fresh.
+    sample.encoder_sample_us = 220000;
     runtime.step({220000, 220000, sample, hw, true});
     runtime.finish({221000});
     EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4EStop);
@@ -534,6 +661,7 @@ TEST_F(RuntimeRemoteTest, BriefDisconnectInvalidatesCrossReleaseHistory) {
     drive(true);
     sample.gamepad_connected = false;
     sample.gamepad_packet_us = 140000;  // Cached release is still fresh.
+    sample.encoder_sample_us = 160000;
     runtime.step({160000, 160000, sample, hw, true});
     runtime.finish({161000});
     ASSERT_TRUE(runtime.snapshot().remote.auto_locked);

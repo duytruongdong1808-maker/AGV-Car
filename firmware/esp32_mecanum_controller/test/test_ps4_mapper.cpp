@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include "hardware_map.h"
 #include "teleop/ps4_mapper.h"
 
 namespace {
@@ -104,6 +105,24 @@ TEST_F(Ps4MapperTest, ClampsOutOfRangeStickValues) {
     EXPECT_FLOAT_EQ(result.twist.vx, kMaxLinear / std::sqrt(2.0f));
     EXPECT_FLOAT_EQ(result.twist.vy, kMaxLinear / std::sqrt(2.0f));
     EXPECT_FLOAT_EQ(result.twist.wz, kMaxYaw);
+}
+
+TEST(Ps4MapperBenchTest, HardwareProfileCapsTranslationIncludingDiagonalsAndYaw) {
+    Ps4Mapper mapper{Ps4MapperConfig{
+        static_cast<float>(orc_profile::kTeleopDeadzonePercent),
+        orc_profile::kTeleopMaxLinearMps, orc_profile::kTeleopMaxYawRadps,
+        orc_profile::kTeleopTurnDirection}};
+    for (int x : {-100, -50, 0, 50, 100}) {
+        for (int y : {-100, -50, 0, 50, 100}) {
+            for (int yaw : {-100, 0, 100}) {
+                const TwistCmd twist = mapper.map(x, y, yaw);
+                EXPECT_LE(std::hypot(twist.vx, twist.vy), 0.10f + 1e-7f);
+                EXPECT_LE(std::fabs(twist.wz), 0.30f);
+            }
+        }
+    }
+    EXPECT_FLOAT_EQ(mapper.map(0, 100, 0).vx, 0.10f);
+    EXPECT_FLOAT_EQ(mapper.map(0, 0, -100).wz, 0.30f);
 }
 
 }  // namespace
