@@ -18,12 +18,17 @@ ESP32-S3 -- I2C GPIO11 (SDA), GPIO12 (SCL), 100 kHz --> Motor Driver V2 @ 0x54
 - MPU6050 onboard dùng cùng bus, địa chỉ `0x68` hoặc `0x69`.
 - Không probe M1/M2/E1/E2 như PWM GPIO. E1/E2 encoder được đọc qua Motor
   Driver V2 trên I2C.
-- LDS02RR dùng UART1 RX A1/GPIO2 trong giắc A0–A1 và motor M4 (GPIO14/13). Nguồn M4 dùng chung
-  pin 7,4 V chưa được xác minh phù hợp; firmware `orc-lds02rr-7` dùng PID mục
-  tiêu 7 Hz, với trần duty 100% theo yêu cầu. Boot/reconnect vẫn STOP. V6 đã
-  quay được motor nhưng chỉ tạo frame thiếu packet; chất lượng scan sau đổi
-  7 Hz cần được quan sát bằng log live.
+- LDS02RR dùng UART1 RX GPIO9, PWM GPIO8 qua TB6612 ngoài trên Grove D5/D6
+  (`firmware/esp32_mecanum_controller/include/hardware_map.h`). Dùng nguồn ngoài
+  ổn áp 5 V cho LiDAR/TB6612, tuyệt đối không dùng rail pin; mục tiêu mặc định
+  5 Hz, phạm vi 5–6 Hz theo
+  `firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md`.
   Xem [mapping và bài thử LiDAR](../../firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md).
+- Trước LiDAR START đầu tiên, xác định tải trên M4, kiểm tra định mức và che chắn.
+  M4 GPIO14 IN1 HIGH / GPIO13 IN2 LOW (full on) khi LiDAR chạy, độc lập trần PWM
+  LiDAR; cả hai LOW khi boot và LiDAR emergency stop
+  (`firmware/esp32_mecanum_controller/src/drivers/local_motor_pwm.h`,
+  `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
 
 ## Quy trình an toàn
 

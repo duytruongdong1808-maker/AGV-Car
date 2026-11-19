@@ -33,7 +33,7 @@ gateway (dashboard) -> /cmd_vel_dashboard
 teleop -> /cmd_vel_teleop
                     \
                      twist_mux -> /cmd_vel -> drive_bridge -> ESP32 remote lease -> Motor Driver V2
-PS4 controller -> ESP32 firmware (always takes over the remote lease)
+PS4 controller -> ESP32 firmware (Manual: takeover; Auto: Cross stops + disarms)
 ```
 
 The top-level launch starts the simulator and command path immediately, then
@@ -53,7 +53,13 @@ owns every motor decision: PS4 teleoperation, interlocks, and the remote lease
 that accepts ROS commands from `drive_bridge` over the authenticated UDP drive
 link. ROS only proposes velocities; the ESP32 arms only on request after a fresh
 zero command, stops after 200 ms and disarms after 1 s without commands, yields
-to any PS4 activity and clamps remote speed (0.10 m/s, 0.30 rad/s). The
+to PS4 activity in Manual and clamps remote speed (0.10 m/s, 0.30 rad/s).
+In Auto, sticks, buttons, triggers and Circle are ignored except a fresh
+release-then-press of Cross (✕): stop + disarm (`ps4_estop`). PS4 can drive
+again immediately afterward; Cross is not a latched E-stop
+(`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`,
+`firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`,
+`firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`). The
 contract is in
 [`docs/superpowers/specs/2026-11-18-ros-wifi-drive-design.md`](../superpowers/specs/2026-11-18-ros-wifi-drive-design.md)
 and the wire format in the plan beside it.

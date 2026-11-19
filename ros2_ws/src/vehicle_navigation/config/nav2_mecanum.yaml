@@ -363,7 +363,7 @@ collision_monitor:
     scan:
       type: scan
       topic: /scan
-      # the lidar sits 0.27 m above base_footprint
+      # Nav2 Jazzy ignores min_height/max_height for type: scan; they apply only to pointcloud.
       min_height: 0.15
       max_height: 2.0
       enabled: true
