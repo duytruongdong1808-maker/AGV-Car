@@ -61,12 +61,12 @@ conveyor_length: 0.500  # [m] Fusion/photo estimate, measure
 conveyor_width: 0.245  # [m] Fusion/photo estimate, measure
 conveyor_height: 0.084  # [m] Fusion/photo estimate, measure
 conveyor_offset_x: 0.023  # [m] Fusion/photo estimate, measure
-conveyor_offset_z: 0.130  # [m] Fusion/photo estimate, measure
-conveyor_support_height: 0.152  # [m] Fusion/photo estimate, measure
+conveyor_offset_z: 0.154  # [m] Fusion: belt underside 47 mm above the scan plane (user measurement 2026-11-19)
+conveyor_support_height: 0.176  # [m] Fusion, follows the raised belt; measure
 
 # LDS02RR scan plane at world Z = 0.1005; offsets relative to base_link.
-lidar_offset_x: 0.190  # [m] Fusion/photo estimate, measure
-lidar_offset_y: 0.0  # [m] Fusion/photo estimate, measure
+lidar_offset_x: 0.200  # [m] User measurement 2026-11-19 (axis 200 mm ahead of chassis centre)
+lidar_offset_y: 0.0  # [m] User measurement 2026-11-19
 lidar_offset_z: 0.0655  # [m] Fusion/photo estimate, measure
 
 # Mass estimates (for URDF <inertial>, affects dynamics sim if ever added).
