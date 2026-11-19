@@ -91,8 +91,11 @@ returns. Lease, arming and PS4-priority logic are identical in A and B, so nothi
   using a per-robot secret `ORC_DRIVE_LINK_SECRET` in the git-ignored `wifi_secrets.h` and in a
   laptop-side file outside the repo. Packets carry protocol version, session id, monotonic
   sequence. Wrong MAC, version, session or a non-increasing sequence → dropped (counted).
-- Session: `HELLO` (bridge nonce) → `WELCOME` (robot nonce, boot id, session id, limits). One
-  session at a time; a new valid HELLO replaces the old session and **disarms**.
+- Session (protocol v3, 2026-11-19): `HELLO` (bridge nonce) → `CHALLENGE` (bridge nonce + fresh
+  robot nonce) → `JOIN` (both nonces, same source, within 1 s) → `WELCOME` (boot id, session id,
+  limits). HELLO alone never changes the session. One session at a time; a valid JOIN replaces
+  the old session and **disarms**. A replayed HELLO or JOIN cannot, since the robot nonce is
+  single use.
 - Bridge → robot at 20 Hz: `CMD {seq, vx, vy, wz}` (latest wins), `ARM`, `DISARM`/`STOP`
   (STOP is sent repeatedly for 200 ms and also bypasses the command mailbox).
 - Robot → bridge at 20 Hz (configurable up to 50): `STATE {seq, boot id, sample time µs,

@@ -9,7 +9,11 @@ namespace drive_link {
 constexpr size_t kHeaderSize = 20;
 constexpr size_t kTagSize = 32;
 constexpr size_t kMaxDatagram = 256;
-enum class Type : uint8_t { Hello = 1, Welcome, Cmd, Arm, Stop, State };
+constexpr uint8_t kVersion = 3;
+constexpr size_t kNonceSize = 16;
+// A JOIN must answer the latest CHALLENGE within this window.
+constexpr uint64_t kChallengeMs = 1000;
+enum class Type : uint8_t { Hello = 1, Welcome, Cmd, Arm, Stop, State, Challenge, Join };
 
 inline int payload_size(Type type) {
     switch (type) {
@@ -19,6 +23,8 @@ inline int payload_size(Type type) {
         case Type::Arm:
         case Type::Stop: return 0;
         case Type::State: return 44;
+        case Type::Challenge:
+        case Type::Join: return 2 * kNonceSize;
     }
     return -1;
 }
@@ -61,6 +67,7 @@ struct Datagram {
     size_t size = 0;
 
     uint8_t* payload() { return bytes + kHeaderSize; }
+    const uint8_t* payload() const { return bytes + kHeaderSize; }
 
     // Call after filling the payload for this type.
     void seal(const HmacSha256& key, Type type, uint32_t session, uint32_t seq) {
@@ -70,7 +77,7 @@ struct Datagram {
             return;
         }
         std::memcpy(bytes, "ORCD", 4);
-        bytes[4] = 2;
+        bytes[4] = kVersion;
         bytes[5] = static_cast<uint8_t>(type);
         put_u16(bytes + 6, 0);
         put_u32(bytes + 8, session);
@@ -86,7 +93,7 @@ enum class PacketStatus { Valid, Malformed, BadTag };
 
 inline PacketStatus authenticate(const HmacSha256& key, const uint8_t* data, size_t size) {
     if (size < kHeaderSize + kTagSize || size > kMaxDatagram ||
-        std::memcmp(data, "ORCD", 4) != 0 || data[4] != 2 ||
+        std::memcmp(data, "ORCD", 4) != 0 || data[4] != kVersion ||
         read_u16(data + 6) != 0 || read_u16(data + 18) != 0)
         return PacketStatus::Malformed;
     const uint16_t length = read_u16(data + 16);

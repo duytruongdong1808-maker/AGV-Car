@@ -28,14 +28,15 @@ struct Counters {
     uint32_t accepted_commands = 0;  // CMD, ARM and STOP
 };
 
-enum class Received { Dropped, Welcome, Command, InvalidCommand };
+enum class Received { Dropped, Challenge, Welcome, Command, InvalidCommand };
 
 class Session {
 public:
     using RandomId = uint32_t (*)();
+    using RandomNonce = void (*)(uint8_t* out, size_t size);
 
-    Session(const char* secret, uint32_t boot_id, RandomId random)
-        : key_(secret), random_(random), boot_id_(boot_id) {}
+    Session(const char* secret, uint32_t boot_id, RandomId random, RandomNonce nonce)
+        : key_(secret), random_(random), nonce_(nonce), boot_id_(boot_id) {}
 
     uint32_t id() const { return id_; }
     Peer peer() const { return peer_; }
@@ -48,11 +49,12 @@ public:
         peer_ = {};
         latest_ = {};
         last_cmd_seq_ = 0;
+        challenge_ = {};
     }
 
     template <typename Lock>
     Received receive(const uint8_t* data, size_t size, Peer source, uint64_t now_ms,
-                     Datagram& welcome, RemoteMailbox<Lock>& channel) {
+                     Datagram& reply, RemoteMailbox<Lock>& channel) {
         const PacketStatus status = authenticate(key_, data, size);
         if (status == PacketStatus::BadTag) {
             if (counters_.bad_tag != UINT16_MAX) ++counters_.bad_tag;
@@ -62,7 +64,7 @@ public:
             // Only a signed, identifiable CMD from the current owner can
             // revoke authority. Never inspect a missing header or tag.
             if (size >= kHeaderSize + kTagSize && size <= kMaxDatagram &&
-                std::memcmp(data, "ORCD", 4) == 0 && data[4] == 2 &&
+                std::memcmp(data, "ORCD", 4) == 0 && data[4] == kVersion &&
                 data[5] == static_cast<uint8_t>(Type::Cmd) && id_ &&
                 read_u32(data + 8) == id_ && source.ip == peer_.ip && source.port == peer_.port &&
                 read_u32(data + 12) > rx_seq_ &&
@@ -81,21 +83,41 @@ public:
         const uint8_t* payload = data + kHeaderSize;
         if (type == Type::Hello) {
             if (session != 0 || seq != 1) return malformed();
+            // A HELLO never touches the current session, so a captured one
+            // replayed later only earns a challenge nobody can answer.
+            challenge_ = {true, source, now_ms};
+            std::memcpy(challenge_.client, payload, kNonceSize);
+            nonce_(challenge_.robot, kNonceSize);
+            std::memcpy(reply.payload(), challenge_.client, kNonceSize);
+            std::memcpy(reply.payload() + kNonceSize, challenge_.robot, kNonceSize);
+            reply.seal(key_, Type::Challenge, 0, 1);
+            return Received::Challenge;
+        }
+        if (type == Type::Join) {
+            if (session != 0 || seq != 1) return malformed();
+            if (!challenge_.pending || source.ip != challenge_.peer.ip ||
+                source.port != challenge_.peer.port || now_ms < challenge_.issued_ms ||
+                now_ms - challenge_.issued_ms > kChallengeMs ||
+                std::memcmp(payload, challenge_.client, kNonceSize) != 0 ||
+                std::memcmp(payload + kNonceSize, challenge_.robot, kNonceSize) != 0) {
+                if (counters_.replay != UINT16_MAX) ++counters_.replay;
+                return Received::Dropped;
+            }
             uint32_t next;
             do { next = random_(); } while (next == 0 || next == id_);
-            disconnect();
+            disconnect();  // Also spends the challenge.
             id_ = next;
             peer_ = source;
             channel.replace_session(id_);
             rx_seq_ = tx_seq_ = 1;
-            uint8_t* reply = welcome.payload();
-            std::memcpy(reply, payload, 16);
-            put_u32(reply + 16, boot_id_);
-            put_float(reply + 20, orc_profile::kRemoteMaxLinearMps);
-            put_float(reply + 24, orc_profile::kRemoteMaxYawRadps);
-            put_u16(reply + 28, orc_profile::kRemoteLeaseStopMs);
-            put_u16(reply + 30, orc_profile::kRemoteLeaseDisarmMs);
-            welcome.seal(key_, Type::Welcome, id_, tx_seq_);
+            uint8_t* welcome = reply.payload();
+            std::memcpy(welcome, payload, kNonceSize);
+            put_u32(welcome + 16, boot_id_);
+            put_float(welcome + 20, orc_profile::kRemoteMaxLinearMps);
+            put_float(welcome + 24, orc_profile::kRemoteMaxYawRadps);
+            put_u16(welcome + 28, orc_profile::kRemoteLeaseStopMs);
+            put_u16(welcome + 30, orc_profile::kRemoteLeaseDisarmMs);
+            reply.seal(key_, Type::Welcome, id_, tx_seq_);
             return Received::Welcome;
         }
 
@@ -180,6 +202,7 @@ private:
 
     HmacSha256 key_;
     RandomId random_;
+    RandomNonce nonce_;
     const uint32_t boot_id_;
     uint32_t id_ = 0;
     Peer peer_{};
@@ -187,6 +210,13 @@ private:
     uint64_t last_cmd_ms_ = 0;
     Command latest_{};
     Counters counters_{};
+    struct Challenge {
+        bool pending = false;
+        Peer peer{};
+        uint64_t issued_ms = 0;
+        uint8_t client[kNonceSize]{};
+        uint8_t robot[kNonceSize]{};
+    } challenge_{};
 };
 
 }  // namespace drive_link

@@ -16,6 +16,8 @@ namespace {
 constexpr char kSecret[] = ORC_DRIVE_LINK_SECRET;
 constexpr uint32_t kStatePeriodMs = 50;
 
+void fill_random(uint8_t* out, size_t size) { esp_fill_random(out, size); }
+
 bool secret_configured() {
     if (std::strlen(kSecret) < 32) return false;
     for (unsigned char byte : kSecret)
@@ -26,13 +28,12 @@ bool secret_configured() {
 }  // namespace
 
 DriveLinkService::DriveLinkService(const ITelemetrySource& telemetry, RemoteChannel& channel, Print& log)
-    : telemetry_(telemetry), channel_(channel), session_(kSecret, esp_random(), esp_random), enabled_(secret_configured()) {
+    : telemetry_(telemetry), channel_(channel), session_(kSecret, esp_random(), esp_random, fill_random), enabled_(secret_configured()) {
     if (!enabled_)
         log.println("Drive link disabled: ORC_DRIVE_LINK_SECRET requires at least 32 ASCII characters.");
 }
 
-void DriveLinkService::send(const drive_link::Datagram& packet) {
-    const drive_link::Peer dest = session_.peer();
+void DriveLinkService::send(const drive_link::Datagram& packet, drive_link::Peer dest) {
     if (udp_.beginPacket(IPAddress(dest.ip), dest.port)) {
         udp_.write(packet.bytes, packet.size);
         udp_.endPacket();
@@ -74,8 +75,10 @@ void DriveLinkService::service() {
         if (received == count) {
             const auto result = session_.receive(input, count, source,
                                                  esp_timer_get_time() / 1000, reply, channel_);
-            if (result == drive_link::Received::Welcome) {
-                send(reply);
+            if (result == drive_link::Received::Challenge) {
+                send(reply, source);
+            } else if (result == drive_link::Received::Welcome) {
+                send(reply, session_.peer());
                 next_state_ms_ = now + kStatePeriodMs;
             }
         }
@@ -85,7 +88,7 @@ void DriveLinkService::service() {
         // Keep the 20 Hz phase, skipping missed slots after a slow HTTP poll.
         next_state_ms_ += ((now - next_state_ms_) / kStatePeriodMs + 1) * kStatePeriodMs;
         if (session_.state(telemetry_.read_snapshot(micros()), esp_timer_get_time() / 1000, reply))
-            send(reply);
+            send(reply, session_.peer());
         else channel_.replace_session(0);
     }
 }

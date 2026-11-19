@@ -312,12 +312,19 @@ per-robot secret of at least 32 ASCII characters, then rebuild. Put the same
 secret on the first line of `~/.config/orc_k2/drive_link_secret` on the laptop.
 A missing or short secret disables the UDP listener and produces one boot log line.
 
-The bridge sends an HMAC-SHA256 authenticated HELLO to UDP port 8771. WELCOME
-echoes its nonce and assigns a session to that source IP and port. A new HELLO
-replaces the session. The Wi-Fi task streams authenticated STATE to the current
-peer at 20 Hz, including odometry, PS4 activity and the last accepted CMD sequence.
-Both peers must use drive link v2; version-1 packets are rejected as malformed.
-Header byte 4 is `2`. Each CMD has a 16-byte payload: float32 little-endian
+The bridge sends an HMAC-SHA256 authenticated HELLO (client nonce) to UDP port
+8771. HELLO never changes the current session: the robot answers the sender with
+a CHALLENGE that echoes the client nonce and adds a fresh 16-byte robot nonce
+from the hardware RNG. The bridge returns both nonces in a JOIN (session 0,
+seq 1). Only a JOIN from the same IP and port that matches the latest challenge
+within 1000 ms opens a session: WELCOME echoes the client nonce and binds the
+session to that source. A successful JOIN replaces (and disarms) any previous
+session and spends the challenge, so a captured HELLO or JOIN replayed later
+cannot take over or disarm the robot. Rejected JOINs count in STATE `rx_replay`.
+A new HELLO supersedes an unanswered challenge. The Wi-Fi task streams
+authenticated STATE to the current peer at 20 Hz, including odometry, PS4
+activity and the last accepted CMD sequence. Both peers must use drive link v3;
+older versions are rejected as malformed. Header byte 4 is `3`. Each CMD has a 16-byte payload: float32 little-endian
 `vx`, `vy`, `wz` at bytes 0-11, flags at byte 12 (bit 0 requests Auto), and
 zero bytes 13-15. All other flag bits must be zero.
 On the normal firmware, send a zero body-frame CMD, then ARM while that CMD
@@ -345,7 +352,7 @@ deadline. STOP, session replacement, an invalid owner CMD, or a drive
 interlock fault requires another explicit ARM. After an interlock fault,
 allow one healthy control cycle before sending ARM. Boot starts disarmed.
 STATE reports CMD age in milliseconds (0xFFFF before the first valid CMD)
-and the numeric stop reason defined by drive link v2.
+and the numeric stop reason defined by the drive link.
 
 The ESP32 limits translation to 0.10 m/s across both axes and yaw to
 0.30 rad/s. Speed increases are limited to 0.5 m/s² and 1.5 rad/s².

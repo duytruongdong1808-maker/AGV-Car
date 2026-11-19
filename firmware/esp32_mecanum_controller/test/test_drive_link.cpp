@@ -29,7 +29,13 @@ protected:
         return ids[draw++ % 4];
     }
 
-    void SetUp() override { draw = 0; }
+    static unsigned nonce_draw;
+    static void robot_nonce(uint8_t* out, size_t size) {
+        for (size_t i = 0; i < size; ++i) out[i] = uint8_t(0x80 + 16 * nonce_draw + i);
+        ++nonce_draw;
+    }
+
+    void SetUp() override { draw = nonce_draw = 0; }
 
     Datagram make(Type type, uint32_t id, uint32_t seq) {
         Datagram packet;
@@ -45,30 +51,54 @@ protected:
         return packet;
     }
 
-    Received deliver(const Datagram& packet, Peer source = kPeer) {
-        return session.receive(packet.bytes, packet.size, source, 1234, reply, channel);
+    Received deliver(const Datagram& packet, Peer source = kPeer, uint64_t now_ms = 1234) {
+        return session.receive(packet.bytes, packet.size, source, now_ms, reply, channel);
+    }
+
+    // Answer the robot's CHALLENGE the way the bridge does.
+    Datagram join_for(const Datagram& challenge) {
+        Datagram packet;
+        std::memcpy(packet.payload(), challenge.payload(), 32);
+        packet.seal(key, Type::Join, 0, 1);
+        return packet;
+    }
+
+    Received connect(Peer source = kPeer) {
+        if (deliver(make(Type::Hello, 0, 1), source) != Received::Challenge) return Received::Dropped;
+        return deliver(join_for(reply), source);
     }
 
     HmacSha256 key{kSecret};
-    Session session{kSecret, kBoot, random_id};
+    Session session{kSecret, kBoot, random_id, robot_nonce};
     Datagram reply;
     RemoteMailbox<std::mutex> channel;
 };
 unsigned DriveLink::draw = 0;
+unsigned DriveLink::nonce_draw = 0;
 
-TEST_F(DriveLink, HelloAndCmdMatchPublishedGoldenVectors) {
+TEST_F(DriveLink, HandshakeAndCmdMatchPublishedGoldenVectors) {
     const auto hello = make(Type::Hello, 0, 1);
     EXPECT_EQ(hex(hello.bytes, hello.size),
-        "4f52434402010000000000000100000010000000000102030405060708090a0b0c0d0e0f"
-        "4a4111b045087f6b32ed5b1f5ea176b52a77fd67ce4a1d6c1390e3b05bddb9ef");
+        "4f52434403010000000000000100000010000000000102030405060708090a0b0c0d0e0f"
+        "6b90b082eb11e8c2dc105be12b0f2ecd7f7e109703760f9e53cb2a9f78538f49");
+    ASSERT_EQ(deliver(hello), Received::Challenge);
+    EXPECT_EQ(hex(reply.bytes, reply.size),
+        "4f52434403070000000000000100000020000000000102030405060708090a0b0c0d0e0f"
+        "808182838485868788898a8b8c8d8e8f"
+        "b2b98886e27edf0d1c522b9f5ec48128c416db1f8fa6b8e842230bc1eb60de3d");
+    const auto join = join_for(reply);
+    EXPECT_EQ(hex(join.bytes, join.size),
+        "4f52434403080000000000000100000020000000000102030405060708090a0b0c0d0e0f"
+        "808182838485868788898a8b8c8d8e8f"
+        "d815bc7cf0a1feb8405332b3f762740a9fe1c93786fdb85a9b463becf7d30888");
     const auto cmd = make(Type::Cmd, kSession, 7);
     EXPECT_EQ(hex(cmd.bytes, cmd.size),
-        "4f52434402030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e00000000"
-        "98d60d1e332b21c40e7e09089598d91d73a22eb131133583eb0a85d5a118da20");
+        "4f52434403030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e00000000"
+        "f796d19ed596f35fdff6df74cb61d89eec7db06e6be19d30d3a63262c1b5ef6f");
 }
 
-TEST_F(DriveLink, VersionOneCommandIsMalformedAndCannotReachTheMailbox) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+TEST_F(DriveLink, OlderVersionCommandIsMalformedAndCannotReachTheMailbox) {
+    ASSERT_EQ(connect(), Received::Welcome);
     channel.take();
     auto old = make(Type::Cmd, kSession, 2);
     old.bytes[4] = 1;
@@ -82,21 +112,21 @@ TEST_F(DriveLink, VersionOneCommandIsMalformedAndCannotReachTheMailbox) {
 }
 
 TEST_F(DriveLink, WelcomeEchoesNonceAndAdvertisesFirmwareLimits) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     EXPECT_EQ(session.id(), kSession);
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f52434402020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
+        "4f52434403020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
         "ddccbbaacdcccc3d9a99993ec800e803"
-        "e1511cd0555d00e76a894a0f23fc64ac48b24dbaf1c5bf95365b09f8e426fbae");
+        "5ef36b4a57facec3c478137f0f4fad13fb55aede98a156d384c197b36a21c72d");
 }
 
 TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     channel.take();
     auto cmd = make(Type::Cmd, kSession, 2);
     cmd.payload()[12] = 1;
     cmd.seal(key, Type::Cmd, kSession, 2);
-    EXPECT_EQ(cmd.bytes[4], 2);
+    EXPECT_EQ(cmd.bytes[4], 3);
     EXPECT_EQ(read_u16(cmd.bytes + 16), 16);
     EXPECT_EQ(cmd.payload()[13], 0);
     EXPECT_EQ(cmd.payload()[14], 0);
@@ -114,7 +144,7 @@ TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
 }
 
 TEST_F(DriveLink, NonzeroReservedCommandBitsRevokeTheOwnerLease) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     channel.take();
     uint32_t seq = 1;
     for (unsigned offset = 12; offset < 16; ++offset) {
@@ -129,7 +159,7 @@ TEST_F(DriveLink, NonzeroReservedCommandBitsRevokeTheOwnerLease) {
 
 TEST_F(DriveLink, StateAutoBitMirrorsTheActualLeaseAndClearsForStaleOrReplacedState) {
     RemoteLease lease;
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     lease.update(channel.take(), 1234, true, false, 0);
     auto cmd = make(Type::Cmd, kSession, 2);
     std::memset(cmd.payload(), 0, 16);
@@ -160,7 +190,7 @@ TEST_F(DriveLink, StateAutoBitMirrorsTheActualLeaseAndClearsForStaleOrReplacedSt
     ASSERT_TRUE(session.state(snapshot, 1474, reply));
     EXPECT_EQ(reply.payload()[12], 0);
     snapshot.stale = false;
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     ASSERT_TRUE(session.state(snapshot, 1234, reply));
     EXPECT_EQ(reply.payload()[12], 0);
     lease.disarm(RemoteReason::Ps4EStop);
@@ -199,7 +229,7 @@ TEST_F(DriveLink, RejectsBadTagsAndMalformedFramesBeforeBinding) {
 }
 
 TEST_F(DriveLink, CommandsRequireBoundPeerSessionAndIncreasingSequence) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     const auto cmd = make(Type::Cmd, kSession, 7);
     EXPECT_EQ(deliver(cmd, {kPeer.ip + 1, kPeer.port}), Received::Dropped);
     EXPECT_EQ(deliver(cmd, {kPeer.ip, kPeer.port + 1}), Received::Dropped);
@@ -227,12 +257,11 @@ TEST_F(DriveLink, CommandsRequireBoundPeerSessionAndIncreasingSequence) {
     EXPECT_EQ(session.counters().accepted_commands, 3u);
 }
 
-TEST_F(DriveLink, NewHelloReplacesPeerAndClearsMailboxAndSequences) {
-    const auto hello = make(Type::Hello, 0, 1);
-    ASSERT_EQ(deliver(hello), Received::Welcome);
+TEST_F(DriveLink, JoinFromNewPeerReplacesPeerAndClearsMailboxAndSequences) {
+    ASSERT_EQ(connect(), Received::Welcome);
     ASSERT_EQ(deliver(make(Type::Cmd, kSession, 42)), Received::Command);
     const Peer other{kPeer.ip + 1, kPeer.port + 1};
-    ASSERT_EQ(deliver(hello, other), Received::Welcome);
+    ASSERT_EQ(connect(other), Received::Welcome);
     EXPECT_EQ(session.id(), 0x55667788u);
     EXPECT_EQ(session.peer().ip, other.ip);
     EXPECT_EQ(session.peer().port, other.port);
@@ -248,8 +277,70 @@ TEST_F(DriveLink, NewHelloReplacesPeerAndClearsMailboxAndSequences) {
     EXPECT_EQ(session.latest_command().seq, 0u);
 }
 
+TEST_F(DriveLink, ReplayedHelloOnlyEarnsAChallengeAndLeavesTheSessionArmed) {
+    ASSERT_EQ(connect(), Received::Welcome);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 2)), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Arm, kSession, 3)), Received::Command);
+    channel.take();
+    const Peer attacker{kPeer.ip + 7, kPeer.port + 7};
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1), attacker), Received::Challenge);
+    EXPECT_EQ(read_u32(reply.bytes + 8), 0u);
+    EXPECT_EQ(session.id(), kSession);
+    EXPECT_EQ(session.peer().ip, kPeer.ip);
+    EXPECT_EQ(session.peer().port, kPeer.port);
+    EXPECT_EQ(session.latest_command().type, Type::Arm);
+    EXPECT_FALSE(channel.take().replaced);
+    EXPECT_EQ(deliver(make(Type::Cmd, kSession, 4)), Received::Command);
+}
+
+TEST_F(DriveLink, CapturedJoinCannotBeReplayed) {
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Challenge);
+    const auto join = join_for(reply);
+    ASSERT_EQ(deliver(join), Received::Welcome);
+    ASSERT_EQ(deliver(make(Type::Cmd, kSession, 2)), Received::Command);
+    EXPECT_EQ(deliver(join), Received::Dropped);
+    const Peer attacker{kPeer.ip + 7, kPeer.port + 7};
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1), attacker), Received::Challenge);
+    EXPECT_EQ(deliver(join, attacker), Received::Dropped);
+    EXPECT_EQ(session.counters().replay, 2u);
+    EXPECT_EQ(session.id(), kSession);
+    EXPECT_EQ(session.peer().ip, kPeer.ip);
+    EXPECT_EQ(session.latest_command().seq, 2u);
+}
+
+TEST_F(DriveLink, JoinNeedsTheLatestChallengeFromTheSamePeerWithinOneSecond) {
+    Datagram unsolicited;
+    for (uint8_t i = 0; i < 32; ++i) unsolicited.payload()[i] = i;
+    unsolicited.seal(key, Type::Join, 0, 1);
+    EXPECT_EQ(deliver(unsolicited), Received::Dropped);
+
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Challenge);
+    const auto first = join_for(reply);
+    EXPECT_EQ(deliver(first, {kPeer.ip, kPeer.port + 1}), Received::Dropped);
+    auto wrong_client = first;
+    wrong_client.payload()[0] ^= 1;
+    wrong_client.seal(key, Type::Join, 0, 1);
+    EXPECT_EQ(deliver(wrong_client), Received::Dropped);
+    EXPECT_EQ(deliver(first, kPeer, 1234 + 1001), Received::Dropped);
+    EXPECT_EQ(session.counters().replay, 4u);
+
+    auto bad_header = first;
+    bad_header.seal(key, Type::Join, 0, 2);
+    EXPECT_EQ(deliver(bad_header), Received::Dropped);
+    bad_header.seal(key, Type::Join, 5, 1);
+    EXPECT_EQ(deliver(bad_header), Received::Dropped);
+    EXPECT_EQ(session.counters().malformed, 2u);
+
+    ASSERT_EQ(deliver(make(Type::Hello, 0, 1), kPeer, 2000), Received::Challenge);
+    const auto second = join_for(reply);
+    EXPECT_EQ(deliver(first, kPeer, 2000), Received::Dropped);
+    EXPECT_EQ(session.id(), 0u);
+    EXPECT_EQ(deliver(second, kPeer, 3000), Received::Welcome);
+    EXPECT_EQ(session.id(), kSession);
+}
+
 TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     auto cmd = make(Type::Cmd, kSession, 7);
     ASSERT_EQ(deliver(cmd), Received::Command);
     ASSERT_EQ(deliver(cmd), Received::Dropped);
@@ -268,9 +359,9 @@ TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
     snapshot.odometry.body_velocity = {-0.25f, 0.125f, -1};
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f5243440206000044332211020000002c000000ddccbbaa010203040700000006020600"
+        "4f5243440306000044332211020000002c000000ddccbbaa010203040700000006020600"
         "0000803f000000c00000003f000080be0000003e000080bf01000100"
-        "d310e1dc5f6665e58683076ea7399a2d0d6d36c0009b34133eaa66c454590ee5");
+        "e151a7e311c2af2f40f4a1bd89d183b42f0694e0d514465c6a0d7ff294ec9864");
     snapshot.ps4_active = false;
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(reply.payload()[12], 2u);
@@ -282,7 +373,7 @@ TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
 TEST_F(DriveLink, AuthenticatedEventsReachTheLeaseInControlCycleOrder) {
     RemoteLease lease;
     auto cycle = [&] { lease.update(channel.take(), 1234, true, false, 0); };
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     cycle();
     EXPECT_EQ(lease.status().reason, RemoteReason::SessionReplaced);
     auto zero = make(Type::Cmd, kSession, 2);
@@ -308,7 +399,7 @@ TEST_F(DriveLink, AuthenticatedEventsReachTheLeaseInControlCycleOrder) {
 }
 
 TEST_F(DriveLink, StateReportsOnlyTheCurrentControlLease) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     TelemetrySnapshot snapshot{};
     snapshot.stale = false;
     snapshot.remote.session = kSession;
@@ -332,7 +423,7 @@ TEST_F(DriveLink, StateReportsOnlyTheCurrentControlLease) {
     EXPECT_EQ(reply.payload()[12], 0);
     EXPECT_EQ(reply.payload()[13], 8);
     EXPECT_EQ(read_u16(reply.payload() + 14), 0xfffe);
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     snapshot.stale = false;
     ASSERT_TRUE(session.state(snapshot, 100001, reply));
     EXPECT_EQ(reply.payload()[12], 0);
@@ -341,7 +432,7 @@ TEST_F(DriveLink, StateReportsOnlyTheCurrentControlLease) {
 }
 
 TEST_F(DriveLink, InvalidOwnerCommandRevokesWithoutAdvancingLastValidCmd) {
-    ASSERT_EQ(deliver(make(Type::Hello, 0, 1)), Received::Welcome);
+    ASSERT_EQ(connect(), Received::Welcome);
     ASSERT_EQ(deliver(make(Type::Cmd, kSession, 2)), Received::Command);
     auto bad = make(Type::Cmd, kSession, 3);
     put_float(bad.payload(), std::numeric_limits<float>::infinity());

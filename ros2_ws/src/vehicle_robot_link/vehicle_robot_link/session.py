@@ -20,7 +20,9 @@ import secrets
 import socket
 import time
 
-from .drive_link import COMMAND, MAX_DATAGRAM, STATE, WELCOME, Kind, State, decode, encode
+from .drive_link import (
+    COMMAND, MAX_DATAGRAM, NONCE_SIZE, STATE, WELCOME, Kind, State, decode, encode,
+)
 
 
 PERIOD = 0.05
@@ -69,7 +71,7 @@ class DriveSession:
     def _hello(self, now: float) -> None:
         self._reset_session()
         self._deadline = now + STATE_TIMEOUT
-        self._nonce = secrets.token_bytes(16)
+        self._nonce = secrets.token_bytes(NONCE_SIZE)
         if self._socket is None:
             connection = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
@@ -83,7 +85,7 @@ class DriveSession:
 
     def _send(self, kind: Kind, payload: bytes = b'') -> int:
         assert self._socket is not None and self._secret is not None
-        if kind != Kind.HELLO:
+        if kind not in (Kind.HELLO, Kind.JOIN):
             self._outgoing_seq += 1
         seq = self._outgoing_seq
         try:
@@ -104,6 +106,12 @@ class DriveSession:
         except ValueError:
             return None
         if not self._session_id:
+            if packet.kind == Kind.CHALLENGE and not packet.session_id and packet.seq == 1:
+                # The robot only opens a session for a JOIN that returns its
+                # fresh nonce, so a replayed HELLO cannot take the link over.
+                if packet.payload[:NONCE_SIZE] == self._nonce:
+                    self._send(Kind.JOIN, packet.payload)
+                return None
             if packet.kind != Kind.WELCOME or not packet.session_id or packet.seq != 1:
                 return None
             nonce, boot_id, _, _, lease_stop_ms, _ = WELCOME.unpack(packet.payload)
