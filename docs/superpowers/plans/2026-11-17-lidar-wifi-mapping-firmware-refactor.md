@@ -52,25 +52,25 @@
 - Modify `platformio.ini`: add `-I./src` to `[env:native]` and `[orc_common]` `build_flags`; change `build_src_filter` to `+<*> -<tools/>`; `s3_wheel_test` → `-<*> +<tools/wheel_test.cpp>`; `s3_i2c_scan` → `-<*> +<tools/i2c_scan.cpp>`.
 - Update every `#include` to the module path (`"app/telemetry.h"`, `"drivers/orc_hardware.h"`, `"lidar_io/lidar_runtime.h"`, ...), including in `test/*.cpp`.
 
-- [ ] **Step 1:** `git mv` per the table; update includes and `platformio.ini`. No other edits.
-- [ ] **Step 2:** Run `pio test -e native` → `215 test cases: 215 succeeded`. Run the four `pio run` envs → all `SUCCESS`.
-- [ ] **Step 3:** Commit `refactor(firmware): group app code into src modules`.
+- [x] **Step 1:** `git mv` per the table; update includes and `platformio.ini`. No other edits.
+- [x] **Step 2:** Run `pio test -e native` → `215 test cases: 215 succeeded`. Run the four `pio run` envs → all `SUCCESS`.
+- [x] **Step 3:** Commit `refactor(firmware): group app code into src modules`.
 
 ### Task A2: Name LiDAR ownership code and drop the unused LD19 driver
 
 - `git mv lib/lidar/ps4_control.h lib/lidar/control_owner.h` (it holds `ControlSource`, `start_permitted`, `arbitrate_cycle`: run ownership, not PS4 mapping). `git mv test/test_lidar_ps4_control.cpp test/test_lidar_control_owner.cpp`. Update includes.
 - Confirm `lib/ld19` is unused by `src/` (only `drivers/interfaces.h` and `test/test_ld19.cpp`). Delete `lib/ld19/`, `test/test_ld19.cpp`, and the LD19 references in `interfaces.h`.
 
-- [ ] **Step 1:** Rename + update includes; build/test as A1 Step 2 (still 215 passing).
-- [ ] **Step 2:** Commit `refactor(firmware): name lidar run ownership module`.
-- [ ] **Step 3:** Remove LD19; `pio test -e native` passes with the LD19 cases gone (report the new count in the commit body); all envs build.
-- [ ] **Step 4:** Commit `refactor(firmware)!: remove unused LD19 driver`.
+- [x] **Step 1:** Rename + update includes; build/test as A1 Step 2 (still 215 passing).
+- [x] **Step 2:** Commit `refactor(firmware): name lidar run ownership module`.
+- [x] **Step 3:** Remove LD19; `pio test -e native` passes with the LD19 cases gone (report the new count in the commit body); all envs build.
+- [x] **Step 4:** Commit `refactor(firmware)!: remove unused LD19 driver`.
 
 ### Task A3: Document the layout
 
 - Modify `firmware/esp32_mecanum_controller/README.md`: a "Project layout" section with the three layers (`lib/` pure logic tested natively; `src/drivers` hardware; `src/app`, `src/net`, `src/console`, `src/lidar_io` tasks and I/O; `src/tools` single-purpose envs), the dependency rule (app → drivers/lib, lib → nothing Arduino), and that `include/` holds generated config and secrets only. Tests stay one PlatformIO suite in `test/` (PlatformIO compiles root-level test files as one suite; files are prefixed by domain).
-- [ ] **Step 1:** Write the section; fix any stale path in the README.
-- [ ] **Step 2:** Commit `docs(firmware): describe the layered layout`.
+- [x] **Step 1:** Write the section; fix any stale path in the README.
+- [x] **Step 2:** Commit `docs(firmware): describe the layered layout`.
 
 ---
 
@@ -89,17 +89,17 @@
 
 Approach: open the link with `serial.serial_for_url(f"socket://{host}:{port}", timeout=0.08, write_timeout=0.5)` so `_reader`, `_write` and validation run unchanged. Skip `list_ports` validation and DTR/RTS for robot mode. In robot mode the reader reconnects every 2 s after EOF/OSError until `disconnect()`.
 
-- [ ] **Step 1: Write the failing tests** (fake robot = `socketserver.TCPServer` on `127.0.0.1:0` replaying `identity()` lines from the existing helpers):
+- [x] **Step 1: Write the failing tests** (fake robot = `socketserver.TCPServer` on `127.0.0.1:0` replaying `identity()` lines from the existing helpers):
   - `test_robot_mode_validates_over_tcp_and_reports_wifi_link`: after `connect_robot`, `bridge.validated` is True within 2 s and `snapshot()["link"] == "wifi"`.
   - `test_robot_reconnect_does_not_stop_ps4_owned_run`: fake status `motor="RUN", control_source="ps4"`; after connect, the server received `hello` and `status` and **no** `stop`.
   - `test_robot_reconnect_stops_unowned_run`: same with `control_source="usb"` → server received `stop`.
   - `test_robot_link_drop_mid_line_reconnects`: server sends half a frame then closes; a second accept gets `hello` within 3 s; `bridge.error` is set meanwhile, no exception escapes.
   - `test_unresolvable_robot_host_message`: `connect_robot("no-such-host.invalid")` sets an error containing `no-such-host.invalid` and `IP address`.
   - Extend `test_snapshot_forwards_control_source` and `test_reader_idle_timeout_...` parametrizations with `"wifi"` (idle UI timeout stops a `wifi` run: expected stop count 2).
-- [ ] **Step 2:** `cd ros2_ws/src/vehicle_lidar && python -m pytest test/test_radar.py -q` → new tests FAIL.
-- [ ] **Step 3:** Implement `connect_robot`, the robot-mode connect order (`hello`, `status`, then `stop` only if `motor == "RUN"` and `control_source != "ps4"`), 2 s reconnect loop, `link` in snapshot, CLI flags.
-- [ ] **Step 4:** `python -m pytest test -q` → all pass.
-- [ ] **Step 5:** README: how to run `radar --robot-host orc-k2.local` and when to use an IP. Commit `feat(lidar): connect the radar bridge to the robot over Wi-Fi`.
+- [x] **Step 2:** `cd ros2_ws/src/vehicle_lidar && python -m pytest test/test_radar.py -q` → new tests FAIL.
+- [x] **Step 3:** Implement `connect_robot`, the robot-mode connect order (`hello`, `status`, then `stop` only if `motor == "RUN"` and `control_source != "ps4"`), 2 s reconnect loop, `link` in snapshot, CLI flags.
+- [x] **Step 4:** `python -m pytest test -q` → all pass.
+- [x] **Step 5:** README: how to run `radar --robot-host orc-k2.local` and when to use an IP. Commit `feat(lidar): connect the radar bridge to the robot over Wi-Fi`.
 
 ---
 
@@ -120,14 +120,14 @@ Approach: open the link with `serial.serial_for_url(f"socket://{host}:{port}", t
 
 Launch contents: `radar` as a `Node`/`ExecuteProcess` with `--robot-host --robot-port` (no browser); `scan_node` (host `127.0.0.1`, port 8769, frame `lidar_link`); `odom_node` with `telemetry_url = http://<robot_host>/status`; static TF `base_footprint → lidar_link` from `lidar_xyz/lidar_rpy`; `slam.launch.py` with `use_sim_time:=false`; gateway; RViz with `robot_mapping.rviz`. All `use_sim_time: False`.
 
-- [ ] **Step 1: Failing tests** (pure launch-description inspection, like `test_bringup_validation.py`):
+- [x] **Step 1: Failing tests** (pure launch-description inspection, like `test_bringup_validation.py`):
   - `test_robot_mapping_uses_wall_clock`: every Node's parameters have `use_sim_time` False and the SLAM include receives `use_sim_time='false'`.
   - `test_robot_mapping_wires_scan_and_odom_to_robot_host`: with `robot_host:=10.0.0.5`, radar args contain `--robot-host 10.0.0.5` and `odom_node` `telemetry_url == "http://10.0.0.5/status"`.
   - `test_robot_mapping_requires_measured_mount`: missing `lidar_xyz` raises `ValueError` mentioning `lidar_xyz`.
-- [ ] **Step 2:** `colcon test --packages-select vehicle_bringup --event-handlers console_direct+` (WSL) → new tests FAIL.
-- [ ] **Step 3:** Implement the launch, RViz file, install/deps.
-- [ ] **Step 4:** Tests pass; `ros2 launch vehicle_bringup robot_mapping.launch.py --show-args` lists the args above.
-- [ ] **Step 5:** Commit `feat(bringup): add real-robot mapping launch`.
+- [x] **Step 2:** `colcon test --packages-select vehicle_bringup --event-handlers console_direct+` (WSL) → new tests FAIL.
+- [x] **Step 3:** Implement the launch, RViz file, install/deps.
+- [x] **Step 4:** Tests pass; `ros2 launch vehicle_bringup robot_mapping.launch.py --show-args` lists the args above.
+- [x] **Step 5:** Commit `feat(bringup): add real-robot mapping launch`.
 
 ---
 
@@ -142,10 +142,10 @@ Launch contents: `radar` as a `Node`/`ExecuteProcess` with `--robot-host --robot
 - `bool Policy::start(uint32_t now, bool hardware_ready, bool diagnostic, uint32_t heartbeat_timeout_ms = kHostHeartbeatTimeoutMs, const char* heartbeat_reason = "host_heartbeat_timeout")`; `check()` uses the stored values.
 - `control_owner.h`: `ControlSource::Wifi` (name `"wifi"`); `uint32_t heartbeat_timeout_ms(ControlSource)`; `const char* heartbeat_reason(ControlSource)`.
 
-- [ ] **Step 1: Failing tests:** `WifiRunSurvivesNineSecondsWithoutPing` (start with 10000 → `check(start+9999)` active); `WifiRunStopsAtTenSeconds` (`check(start+10000)` → inactive, reason `"wifi_heartbeat_timeout"`); `ControlSourceNames` includes `"wifi"`; `HeartbeatTimeoutBySource` (Usb/Ps4 4000, Wifi 10000). Existing 4 s tests unchanged.
-- [ ] **Step 2:** `pio test -e native` → new tests FAIL to compile/assert.
-- [ ] **Step 3:** Implement; `LidarRuntime::start` passes `heartbeat_timeout_ms(source)`, `heartbeat_reason(source)`.
-- [ ] **Step 4:** Native tests all pass; envs build. Commit `feat(lidar): per-source heartbeat timeout`.
+- [x] **Step 1: Failing tests:** `WifiRunSurvivesNineSecondsWithoutPing` (start with 10000 → `check(start+9999)` active); `WifiRunStopsAtTenSeconds` (`check(start+10000)` → inactive, reason `"wifi_heartbeat_timeout"`); `ControlSourceNames` includes `"wifi"`; `HeartbeatTimeoutBySource` (Usb/Ps4 4000, Wifi 10000). Existing 4 s tests unchanged.
+- [x] **Step 2:** `pio test -e native` → new tests FAIL to compile/assert.
+- [x] **Step 3:** Implement; `LidarRuntime::start` passes `heartbeat_timeout_ms(source)`, `heartbeat_reason(source)`.
+- [x] **Step 4:** Native tests all pass; envs build. Commit `feat(lidar): per-source heartbeat timeout`.
 
 ### Task D2: Spike — can the TCP writer know a whole line fits?
 
@@ -166,10 +166,10 @@ Throwaway sketch on the hub: `WiFiServer` on 8770, push 4 KB lines at 6 Hz to a 
 
 Rules: one `LidarConsole` per transport sharing `LidarChannels`; frames go to the transport with streaming enabled, TCP preferred when both are. Second TCP client is accepted then closed immediately. TCP disconnect does not stop the motor (the D1 timeout does).
 
-- [ ] **Step 1: Failing native tests:** `FrameDroppedWhenSocketCannotTakeWholeLine`, `FrameSentWhenWholeLineFits`, `CommandFromWifiOwnsRunAsWifi` (pure ownership via `start_permitted`/`refresh_heartbeat_if_owned` with `Wifi`), `UsbStopStopsWifiRun`, `Ps4CannotStartOverWifiRun`.
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** native + all envs pass.
+- [x] **Step 1: Failing native tests:** `FrameDroppedWhenSocketCannotTakeWholeLine`, `FrameSentWhenWholeLineFits`, `CommandFromWifiOwnsRunAsWifi` (pure ownership via `start_permitted`/`refresh_heartbeat_if_owned` with `Wifi`), `UsbStopStopsWifiRun`, `Ps4CannotStartOverWifiRun`.
+- [x] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** native + all envs pass.
 - [ ] **Step 5:** Bench check on hardware with `radar --robot-host`: hello/status validate, START from radar UI runs, close UI → STOP after 4 s (radar), unplug router → STOP after 10 s (`wifi_heartbeat_timeout`), second `nc orc-k2.local 8770` is refused.
-- [ ] **Step 6:** Commit `feat(lidar): stream scans over Wi-Fi`.
+- [x] **Step 6:** Commit `feat(lidar): stream scans over Wi-Fi`.
 
 ---
 
@@ -177,10 +177,10 @@ Rules: one `LidarConsole` per transport sharing `LidarChannels`; frames go to th
 
 ### Task E1: Merge, verify, document
 
-- [ ] Review and merge A, B, C (Codex) into `feat/lidar-wifi-mapping` after reading each diff; run firmware native + envs, `vehicle_lidar` pytest, `vehicle_bringup` colcon test.
+- [x] Review and merge A, B, C (Codex) into `feat/lidar-wifi-mapping` after reading each diff; run firmware native + envs, `vehicle_lidar` pytest, `vehicle_bringup` colcon test.
 - [ ] Replay check in WSL: `radar --replay <capture.jsonl>` + `robot_mapping.launch.py` with replay instead of `--robot-host` (or a fake robot TCP server serving the capture) → `/map` becomes non-empty within 30 s; dashboard (ROS 2 source) shows the map card.
-- [ ] Update `ros2_ws/src/vehicle_lidar/README.md` (Wi-Fi mode, connect order, PS4 Circle workflow, 10 s rule) and the map-save command (`ros2 run nav2_map_server map_saver_cli -f ~/maps/room`).
-- [ ] Commit `docs(lidar): document the Wi-Fi mapping workflow`.
+- [x] Update `ros2_ws/src/vehicle_lidar/README.md` (Wi-Fi mode, connect order, PS4 Circle workflow, 10 s rule) and the map-save command (`ros2 run nav2_map_server map_saver_cli -f ~/maps/room`).
+- [x] Commit `docs(lidar): document the Wi-Fi mapping workflow`.
 
 ### Task E2: Hardware acceptance (owner + Claude)
 
