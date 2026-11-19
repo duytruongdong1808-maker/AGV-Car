@@ -98,7 +98,7 @@ const OdometryCalibration g_odometry_calibration{
 };
 Odometry g_odometry(g_odometry_calibration);
 ControlLoop g_control_loop(g_hardware.motors(), g_kinematics,
-                           orc_profile::kTeleopMaxLinearMps,
+                           orc_profile::kWheelDutyReferenceMps,
                            orc_profile::hardware_map_is_valid());
 MemoryCalibrationStore g_calibration_store;
 TelemetryReporter g_telemetry(Serial);

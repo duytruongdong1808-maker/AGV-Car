@@ -11,7 +11,7 @@
 enum class RemoteReason : uint8_t {
     None = 0, Boot = 1, NotArmed = 2, LeaseStop = 3, LeaseDisarm = 4,
     Ps4Takeover = 5, OperatorStop = 6, SessionReplaced = 7, Interlock = 8,
-    InvalidCommand = 9, Ps4EStop = 10
+    InvalidCommand = 9, Ps4EStop = 10, OdomFault = 11
 };
 
 struct RemoteStatus {
@@ -52,14 +52,17 @@ public:
     const TwistCmd& output() const { return output_; }
 
     void disarm(RemoteReason why) {
-        if (why == RemoteReason::Interlock) interlock_since_drain_ = true;
+        if (why == RemoteReason::Interlock || why == RemoteReason::OdomFault) {
+            interlock_since_drain_ = true;
+        }
         status_.reason = why;
         status_.armed = status_.motion_enabled = status_.auto_locked = false;
         output_ = {};
     }
 
     void update(const RemoteInput& in, uint64_t now, bool healthy,
-                bool ps4_active, uint64_t ps4_packet_ms, bool ps4_estop = false) {
+                bool ps4_active, uint64_t ps4_packet_ms, bool ps4_estop = false,
+                bool odom_ok = true) {
         using namespace orc_profile;
         const float dt = std::min<uint64_t>(now - last_tick_ms_,
             1000 / kControlLoopFrequencyHz) * 0.001f;
@@ -75,7 +78,7 @@ public:
             disarm(RemoteReason::SessionReplaced);
         }
         // An ARM queued after the last drain may precede a late motor,
-        // deadline or watchdog fault. Require a new request after recovery.
+        // deadline, watchdog or odometry fault. Require a new request after recovery.
         const bool may_arm = !interlock_since_drain_;
         interlock_since_drain_ = false;
         accept(in.before_arm);
@@ -109,6 +112,8 @@ public:
                 output_ = {};
             } else if (auto_requested && ps4_estop) {
                 disarm(RemoteReason::Ps4EStop);
+            } else if (auto_requested && !odom_ok) {
+                disarm(RemoteReason::OdomFault);
             } else {
                 status_.motion_enabled = true;
                 status_.auto_locked = auto_requested;

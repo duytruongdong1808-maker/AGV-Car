@@ -19,6 +19,7 @@
 
 #include "control_loop/control_loop.h"
 #include "drivers/interfaces.h"
+#include "hardware_map.h"
 #include "mecanum/mecanum.h"
 #include "teleop/ps4_mapper.h"
 
@@ -166,6 +167,29 @@ TEST_F(ControlLoopTest, FollowsCombinedPs4CommandWithinWheelDutyLimits) {
     EXPECT_NEAR(recovered.vx, mapped.vx * scale, 1e-6f);
     EXPECT_NEAR(recovered.vy, mapped.vy * scale, 1e-6f);
     EXPECT_NEAR(recovered.wz, mapped.wz * scale, 1e-6f);
+}
+
+TEST_F(ControlLoopTest, BenchProfilePreservesRemoteDutyAndCombinedTwistDesaturation) {
+    struct DutyCase {
+        TwistCmd twist;
+        float duties[4];
+    };
+    // Hand-calculated using Lx + Ly = 0.45 and the original 0.35 reference.
+    const DutyCase cases[] = {
+        {{.10f, 0, 0}, {.285714286f, .285714286f, .285714286f, .285714286f}},
+        {{.06f, .08f, .30f}, {.014285714f, .328571429f, -.442857143f, .785714286f}},
+        {{.40f, .30f, 1.20f}, {.129032258f, .516129032f, -.354838710f, 1.0f}},
+    };
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics_, orc_profile::kWheelDutyReferenceMps, true);
+    loop.set_agent_connected(true);
+    for (const auto& input : cases) {
+        loop.on_command(input.twist, 1000);
+        ASSERT_EQ(loop.update(1000), StopReason::kNone);
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_NEAR(motors.get_commanded_duty(i), input.duties[i], 1e-6f);
+        }
+    }
 }
 
 TEST_F(ControlLoopTest, HoldsCommandJustInsideTheLease) {

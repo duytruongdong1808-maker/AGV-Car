@@ -201,6 +201,32 @@ TEST_F(DriveLink, StateAutoBitMirrorsTheActualLeaseAndClearsForStaleOrReplacedSt
     EXPECT_EQ(reply.payload()[13], 10);
 }
 
+TEST_F(DriveLink, OdomFaultReasonRoundTripsThroughAuthenticatedState) {
+    RemoteLease lease;
+    ASSERT_EQ(connect(), Received::Welcome);
+    lease.update(channel.take(), 1234, true, false, 0);
+    auto cmd = make(Type::Cmd, kSession, 2);
+    std::memset(cmd.payload(), 0, 16);
+    cmd.payload()[12] = 1;
+    cmd.seal(key, Type::Cmd, kSession, 2);
+    ASSERT_EQ(deliver(cmd), Received::Command);
+    ASSERT_EQ(deliver(make(Type::Arm, kSession, 3)), Received::Command);
+    lease.update(channel.take(), 1234, true, false, 0);
+    ASSERT_TRUE(lease.status().auto_locked);
+    lease.update({}, 1235, true, false, 0, false, false);
+    ASSERT_EQ(lease.status().reason, RemoteReason::OdomFault);
+    TelemetrySnapshot snapshot{};
+    snapshot.stale = false;
+    snapshot.remote = lease.status();
+    ASSERT_TRUE(session.state(snapshot, 1235, reply));
+    EXPECT_EQ(authenticate(key, reply.bytes, reply.size), PacketStatus::Valid);
+    EXPECT_EQ(reply.bytes[4], 3);
+    EXPECT_EQ(read_u16(reply.bytes + 16), 44);
+    EXPECT_EQ(reply.payload()[12], 0);
+    EXPECT_EQ(reply.payload()[13], 11);
+    EXPECT_EQ(static_cast<RemoteReason>(reply.payload()[13]), RemoteReason::OdomFault);
+}
+
 TEST_F(DriveLink, RejectsBadTagsAndMalformedFramesBeforeBinding) {
     const auto good = make(Type::Hello, 0, 1);
     for (size_t i = good.size - kTagSize; i < good.size; ++i) {

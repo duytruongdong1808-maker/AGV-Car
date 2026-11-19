@@ -10,8 +10,8 @@ protected:
     RemoteMailbox<std::mutex> box;
     RemoteLease lease;
     uint32_t seq = 1;
-    void tick(uint64_t ms, bool safe = true, bool ps4 = false) {
-        lease.update(box.take(), ms, safe, ps4, ms);
+    void tick(uint64_t ms, bool safe = true, bool ps4 = false, bool odom_ok = true) {
+        lease.update(box.take(), ms, safe, ps4, ms, false, odom_ok);
     }
     void cmd(uint64_t ms, TwistCmd twist = {}, bool auto_mode = false) {
         box.command({++seq, ms, twist, auto_mode});
@@ -122,6 +122,41 @@ TEST_F(RemoteLeaseTest, AutoRequiresAnArmedHealthyFreshMotionLease) {
     tick(360, false);
     EXPECT_FALSE(lease.status().auto_locked);
     EXPECT_EQ(lease.status().reason, RemoteReason::Interlock);
+}
+
+TEST_F(RemoteLeaseTest, ZeroAutoRequestStillRequiresHealthyOdometry) {
+    start();
+    cmd(120, {}, true);
+    tick(120, true, false, false);
+    EXPECT_EQ(lease.status().reason, RemoteReason::OdomFault);
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_FALSE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    EXPECT_FLOAT_EQ(lease.output().vx, 0);
+    EXPECT_FLOAT_EQ(lease.output().vy, 0);
+    EXPECT_FLOAT_EQ(lease.output().wz, 0);
+}
+
+TEST_F(RemoteLeaseTest, BadOdometryLeavesManualLeaseEnabled) {
+    start();
+    cmd(120, {.1f, 0, 0});
+    tick(120, true, false, false);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_TRUE(lease.status().motion_enabled);
+    EXPECT_EQ(lease.status().reason, RemoteReason::None);
+    EXPECT_GT(lease.output().vx, 0);
+}
+
+TEST_F(RemoteLeaseTest, ExpiredAutoRequestUsesLeaseStopDespiteBadOdometry) {
+    start();
+    cmd(120, {.1f, 0, 0}, true);
+    tick(120);
+    tick(320, true, false, false);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_FALSE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    EXPECT_EQ(lease.status().reason, RemoteReason::LeaseStop);
+    EXPECT_FLOAT_EQ(lease.output().vx, 0);
 }
 
 TEST_F(RemoteLeaseTest, AutoIgnoresActivityUntilTheLatestFlagIsCleared) {
