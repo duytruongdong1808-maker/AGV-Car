@@ -19,17 +19,19 @@ PARAMS = [
     _p("Belt_Length", 500, "Measure overall belt length including both rounded ends"),
     _p("Belt_Width", 245, "Measure belt outer width along Y"),
     _p("Belt_Thickness", 8, "Measure modular link radial thickness"),
-    _p("Top_Z", 200, "Measure belt top surface height above ground"),
+    _p("Top_Z", 231, "Belt top from a 47 mm scan-to-underside gap (user measurement 2026-11-19)"),
     _p("Plate_Height", 68, "Measure side plate height and semicircular end diameter"),
     _p("Lidar_Clearance", 10, "Minimum gap turret top -> belt underside; measure installed gap"),
     _p("Plate_Thickness", 6, "Measure each white side plate thickness along Y"),
     _p("Center_X", 23, "Measure conveyor centre forward of wheelbase midpoint"),
-    _p("Support_Span", 260, "Measure support outside span along X"),
+    _p("Support_Center_X", 0, "Centre of the support walls along X (user measurement 2026-11-19)"),
+    _p("Support_Span", 225, "Length of the support walls along X (user measurement 2026-11-19)"),
     _p("Support_Upright_Width", 25, "Measure each U upright width along X"),
     _p("Support_Bar_Height", 20, "Measure U bottom bar vertical height"),
     _p("Support_Scan_Bar_Height", 30, "Measure horizontal scan-bar vertical height"),
     _p("Support_Scan_Bar_Offset", 0, "Measure scan-bar centre Z minus optical scan Z"),
     _p("Support_Scan_Bar_Margin", 5, "Measure minimum scan-plane distance to scan-bar top/bottom edges"),
+    _p("Support_Scan_Bar_Half_Width", 85, "Absolute Y of the inner scan face (user measurement 2026-11-19)"),
     _p("Support_Thickness", 6, "Measure support lateral thickness along Y, not normal to slope"),
     _p("Support_Base_Half_Width", 70, "Measure absolute Y of support inboard face at chassis top"),
     _p("Support_Belt_Clearance", 2, "Measure vertical gap from belt return underside to support slope knee"),
@@ -133,7 +135,7 @@ def layout(v, keepouts=None, lidar_top=None, scan=None):
     bbox is not treated as solid across either the U opening or the slope.
     lidar_top raises the module for turret clearance; chassis-seated feet stay
     fixed and supports grow taller. Measured parameters are never changed.
-    scan adds a LiDAR-tied cross-bar per side and certifies the front 180 degrees.
+    scan places each cross-bar's inner face at the measured Y and certifies the front 180 degrees.
     """
     p = lambda key: v["UNVERIFIED_Conveyor_" + key]
     dimensions = {name.removeprefix("UNVERIFIED_Conveyor_"): v[name]
@@ -141,10 +143,9 @@ def layout(v, keepouts=None, lidar_top=None, scan=None):
     for name, value in dimensions.items():
         if not math.isfinite(value) or value <= 0:
             raise ValueError("conveyor: positive finite dimension required: " + name)
-    if not math.isfinite(p("Center_X")):
-        raise ValueError("conveyor: Center_X must be finite")
-    if not math.isfinite(p("Support_Scan_Bar_Offset")):
-        raise ValueError("conveyor: Support_Scan_Bar_Offset must be finite")
+    for name in ("Center_X", "Support_Center_X", "Support_Scan_Bar_Offset"):
+        if not math.isfinite(p(name)):
+            raise ValueError("conveyor: " + name + " must be finite")
     r, t = p("Plate_Height") / 2, p("Belt_Thickness")
     outer_r = r + t
     distance = p("Belt_Length") - 2 * outer_r
@@ -181,13 +182,16 @@ def layout(v, keepouts=None, lidar_top=None, scan=None):
     knee = belt[0][2] - p("Support_Belt_Clearance")
     top = z + r
     span, width = p("Support_Span"), p("Support_Upright_Width")
+    support_cx = p("Support_Center_X")
+    x0, x1 = support_cx - span / 2, support_cx + span / 2
+    base_half = p("Support_Base_Half_Width")
     bar_top = base + p("Support_Bar_Height")
     if not (base < knee < top and base < bar_top < top and
-            2 * width < span <= distance and p("Support_Base_Half_Width") < half):
+            2 * width < span and rear <= x0 < x1 <= front and base_half < half):
         raise ValueError("conveyor: invalid support height, span, opening or inward lean")
-    x0, x1 = cx - span / 2, cx + span / 2
     support_ranges = [(x0, x1, base, bar_top),
                       (x0, x0 + width, bar_top, top), (x1 - width, x1, bar_top, top)]
+    profile = [(base, base_half)]
     if scan is not None:
         if not all(math.isfinite(value) for value in scan):
             raise ValueError("conveyor: scan must be finite: " + repr(scan))
@@ -200,19 +204,26 @@ def layout(v, keepouts=None, lidar_top=None, scan=None):
         if low < bar_top or high > top:
             raise ValueError("conveyor: scan-bar Z %.3f..%.3f overlaps bottom bar %.3f..%.3f "
                              "or exceeds upright top %.3f" % (low, high, base, bar_top, top))
+        scan_half = p("Support_Scan_Bar_Half_Width")
+        if not (high < knee and base_half < scan_half < half):
+            raise ValueError("conveyor: scan-bar top Z %.3f must be below knee Z %.3f and its "
+                             "inner |Y| %.3f must be between %.3f and %.3f" %
+                             (high, knee, scan_half, base_half, half))
+        profile.extend([(low, scan_half), (high, scan_half)])
         if low > bar_top:  # Solid web: no open slot between the bottom bar and the scan-bar.
             support_ranges.append((x0, x1, bar_top, low))
         support_ranges.append((x0, x1, low, high))
+    profile.extend([(knee, half), (top, half)])
     supports = {}
     for side, sign in (("L", 1), ("R", -1)):
         pieces = []
         # Bottom bar first so each subsequently joined upright has a seat.
         for xa, xb, low, high in support_ranges:
-            levels = sorted(set([low, high] + ([knee] if low < knee < high else [])))
-            for za, zb in zip(levels, levels[1:]):
-                inner = [p("Support_Base_Half_Width") +
-                         (half - p("Support_Base_Half_Width")) *
-                         min(1, (zz - base) / (knee - base)) for zz in (za, zb)]
+            for (z0, y0), (z1, y1) in zip(profile, profile[1:]):
+                za, zb = max(low, z0), min(high, z1)
+                if za >= zb:
+                    continue
+                inner = [y0 + (y1 - y0) * (zz - z0) / (z1 - z0) for zz in (za, zb)]
                 ya, yb = [sorted((sign * yy, sign * (yy + p("Support_Thickness"))))
                           for yy in inner]
                 section = [(ya[0], za), (ya[1], za), (yb[1], zb), (yb[0], zb)]

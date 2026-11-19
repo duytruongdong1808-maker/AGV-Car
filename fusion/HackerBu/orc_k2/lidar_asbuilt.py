@@ -23,13 +23,13 @@ def _p(name, value, measure, unit="mm"):
 
 
 PARAMS = [
-    _p("Axis_X", 190, "Measure turret axis X ahead of wheelbase midpoint"),
-    _p("Axis_Y", 0, "Measure turret axis lateral offset from centreline"),
+    _p("Axis_X", 200, "Turret axis X ahead of wheelbase midpoint (user measurement 2026-11-19)"),
+    _p("Axis_Y", 0, "Turret axis lateral offset from centreline (user measurement 2026-11-19)"),
     _p("Turret_Top_Z", 113, "Measure turret top height above ground"),
     _p("Scan_Plane_Above_Base", 6, "Optical scan height above STEP base top; measure"),
     _p("Yaw_Deg", 0, "Measure motor-can direction; 0 = motor can rearward (front photo shows an intact box face)", "deg"),
-    _p("Box_X_Min", 115, "Measure rear face X of blue box; must enclose the rearward motor can"),
-    _p("Box_X_Max", 250, "Measure front face X of blue box"),
+    _p("Box_X_Min", 125, "Measure rear face X of blue box; must enclose the rearward motor can"),
+    _p("Box_X_Max", 260, "Measure front face X of blue box"),
     _p("Box_Width", 102, "Measure blue box outside width along Y"),
     _p("Box_Top_Z", 88, "Measure blue box lid height above ground"),
     _p("Box_Height", 38, "Measure blue box front-face height"),
@@ -37,8 +37,8 @@ PARAMS = [
     _p("Rail_Width", 7, "Measure each black rail width along Y; front photo ~7 mm beside the box"),
     _p("Rail_Z_Min", 47, "Measure underside height of black rails; default sits on Beam X top (47)"),
     _p("Rail_Z_Max", 68, "Measure top height of black rails"),
-    _p("Rail_X_Start", 95, "Measure rail rear X at chassis overlap"),
-    _p("Rail_X_End", 250, "Measure rail front X beside blue box"),
+    _p("Rail_X_Start", 105, "Measure rail rear X at chassis overlap"),
+    _p("Rail_X_End", 260, "Measure rail front X beside blue box"),
 ]
 
 
