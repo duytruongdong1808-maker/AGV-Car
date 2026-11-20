@@ -64,6 +64,15 @@ contract is in
 [`docs/superpowers/specs/2026-11-18-ros-wifi-drive-design.md`](../superpowers/specs/2026-11-18-ros-wifi-drive-design.md)
 and the wire format in the plan beside it.
 
+The firmware also holds remote motion that would enter a LiDAR return within
+0.25 m of the footprint (`proximity_stop`), stops Auto and return home on a
+low 2S pack and disarms remote motion on a critical one (`battery_low`), and
+applies the Auto odometry check to return home through CMD flag bit 1. Nav2's
+MPPI prefers forward travel and penalises travel into the LiDAR's blind rear
+sectors (`vehicle_mppi_critics/VisibilityCritic`). With a saved map, the global
+costmap covers the whole map, and `localization_guard` cancels goals while AMCL
+is uncertain. Details: [`docs/hardware/drive-tuning.md`](../hardware/drive-tuning.md).
+
 ## Simulation clock ownership
 
 In simulation, the launch system passes `use_sim_time` to Nav2, slam_toolbox,
