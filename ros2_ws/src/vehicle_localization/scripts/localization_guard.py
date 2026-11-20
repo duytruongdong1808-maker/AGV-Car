@@ -16,14 +16,14 @@
 """
 Cancel Nav2 goals while AMCL reports an uncertain pose.
 
-Driving on a pose AMCL itself doubts can take the robot anywhere. When the
-pose spread stays above the limits for hold_s, every navigate_to_pose goal is
-cancelled; Nav2 then stops the robot. New goals are rejected by the same
-check until the pose recovers.
+When the pose spread stays above the limits for hold_s, ongoing and new
+navigation goals are cancelled until localization recovers. A new initial
+pose clears the lost state and gives AMCL up to 10 s to converge.
 """
 
 import json
 
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from localization_policy import LocalizationPolicy
@@ -31,6 +31,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import qos_profile_action_status_default
 from std_msgs.msg import String
 
 
@@ -50,6 +51,13 @@ class LocalizationGuard(Node):
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self._on_pose, 10)
+        self.create_subscription(
+            PoseWithCovarianceStamped, '/initialpose', self._on_initial_pose, 10,
+        )
+        self.create_subscription(
+            GoalStatusArray, f'{action}/_action/status', self._on_goal_status,
+            qos_profile_action_status_default,
+        )
         self._publish(0.0, 0.0)
 
     def _on_pose(self, message: PoseWithCovarianceStamped) -> None:
@@ -63,6 +71,17 @@ class LocalizationGuard(Node):
                 f'Localization uncertain (xy std {xy:.2f} m, yaw std {yaw:.2f} rad): '
                 'cancelling navigation goals')
         self._publish(xy, yaw)
+
+    def _on_initial_pose(self, message: PoseWithCovarianceStamped) -> None:
+        self._policy.on_initial_pose(self.get_clock().now().nanoseconds * 1e-9)
+        self._publish(*self._policy.spread(message.pose.covariance))
+
+    def _on_goal_status(self, message: GoalStatusArray) -> None:
+        if self._policy.refuse_goals and any(
+            goal.status in (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING)
+            for goal in message.status_list
+        ):
+            self._cancel_all()
 
     def _cancel_all(self) -> None:
         if not self._cancel.service_is_ready():

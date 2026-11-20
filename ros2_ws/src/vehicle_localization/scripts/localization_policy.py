@@ -23,12 +23,25 @@ class LocalizationPolicy:
     """Trip after the pose stays uncertain for hold_s; clear with hysteresis."""
 
     def __init__(self, max_xy_std_m: float = 0.5, max_yaw_std_rad: float = 0.4,
-                 hold_s: float = 1.0) -> None:
+                 hold_s: float = 1.0, settle_timeout_s: float = 10.0) -> None:
         self.max_xy_std_m = max_xy_std_m
         self.max_yaw_std_rad = max_yaw_std_rad
         self.hold_s = hold_s
+        self.settle_timeout_s = settle_timeout_s
         self.lost = False
         self._uncertain_since: float | None = None
+        self._settle_until: float | None = None
+
+    @property
+    def refuse_goals(self) -> bool:
+        """Report whether new goals should be cancelled."""
+        return self.lost
+
+    def on_initial_pose(self, now: float) -> None:
+        """Clear the lost state and give AMCL time to converge."""
+        self.lost = False
+        self._uncertain_since = None
+        self._settle_until = now + self.settle_timeout_s
 
     @staticmethod
     def spread(covariance) -> tuple[float, float]:
@@ -43,6 +56,10 @@ class LocalizationPolicy:
         if not (math.isfinite(xy) and math.isfinite(yaw)):
             xy = yaw = math.inf
         uncertain = xy > self.max_xy_std_m or yaw > self.max_yaw_std_rad
+        if self._settle_until is not None:
+            if uncertain and now < self._settle_until:
+                return False
+            self._settle_until = None
         if not uncertain:
             self._uncertain_since = None
             # Recover only well inside the limits, so a pose hovering at the

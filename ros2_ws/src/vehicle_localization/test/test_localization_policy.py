@@ -70,3 +70,36 @@ def test_non_finite_covariance_counts_as_uncertain(bad):
     policy = LocalizationPolicy()
     policy.update(0.0, cov(xy_var=bad))
     assert policy.update(1.0, cov(xy_var=bad))
+
+
+def test_initial_pose_grace_blocks_trip():
+    policy = LocalizationPolicy()
+    policy.on_initial_pose(0.0)
+    assert not policy.update(0.5, cov(xy_var=0.25))
+    assert not policy.update(5.0, cov(xy_var=0.25))
+    assert not policy.lost
+
+
+def test_grace_ends_after_timeout():
+    policy = LocalizationPolicy()
+    policy.on_initial_pose(0.0)
+    assert not policy.update(10.5, cov(xy_var=0.25))
+    assert policy.update(11.6, cov(xy_var=0.25))
+
+
+def test_confident_pose_ends_grace_early():
+    policy = LocalizationPolicy()
+    policy.on_initial_pose(0.0)
+    policy.update(1.0, cov(xy_var=0.1))
+    assert not policy.update(2.0, cov(xy_var=0.25))
+    assert policy.update(3.1, cov(xy_var=0.25))
+
+
+def test_initial_pose_clears_lost():
+    policy = LocalizationPolicy()
+    policy.update(0.0, cov(xy_var=0.25))
+    assert policy.update(1.0, cov(xy_var=0.25))
+    assert policy.refuse_goals
+    policy.on_initial_pose(2.0)
+    assert not policy.lost
+    assert not policy.refuse_goals
