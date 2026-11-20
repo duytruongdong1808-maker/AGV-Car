@@ -21,7 +21,8 @@ public:
                     bool drive_calibration_valid, bool diagnostic_mode);
 
     void setup();
-    void step(RemoteChannel& channel, bool wake_late = false);
+    void step(RemoteChannel& channel, bool wake_late = false,
+              const proximity::Scan* proximity = nullptr);
     void finish_cycle(uint32_t skipped_periods);
     void set_control_watchdog_ready(bool ready) { control_watchdog_ready_ = ready; }
     void watchdog_feed_failed();

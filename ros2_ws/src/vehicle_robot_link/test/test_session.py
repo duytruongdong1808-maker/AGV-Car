@@ -355,8 +355,36 @@ def test_status_reports_v2_auto_lock_and_ps4_estop(robot):
     assert robot.link.status()['auto_locked'] is False
 
 
+@pytest.mark.parametrize('reason, name', [(12, 'battery_low'), (13, 'proximity_stop')])
+def test_status_decodes_battery_and_proximity_reasons(robot, reason, name):
+    robot.start()
+    robot.state(flags=2, reason=reason)
+    robot.link.tick()
+    assert robot.link.status()['stop_reason'] == name
+
+
 def test_status_decodes_odom_fault_from_firmware_reason_11(robot):
     robot.start()
     robot.state(flags=2, reason=11)
     robot.link.tick()
     assert robot.link.status()['stop_reason'] == 'odom_fault'
+
+
+def test_odom_required_sets_flag_bit_1_only_while_armed_and_combines_with_auto(robot):
+    robot.start()
+    robot.state()
+    robot.link.tick()
+    robot.link.set_odom_required(True)
+    assert robot.link.arm()
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload == bytes(16)  # not armed yet: no flags
+    robot.state(flags=3)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload[12:] == b'\x02\x00\x00\x00'
+    robot.link.set_auto(True)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload[12] == 3
+    robot.link.set_auto(False)
+    robot.link.set_odom_required(False)
+    robot.link.tick()
+    assert robot.read(Kind.CMD).payload[12] == 0

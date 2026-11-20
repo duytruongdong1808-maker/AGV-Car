@@ -33,7 +33,7 @@ ZERO = COMMAND.pack(0.0, 0.0, 0.0, 0)
 STOP_REASONS = (
     'none', 'boot', 'not_armed', 'lease_stop', 'lease_disarm', 'ps4_takeover',
     'operator_stop', 'session_replaced', 'interlock', 'invalid_command', 'ps4_estop',
-    'odom_fault',
+    'odom_fault', 'battery_low', 'proximity_stop',
 )
 
 
@@ -61,6 +61,7 @@ class DriveSession:
         self._state: State | None = None
         self._command = ZERO
         self._auto = False
+        self._odom_required = False
         self._command_at = -math.inf
         self._sent: dict[int, float] = {}
         self._rtts: deque[tuple[float, float]] = deque()
@@ -171,6 +172,15 @@ class DriveSession:
         """Remember the requested mode; every CMD also checks the live armed link."""
         self._auto = requested
 
+    def set_odom_required(self, required: bool) -> None:
+        """Ask the firmware to stop if odometry fails while ROS drives on its own.
+
+        Return home runs in Manual mode (PS4 may still take over), so it cannot
+        use the Auto flag. Flag bit 1 makes the firmware apply the same IMU and
+        odometry check without locking the PS4 out.
+        """
+        self._odom_required = bool(required)
+
     def arm(self) -> bool:
         """Start priming the firmware for ARM with zero CMD keepalives."""
         now = self._clock()
@@ -235,7 +245,9 @@ class DriveSession:
     def _send_command(self, command: bytes, now: float) -> int:
         auto = (self._auto and self._state is not None and self._state.armed
                 and now < self._deadline and not self._stopping)
-        command = command[:12] + bytes((int(auto), 0, 0, 0))
+        guarded = (self._odom_required and self._state is not None and self._state.armed
+                   and now < self._deadline and not self._stopping)
+        command = command[:12] + bytes((int(auto) | (int(guarded) << 1), 0, 0, 0))
         seq = self._send(Kind.CMD, command)
         if seq:
             self._sent[seq] = now

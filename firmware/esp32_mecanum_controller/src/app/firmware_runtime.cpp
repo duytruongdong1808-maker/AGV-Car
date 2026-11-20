@@ -24,13 +24,14 @@ void FirmwareRuntime::setup() {
     if (diagnostic_mode_) diagnostic_console_.print_help();
 }
 
-void FirmwareRuntime::step(RemoteChannel& channel, bool wake_late) {
+void FirmwareRuntime::step(RemoteChannel& channel, bool wake_late,
+                           const proximity::Scan* proximity) {
     cycle_started_us_ = micros();
     latest_hardware_sample_ = hardware_.poll(cycle_started_us_);
     const ControlCycleInput input{
         cycle_started_us_, micros(), latest_hardware_sample_, hardware_.status(),
         control_watchdog_ready_, wake_late, []() -> uint32_t { return micros(); },
-        channel.take(), []() -> uint64_t { return esp_timer_get_time() / 1000; }};
+        channel.take(), []() -> uint64_t { return esp_timer_get_time() / 1000; }, proximity};
     controller_.step(input);
     if (diagnostic_mode_) diagnostic_console_.poll();
 }

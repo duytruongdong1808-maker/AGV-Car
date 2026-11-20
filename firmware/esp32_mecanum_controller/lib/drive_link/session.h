@@ -18,6 +18,7 @@ struct Command {
     uint64_t received_ms = 0;
     TwistCmd twist{};
     bool auto_mode = false;
+    bool odom_required = false;
 };
 
 struct Counters {
@@ -133,8 +134,10 @@ public:
         Command command{type, id_, seq, now_ms, {}};
         if (type == Type::Cmd) {
             command.twist = {read_float(payload), read_float(payload + 4), read_float(payload + 8)};
+            // Flags byte: bit 0 Auto, bit 1 odometry required (return home).
             command.auto_mode = (payload[12] & 1) != 0;
-            if (!twist_is_finite(command.twist) || (payload[12] & ~1u) ||
+            command.odom_required = (payload[12] & 2) != 0;
+            if (!twist_is_finite(command.twist) || (payload[12] & ~3u) ||
                 payload[13] || payload[14] || payload[15]) {
                 rx_seq_ = seq;
                 ++counters_.malformed;
@@ -143,7 +146,7 @@ public:
             }
             last_cmd_seq_ = seq;
             last_cmd_ms_ = now_ms;
-            channel.command({seq, now_ms, command.twist, command.auto_mode});
+            channel.command({seq, now_ms, command.twist, command.auto_mode, command.odom_required});
         } else if (type == Type::Arm) {
             channel.arm(now_ms);
         } else {

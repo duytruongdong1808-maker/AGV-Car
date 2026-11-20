@@ -11,6 +11,12 @@ stack, P0–P3).
 > together (`firmware/esp32_mecanum_controller/lib/drive_link/protocol.h`,
 > `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/drive_link.py`).
 > The remaining text is the approved design record.
+>
+> Update 2026-11-20: CMD flags byte bit 1 = **odometry required**. `drive_bridge`
+> sets it while return home is active (`/robot/return_home_state`), so the
+> firmware disarms with `odom_fault` on an IMU/odometry fault as it does in Auto,
+> without the Auto PS4 lock. Older firmware rejects bit 1 as an invalid command
+> (stop + disarm), so flash firmware and the bridge together.
 
 Today one `DrivePanel` on Overview mixes everything: arm/disarm, hold-to-drive (W/A/S/D/Q/E and an
 on-screen pad), Stop, click-a-goal for Nav2, set/return home. The PS4 (Bluetooth receiver on the

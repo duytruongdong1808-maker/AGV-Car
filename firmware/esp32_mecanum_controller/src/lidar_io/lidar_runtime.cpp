@@ -340,6 +340,19 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, 
                                       pwm_frequency_valid_)))
             emergency_stop("pwm_feedback_fault");
     }
+    if (scan_.ready() && policy_.active()) {
+        const RosScan::Frame& frame = scan_.frame();
+        if (frame.end_us != proximity_seq_) {
+            // Keyed by revolution end time: the scan stays ready until consumed.
+            proximity_seq_ = frame.end_us;
+            static const proximity::Geometry geometry{
+                orc_robot_config::lidar_offset_x, orc_robot_config::lidar_offset_y,
+                orc_robot_config::footprint_half_length,
+                orc_robot_config::footprint_half_width};
+            proximity::build(frame.ranges_mm, RosScan::kSlots, frame.end_us,
+                             proximity_.seq + 1, geometry, proximity_);
+        }
+    }
     if (scan_.ready() && policy_.active() && status_.streaming) {
         pending_.scan = scan_.frame();
         pending_.scan.seq = next_sequence_++;

@@ -341,11 +341,12 @@ TEST_F(RuntimeControllerTest, OdometryDiscardsTickGapAfterMissingEncoderSample) 
 class RuntimeRemoteTest : public RuntimeControllerTest {
 protected:
     RemoteMailbox<std::mutex> box;
+    const proximity::Scan* scan = nullptr;
     void cycle(uint32_t ms, bool watchdog = true, bool late = false) {
         const uint32_t us = ms * 1000;
         sample.gamepad_packet_us = us;
         sample.encoder_sample_us = us;
-        runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take()});
+        runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take(), nullptr, scan});
         runtime.finish({us + 1000});
     }
     void drive(bool auto_mode = false) {
@@ -491,6 +492,95 @@ TEST_F(RuntimeRemoteTest, ArmQueuedAfterDrainBeforeOdomFaultCannotRearmOnRecover
     cycle(220);
     EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
     EXPECT_GT(motors.get_commanded_duty(0), 0);
+}
+
+proximity::Scan obstacle_ahead(float gap_m, uint32_t at_us) {
+    // One return gap_m ahead of the footprint nose, on the centre line.
+    uint16_t ranges[360] = {};
+    ranges[0] = static_cast<uint16_t>(
+        (orc_robot_config::footprint_half_length + gap_m - orc_robot_config::lidar_offset_x) * 1000);
+    proximity::Scan out;
+    proximity::build(ranges, 360, at_us, 1,
+                     {orc_robot_config::lidar_offset_x, 0.0f,
+                      orc_robot_config::footprint_half_length,
+                      orc_robot_config::footprint_half_width},
+                     out);
+    return out;
+}
+
+TEST_F(RuntimeRemoteTest, ProximityHoldsForwardRemoteMotionButStaysArmed) {
+    drive();
+    const proximity::Scan near = obstacle_ahead(0.15f, 150000);
+    scan = &near;
+    box.command({5, 160, {.1f, 0, 0}});
+    cycle(160);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::ProximityStop);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    expect_stopped();
+    box.command({6, 180, {-.1f, 0, 0}});  // backing away is allowed
+    cycle(180);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, StaleOrFarScanDoesNotHoldRemoteMotion) {
+    drive(true);
+    const proximity::Scan stale = obstacle_ahead(0.15f, 150000);
+    const proximity::Scan far = obstacle_ahead(0.60f, 150000);
+    scan = &far;
+    box.command({5, 160, {.1f, 0, 0}, true});
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    scan = &stale;
+    box.command({6, 700, {.1f, 0, 0}, true});
+    cycle(700);  // 700 ms after the scan: stale, ignored
+    EXPECT_NE(runtime.snapshot().remote.reason, RemoteReason::ProximityStop);
+}
+
+TEST_F(RuntimeRemoteTest, ProximityDoesNotRestrictThePs4) {
+    drive();
+    const proximity::Scan near = obstacle_ahead(0.10f, 150000);
+    scan = &near;
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = 100;  // full forward, towards the obstacle
+    cycle(160);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, CriticalBatteryDisarmsRemoteAndBlocksArming) {
+    drive();
+    sample.battery_v = 6.5f;
+    for (uint32_t ms = 160; ms <= 2200; ms += 20) {
+        box.command({ms, ms, {.1f, 0, 0}});
+        cycle(ms);
+    }
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::BatteryLow);
+    box.command({3000, 2220, {}});
+    box.arm(2220);
+    cycle(2220);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::BatteryLow);
+}
+
+TEST_F(RuntimeRemoteTest, LowBatteryStopsAutoButNotManualRemote) {
+    drive(true);
+    sample.battery_v = 7.0f;
+    for (uint32_t ms = 160; ms <= 2200; ms += 20) {
+        box.command({ms, ms, {.1f, 0, 0}, true});
+        cycle(ms);
+        if (!runtime.snapshot().remote.armed) break;
+    }
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::BatteryLow);
+    box.command({4000, 2240, {}});
+    box.arm(2240);
+    box.command({4002, 2240, {.1f, 0, 0}});
+    cycle(2240);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
 }
 
 TEST_F(RuntimeRemoteTest, IdlePadAllowsRemoteAndStickTakesOverOnFirstActiveCycle) {

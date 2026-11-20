@@ -11,7 +11,8 @@
 enum class RemoteReason : uint8_t {
     None = 0, Boot = 1, NotArmed = 2, LeaseStop = 3, LeaseDisarm = 4,
     Ps4Takeover = 5, OperatorStop = 6, SessionReplaced = 7, Interlock = 8,
-    InvalidCommand = 9, Ps4EStop = 10, OdomFault = 11
+    InvalidCommand = 9, Ps4EStop = 10, OdomFault = 11,
+    BatteryLow = 12, ProximityStop = 13
 };
 
 struct RemoteStatus {
@@ -29,10 +30,15 @@ struct RemoteCommand {
     TwistCmd twist{};
     uint64_t first_ms = 0;  // First CMD coalesced into this update.
     bool auto_mode = false;
+    // Autonomous motion outside Auto (return home): require healthy odometry
+    // without locking the PS4 out.
+    bool odom_required = false;
 
     RemoteCommand() = default;
-    RemoteCommand(uint32_t sequence, uint64_t ms, TwistCmd command, bool auto_requested = false)
-        : seq(sequence), received_ms(ms), twist(command), first_ms(ms), auto_mode(auto_requested) {}
+    RemoteCommand(uint32_t sequence, uint64_t ms, TwistCmd command, bool auto_requested = false,
+                  bool odometry_required = false)
+        : seq(sequence), received_ms(ms), twist(command), first_ms(ms), auto_mode(auto_requested),
+          odom_required(odometry_required) {}
 };
 
 struct RemoteInput {
@@ -50,6 +56,16 @@ class RemoteLease {
 public:
     const RemoteStatus& status() const { return status_; }
     const TwistCmd& output() const { return output_; }
+    // The latest commanded twist (before acceleration limits).
+    const TwistCmd& target() const { return last_.twist; }
+
+    // Stop this cycle's remote motion but keep the lease armed, so the sender
+    // may command a different direction next cycle.
+    void hold(RemoteReason why) {
+        status_.motion_enabled = status_.auto_locked = false;
+        status_.reason = why;
+        output_ = {};
+    }
 
     void disarm(RemoteReason why) {
         if (why == RemoteReason::Interlock || why == RemoteReason::OdomFault) {
@@ -62,7 +78,8 @@ public:
 
     void update(const RemoteInput& in, uint64_t now, bool healthy,
                 bool ps4_active, uint64_t ps4_packet_ms, bool ps4_estop = false,
-                bool odom_ok = true) {
+                bool odom_ok = true, bool battery_autonomous_ok = true,
+                bool battery_ok = true) {
         using namespace orc_profile;
         const float dt = std::min<uint64_t>(now - last_tick_ms_,
             1000 / kControlLoopFrequencyHz) * 0.001f;
@@ -86,6 +103,8 @@ public:
             if (have_ps4_ && (in.arm_ms < last_ps4_ms_ ||
                 in.arm_ms - last_ps4_ms_ < Ps4PacketFreshness::kGraceUs / 1000)) {
                 disarm(RemoteReason::Ps4Takeover);
+            } else if (!battery_ok) {
+                disarm(RemoteReason::BatteryLow);
             } else if (status_.session && last_.seq && in.arm_ms >= last_.received_ms &&
                        now - last_.received_ms <= kRemoteLeaseStopMs &&
                        last_.twist.vx == 0 && last_.twist.vy == 0 && last_.twist.wz == 0) {
@@ -98,12 +117,15 @@ public:
         const uint64_t age = now - last_.received_ms;
         status_.age_ms = last_.seq ? std::min<uint64_t>(age, UINT16_MAX - 1) : UINT16_MAX;
         const bool auto_requested = status_.armed && last_.auto_mode && age < kRemoteLeaseStopMs;
+        const bool odom_requested = auto_requested ||
+            (status_.armed && last_.odom_required && age < kRemoteLeaseStopMs);
 
         if (!healthy) disarm(RemoteReason::Interlock);
         else if (in.stop) disarm(RemoteReason::OperatorStop);
         else if (in.invalid) disarm(RemoteReason::InvalidCommand);
         else if (in.replaced) disarm(RemoteReason::SessionReplaced);
         else if (ps4_active && !auto_requested) disarm(RemoteReason::Ps4Takeover);
+        else if (status_.armed && !battery_ok) disarm(RemoteReason::BatteryLow);
         else if (status_.armed) {
             if (age >= kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);
             else if (age >= kRemoteLeaseStopMs) {
@@ -112,8 +134,10 @@ public:
                 output_ = {};
             } else if (auto_requested && ps4_estop) {
                 disarm(RemoteReason::Ps4EStop);
-            } else if (auto_requested && !odom_ok) {
+            } else if (odom_requested && !odom_ok) {
                 disarm(RemoteReason::OdomFault);
+            } else if (odom_requested && !battery_autonomous_ok) {
+                disarm(RemoteReason::BatteryLow);
             } else {
                 status_.motion_enabled = true;
                 status_.auto_locked = auto_requested;

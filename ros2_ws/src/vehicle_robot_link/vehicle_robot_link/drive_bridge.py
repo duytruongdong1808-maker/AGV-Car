@@ -53,6 +53,7 @@ class DriveBridge(Node):
             Bool, '/robot/drive/auto', self._on_auto,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
+        self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
         self.create_service(Trigger, '/robot/drive/arm', self._arm)
         self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
         # A single gateway client orders arm/disarm requests on one DDS writer.
@@ -65,6 +66,16 @@ class DriveBridge(Node):
 
     def _on_auto(self, message: Bool) -> None:
         self._link.set_auto(message.data)
+
+    def _on_return_home(self, message: String) -> None:
+        # Return home drives without Auto; ask the firmware to stop it if the
+        # IMU or odometry fails. Unreadable state keeps the last request.
+        try:
+            state = json.loads(message.data)
+        except ValueError:
+            return
+        if isinstance(state, dict) and isinstance(state.get('returning'), bool):
+            self._link.set_odom_required(state['returning'])
 
     def _arm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
         response.success = self._link.arm()

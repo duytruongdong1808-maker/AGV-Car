@@ -12,6 +12,7 @@
 #include "lidar/control_owner.h"
 #include "net/lidar_tcp_link.h"
 #include "lidar/ros_scan.h"
+#include "lidar/proximity_guard.h"
 
 struct LidarStatus {
     uint32_t boot_id = 0, rx_bytes = 0;
@@ -88,6 +89,8 @@ public:
     void begin(bool diagnostic);
     void step(bool hardware_healthy, const OrcHardwareSample& sample, bool auto_locked);
     void emergency_stop(const char* reason);
+    // Nearby obstacle points from the newest revolution, base frame.
+    const proximity::Scan& proximity() const { return proximity_; }
 private:
     static LidarRuntime* instance_;
     static int read_byte();
@@ -109,6 +112,8 @@ private:
     HardwareSerial uart_{1};
     LDS_LDS02RR decoder_;
     RosScan scan_;
+    proximity::Scan proximity_{};
+    uint32_t proximity_seq_ = 0;
     LidarFrame pending_{};
     LidarStatus status_{};
     lidar::PacketDiagnostics packet_diagnostics_{};

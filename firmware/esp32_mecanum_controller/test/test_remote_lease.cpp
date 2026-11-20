@@ -159,6 +159,26 @@ TEST_F(RemoteLeaseTest, ExpiredAutoRequestUsesLeaseStopDespiteBadOdometry) {
     EXPECT_FLOAT_EQ(lease.output().vx, 0);
 }
 
+TEST_F(RemoteLeaseTest, OdometryRequiredCommandDisarmsOnBadOdometryWithoutAutoLock) {
+    start();
+    box.command({++seq, 120, {.1f, 0, 0}, false, true});
+    tick(120);
+    EXPECT_TRUE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    box.command({++seq, 140, {.1f, 0, 0}, false, true});
+    tick(140, true, false, false);
+    EXPECT_EQ(lease.status().reason, RemoteReason::OdomFault);
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_FLOAT_EQ(lease.output().vx, 0);
+}
+
+TEST_F(RemoteLeaseTest, OdometryRequiredCommandStillYieldsToPs4) {
+    start();
+    box.command({++seq, 120, {.1f, 0, 0}, false, true});
+    tick(120, true, true);
+    EXPECT_EQ(lease.status().reason, RemoteReason::Ps4Takeover);
+}
+
 TEST_F(RemoteLeaseTest, AutoIgnoresActivityUntilTheLatestFlagIsCleared) {
     start();
     EXPECT_FALSE(lease.status().auto_locked);

@@ -8,6 +8,8 @@
 #include "app/runtime_sample.h"
 #include "app/telemetry.h"
 #include "teleop/conveyor_control.h"
+#include "control_loop/battery_guard.h"
+#include "lidar/proximity_guard.h"
 
 using ControlClock = uint32_t (*)();
 
@@ -22,6 +24,8 @@ struct ControlCycleInput {
 
     RemoteInput remote{};
     uint64_t (*clock_ms)() = nullptr;
+    // Newest LiDAR proximity points; nullptr when the LiDAR task has none.
+    const proximity::Scan* proximity = nullptr;
 
     uint32_t current_us() const { return clock_us != nullptr ? clock_us() : now_us; }
 };
@@ -145,6 +149,8 @@ private:
                                        sample.gyro_sample_valid);
         }
         health_.odometry_degraded = !odometry_.is_ready();
+        control_.set_measured_yaw_rate(odometry_.telemetry().gyro_z_radps,
+                                       odometry_.is_ready());
     }
 
     bool outputs_safe() const {
@@ -171,10 +177,13 @@ private:
         const bool cross_edge = cross_live && sample.gamepad.cross && cross_released_;
         // A held button on connection/lock engagement is not a press edge.
         cross_released_ = cross_live && !sample.gamepad.cross;
+        battery_.update(sample.battery_v, now_ms);
         remote_.update(input.remote, now_ms, outputs_safe() && calibration_ready_,
                        latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000,
                        cross_edge, health_.imu_ready && sample.gyro_sample_valid &&
-                           !health_.odometry_degraded);
+                           !health_.odometry_degraded,
+                       battery_.autonomous_ok(), battery_.remote_ok());
+        guard_proximity(input.proximity, now_us);
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
             remote_.status().reason == RemoteReason::OdomFault;
@@ -191,6 +200,19 @@ private:
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
         }
         suppress_conveyor_ = force_stop || remote_.status().auto_locked;
+    }
+
+    // Hold remote motion that would enter an obstacle within the stop
+    // distance. Acts only on a fresh scan: with the LiDAR stopped or stale,
+    // Nav2's collision monitor (source_timeout) already stops autonomous motion.
+    void guard_proximity(const proximity::Scan* scan, uint32_t now_us) {
+        if (!remote_.status().motion_enabled || scan == nullptr || scan->seq == 0 ||
+            now_us - scan->at_us > kProximityFreshUs) {
+            return;
+        }
+        if (proximity::blocks(*scan, remote_.target(), proximity_geometry_)) {
+            remote_.hold(RemoteReason::ProximityStop);
+        }
     }
 
     void update_actuators(const OrcHardwareSample& sample, uint32_t now_us) {
@@ -288,6 +310,12 @@ private:
     Ps4Mapper& mapper_;
     ConveyorControl conveyor_control_;
     RemoteLease remote_;
+    BatteryGuard battery_{orc_profile::kBatteryLowV, orc_profile::kBatteryCriticalV};
+    // Two missed revolutions at the 5 Hz scan rate.
+    static constexpr uint32_t kProximityFreshUs = 500000;
+    const proximity::Geometry proximity_geometry_{
+        orc_robot_config::lidar_offset_x, orc_robot_config::lidar_offset_y,
+        orc_robot_config::footprint_half_length, orc_robot_config::footprint_half_width};
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;
     const bool calibration_ready_;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -51,6 +52,10 @@ struct OdometryCalibration {
     // positive so a missing guard cannot silently make an outlier unbounded.
     float max_wheel_velocity_mps = 0.0f;
     float max_gyro_z_radps = 0.0f;
+
+    // Standstill gyro handling (both rear encoders unchanged for a while):
+    // re-estimate the sensor-frame bias and hold yaw. Off unless enabled.
+    bool standstill_gyro_correction = false;
 
     bool is_valid() const {
         return std::isfinite(wheel_base_x_m) && wheel_base_x_m > 0.0f &&
@@ -132,6 +137,7 @@ public:
           status_(calibration_.is_valid() ? OdometryStatus::kBaselinePending
                                           : OdometryStatus::kCalibrationMissing) {
         telemetry_.status = status_;
+        gyro_bias_estimate_ = calibration_.gyro_z_bias_radps;
     }
 
     // Retain a convenient synthetic-velocity constructor for formula tests.
@@ -222,8 +228,13 @@ public:
             static_cast<float>(telemetry_.delta_e1_ticks) * metres_per_tick / dt;
         const float rear_right_velocity =
             static_cast<float>(telemetry_.delta_e2_ticks) * metres_per_tick / dt;
-        const float corrected_gyro =
-            (gyro_z_sensor_radps - calibration_.gyro_z_bias_radps) *
+        const bool stationary =
+            track_standstill(raw_delta_e1, raw_delta_e2, gyro_z_sensor_radps);
+        const float bias = calibration_.standstill_gyro_correction
+            ? gyro_bias_estimate_ : calibration_.gyro_z_bias_radps;
+        // Zero-velocity update: a stationary robot does not turn.
+        const float corrected_gyro = stationary ? 0.0f :
+            (gyro_z_sensor_radps - bias) *
             static_cast<float>(calibration_.gyro_z_polarity);
 
         if (std::fabs(rear_left_velocity) > calibration_.max_wheel_velocity_mps ||
@@ -328,6 +339,7 @@ public:
     }
 
     const Pose& get_pose() const { return pose_; }
+    float gyro_bias_estimate() const { return gyro_bias_estimate_; }
     const TwistCmd& get_velocity() const { return telemetry_.body_velocity; }
     const OdometryTelemetry& telemetry() const { return telemetry_; }
 
@@ -365,7 +377,37 @@ private:
         telemetry_.status = status;
     }
 
+    // Encoder-still samples before the robot counts as stationary (0.5 s at 50 Hz).
+    static constexpr int kStandstillSamples = 25;
+    // Low-pass gain per stationary sample: ~2 s time constant at 50 Hz.
+    static constexpr float kBiasGain = 0.01f;
+    // The estimate may drift at most this far from the calibrated bias, and a
+    // sample this far from the estimate is real motion, not bias.
+    static constexpr float kBiasLimitRadps = 0.05f;
+
+    // Returns true while the robot is stationary; updates the bias estimate.
+    bool track_standstill(int64_t raw_delta_e1, int64_t raw_delta_e2, float gyro_sensor) {
+        if (!calibration_.standstill_gyro_correction) return false;
+        if (raw_delta_e1 != 0 || raw_delta_e2 != 0) {
+            still_samples_ = 0;
+            return false;
+        }
+        if (still_samples_ < kStandstillSamples) {
+            ++still_samples_;
+            return false;
+        }
+        if (std::fabs(gyro_sensor - gyro_bias_estimate_) < kBiasLimitRadps) {
+            const float base = calibration_.gyro_z_bias_radps;
+            gyro_bias_estimate_ = std::clamp(
+                gyro_bias_estimate_ + kBiasGain * (gyro_sensor - gyro_bias_estimate_),
+                base - kBiasLimitRadps, base + kBiasLimitRadps);
+        }
+        return true;
+    }
+
     OdometryCalibration calibration_;
+    float gyro_bias_estimate_ = 0.0f;
+    int still_samples_ = 0;
     Pose pose_{};
     OdometryTelemetry telemetry_{};
     OdometryStatus status_ = OdometryStatus::kCalibrationMissing;

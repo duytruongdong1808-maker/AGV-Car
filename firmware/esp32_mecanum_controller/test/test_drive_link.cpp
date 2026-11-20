@@ -143,13 +143,27 @@ TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
     EXPECT_EQ(input.latest.seq, 4u);
 }
 
+TEST_F(DriveLink, OdometryRequiredFlagTravelsWithTheCommand) {
+    ASSERT_EQ(connect(), Received::Welcome);
+    channel.take();
+    auto cmd = make(Type::Cmd, kSession, 2);
+    cmd.payload()[12] = 2;
+    cmd.seal(key, Type::Cmd, kSession, 2);
+    ASSERT_EQ(deliver(cmd), Received::Command);
+    EXPECT_TRUE(session.latest_command().odom_required);
+    EXPECT_FALSE(session.latest_command().auto_mode);
+    const auto input = channel.take();
+    EXPECT_TRUE(input.latest.odom_required);
+    EXPECT_FALSE(input.latest.auto_mode);
+}
+
 TEST_F(DriveLink, NonzeroReservedCommandBitsRevokeTheOwnerLease) {
     ASSERT_EQ(connect(), Received::Welcome);
     channel.take();
     uint32_t seq = 1;
     for (unsigned offset = 12; offset < 16; ++offset) {
         auto cmd = make(Type::Cmd, kSession, ++seq);
-        cmd.payload()[offset] = offset == 12 ? 2 : 1;
+        cmd.payload()[offset] = offset == 12 ? 4 : 1;  // bits 0-1 are flags
         cmd.seal(key, Type::Cmd, kSession, seq);
         EXPECT_EQ(deliver(cmd), Received::InvalidCommand);
         EXPECT_TRUE(channel.take().invalid);

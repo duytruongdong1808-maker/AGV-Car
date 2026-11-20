@@ -43,6 +43,25 @@ constexpr uint8_t kConveyorPort = 0x04;
 constexpr int8_t kConveyorDirection = 1;
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
+// Hold yaw and re-learn the gyro bias (bounded +/-0.05 rad/s) while both rear
+// encoders are still; see lib/odometry/odometry.h.
+constexpr bool kStandstillGyroCorrection = true;
+// 2S Li-ion/LiPo pack (8.4 V full). Below kBatteryLowV for 2 s: no Auto or
+// return home. Below kBatteryCriticalV for 2 s: remote motion disarms; the PS4
+// operator can still drive.
+constexpr float kBatteryLowV = 7.2f;
+constexpr float kBatteryCriticalV = 6.8f;
+
+// Drive tuning, off until measured on the bench (docs/hardware/drive-tuning.md).
+// Wheel order: front-left, front-right, rear-left, rear-right.
+constexpr bool kMotorFeedforwardEnabled = false;
+constexpr float kMotorFeedforwardGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+constexpr float kMotorFeedforwardDeadband[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+constexpr bool kYawRateLoopEnabled = false;
+constexpr float kYawRateKp = 0.0f;
+constexpr float kYawRateKi = 0.0f;
+constexpr float kYawRateKd = 0.0f;
+constexpr float kYawRateMaxCorrectionRadps = 0.3f;
 // Open-loop wheel duty normalization reference, not a speed limit.
 constexpr float kWheelDutyReferenceMps = 0.35f;
 // Bench envelope until floor qualification.

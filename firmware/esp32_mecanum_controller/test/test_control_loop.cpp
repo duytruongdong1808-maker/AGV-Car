@@ -464,3 +464,101 @@ TEST(ControlLoopIoFailureTest, FailedFailsafeStopBecomesMotorIoFailure) {
 }
 
 }  // namespace
+
+namespace {
+
+class DriveTuningTest : public ::testing::Test {
+protected:
+    MecanumKinematics kinematics{0.085f, 0.120f, 0.03f};
+};
+
+TEST(MotorFeedforwardTest, DisabledIsIdentity) {
+    MotorFeedforward ff;
+    EXPECT_FLOAT_EQ(ff.apply(0, 0.29f), 0.29f);
+    EXPECT_FLOAT_EQ(ff.apply(3, -0.5f), -0.5f);
+}
+
+TEST(MotorFeedforwardTest, LiftsSmallDutiesOutOfTheDeadbandAndScalesPerWheel) {
+    MotorFeedforward ff;
+    ff.enabled = true;
+    ff.deadband[0] = 0.2f;
+    ff.gain[1] = 1.1f;
+    EXPECT_FLOAT_EQ(ff.apply(0, 0.0f), 0.0f);           // stop stays stop
+    EXPECT_NEAR(ff.apply(0, 0.25f), 0.2f + 0.8f * 0.25f, 1e-6f);
+    EXPECT_NEAR(ff.apply(0, -0.25f), -(0.2f + 0.8f * 0.25f), 1e-6f);
+    EXPECT_NEAR(ff.apply(1, 0.5f), 0.55f, 1e-6f);
+    EXPECT_FLOAT_EQ(ff.apply(1, 1.0f), 1.0f);           // clamped
+}
+
+TEST_F(DriveTuningTest, FeedforwardChangesOnlyTheWrittenDuty) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    MotorFeedforward ff;
+    ff.enabled = true;
+    ff.deadband[0] = ff.deadband[1] = ff.deadband[2] = ff.deadband[3] = 0.1f;
+    loop.set_feedforward(ff);
+    loop.set_agent_connected(true);
+    loop.on_command({0.1f, 0, 0}, 1000);
+    ASSERT_EQ(loop.update(1000), StopReason::kNone);
+    const float plain = 0.1f / 0.35f;
+    EXPECT_NEAR(motors.get_commanded_duty(0), 0.1f + 0.9f * plain, 1e-5f);
+}
+
+TEST_F(DriveTuningTest, YawLoopDisabledIgnoresTheGyro) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(0.5f, true);
+    loop.on_command({0.1f, 0, 0}, 1000);
+    loop.update(1000);
+    loop.on_command({0.1f, 0, 0}, 21000);
+    loop.update(21000);
+    EXPECT_NEAR(motors.get_commanded_duty(0), motors.get_commanded_duty(1), 1e-6f);
+}
+
+TEST_F(DriveTuningTest, YawLoopCountersMeasuredDriftWhileDrivingStraight) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_yaw_rate_loop({true, 1.0f, 0.0f, 0.0f, 0.3f});
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(0.1f, true);  // drifting CCW
+    loop.on_command({0.1f, 0, 0}, 1000);
+    loop.update(1000);                        // first cycle: no dt yet
+    loop.on_command({0.1f, 0, 0}, 21000);
+    loop.update(21000);
+    // A CW correction (wz < 0) speeds the left wheels up: v0 = vx - s*wz.
+    EXPECT_GT(motors.get_commanded_duty(0), motors.get_commanded_duty(1));
+}
+
+TEST_F(DriveTuningTest, YawLoopPausesOnInvalidGyroAndWhenStopped) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_yaw_rate_loop({true, 1.0f, 0.0f, 0.0f, 0.3f});
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(0.1f, false);
+    loop.on_command({0.1f, 0, 0}, 1000);
+    loop.update(1000);
+    loop.on_command({0.1f, 0, 0}, 21000);
+    loop.update(21000);
+    EXPECT_NEAR(motors.get_commanded_duty(0), motors.get_commanded_duty(1), 1e-6f);
+    loop.set_measured_yaw_rate(0.1f, true);
+    loop.on_command({0, 0, 0}, 41000);
+    loop.update(41000);
+    EXPECT_FLOAT_EQ(motors.get_commanded_duty(0), 0.0f);  // zero command stays zero
+}
+
+TEST_F(DriveTuningTest, YawCorrectionIsClamped) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_yaw_rate_loop({true, 100.0f, 0.0f, 0.0f, 0.3f});
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(1.0f, true);
+    loop.on_command({0, 0, 0.0001f}, 1000);
+    loop.update(1000);
+    loop.on_command({0, 0, 0.0001f}, 21000);
+    loop.update(21000);
+    const float scale = 0.085f + 0.120f;
+    EXPECT_NEAR(motors.get_commanded_duty(1), scale * (0.0001f - 0.3f) / 0.35f, 1e-4f);
+}
+
+}  // namespace

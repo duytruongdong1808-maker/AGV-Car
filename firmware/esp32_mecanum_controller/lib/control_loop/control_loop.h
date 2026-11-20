@@ -19,6 +19,7 @@
 
 #include "drivers/interfaces.h"
 #include "mecanum/mecanum.h"
+#include "pid/pid.h"
 
 // ============================================================================
 // Command arbitration and failsafe, as a pure state machine
@@ -62,6 +63,33 @@ enum class StopReason : uint8_t {
     kInvalidCommand,    // command or derived wheel outputs are not finite
 };
 
+// Open-loop duty correction per wheel, from a bench duty->speed sweep:
+// duty_out = sign(d) * (deadband + (1 - deadband) * gain * |d|). Disabled
+// (identity) until measured; see docs/hardware/drive-tuning.md.
+struct MotorFeedforward {
+    bool enabled = false;
+    float gain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float deadband[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+
+    float apply(int wheel, float duty) const {
+        if (!enabled || std::fabs(duty) < 1e-4f) return duty;
+        const float magnitude = deadband[wheel] +
+            (1.0f - deadband[wheel]) * gain[wheel] * std::fabs(duty);
+        return std::copysign(std::fmin(magnitude, 1.0f), duty);
+    }
+};
+
+// Body yaw-rate loop on the gyro: only two wheels have encoders, so the body
+// rate, not each wheel, is closed. The correction is added to the commanded
+// wz before kinematics. Disabled until tuned on the bench.
+struct YawRateLoopConfig {
+    bool enabled = false;
+    float kp = 0.0f;
+    float ki = 0.0f;
+    float kd = 0.0f;
+    float max_correction_radps = 0.3f;
+};
+
 class ControlLoop {
 public:
     // 0.5 s matches the twist_mux input timeout on the ROS side, so a source
@@ -94,6 +122,20 @@ public:
         agent_connected_ = connected;
     }
 
+    void set_feedforward(const MotorFeedforward& feedforward) { feedforward_ = feedforward; }
+
+    void set_yaw_rate_loop(const YawRateLoopConfig& config) {
+        yaw_config_ = config;
+        yaw_pid_ = PidController(config.kp, config.ki, config.kd,
+                                 config.max_correction_radps, config.max_correction_radps);
+    }
+
+    // Latest gyro yaw rate [rad/s, CCW]; invalid samples pause the loop.
+    void set_measured_yaw_rate(float wz, bool valid) {
+        measured_wz_ = wz;
+        measured_wz_valid_ = valid && std::isfinite(wz);
+    }
+
     // Drive one control cycle.  Safe to call at any rate; the caller decides
     // the period.  Returns the reason the wheels are stopped, or kNone when a
     // live command is being followed.
@@ -107,7 +149,7 @@ public:
         }
 
         const WheelVelocities raw_wheels =
-            kinematics_.inverse_kinematics(command_);
+            kinematics_.inverse_kinematics(yaw_corrected(command_, now_us));
         if (!wheel_velocities_are_finite(raw_wheels)) {
             last_stop_reason_ = stop_all(StopReason::kInvalidCommand);
             return last_stop_reason_;
@@ -116,10 +158,10 @@ public:
         const WheelVelocities wheels =
             desaturate_wheel_velocities(raw_wheels, max_wheel_velocity_);
         const float duties[4] = {
-            wheels.v0 / max_wheel_velocity_,
-            wheels.v1 / max_wheel_velocity_,
-            wheels.v2 / max_wheel_velocity_,
-            wheels.v3 / max_wheel_velocity_,
+            feedforward_.apply(0, wheels.v0 / max_wheel_velocity_),
+            feedforward_.apply(1, wheels.v1 / max_wheel_velocity_),
+            feedforward_.apply(2, wheels.v2 / max_wheel_velocity_),
+            feedforward_.apply(3, wheels.v3 / max_wheel_velocity_),
         };
         if (!wheel_velocities_are_finite(wheels) ||
             !std::isfinite(duties[0]) || !std::isfinite(duties[1]) ||
@@ -149,7 +191,26 @@ public:
     bool stop_attempted() const { return stop_attempted_; }
 
 private:
+    // Adds the gyro yaw-rate correction while a nonzero command is followed.
+    TwistCmd yaw_corrected(const TwistCmd& command, uint32_t now_us) {
+        const float dt = have_last_update_
+            ? static_cast<float>(now_us - last_update_us_) * 1e-6f : 0.0f;
+        last_update_us_ = now_us;
+        have_last_update_ = true;
+        const bool still = command.vx == 0.0f && command.vy == 0.0f && command.wz == 0.0f;
+        // A gap longer than a few cycles makes the derivative and integral stale.
+        if (!yaw_config_.enabled || !measured_wz_valid_ || still || dt <= 0.0f || dt > 0.1f) {
+            yaw_pid_.reset();
+            return command;
+        }
+        TwistCmd corrected = command;
+        corrected.wz += yaw_pid_.compute(command.wz, measured_wz_, dt);
+        return corrected;
+    }
+
     StopReason stop_all(StopReason requested_reason) {
+        yaw_pid_.reset();
+        have_last_update_ = false;
         stop_attempted_ = true;
         return motors_.stop_all() ? requested_reason
                                   : StopReason::kMotorIoFailure;
@@ -195,4 +256,12 @@ private:
     bool agent_connected_ = false;
     StopReason last_stop_reason_ = StopReason::kNeverCommanded;
     bool stop_attempted_ = false;
+
+    MotorFeedforward feedforward_{};
+    YawRateLoopConfig yaw_config_{};
+    PidController yaw_pid_{0.0f, 0.0f, 0.0f};
+    float measured_wz_ = 0.0f;
+    bool measured_wz_valid_ = false;
+    uint32_t last_update_us_ = 0;
+    bool have_last_update_ = false;
 };

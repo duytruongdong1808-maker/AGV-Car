@@ -95,6 +95,7 @@ const OdometryCalibration g_odometry_calibration{
     orc_profile::kMeasuredGyroZBiasValid,
     orc_profile::kEncoderSafetyMaxWheelVelocityMps,
     orc_profile::kGyroSafetyMaxZRadps,
+    orc_profile::kStandstillGyroCorrection,
 };
 Odometry g_odometry(g_odometry_calibration);
 ControlLoop g_control_loop(g_hardware.motors(), g_kinematics,
@@ -213,7 +214,8 @@ void control_task(void*) {
     while (true) {
         const bool wake_late =
             static_cast<TickType_t>(xTaskGetTickCount() - previous_wake) >= period;
-        g_runtime.step(g_remote_channel, wake_late);
+        // The scan is from the previous LiDAR step in this same task.
+        g_runtime.step(g_remote_channel, wake_late, &g_lidar.proximity());
         g_lidar.step(lidar_hardware_ready(g_runtime.latest_snapshot()) && !wake_late,
                      g_runtime.latest_hardware_sample(),
                      g_runtime.latest_snapshot().remote.auto_locked);
@@ -361,8 +363,23 @@ void start_tasks(uint32_t now_ms) {
 
 }  // namespace
 
+void configure_drive_tuning() {
+    MotorFeedforward feedforward;
+    feedforward.enabled = orc_profile::kMotorFeedforwardEnabled;
+    for (int i = 0; i < 4; ++i) {
+        feedforward.gain[i] = orc_profile::kMotorFeedforwardGain[i];
+        feedforward.deadband[i] = orc_profile::kMotorFeedforwardDeadband[i];
+    }
+    g_control_loop.set_feedforward(feedforward);
+    g_control_loop.set_yaw_rate_loop({orc_profile::kYawRateLoopEnabled,
+                                      orc_profile::kYawRateKp, orc_profile::kYawRateKi,
+                                      orc_profile::kYawRateKd,
+                                      orc_profile::kYawRateMaxCorrectionRadps});
+}
+
 void setup() {
     force_hub_motor_pins_low();
+    configure_drive_tuning();
     g_lidar_channels.begin();
     Serial.setTxBufferSize(16384);
     Serial.begin(115200);
