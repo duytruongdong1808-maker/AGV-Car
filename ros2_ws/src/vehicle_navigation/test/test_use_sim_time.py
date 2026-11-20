@@ -387,11 +387,13 @@ def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
         ]
     mppi = params['controller_server']['ros__parameters']['FollowPath']
     assert [mppi[key] for key in ('vx_max', 'vx_min', 'vy_max', 'wz_max')] == [
-        0.10, -0.10, 0.10, 0.30,
+        0.35, -0.35, 0.35, 1.20,
     ]
     smoother = params['velocity_smoother']['ros__parameters']
-    assert smoother['max_velocity'] == [0.10, 0.10, 0.30]
-    assert smoother['min_velocity'] == [-0.10, -0.10, -0.30]
+    assert smoother['max_velocity'] == [0.35, 0.35, 1.20]
+    assert smoother['min_velocity'] == [-0.35, -0.35, -1.20]
+    behavior = params['behavior_server']['ros__parameters']
+    assert behavior['max_rotational_vel'] == 1.20
     monitor = params['collision_monitor']['ros__parameters']
     assert monitor['cmd_vel_in_topic'] == '/robot/nav2/cmd_vel_limited'
     assert monitor['cmd_vel_out_topic'] == '/cmd_vel_navigation'

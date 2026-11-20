@@ -92,6 +92,14 @@ def _global_costmap_rewrites(slam: bool) -> dict:
     return {'global_costmap.global_costmap.ros__parameters.rolling_window': 'false'}
 
 
+# Real-robot Nav2 limits match the firmware PS4/remote envelope
+# (hardware_map.h kRemoteMax*). The wheels run open loop at
+# duty = speed / 0.35 m/s, and 0.10 m/s (~29 % duty) is below motor stiction:
+# the wheels only buzz. MPPI sampling noise scales with the limits.
+REAL_MAX_LINEAR_MPS = 0.35
+REAL_MAX_YAW_RADPS = 1.20
+
+
 class _RealNav2Params(RewrittenYaml):
     """Preserve array types when configuring the real robot."""
 
@@ -99,8 +107,8 @@ class _RealNav2Params(RewrittenYaml):
         """Apply scalar rewrites and set real-robot array parameters."""
         super().substitute_params(params, rewrites)
         params['velocity_smoother']['ros__parameters'].update({
-            'max_velocity': [0.10, 0.10, 0.30],
-            'min_velocity': [-0.10, -0.10, -0.30],
+            'max_velocity': [REAL_MAX_LINEAR_MPS, REAL_MAX_LINEAR_MPS, REAL_MAX_YAW_RADPS],
+            'min_velocity': [-REAL_MAX_LINEAR_MPS, -REAL_MAX_LINEAR_MPS, -REAL_MAX_YAW_RADPS],
             'max_accel': [0.50, 0.50, 1.50],
             'max_decel': [-0.50, -0.50, -1.50],
         })
@@ -112,15 +120,15 @@ def _real_robot_rewrites() -> dict:
     behavior = 'behavior_server.ros__parameters'
     monitor = 'collision_monitor.ros__parameters'
     return {
-        f'{controller}.FollowPath.vx_max': '0.10',
-        f'{controller}.FollowPath.vx_min': '-0.10',
-        f'{controller}.FollowPath.vy_max': '0.10',
-        f'{controller}.FollowPath.wz_max': '0.30',
-        f'{controller}.FollowPath.vx_std': '0.05',
-        f'{controller}.FollowPath.vy_std': '0.05',
-        f'{controller}.FollowPath.wz_std': '0.10',
+        f'{controller}.FollowPath.vx_max': str(REAL_MAX_LINEAR_MPS),
+        f'{controller}.FollowPath.vx_min': str(-REAL_MAX_LINEAR_MPS),
+        f'{controller}.FollowPath.vy_max': str(REAL_MAX_LINEAR_MPS),
+        f'{controller}.FollowPath.wz_max': str(REAL_MAX_YAW_RADPS),
+        f'{controller}.FollowPath.vx_std': '0.175',
+        f'{controller}.FollowPath.vy_std': '0.175',
+        f'{controller}.FollowPath.wz_std': '0.40',
         f'{controller}.progress_checker.required_movement_radius': '0.08',
-        f'{behavior}.max_rotational_vel': '0.30',
+        f'{behavior}.max_rotational_vel': str(REAL_MAX_YAW_RADPS),
         f'{behavior}.min_rotational_vel': '0.10',
         f'{behavior}.rotational_acc_lim': '1.50',
         f'{monitor}.cmd_vel_in_topic': '/robot/nav2/cmd_vel_limited',

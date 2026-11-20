@@ -36,6 +36,11 @@ from tf2_ros import Buffer, TransformException, TransformListener
 
 from .return_home import ReturnHomePolicy
 
+# Match the firmware remote envelope (hardware_map.h kRemoteMax*): below about
+# 0.10 m/s the open-loop wheel duty cannot overcome motor stiction.
+MAX_LINEAR_MPS = 0.35
+MAX_YAW_RADPS = 1.20
+
 
 @dataclass
 class _Goal:
@@ -307,11 +312,13 @@ class ReturnHomeNode(Node):
         x, y, yaw = velocity.linear.x, velocity.linear.y, velocity.angular.z
         if all(math.isfinite(value) for value in (x, y, yaw)):
             length = math.hypot(x, y)
-            if length > 0.10 * ratio:
-                x, y = x * (0.10 * ratio / length), y * (0.10 * ratio / length)
+            limit = MAX_LINEAR_MPS * ratio
+            if length > limit:
+                x, y = x * (limit / length), y * (limit / length)
             output = Twist()
             output.linear.x, output.linear.y = x, y
-            output.angular.z = max(-0.30 * ratio, min(0.30 * ratio, yaw))
+            yaw_limit = MAX_YAW_RADPS * ratio
+            output.angular.z = max(-yaw_limit, min(yaw_limit, yaw))
             self._velocity.publish(output)
         else:
             self._velocity.publish(Twist())
