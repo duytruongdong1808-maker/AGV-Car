@@ -32,8 +32,9 @@ TEST_F(Ps4MapperTest, MapsIndependentAxesAndAllowsCombinedTranslationAndYaw) {
 }
 
 TEST_F(Ps4MapperTest, MapsLeftStickHorizontalToStrafing) {
-    const Ps4MapResult left = mapper_.map_with_details(-100, 0, 0);
-    const Ps4MapResult right = mapper_.map_with_details(100, 0, 0);
+    // The receiver reports leftX > 0 with the stick pushed left (2026-11-20).
+    const Ps4MapResult left = mapper_.map_with_details(100, 0, 0);
+    const Ps4MapResult right = mapper_.map_with_details(-100, 0, 0);
 
     EXPECT_EQ(left.direction, Ps4Direction::kStrafeLeft);
     EXPECT_EQ(right.direction, Ps4Direction::kStrafeRight);
@@ -43,7 +44,7 @@ TEST_F(Ps4MapperTest, MapsLeftStickHorizontalToStrafing) {
     const Ps4MapResult turning_right = mapper_.map_with_details(0, 0, 100);
     EXPECT_FLOAT_EQ(turning_left.twist.wz, kMaxYaw);
     EXPECT_FLOAT_EQ(turning_right.twist.wz, -kMaxYaw);
-    const Ps4MapResult combined = mapper_.map_with_details(-100, 100, -100);
+    const Ps4MapResult combined = mapper_.map_with_details(100, 100, -100);
     EXPECT_EQ(combined.direction, Ps4Direction::kMixed);
     EXPECT_NE(combined.twist.vx, 0.0f);
     EXPECT_NE(combined.twist.vy, 0.0f);
@@ -59,10 +60,10 @@ TEST(Ps4MapperDirectionTest, TurnDirectionCanBeInvertedWithOneConfigValue) {
 }
 
 TEST_F(Ps4MapperTest, CapsDiagonalTranslationVectorAtConfiguredLimit) {
-    const Ps4MapResult forward_left = mapper_.map_with_details(-100, 100, 0);
-    const Ps4MapResult forward_right = mapper_.map_with_details(100, 100, 0);
-    const Ps4MapResult rear_left = mapper_.map_with_details(-100, -100, 0);
-    const Ps4MapResult rear_right = mapper_.map_with_details(100, -100, 0);
+    const Ps4MapResult forward_left = mapper_.map_with_details(100, 100, 0);
+    const Ps4MapResult forward_right = mapper_.map_with_details(-100, 100, 0);
+    const Ps4MapResult rear_left = mapper_.map_with_details(100, -100, 0);
+    const Ps4MapResult rear_right = mapper_.map_with_details(-100, -100, 0);
     EXPECT_EQ(forward_left.direction, Ps4Direction::kForwardLeft);
     EXPECT_EQ(forward_right.direction, Ps4Direction::kForwardRight);
     EXPECT_EQ(rear_left.direction, Ps4Direction::kRearLeft);
@@ -101,7 +102,7 @@ TEST_F(Ps4MapperTest, DeadzoneAndSpeedRemainSmooth) {
 }
 
 TEST_F(Ps4MapperTest, ClampsOutOfRangeStickValues) {
-    const Ps4MapResult result = mapper_.map_with_details(-200, 200, -200);
+    const Ps4MapResult result = mapper_.map_with_details(200, 200, -200);
     EXPECT_FLOAT_EQ(result.twist.vx, kMaxLinear / std::sqrt(2.0f));
     EXPECT_FLOAT_EQ(result.twist.vy, kMaxLinear / std::sqrt(2.0f));
     EXPECT_FLOAT_EQ(result.twist.wz, kMaxYaw);

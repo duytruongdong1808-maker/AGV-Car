@@ -89,7 +89,8 @@ public:
     Ps4MapResult map_with_details(int left_x, int left_y, int right_x) const {
         Ps4MapResult result;
         float vx = axis_after_deadzone(left_y);
-        float vy = -axis_after_deadzone(left_x);
+        // The receiver reports leftX > 0 with the stick pushed left, i.e. +vy.
+        float vy = axis_after_deadzone(left_x);
         const float magnitude = std::hypot(vx, vy);
         if (magnitude > 1.0f) {
             vx /= magnitude;

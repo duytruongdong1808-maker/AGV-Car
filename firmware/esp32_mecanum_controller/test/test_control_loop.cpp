@@ -112,12 +112,14 @@ TEST_F(ControlLoopTest, Ps4DirectionsMatchBenchFeedbackRelativeToForward) {
     const DirectionCase cases[] = {
         {"forward", 0, 100, 0, {1, 1, 1, 1}},
         {"reverse", 0, -100, 0, {-1, -1, -1, -1}},
-        {"left", -100, 0, 0, {1, -1, -1, 1}},
-        {"right", 100, 0, 0, {-1, 1, 1, -1}},
-        {"forward-left", -100, 100, 0, {1, 0, 0, 1}},
-        {"forward-right", 100, 100, 0, {0, 1, 1, 0}},
-        {"reverse-left", -100, -100, 0, {0, -1, -1, 0}},
-        {"reverse-right", 100, -100, 0, {-1, 0, 0, -1}},
+        // The receiver reports leftX > 0 with the stick pushed left. These
+        // duties are unchanged by the 2026-11-20 lateral sign correction.
+        {"right", -100, 0, 0, {1, -1, -1, 1}},
+        {"left", 100, 0, 0, {-1, 1, 1, -1}},
+        {"forward-right", -100, 100, 0, {1, 0, 0, 1}},
+        {"forward-left", 100, 100, 0, {0, 1, 1, 0}},
+        {"reverse-right", -100, -100, 0, {0, -1, -1, 0}},
+        {"reverse-left", 100, -100, 0, {-1, 0, 0, -1}},
         {"yaw-left", 0, 0, -100, {-1, 1, -1, 1}},
         {"yaw-right", 0, 0, 100, {1, -1, 1, -1}},
     };
@@ -177,8 +179,8 @@ TEST_F(ControlLoopTest, BenchProfilePreservesRemoteDutyAndCombinedTwistDesaturat
     // Hand-calculated using Lx + Ly = 0.45 and the original 0.35 reference.
     const DutyCase cases[] = {
         {{.10f, 0, 0}, {.285714286f, .285714286f, .285714286f, .285714286f}},
-        {{.06f, .08f, .30f}, {.014285714f, .328571429f, -.442857143f, .785714286f}},
-        {{.40f, .30f, 1.20f}, {.129032258f, .516129032f, -.354838710f, 1.0f}},
+        {{.06f, .08f, .30f}, {-.442857143f, .785714286f, .014285714f, .328571429f}},
+        {{.40f, .30f, 1.20f}, {-.354838710f, 1.0f, .129032258f, .516129032f}},
     };
     FakeMotors motors;
     ControlLoop loop(motors, kinematics_, orc_profile::kWheelDutyReferenceMps, true);
