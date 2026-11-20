@@ -26,5 +26,6 @@ export interface PageProps {
   onLidarMotor?: (action: LidarMotorAction) => Promise<string | null>;
   onSaveMap?: () => Promise<string | null>;
   driveState?: DriveState | null;
+  onOpenMap?: () => void;
   onDriveCommand?: (command: DriveCommand) => Promise<string | null>;
 }

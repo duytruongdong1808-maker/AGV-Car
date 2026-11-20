@@ -20,7 +20,7 @@ const state = {
   home: { x: 1, y: 2, yaw: 0.5 },
 };
 
-function render(payload: unknown) {
+function render(payload: unknown, tools?: React.ReactNode) {
   const telemetry = normalizeRosSnapshot({
     valid: true,
     pose: { x: 0, y: 0, yaw: 0.5 },
@@ -37,6 +37,7 @@ function render(payload: unknown) {
     <DrivePanel
       driveState={parseDriveState(payload)}
       onCommand={vi.fn()}
+      tools={tools}
       mapProps={{
         source: "ros2",
         telemetry,
@@ -46,6 +47,32 @@ function render(payload: unknown) {
     />,
   );
 }
+
+it("puts Stop before mode selection and the tools after it", () => {
+  const html = render(state, <span>Map tool</span>);
+  expect(html).toContain('class="map-workspace"');
+  expect(html).toContain('class="map-workspace-map"');
+  expect(html).toMatch(/<aside[^>]*aria-label="Robot drive"[^>]*>/);
+  expect(html).toContain('aria-label="Drive mode"');
+  expect(html).toContain("Map tool");
+  expect(html.indexOf("drive-stop")).toBeLessThan(
+    html.indexOf('aria-label="Drive mode"'),
+  );
+  expect(html.indexOf("Map tool")).toBeGreaterThan(
+    html.indexOf('aria-label="Drive mode"'),
+  );
+});
+
+it("explains the current stop reason while Auto is PS4 locked", () => {
+  const html = render({
+    ...state,
+    drive_mode: "auto",
+    auto_locked: true,
+    stop_reason: "proximity_stop",
+  });
+  expect(html).toContain("PS4 locked - press X to stop");
+  expect(html).toContain("Obstacle too close");
+});
 
 it("shows Link lost and disables motion controls without drive state", () => {
   const html = render(null);

@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type {
   ConnectionState,
   DataSource,
@@ -17,7 +16,6 @@ export function MapLocationCard({
   home,
   goal,
   onPickGoal,
-  goalControls,
 }: {
   source: DataSource;
   telemetry: RobotTelemetry | null;
@@ -26,7 +24,6 @@ export function MapLocationCard({
   home?: Pose | null;
   goal?: Pose | null;
   onPickGoal?: (goal: Pose) => void;
-  goalControls?: ReactNode;
 }) {
   const live = connection === "connected";
   const pose = live ? (telemetry?.pose ?? null) : null;
@@ -48,20 +45,17 @@ export function MapLocationCard({
       }
     >
       {ros ? (
-        <>
-          {goalControls}
-          <RosMapCanvas
-            map={live ? (telemetry?.occupancyGrid ?? null) : null}
-            pose={pose}
-            lidarPoints={live ? (telemetry?.lidarPoints ?? null) : null}
-            lidarStatus={live ? (telemetry?.lidarStatus ?? "missing") : "stale"}
-            stale={!live}
-            theme={theme}
-            home={home}
-            goal={goal}
-            onPickGoal={onPickGoal}
-          />
-        </>
+        <RosMapCanvas
+          map={live ? (telemetry?.occupancyGrid ?? null) : null}
+          pose={pose}
+          lidarPoints={live ? (telemetry?.lidarPoints ?? null) : null}
+          lidarStatus={live ? (telemetry?.lidarStatus ?? "missing") : "stale"}
+          stale={!live}
+          theme={theme}
+          home={home}
+          goal={goal}
+          onPickGoal={onPickGoal}
+        />
       ) : (
         <div className="odom-map-viewer">
           <PosePlot pose={pose} large />

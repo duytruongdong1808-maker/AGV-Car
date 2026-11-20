@@ -5,7 +5,7 @@ import {
   type LidarMotorState,
 } from "../lib/lidarMotor";
 
-/** Start/stop the LiDAR from Overview so mapping needs no trip to the LiDAR tab. */
+/** Start/stop the LiDAR from Map so mapping needs no trip to the LiDAR tab. */
 export function LidarMotorControl({
   state,
   onCommand,

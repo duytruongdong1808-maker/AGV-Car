@@ -614,8 +614,8 @@ export function RosMapCanvas({
             Unknown
           </span>
           <span>
-            <i className="legend-lidar" />
-            LiDAR
+            <i className="legend-lidar legend-dot" />
+            LiDAR scan (live)
           </span>
           <span>
             <i className="legend-robot" />

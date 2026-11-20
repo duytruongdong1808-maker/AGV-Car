@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   attachHoldToDrive,
   driveMessage,
+  driveStopMessage,
   parseDriveState,
   stopCommands,
   teleopHeartbeat,
@@ -25,6 +26,14 @@ const linkedState = {
 };
 
 const zero = { type: "teleop_heartbeat", vx: 0, vy: 0, wz: 0, deadman: false };
+
+it("explains recognized firmware stop reasons", () => {
+  expect(driveStopMessage("battery_low")).toBe(
+    "Battery low — Auto and return home are off; charge, then re-arm",
+  );
+  expect(driveStopMessage("lease_stop")).toBeUndefined();
+  expect(driveStopMessage(undefined)).toBeUndefined();
+});
 
 describe("drive gateway contract", () => {
   it.each([

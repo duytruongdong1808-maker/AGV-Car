@@ -123,7 +123,6 @@ function find(
       if (!React.isValidElement<Record<string, unknown>>(child)) return;
       nodes.push(child);
       visit(child.props.children as React.ReactNode);
-      visit(child.props.goalControls as React.ReactNode);
     });
   };
   visit(tree);
@@ -218,6 +217,29 @@ it("releases held motion on Auto, detaches keys, and reattaches in Manual", () =
     expect.objectContaining({ deadman: true }),
   );
   panel.dispose();
+});
+
+it("sends a zero heartbeat when leaving the Map tab with a key held", () => {
+  vi.useFakeTimers();
+  const panel = mount();
+  panel.render();
+  panel.events.dispatchEvent(key());
+  expect(panel.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ deadman: true }),
+  );
+
+  panel.dispose();
+  expect(panel.send).toHaveBeenLastCalledWith({
+    type: "teleop_heartbeat",
+    vx: 0,
+    vy: 0,
+    wz: 0,
+    deadman: false,
+  });
+  panel.send.mockClear();
+  panel.events.dispatchEvent(key());
+  vi.advanceTimersByTime(300);
+  expect(panel.send).not.toHaveBeenCalled();
 });
 
 it("warns after 500 ms without Auto lock and clears when lock returns", () => {

@@ -1,6 +1,6 @@
 import type { IconName } from "../components/Icon";
 
-export type PageKey = "overview" | "details" | "lidar" | "settings";
+export type PageKey = "overview" | "map" | "details" | "lidar" | "settings";
 
 export interface NavItem {
   key: PageKey;
@@ -14,6 +14,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Overview",
     icon: "overview",
   },
+  { key: "map", label: "Map", icon: "map" },
   {
     key: "details",
     label: "Details",

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { DriveState } from "../lib/robotDrive";
 import type { HealthPanelModel } from "../lib/healthPanel";
 import type { PageProps } from "./types";
 import { OverviewPage } from "./OverviewPage";
@@ -55,12 +56,13 @@ function renderOverview(health: HealthPanelModel = ATTENTION) {
 }
 
 describe("overview page", () => {
-  it("shows the robot health view, map and motion and nothing else", () => {
+  it("shows system health and motion without a map or robot drive in a bench session", () => {
     const markup = renderOverview();
     expect(markup).toContain("System health · robot view");
     expect(markup).toContain("<em>2 of 10</em> need attention");
     expect(markup).toContain("twin-robot");
-    expect(markup).toContain("map-panel");
+    expect(markup).not.toContain("map-panel");
+    expect(markup).not.toContain("drive-status-line");
     expect(markup).toContain("motion-strip");
     expect(markup).not.toContain("status-grid");
     expect(markup).not.toContain("Body velocity");
@@ -85,75 +87,82 @@ describe("overview page", () => {
   });
 });
 
-describe("overview LiDAR motor control", () => {
-  const motor = {
-    available: true as const,
-    connected: true,
-    ready: true,
-    motor: "STOP",
-    controlSource: "none",
-    pending: null,
-    error: "",
+describe("overview robot drive status", () => {
+  const driveState: DriveState = {
+    version: 2,
+    auto_locked: true,
+    drive_mode: "auto",
+    linked: true,
+    armed: true,
+    lease_age_ms: 40,
+    stop_reason: "proximity_stop",
+    rtt_ms_p95: 25,
+    loss: 0,
+    state_age_s: 0.05,
+    boot_id: 1,
+    returning_home: false,
+    home: null,
   };
   const command = () => Promise.resolve(null);
-  const render = (source: "esp32" | "ros2") =>
+  const render = (overrides: Partial<PageProps> = {}) =>
     renderToStaticMarkup(
       <OverviewPage
-        source={source}
+        source="ros2"
+        mode="robot"
         telemetry={null}
         connection="connected"
         endpoint="gateway"
         history={[]}
         theme="dark"
         health={ATTENTION}
-        lidarMotor={motor}
+        driveState={driveState}
+        onOpenMap={() => {}}
+        onSaveMap={command}
+        onDriveCommand={command}
+        lidarMotor={{ available: false, error: "" }}
         onLidarMotor={command}
+        {...overrides}
       />,
     );
 
-  it("offers Start LiDAR on the ROS overview", () => {
-    const markup = render("ros2");
-    expect(markup).toContain("LiDAR motor");
-    expect(markup).toContain("Start LiDAR");
-  });
-
-  it("does not show the control in a bench session", () => {
-    expect(render("esp32")).not.toContain("Start LiDAR");
-  });
-});
-
-describe("overview map saving", () => {
-  const render = (source: PageProps["source"], mode?: PageProps["mode"]) =>
-    renderToStaticMarkup(
-      <OverviewPage
-        source={source}
-        mode={mode}
-        telemetry={null}
-        connection="connected"
-        endpoint="gateway"
-        history={[]}
-        theme="dark"
-        health={{ ...ATTENTION, mode }}
-        onSaveMap={() => Promise.resolve(null)}
-      onDriveCommand={() => Promise.resolve(null)}
-      />,
+  it("shows robot drive status and offers Open Map without drive or map controls", () => {
+    const markup = render();
+    expect(markup).toContain("Linked");
+    expect(markup).toContain("Armed");
+    expect(markup).toContain("Auto");
+    expect(markup).toContain(
+      "Obstacle too close — onboard LiDAR is holding motion in that direction",
     );
-
-  it("shows Save map in a robot session", () => {
-    const markup = render("ros2", "robot");
-    expect(markup).toMatch(/<button[^>]*>Save map<\/button>/);
-    expect(markup).toContain("Robot drive");
-    expect(markup).toContain("Link lost");
-  });
-
-  it("omits Save map and marks hardware inapplicable in simulation", () => {
-    const markup = render("ros2", "simulation");
+    expect(markup).toMatch(/<button[^>]*>Open Map<\/button>/);
+    expect(markup).not.toContain("drive-stop");
     expect(markup).not.toContain("Save map");
-    expect(markup).not.toContain("Robot drive");
-    expect(markup).toContain("Not in simulation");
+    expect(markup).not.toContain("map-canvas");
+    expect(markup).not.toContain("Start LiDAR");
   });
 
-  it("omits Save map in a bench session", () => {
-    expect(render("esp32")).not.toContain("Save map");
+  it("reports Link lost when the robot drive state is missing", () => {
+    expect(render({ driveState: null })).toContain("Link lost");
+  });
+
+  it("reports return home progress and an unrecognized stop reason", () => {
+    const markup = render({
+      driveState: {
+        ...driveState,
+        returning_home: true,
+        stop_reason: "lease_stop",
+      },
+    });
+    expect(markup).toContain("Returning home");
+    expect(markup).toContain("lease_stop");
+  });
+
+  it("omits the drive status in simulation", () => {
+    const markup = render({
+      mode: "simulation",
+      health: { ...ATTENTION, mode: "simulation" },
+    });
+    expect(markup).not.toContain("drive-status-line");
+    expect(markup).not.toContain("Open Map");
+    expect(markup).toContain("Not in simulation");
   });
 });

@@ -16,6 +16,24 @@ export interface DriveState {
   home: Pose | null;
 }
 
+// Firmware stop reasons that get a plain-language explanation.
+const STOP_MESSAGES: Record<string, string> = {
+  ps4_takeover: "PS4 took over",
+  ps4_estop: "Stopped by PS4 X",
+  odom_fault:
+    "Stopped: IMU/odometry fault — check sensors, re-arm to continue",
+  battery_low:
+    "Battery low — Auto and return home are off; charge, then re-arm",
+  proximity_stop:
+    "Obstacle too close — onboard LiDAR is holding motion in that direction",
+};
+
+export function driveStopMessage(reason: string | undefined): string | undefined {
+  return reason !== undefined && Object.hasOwn(STOP_MESSAGES, reason)
+    ? STOP_MESSAGES[reason]
+    : undefined;
+}
+
 function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }

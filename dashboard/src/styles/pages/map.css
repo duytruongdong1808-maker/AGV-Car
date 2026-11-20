@@ -1,0 +1,159 @@
+.main-column:has(.map-workspace) {
+  height: 100dvh;
+}
+
+.content-area:has(.map-workspace) {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.map-page:has(.map-workspace) {
+  min-height: 0;
+  flex: 1;
+}
+
+.map-workspace {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--space-3, 12px);
+}
+
+.map-workspace-body {
+  display: contents;
+}
+
+.map-workspace-map {
+  grid-area: 1 / 1 / -1 / 2;
+  overflow: auto;
+}
+
+.map-workspace-map .map-panel {
+  min-height: 100%;
+}
+
+.map-page .ros-map-viewer {
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
+.map-page .map-canvas-viewport {
+  min-height: clamp(320px, 60dvh, 760px);
+}
+
+.drive-controls,
+.drive-safety {
+  padding: 12px;
+  border-radius: var(--radius);
+}
+
+.drive-safety {
+  grid-area: 1 / 2;
+}
+
+.map-workspace-controls,
+.drive-controls {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.map-workspace-controls {
+  grid-area: 2 / 2;
+  overflow: auto;
+}
+
+.drive-actions,
+.drive-status-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-workspace-controls p,
+.map-goal-actions {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.drive-safety .button {
+  min-height: 44px;
+}
+
+.drive-safety .drive-stop {
+  min-width: 88px;
+  min-height: 48px;
+  font-weight: 700;
+}
+
+.drive-safety .drive-stop:not(:disabled) {
+  border-color: var(--bad);
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.drive-mode .button[aria-pressed="true"] {
+  border-color: var(--accent);
+  border-style: solid;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.drive-pad .button {
+  min-height: 44px;
+  touch-action: none;
+  user-select: none;
+}
+
+.drive-pad kbd {
+  margin-inline-start: 3px;
+}
+
+.drive-returning {
+  padding: 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  color: var(--warn);
+}
+
+.drive-error {
+  color: var(--bad);
+}
+
+.map-canvas-viewport.can-pick-goal:not(:active) {
+  cursor: crosshair;
+}
+
+@media (max-width: 900px) {
+  .map-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drive-safety {
+    grid-area: 1 / 1;
+  }
+
+  /* The safety row stays outside the scroll area and clear of the canvas. */
+  .map-workspace-body {
+    display: grid;
+    grid-area: 2 / 1;
+    min-height: 0;
+    align-content: start;
+    gap: var(--gap);
+    overflow: auto;
+  }
+
+  .map-workspace-map,
+  .map-workspace-controls {
+    grid-area: auto;
+    overflow: visible;
+  }
+
+  .map-page .map-canvas-viewport {
+    min-height: clamp(300px, 48dvh, 400px);
+  }
+}

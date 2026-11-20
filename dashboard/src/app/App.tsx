@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MISSING_GATEWAY_URL, useRobotTelemetry } from "../hooks/useRobotTelemetry";
 import { NoticeStack } from "../layout/NoticeStack";
 import { Sidebar } from "../layout/Sidebar";
@@ -6,6 +6,7 @@ import { StatusBar } from "../layout/StatusBar";
 import { buildHealthPanel } from "../lib/healthPanel";
 import { buildOperatorStatus } from "../lib/operatorStatus";
 import { DetailsPage } from "../pages/DetailsPage";
+import { MapPage } from "../pages/MapPage";
 import { OverviewPage } from "../pages/OverviewPage";
 import { RosLidarPage } from "../pages/RosLidarPage";
 import { SettingsPage } from "../pages/SettingsPage";
@@ -17,6 +18,8 @@ function PageContent({ page, ...props }: PageProps & { page: PageKey }) {
   switch (page) {
     case "overview":
       return <OverviewPage {...props} />;
+    case "map":
+      return <MapPage {...props} />;
     case "details":
       return <DetailsPage {...props} />;
     case "settings":
@@ -31,6 +34,36 @@ export default function App() {
   const { theme, effectiveTheme, cycleTheme } = useTheme();
   const [page, setPage] = useState<PageKey>("overview");
   const [menuOpen, setMenuOpen] = useState(false);
+  const shell = useRef<HTMLDivElement>(null);
+  const hasDriveWorkspace =
+    page === "map" &&
+    telemetryState.source === "ros2" &&
+    telemetryState.mode === "robot";
+
+  useLayoutEffect(() => {
+    const app = shell.current;
+    if (!app || !menuOpen || !hasDriveWorkspace) return;
+    const workspace = app.querySelector(".map-workspace");
+    const safety = workspace?.querySelector(".drive-safety");
+    if (!workspace || !safety) return;
+
+    const dockDrawer = () => {
+      const bottom = Math.ceil(safety.getBoundingClientRect().bottom);
+      app.style.setProperty("--map-drawer-top", bottom + "px");
+    };
+    dockDrawer();
+
+    // The workspace resizes when the notice stack above it changes.
+    const observer = new ResizeObserver(dockDrawer);
+    observer.observe(workspace);
+    observer.observe(safety);
+    window.addEventListener("scroll", dockDrawer, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", dockDrawer);
+      app.style.removeProperty("--map-drawer-top");
+    };
+  }, [hasDriveWorkspace, menuOpen]);
   const endpoint = "ROS 2 gateway - 127.0.0.1";
   const operatorStatus = buildOperatorStatus({
     connection: telemetryState.connection,
@@ -58,7 +91,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" ref={shell}>
       <a className="skip-link" href="#page-content">
         Skip to main content
       </a>
@@ -100,6 +133,7 @@ export default function App() {
             onSaveMap={telemetryState.saveMap}
             driveState={telemetryState.driveState}
             onDriveCommand={telemetryState.sendDriveCommand}
+            onOpenMap={() => selectPage("map")}
           />
         </div>
       </main>

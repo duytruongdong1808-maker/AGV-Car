@@ -4,5 +4,6 @@
 @import "./components.css";
 @import "./visuals.css";
 @import "./pages/overview.css";
+@import "./pages/map.css";
 @import "./pages/pages.css";
 @import "./pages/lidar.css";

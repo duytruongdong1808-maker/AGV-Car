@@ -2,6 +2,7 @@ import type { SVGProps } from "react";
 
 export type IconName =
   | "overview"
+  | "map"
   | "telemetry"
   | "sensors"
   | "lidar"
@@ -28,6 +29,7 @@ export type IconName =
 
 const paths: Record<IconName, string> = {
   overview: "M3 3h7v7H3z M14 3h7v4h-7z M14 10h7v11h-7z M3 14h7v7H3z",
+  map: "M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0z M12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   telemetry: "M4 19V9 M10 19V4 M16 19v-7 M22 19H2",
   sensors:
     "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M5.6 5.6a9 9 0 0 0 0 12.8 M18.4 5.6a9 9 0 0 1 0 12.8 M2.8 2.8a13 13 0 0 0 0 18.4 M21.2 2.8a13 13 0 0 1 0 18.4",
