@@ -20,15 +20,22 @@ import math
 from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
 import rclpy
+from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.time import Time
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
 from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
+from .odometry_covariance import planar_covariance
 from .session import DriveSession, PERIOD
+
+
+POSE_COVARIANCE = planar_covariance([0.05, 0.05, 0.1])
+TWIST_COVARIANCE = planar_covariance([0.1, 0.1, 0.2])
 
 
 class DriveBridge(Node):
@@ -45,6 +52,7 @@ class DriveBridge(Node):
             self.get_logger().error(f'Drive link disabled: {exc}')
             secret = None
         self._link = DriveSession(secret, (host, PORT))
+        self._last_odom_times: tuple[int, int] | None = None
         self._odometry = self.create_publisher(Odometry, '/odom', 10)
         self._tf = TransformBroadcaster(self)
         self._status = self.create_publisher(String, '/robot/drive_state', 1)
@@ -100,16 +108,28 @@ class DriveBridge(Node):
 
     def _publish_odometry(self, sample: State) -> None:
         message = Odometry()
-        message.header.stamp = self.get_clock().now().to_msg()
+        now = self.get_clock().now()
+        now_ns = now.nanoseconds
+        latency_ns = Duration(seconds=self._link.state_latency_s()).nanoseconds
+        stamp_ns = max(0, now_ns - latency_ns)
+        if self._last_odom_times is not None:
+            last_now_ns, last_stamp_ns = self._last_odom_times
+            # Start a new timestamp sequence when the ROS clock jumps back.
+            if now_ns >= last_now_ns:
+                stamp_ns = min(now_ns, max(stamp_ns, last_stamp_ns + 1))
+        self._last_odom_times = now_ns, stamp_ns
+        message.header.stamp = Time(nanoseconds=stamp_ns, clock_type=now.clock_type).to_msg()
         message.header.frame_id = 'odom'
         message.child_frame_id = 'base_footprint'
         message.pose.pose.position.x = sample.x
         message.pose.pose.position.y = sample.y
         message.pose.pose.orientation.z = math.sin(sample.yaw * 0.5)
         message.pose.pose.orientation.w = math.cos(sample.yaw * 0.5)
+        message.pose.covariance = POSE_COVARIANCE
         message.twist.twist.linear.x = sample.vx
         message.twist.twist.linear.y = sample.vy
         message.twist.twist.angular.z = sample.wz
+        message.twist.covariance = TWIST_COVARIANCE
         self._odometry.publish(message)
 
         transform = TransformStamped()

@@ -16,6 +16,7 @@
 
 from contextlib import closing
 import socket
+from types import SimpleNamespace
 
 import pytest
 
@@ -263,6 +264,105 @@ def test_state_loss_and_rtt_p95_use_recent_packets(robot):
     assert not status['linked']
     assert status['loss'] == 1.0
     assert status['rtt_ms_p95'] is None
+
+
+def test_state_latency_is_zero_without_rtt_samples(robot):
+    """Leave odometry time uncorrected before CMD echoes arrive."""
+    robot.start()
+    robot.link.tick()
+    assert robot.link.state_latency_s() == 0.0
+
+
+def test_state_latency_is_half_median_rtt(robot):
+    """Estimate one-way delay from recent echoed commands."""
+    robot.start()
+    robot.state(flags=3)
+    robot.link.tick()
+    for rtt in (0.02, 0.04, 0.10):
+        command = robot.read(Kind.CMD)
+        robot.now += rtt
+        robot.state(flags=3, last_cmd=command.seq)
+        robot.link.tick()
+    assert robot.link.state_latency_s() == pytest.approx(0.020)
+
+    robot.now = 3.03
+    assert robot.link.state_latency_s() == pytest.approx(0.035)
+    robot.now = 3.17
+    assert robot.link.state_latency_s() == 0.0
+
+
+@pytest.fixture
+def publish_odometry(robot):
+    """Capture odometry and TF from a bridge using a controlled ROS clock."""
+    pytest.importorskip('rclpy')
+    from rclpy.clock import ClockType
+    from rclpy.time import Time
+
+    from vehicle_robot_link.drive_bridge import DriveBridge
+
+    odometry, transforms = [], []
+    bridge = SimpleNamespace(
+        _link=robot.link,
+        _last_odom_times=None,
+        _odometry=SimpleNamespace(publish=odometry.append),
+        _tf=SimpleNamespace(sendTransform=transforms.append),
+    )
+
+    def publish(sample, now_ns):
+        now = Time(nanoseconds=now_ns, clock_type=ClockType.ROS_TIME)
+        bridge.get_clock = lambda: SimpleNamespace(now=lambda: now)
+        DriveBridge._publish_odometry(bridge, sample)
+        return odometry.pop(), transforms.pop()
+
+    return publish
+
+
+def test_odometry_and_tf_share_latency_corrected_stamp_and_covariance(robot, publish_odometry):
+    """Publish measured planar uncertainty and use the same acquisition time for TF."""
+    robot.start()
+    robot.state(flags=3)
+    robot.link.tick()
+    command = robot.read(Kind.CMD)
+    robot.now = 0.04
+    robot.state(flags=3, last_cmd=command.seq)
+    sample = robot.link.tick()
+
+    message, transform = publish_odometry(sample, 12_000_000_000)
+    assert (message.header.stamp.sec, message.header.stamp.nanosec) == (11, 980_000_000)
+    assert transform.header.stamp == message.header.stamp
+    assert list(message.pose.covariance[::7]) == [0.05, 0.05, 1e6, 1e6, 1e6, 0.1]
+    assert list(message.twist.covariance[::7]) == [0.1, 0.1, 1e6, 1e6, 1e6, 0.2]
+
+
+@pytest.mark.parametrize('next_now_ns, next_stamp', [
+    (12_010_000_000, (12, 1)),
+    (12_000_000_000, (12, 0)),
+    (1_000_000, (0, 0)),
+])
+def test_odometry_stamp_bounds_with_latency_change(
+    robot, publish_odometry, next_now_ns, next_stamp,
+):
+    """Keep timestamps valid as RTT increases and the ROS clock advances, pauses or resets."""
+    robot.start()
+    robot.state(flags=3)
+    message, _ = publish_odometry(robot.link.tick(), 12_000_000_000)
+    assert (message.header.stamp.sec, message.header.stamp.nanosec) == (12, 0)
+
+    command = robot.read(Kind.CMD)
+    robot.now = 0.1
+    robot.state(flags=3, last_cmd=command.seq)
+    message, transform = publish_odometry(robot.link.tick(), next_now_ns)
+    assert (message.header.stamp.sec, message.header.stamp.nanosec) == next_stamp
+    assert transform.header.stamp == message.header.stamp
+
+
+@pytest.mark.parametrize('invalid', [0.0, -0.1, float('inf'), float('nan')])
+def test_planar_covariance_rejects_invalid_variances(invalid):
+    """Reject zero, negative and nonfinite uncertainty values."""
+    from vehicle_robot_link.odometry_covariance import planar_covariance
+
+    with pytest.raises(ValueError, match='three finite positive numbers'):
+        planar_covariance([0.05, invalid, 0.1])
 
 
 def test_boot_change_discards_old_odom_and_command(robot):

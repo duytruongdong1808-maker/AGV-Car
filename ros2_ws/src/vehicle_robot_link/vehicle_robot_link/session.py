@@ -18,6 +18,7 @@ from collections import deque
 import math
 import secrets
 import socket
+from statistics import median
 import time
 
 from .drive_link import (
@@ -253,13 +254,21 @@ class DriveSession:
             self._sent[seq] = now
         return seq
 
+    def _prune_rtts(self, now: float) -> None:
+        while self._rtts and now - self._rtts[0][0] > METRICS_WINDOW:
+            self._rtts.popleft()
+
+    def state_latency_s(self) -> float:
+        """Estimate one-way STATE latency from the median recent CMD round trip."""
+        self._prune_rtts(self._clock())
+        return median(rtt_ms for _, rtt_ms in self._rtts) / 2000 if self._rtts else 0.0
+
     def status(self) -> dict:
         """Report link health and rolling STATE loss and echoed CMD latency."""
         now = self._clock()
         while self._received and now - self._received[0] >= METRICS_WINDOW:
             self._received.popleft()
-        while self._rtts and now - self._rtts[0][0] > METRICS_WINDOW:
-            self._rtts.popleft()
+        self._prune_rtts(now)
         expected = 0
         if self._started_at is not None:
             elapsed = min(METRICS_WINDOW, now - self._started_at)
