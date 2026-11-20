@@ -429,3 +429,16 @@ def test_browser_loss_preserves_running_l2_but_explicit_stop_suppresses_retry(
         gateway.now[0] = supervisor._drive_at = now
         gateway._publish_operator_presence()
     assert not supervisor._policy.returning and len(supervisor.sent) == 1
+
+
+def test_leaving_auto_in_simulation_cancels_operator_goals_but_not_return_home(gateway):
+    """Only browser-started motion is superseded; a pending return home survives."""
+    gateway._mode = 'simulation'
+    gateway.drive_mode = 'auto'
+    operator, home = Future(), Future()
+    gateway._motion_pending.update({operator, home})
+    gateway._return_start = home
+    gateway._change_drive_mode('manual')
+    assert gateway.drive_mode == 'manual'
+    assert gateway._mode_canceled_goals == {operator}
+    assert gateway.velocity[-1] == (0.0, 0.0, 0.0)

@@ -9,6 +9,24 @@ import {
 import type { Pose } from "../types/telemetry";
 import { MapLocationCard } from "./cards/MapLocationCard";
 
+// Firmware stop reasons that get a plain-language explanation.
+const STOP_MESSAGES: Record<string, string> = {
+  ps4_takeover: "PS4 took over",
+  ps4_estop: "Stopped by PS4 X",
+  odom_fault:
+    "Stopped: IMU/odometry fault — check sensors, re-arm to continue",
+  battery_low:
+    "Battery low — Auto and return home are off; charge, then re-arm",
+  proximity_stop:
+    "Obstacle too close — onboard LiDAR is holding motion in that direction",
+};
+
+function stopMessage(reason: string | undefined): string | undefined {
+  return reason !== undefined && Object.hasOwn(STOP_MESSAGES, reason)
+    ? STOP_MESSAGES[reason]
+    : undefined;
+}
+
 export function DrivePanel({
   driveState,
   onCommand,
@@ -35,13 +53,8 @@ export function DrivePanel({
   const autoUnlocked = mode === "auto" && !driveState?.auto_locked;
   const ps4Status = driveState?.auto_locked
     ? "PS4 locked - press X to stop"
-    : driveState?.stop_reason === "ps4_takeover"
-      ? "PS4 took over"
-      : driveState?.stop_reason === "ps4_estop"
-        ? "Stopped by PS4 X"
-        : driveState?.stop_reason === "odom_fault"
-          ? "Auto stopped: IMU/odometry fault — check sensors, re-arm to continue"
-          : "PS4 overrides dashboard driving";
+    : (stopMessage(driveState?.stop_reason) ??
+      "PS4 overrides dashboard driving");
 
   useLayoutEffect(() => {
     setModeMismatch(false);
@@ -125,9 +138,9 @@ export function DrivePanel({
                 ` · Lease age ${driveState.lease_age_ms} ms`}
             </p>
             {driveState?.stop_reason &&
-              !["ps4_takeover", "ps4_estop", "odom_fault"].includes(
-                driveState.stop_reason,
-              ) && <p>{driveState.stop_reason}</p>}
+              stopMessage(driveState.stop_reason) === undefined && (
+                <p>{driveState.stop_reason}</p>
+              )}
           </div>
           <button
             type="button"

@@ -115,9 +115,18 @@ it("shows contract-derived PS4 messages", () => {
 it("explains an odometry fault and how to resume Auto", () => {
   const html = render({ ...state, armed: false, stop_reason: "odom_fault" });
   expect(html).toContain(
-    "Auto stopped: IMU/odometry fault — check sensors, re-arm to continue",
+    "Stopped: IMU/odometry fault — check sensors, re-arm to continue",
   );
   expect(html).not.toContain("<p>odom_fault</p>");
+});
+
+it("explains battery and onboard proximity stops", () => {
+  const low = render({ ...state, armed: false, stop_reason: "battery_low" });
+  expect(low).toContain("Battery low");
+  expect(low).not.toContain("<p>battery_low</p>");
+  const near = render({ ...state, stop_reason: "proximity_stop" });
+  expect(near).toContain("Obstacle too close");
+  expect(near).not.toContain("<p>proximity_stop</p>");
 });
 
 it("disables Auto unless linked, armed and not returning home", () => {
