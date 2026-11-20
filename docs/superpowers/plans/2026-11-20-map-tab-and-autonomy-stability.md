@@ -2,392 +2,245 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Move all robot driving into a new dashboard Map tab (Overview becomes status-only) and close the safety and localization gaps that block reliable autonomous driving.
+**Goal:** Move all robot driving into a new dashboard Map tab (layout A), make Overview read-only, and close the safety and localization gaps that block stable autonomous driving.
 
-**Architecture:** Three independent tracks that can be done in any order: firmware (onboard proximity stop, Tasks 1-2), ROS 2 (collision monitor, localization guard, odometry stamp, Tasks 3-5), dashboard (Map tab, Tasks 6-8). Task 9 updates docs. Each task is self-contained and leaves every test suite green.
+**Architecture:** Dashboard: a new `map` page reuses DrivePanel, which now owns a two-column workspace (map left, controls right); Overview keeps health and motion plus a read-only drive status line. Firmware: the onboard LiDAR proximity guard rotates points by the measured mount yaw and scales its stop distance with speed. ROS: a collision-monitor stop box sized from the robot profile, a localization guard that refuses goals while lost and tolerates a fresh initial pose, and drive-bridge odometry stamped back by half the link RTT.
 
-**Tech Stack:** ESP32-S3 C++17 + GoogleTest via PlatformIO; ROS 2 Jazzy, Nav2, Python 3 + pytest; React + TypeScript + Vite + vitest.
+**Tech Stack:** React 19 + TypeScript + Vitest (dashboard), C++17 + GoogleTest via PlatformIO `native` (firmware), ROS 2 Jazzy Python + pytest (ROS packages), Nav2 YAML.
 
 **Spec:** `docs/superpowers/specs/2026-11-20-map-tab-and-autonomy-stability-design.md`
 
 ## Global Constraints
 
-- Envelope everywhere: 0.35 m/s translation, 1.20 rad/s yaw (`hardware_map.h` `kRemoteMax*`).
-- No safety change may stop the robot later than today: proximity stop distance never below 0.25 m.
+- STOP must never be hidden behind scrolling, an overlay or a mode switch on the Map tab.
+- No safety change may make the robot stop later than today (stop distance never below 0.25 m).
 - Dashboard map changes must not alter ROS frames or the goals sent to Nav2.
-- STOP is never hidden behind scrolling, an overlay or a mode switch on the Map tab.
-- Do not hand-edit generated firmware config; robot geometry comes from `config/robot/*.yaml` via `include/robot_config.h`.
-- Out of scope: Stop outside the Map tab, an EKF, motor deadband values (not measured yet), the `MIRROR_MAP_X` flag (leave as is).
-- Commits: Conventional Commits with subsystem scope (`fix(firmware): ...`, `feat(dashboard): ...`).
+- Stop button only on the Map tab; no global Stop.
+- No EKF; LiDAR, Details and Settings tabs unchanged.
+- Motor deadband compensation stays off (`kMotorFeedforwardEnabled = false`).
+- Style: TypeScript two spaces, double quotes, `PascalCase` components; Python four spaces, `snake_case`, max line 99; firmware C++17, four spaces.
+- Commits: Conventional Commits with a subsystem scope, e.g. `feat(dashboard): ...`.
 
 ## Review Focus
 
-1. **Leaving the Map tab while holding a drive key** — the hold-to-drive must release (send zero) when `MapPage` unmounts. Test in Task 7.
-2. **Nav2 goal sent while AMCL is already lost** — must be cancelled immediately, not after the robot moves 5 cm. Test in Task 4.
-3. **Goal sent within seconds of an RViz 2D Pose Estimate** (xy std ≈ 0.71 m) — must not be cancelled. Test in Task 4.
-4. **No RTT samples yet (just linked)** — odometry stamp must equal `now`, never a NaN or future time. Test in Task 5.
-5. **Narrow (phone) screen on the Map tab** — STOP stays at the top of the stacked control column. Covered by markup order test in Task 7 plus the sticky CSS rule.
+1. Leaving the Map tab while a WASD key is held: the robot must stop (hold controls disposed on unmount send a zero heartbeat). Test in Task 2.
+2. Phone width: STOP must be visible at the top of the stacked control column without scrolling past the map. Checked by screenshot in Task 3.
+3. Rotation-only commands (vx = vy = 0, wz != 0): the speed-scaled stop distance must not change the existing rotation sweep check. Test in Task 6.
+4. `/initialpose` arriving while a goal is active and the guard is lost: `lost` clears and the goal is not cancelled by that pose. Test in Task 8.
+5. Drive bridge before any RTT sample: odometry stamp must be `now` with no offset, never `None`/NaN. Test in Task 9.
 
 ---
 
-### Task 1: Proximity guard rotates scan points by the LiDAR yaw
+## Part 1: Dashboard
+
+### Task 1: Map destination in navigation
 
 **Files:**
-- Modify: `firmware/esp32_mecanum_controller/lib/lidar/proximity_guard.h`
-- Create: `firmware/esp32_mecanum_controller/lib/lidar/robot_proximity.h`
-- Modify: `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h:316-319`
-- Modify: `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp:348-352`
-- Test: `firmware/esp32_mecanum_controller/test/test_proximity_guard.cpp`
-
-**Interfaces:**
-- Produces: `float proximity::Geometry::lidar_yaw_rad = 0.0f;` appended as the **last** member (keeps existing `{x, y, half_length, half_width}` aggregate initializers valid).
-- Produces: `inline proximity::Geometry proximity::robot_geometry()` in `robot_proximity.h` — fills x, y, yaw, half_length, half_width from `orc_robot_config::lidar_offset_x/_y/_yaw`, `footprint_half_length/_width`.
-
-- [ ] **Step 1: Write the failing test**
-
-```cpp
-TEST(ProximityGuard, BuildRotatesByTheMountYaw) {
-    Geometry g = kGeometry;
-    g.lidar_yaw_rad = -0.14f;
-    uint16_t ranges[360] = {};
-    ranges[0] = 500;  // straight ahead in lidar_link
-    Scan scan;
-    ASSERT_EQ(proximity::build(ranges, 360, 1, 1, g, scan), 1);
-    EXPECT_NEAR(scan.x[0], 0.200f + 0.5f * std::cos(-0.14f), 1e-3f);  // 0.695
-    EXPECT_NEAR(scan.y[0], 0.5f * std::sin(-0.14f), 1e-3f);           // -0.070
-}
-```
-
-- [ ] **Step 2: Run it to verify it fails**
-
-Run: `cd firmware/esp32_mecanum_controller && pio test -e native -f test_proximity_guard`
-Expected: compile error, `Geometry` has no member `lidar_yaw_rad`.
-
-- [ ] **Step 3: Implement**
-
-In `build()`, the slot angle becomes `i * kDegToRad + g.lidar_yaw_rad` before the offset is added. Create `robot_proximity.h` (includes `robot_config.h` and `lidar/proximity_guard.h`) with `robot_geometry()`. Replace both hand-built geometries with `proximity::robot_geometry()` (in `runtime_controller.h` the member becomes `const proximity::Geometry proximity_geometry_ = proximity::robot_geometry();`, include `lidar/robot_proximity.h`).
-
-- [ ] **Step 4: Run the whole native suite**
-
-Run: `pio test -e native`
-Expected: all tests pass (329 before this plan + the new one).
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add firmware/esp32_mecanum_controller/lib/lidar firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp firmware/esp32_mecanum_controller/test/test_proximity_guard.cpp
-git commit -m "fix(firmware): rotate proximity points by the measured LiDAR yaw"
-```
-
-### Task 2: Proximity stop distance grows with speed
-
-**Files:**
-- Modify: `firmware/esp32_mecanum_controller/lib/lidar/proximity_guard.h`
-- Test: `firmware/esp32_mecanum_controller/test/test_proximity_guard.cpp`
-
-**Interfaces:**
-- Consumes: `Geometry` from Task 1.
-- Produces: in `Geometry`, replace `stop_distance_m` with `stop_min_m = 0.25f`, `stop_base_m = 0.15f`, `reaction_s = 0.4f`; new `inline float proximity::stop_distance(const Geometry& g, float speed_mps)` returning `std::max(g.stop_min_m, g.stop_base_m + speed_mps * g.reaction_s)`. `blocks()` uses `stop_distance(g, speed)`.
-
-- [ ] **Step 1: Write the failing tests**
-
-```cpp
-TEST(ProximityGuard, StopDistanceNeverBelowTodayAndGrowsWithSpeed) {
-    EXPECT_FLOAT_EQ(proximity::stop_distance(kGeometry, 0.0f), 0.25f);
-    EXPECT_FLOAT_EQ(proximity::stop_distance(kGeometry, 0.10f), 0.25f);
-    EXPECT_NEAR(proximity::stop_distance(kGeometry, 0.35f), 0.29f, 1e-4f);
-}
-
-TEST(ProximityGuard, FastMotionStopsEarlier) {
-    const Scan gap27 = scan_with_point(0.273f + 0.27f, 0.0f);
-    EXPECT_FALSE(proximity::blocks(gap27, {0.10f, 0, 0}, kGeometry));
-    EXPECT_TRUE(proximity::blocks(gap27, {0.35f, 0, 0}, kGeometry));
-}
-```
-
-- [ ] **Step 2: Run to verify they fail**
-
-Run: `pio test -e native -f test_proximity_guard`
-Expected: compile error, `stop_distance` not declared.
-
-- [ ] **Step 3: Implement** the members and `stop_distance()` above; update the `keep_radius_m` comment to say it must exceed `stop_distance` at 0.35 m/s (0.29 m).
-
-- [ ] **Step 4: Run the whole native suite**
-
-Run: `pio test -e native` — Expected: all pass (existing `test_runtime_controller` proximity tests unchanged). Then `pio run -e s3_serial` — Expected: SUCCESS.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git commit -am "fix(firmware): grow the proximity stop distance with speed"
-```
-
-### Task 3: Collision monitor stop zone
-
-**Files:**
-- Modify: `ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml:374` (collision_monitor)
-- Modify: `ros2_ws/src/vehicle_navigation/launch/navigation.launch.py`
-- Test: `ros2_ws/src/vehicle_navigation/test/test_use_sim_time.py`
-
-**Interfaces:**
-- Produces: `_stop_polygon(params: dict[str, float], margin: float = 0.05) -> str` in `navigation.launch.py`, same string format as `_format_footprint` with each half-extent + margin. `_nav2_param_rewrites` adds key `collision_monitor.ros__parameters.PolygonStop.points`.
-
-- [ ] **Step 1: Write the failing test** (extend `test_real_navigation_rewrites_geometry_and_command_limits`)
-
-```python
-    assert monitor['polygons'] == ['PolygonStop', 'FootprintApproach']
-    stop = monitor['PolygonStop']
-    assert stop['action_type'] == 'stop'
-    assert stop['min_points'] == 3
-    assert yaml.safe_load(stop['points']) == pytest.approx([
-        [0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211],
-    ])
-```
-
-- [ ] **Step 2: Run to verify it fails**
-
-Run: `cd ros2_ws && colcon test --packages-select vehicle_navigation --pytest-args -k real_navigation && colcon test-result --verbose`
-Expected: FAIL, `polygons` is `['FootprintApproach']`.
-
-- [ ] **Step 3: Implement.** YAML: `polygons: ["PolygonStop", "FootprintApproach"]` and a `PolygonStop` block (`type: polygon`, `action_type: stop`, `min_points: 3`, `visualize: false`, `enabled: true`, placeholder `points` for the sim footprint). Launch: add `_stop_polygon` and the rewrite.
-
-- [ ] **Step 4: Run the package tests**
-
-Run: `colcon test --packages-select vehicle_navigation && colcon test-result --verbose` — Expected: all pass. Then `bash scripts/test/acceptance_headless.sh` — Expected: PASS (robot still reaches goals; stop zone does not trigger on its own body).
-
-- [ ] **Step 5: Commit**
-
-```bash
-git commit -am "feat(nav): add a collision monitor stop zone 5 cm outside the footprint"
-```
-
-### Task 4: Localization guard refuses new goals and tolerates a fresh initial pose
-
-**Files:**
-- Modify: `ros2_ws/src/vehicle_localization/scripts/localization_policy.py`
-- Modify: `ros2_ws/src/vehicle_localization/scripts/localization_guard.py`
-- Test: `ros2_ws/src/vehicle_localization/test/test_localization_policy.py`
-
-**Interfaces:**
-- Produces on `LocalizationPolicy`: constructor gains `grace_s: float = 10.0`; `on_initial_pose(now: float) -> None` (clears `lost`, resets the timer, starts a grace window); `update()` does not trip during the grace window, and the window ends at `now >= start + grace_s` or at the first confident pose; `should_cancel(goal_active: bool) -> bool` returns `goal_active and self.lost`.
-- Guard node: subscribes `/initialpose` (`PoseWithCovarianceStamped`) → `on_initial_pose`; subscribes `<action>/_action/status` (`action_msgs/msg/GoalStatusArray`); for each status `STATUS_ACCEPTED` or `STATUS_EXECUTING` whose goal id it has not cancelled yet, if `should_cancel(True)`, send a `CancelGoal` request carrying that `goal_info`. Keep the cancelled-id set bounded (drop ids no longer in the status array).
-
-- [ ] **Step 1: Write the failing tests**
-
-```python
-def test_initial_pose_grace_ignores_rviz_default_covariance():
-    policy = LocalizationPolicy()
-    policy.on_initial_pose(0.0)
-    assert not policy.update(0.0, cov(xy_var=0.25))   # RViz default, std 0.71 m
-    assert not policy.update(5.0, cov(xy_var=0.25))
-    assert not policy.lost
-
-
-def test_grace_ends_at_first_confident_pose():
-    policy = LocalizationPolicy()
-    policy.on_initial_pose(0.0)
-    policy.update(1.0, cov())                          # converged: grace over
-    policy.update(2.0, cov(xy_var=0.25))
-    assert policy.update(3.0, cov(xy_var=0.25))
-
-
-def test_grace_expires_after_grace_s():
-    policy = LocalizationPolicy(grace_s=10.0)
-    policy.on_initial_pose(0.0)
-    policy.update(10.0, cov(xy_var=0.25))
-    assert policy.update(11.0, cov(xy_var=0.25))
-
-
-def test_initial_pose_clears_lost():
-    policy = LocalizationPolicy()
-    policy.update(0.0, cov(xy_var=0.2)); policy.update(1.0, cov(xy_var=0.2))
-    assert policy.lost
-    policy.on_initial_pose(2.0)
-    assert not policy.lost
-
-
-def test_new_goal_is_refused_only_while_lost():
-    policy = LocalizationPolicy()
-    assert not policy.should_cancel(True)
-    policy.update(0.0, cov(xy_var=0.2)); policy.update(1.0, cov(xy_var=0.2))
-    assert policy.should_cancel(True)
-    assert not policy.should_cancel(False)
-```
-
-- [ ] **Step 2: Run to verify they fail**
-
-Run: `cd ros2_ws/src/vehicle_localization && python3 -m pytest -q test/test_localization_policy.py`
-Expected: FAIL, `on_initial_pose` / `should_cancel` missing.
-
-- [ ] **Step 3: Implement** the policy methods, then the node wiring above. Update the module docstring to describe exactly this behavior. `/localization_guard/state` JSON gains `"grace": bool`.
-
-- [ ] **Step 4: Run tests**
-
-Run: `python3 -m pytest -q test/test_localization_policy.py` — Expected: all pass. Then `cd ros2_ws && colcon test --packages-select vehicle_localization && colcon test-result --verbose` — Expected: pass (lint included).
-
-- [ ] **Step 5: Commit**
-
-```bash
-git commit -am "fix(localization): refuse goals while lost and allow a fresh initial pose to converge"
-```
-
-### Task 5: Drive-bridge odometry stamp and covariance
-
-**Files:**
-- Modify: `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/session.py`
-- Modify: `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/drive_bridge.py:101-121`
-- Test: `ros2_ws/src/vehicle_robot_link/test/test_session.py`
-
-**Interfaces:**
-- Produces: `DriveSession.latency_s() -> float` — median of the RTT samples in the metrics window divided by 2, in seconds; `0.0` when there are none.
-- `drive_bridge` stamps odometry with `now - Duration(seconds=self._link.latency_s())` and fills `pose.covariance` / `twist.covariance` with diagonal variances `(0.05, 0.05, 0.1)` / `(0.1, 0.1, 0.2)` on indices 0, 7, 35 (same values as `vehicle_lidar` `odom_node`; define them as module constants `POSE_VARIANCES`, `TWIST_VARIANCES`, do not import `vehicle_lidar`).
-
-- [ ] **Step 1: Write the failing tests**
-
-```python
-def test_latency_is_zero_without_rtt_samples(robot):
-    robot.start()
-    assert robot.link.latency_s() == 0.0
-
-
-def test_latency_is_half_the_median_rtt(robot):
-    robot.start()
-    for step in range(1, 4):
-        robot.now = step * PERIOD
-        robot.link.tick()
-        sent = robot.read(Kind.CMD).seq
-        robot.now += 0.04                         # echo arrives 40 ms later
-        robot.state(flags=3, last_cmd=sent)
-        robot.link.tick()
-        robot.read(Kind.CMD)                      # drain this tick's CMD
-    assert robot.link.latency_s() == pytest.approx(0.02, abs=1e-3)
-```
-
-- [ ] **Step 2: Run to verify they fail**
-
-Run: `cd ros2_ws/src/vehicle_robot_link && python3 -m pytest -q test/test_session.py -k latency`
-Expected: FAIL, no attribute `latency_s`.
-
-- [ ] **Step 3: Implement** `latency_s()` (prune the window like `status()` does, `statistics.median`), then the bridge stamp and covariance.
-
-- [ ] **Step 4: Run tests**
-
-Run: `python3 -m pytest -q test/test_session.py` then `cd ros2_ws && colcon test --packages-select vehicle_robot_link && colcon test-result --verbose`
-Expected: all pass.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git commit -am "fix(robot-link): stamp drive odometry by link latency and publish covariance"
-```
-
-### Task 6: Map tab navigation
-
-**Files:**
-- Modify: `dashboard/src/app/navigation.ts`, `dashboard/src/app/navigation.test.ts`
+- Modify: `dashboard/src/app/navigation.ts`
 - Modify: `dashboard/src/components/Icon.tsx`
-- Modify: `dashboard/src/app/App.tsx:16-27`
-- Create: `dashboard/src/pages/MapPage.tsx` (stub in this task: `export function MapPage(props: PageProps)` rendering `<div className="page map-page"><MapLocationCard {...mapProps} /></div>`; Task 7 fills it)
+- Test: `dashboard/src/app/navigation.test.ts`
 
 **Interfaces:**
-- Produces: `PageKey` includes `"map"`; `NAV_ITEMS` order `overview, map, details, lidar, settings`; `IconName` includes `"map"` (pin path `M12 21s-6-5.33-6-10a6 6 0 0 1 12 0c0 4.67-6 10-6 10z M12 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4z`); `PageContent` routes `"map"` to `MapPage`.
+- Produces: `PageKey = "overview" | "map" | "details" | "lidar" | "settings"`; `IconName` gains `"map"`.
 
 - [ ] **Step 1: Update the failing test**
 
 ```ts
-it("offers exactly five destinations", () => {
+it("offers five destinations with Map second", () => {
   expect(NAV_ITEMS.map((item) => item.key)).toEqual([
     "overview", "map", "details", "lidar", "settings",
   ]);
+  expect(navItem("map")).toEqual({ key: "map", label: "Map", icon: "map" });
 });
 ```
 
 - [ ] **Step 2: Run** `cd dashboard && npx vitest run src/app/navigation.test.ts` — Expected: FAIL.
-- [ ] **Step 3: Implement** the nav item `{ key: "map", label: "Map", icon: "map" }`, the icon, the route and the stub page.
-- [ ] **Step 4: Run** `npx vitest run && npm run lint && npx tsc -b` — Expected: all pass.
-- [ ] **Step 5: Commit** `git commit -am "feat(dashboard): add a Map tab"`
+- [ ] **Step 3: Implement** — add `"map"` to `PageKey`, insert `{ key: "map", label: "Map", icon: "map" }` second in `NAV_ITEMS`; add `map` to `IconName` and `paths`: a 24×24 stroke map-pin outline, distinct from the existing `odometry` folded-map path.
+- [ ] **Step 4: Run** the test and `npx tsc -b` — Expected: PASS except `App.tsx` switch exhaustiveness error, fixed in Task 3. If `tsc` fails only there, add a temporary `case "map": return <OverviewPage {...props} />;` and remove it in Task 3.
+- [ ] **Step 5: Commit** `feat(dashboard): add the Map destination`
 
-### Task 7: Map page with the drive controls beside the map (layout A)
+### Task 2: DrivePanel owns the map workspace
 
 **Files:**
+- Modify: `dashboard/src/lib/robotDrive.ts` (move stop messages here)
 - Modify: `dashboard/src/components/DrivePanel.tsx`
-- Modify: `dashboard/src/pages/MapPage.tsx`
+- Create: `dashboard/src/styles/pages/map.css` (add `@import "./pages/map.css";` after the overview import in `dashboard/src/styles/index.css`)
+- Test: `dashboard/src/components/DrivePanel.test.tsx`, `dashboard/src/components/DrivePanel.interaction.test.tsx`, `dashboard/src/lib/robotDrive.test.ts`
+
+**Interfaces:**
+- Produces: `export function driveStopMessage(reason: string | undefined): string | undefined` in `lib/robotDrive.ts` (same map and text as today's `STOP_MESSAGES`/`stopMessage` in DrivePanel).
+- Produces: `DrivePanel` props `{ driveState, onCommand, mapProps, tools?: ReactNode }`. Renders:
+  ```
+  <div className="map-workspace">
+    <div className="map-workspace-map"><MapLocationCard .../></div>
+    <aside className="map-workspace-controls" aria-label="Robot drive"> ... </aside>
+  </div>
+  ```
+  Aside order: (1) `.drive-safety` block with STOP and Arm/Disarm, (2) link/lease status and stop reason, (3) mode switch then WASD pad (manual) or goal actions — goal status text, Confirm goal, Discard goal, Cancel navigation (auto), (4) error/returning notes, (5) `tools`.
+- `MapLocationCard` keeps `home`, `goal`, `onPickGoal` exactly as today; `goalControls` is no longer passed.
+
+- [ ] **Step 1: Write failing tests**
+  - `robotDrive.test.ts`: `driveStopMessage("battery_low")` returns `"Battery low — Auto and return home are off; charge, then re-arm"`; `driveStopMessage("lease_stop")` and `driveStopMessage(undefined)` return `undefined`.
+  - `DrivePanel.test.tsx`: static markup contains `class="map-workspace"`; the index of `drive-stop` is before the index of `aria-label="Drive mode"`; with `tools={<span>TOOLS</span>}` the markup contains `TOOLS` after `Drive mode`.
+  - `DrivePanel.interaction.test.tsx` (`unmount releases held keys`): armed manual panel, press `KeyW` on `window`, unmount the renderer; the last `onCommand` call is a teleop heartbeat with no active keys. Remove the special `goalControls` visit in the tree walker; the Confirm-goal tests must still pass by finding the buttons in the aside.
+- [ ] **Step 2: Run** `npx vitest run src/components src/lib/robotDrive.test.ts` — Expected: new tests FAIL.
+- [ ] **Step 3: Implement** the move of `stopMessage` to `driveStopMessage`, the workspace markup, and `map.css`: `.map-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: var(--space-3, 12px) }`; below 900px one column with the aside after the map and `.drive-safety { position: sticky; top: 0; z-index: 2 }`. Move any `.overview-drive` map sizing rules that the map still needs into `map.css` under `.map-page`.
+- [ ] **Step 4: Run** the same tests — Expected: PASS.
+- [ ] **Step 5: Commit** `refactor(dashboard): lay DrivePanel out as a map workspace`
+
+### Task 3: Map page and legend
+
+**Files:**
+- Create: `dashboard/src/pages/MapPage.tsx`
 - Create: `dashboard/src/pages/MapPage.test.tsx`
-- Create: `dashboard/src/styles/pages/map.css` (import it where `overview.css` is imported)
-- Modify: `dashboard/src/components/DrivePanel.test.tsx`, `DrivePanel.interaction.test.tsx` (only selectors that change)
-- Modify: `dashboard/src/components/RosMapCanvas.tsx:603-625` and the `.legend-lidar` style (legend tweak)
+- Modify: `dashboard/src/app/App.tsx`
+- Modify: `dashboard/src/components/RosMapCanvas.tsx` (legend only)
 
 **Interfaces:**
-- Consumes: `MapPage` from Task 6.
-- Produces: `DrivePanel` gains optional `tools?: ReactNode`, rendered at the bottom of the control column. `DrivePanel` returns `<div className="map-layout"><div className="map-layout-map">{MapLocationCard}</div><div className="map-layout-controls">{drive section}{tools}</div></div>`; the drive section keeps its existing content and order (header with **Stop** first). The map is the same `MapLocationCard` as today: in Auto with `home`, `goal`, `onPickGoal`, `goalControls`; in Manual with `home` only.
-- Produces: `export function stopMessage(reason: string | undefined): string | undefined` from `DrivePanel.tsx` (used by Task 8).
-- `MapPage({ source, mode, telemetry, connection, theme, lidarMotor, onLidarMotor, onSaveMap, driveState, onDriveCommand }: PageProps)`: robot session (`source === "ros2" && mode === "robot" && onDriveCommand`) renders `DrivePanel` with `tools` = `SaveMapButton` (if `onSaveMap`) + `LidarMotorControl` (if `lidarMotor && onLidarMotor`); otherwise renders `MapLocationCard` alone (plus `LidarMotorControl` when available).
+- Consumes: `DrivePanel` (Task 2), `PageKey` `"map"` (Task 1).
+- Produces: `export function MapPage(props: PageProps)`; root `<div className="page map-page">`.
 
-- [ ] **Step 1: Write the failing tests** in `MapPage.test.tsx` (render with `renderToStaticMarkup` like `OverviewPage.test.tsx`)
+- [ ] **Step 1: Write failing tests** (`renderToStaticMarkup`, same fixture style as `OverviewPage.test.tsx`)
+  - robot mode (`source: "ros2"`, `mode: "robot"`, `onDriveCommand`, `onSaveMap`, `lidarMotor`, `onLidarMotor` set): markup contains `map-workspace`, `Save map`, and the LiDAR motor control; Save map appears after `drive-stop`.
+  - simulation (`mode: "simulation"` or no `onDriveCommand`): markup contains the map card and no `drive-stop`.
+  - legend: `RosMapCanvas` markup contains `LiDAR scan (live)` and the swatch element has class `legend-lidar legend-dot`.
+- [ ] **Step 2: Run** `npx vitest run src/pages/MapPage.test.tsx` — Expected: FAIL.
+- [ ] **Step 3: Implement** `MapPage`: robot mode → `<DrivePanel driveState mapProps tools={<>{LidarMotorControl}{SaveMapButton}</>} />`; otherwise `<MapLocationCard {...mapProps} />` followed by `LidarMotorControl` when `source === "ros2"`. Route `case "map"` in `App.tsx` (remove any temporary case from Task 1). Legend: rename text, add `legend-dot` (`border-radius: 50%`) to the LiDAR swatch.
+- [ ] **Step 4: Run** `npm run lint && npm run build && npx vitest run` — Expected: all PASS.
+- [ ] **Step 5: Screenshot check** — `npm run dev`, open the Map tab with the mock/ROS source at 1440×900 and 390×844; STOP visible in the first screen at both sizes. Save screenshots for the PR.
+- [ ] **Step 6: Commit** `feat(dashboard): add the Map page for driving`
 
-```tsx
-it("puts Stop before the mode switch and the map beside the controls", () => {
-  const markup = renderRobot();
-  expect(markup).toContain("map-layout-map");
-  expect(markup).toContain("map-layout-controls");
-  expect(markup.indexOf(">Stop<")).toBeLessThan(markup.indexOf('aria-label="Drive mode"'));
-  expect(markup).toMatch(/<button[^>]*>Save map<\/button>/);
-});
-
-it("shows only the map in simulation", () => {
-  const markup = render("ros2", "simulation");
-  expect(markup).toContain("map-panel");
-  expect(markup).not.toContain("Robot drive");
-  expect(markup).not.toContain("Save map");
-});
-```
-
-Add to `DrivePanel.interaction.test.tsx`: unmounting the panel while a hold is active sends a zero drive command (assert the last `onCommand` call is the stop/zero command the hold uses on release).
-
-- [ ] **Step 2: Run** `npx vitest run src/pages/MapPage.test.tsx src/components` — Expected: FAIL.
-- [ ] **Step 3: Implement** the layout and `MapPage`. CSS in `map.css`: `.map-layout` grid `minmax(0, 1fr) 280px`, gap from tokens; under 760 px a single column with `.map-layout-controls` first-child `.drive-panel-header` `position: sticky; top: 0`. Move the `.overview-drive` map sizing rules from `overview.css` to `map.css` under `.map-page`. Legend: label "LiDAR scan (live)", `.legend-lidar` gets `border-radius: 50%`. Add a cleanup in `DrivePanel` (`useEffect(() => () => hold.current?.release(), [])`) if the existing hold attachment does not already release on unmount.
-- [ ] **Step 4: Run** `npx vitest run && npm run lint && npm run build` — Expected: all pass. Take desktop and 390 px screenshots of the Map tab (`npm run dev`) for the PR.
-- [ ] **Step 5: Commit** `git commit -am "feat(dashboard): drive the robot from the Map tab with controls beside the map"`
-
-### Task 8: Overview becomes status-only
+### Task 4: Read-only Overview
 
 **Files:**
-- Modify: `dashboard/src/pages/OverviewPage.tsx`, `dashboard/src/pages/OverviewPage.test.tsx`
 - Create: `dashboard/src/components/DriveStatusLine.tsx`
+- Modify: `dashboard/src/pages/OverviewPage.tsx`, `dashboard/src/pages/types.ts`, `dashboard/src/app/App.tsx`, `dashboard/src/styles/pages/overview.css`
+- Test: `dashboard/src/pages/OverviewPage.test.tsx`
 
 **Interfaces:**
-- Consumes: `stopMessage` from Task 7, `DriveState` from `lib/robotDrive.ts`.
-- Produces: `DriveStatusLine({ driveState, onOpenMap }: { driveState: DriveState | null; onOpenMap?: () => void })` — one row: "Link lost" or "Armed"/"Disarmed", "Manual"/"Auto", "Returning home" when `returning_home`, and `stopMessage(stop_reason) ?? stop_reason` when the reason is not `none`; an "Open Map" button when `onOpenMap` is given. `PageProps` gains optional `onOpenMap?: () => void`, wired in `App.tsx` to `selectPage("map")`.
+- Consumes: `driveStopMessage` (Task 2).
+- Produces: `PageProps.onOpenMap?: () => void` (App passes `() => selectPage("map")`); `DriveStatusLine({ driveState, onOpenMap }: { driveState: DriveState | null; onOpenMap?: () => void })`.
 
-- [ ] **Step 1: Update the failing tests** in `OverviewPage.test.tsx`: the first test now expects `not.toContain("map-panel")`; the robot-session test expects `not.toContain("Save map")`, `not.toContain("Robot drive")`, `toContain("Link lost")`, `toContain("Open Map")`; the LiDAR motor tests move to `MapPage.test.tsx` (Overview `not.toContain("Start LiDAR")`). Add:
-
-```tsx
-it("explains the last stop in plain words", () => {
-  const markup = renderToStaticMarkup(
-    <DriveStatusLine driveState={{ ...LINKED_ARMED, stop_reason: "proximity_stop" }} />,
-  );
-  expect(markup).toContain("Obstacle too close");
-});
-```
-
+- [ ] **Step 1: Write failing tests** in `OverviewPage.test.tsx`
+  - robot mode with `driveState` (`linked: true, armed: true, drive_mode: "auto", stop_reason: "proximity_stop", returning_home: false`): markup contains `Armed`, `Auto`, the proximity stop message, and a button `Open Map`; markup does not contain `drive-stop`, `Save map`, `map-canvas`, or the LiDAR motor control.
+  - `driveState: null` in robot mode: contains `Link lost`.
+  - non-robot source: no drive status line.
 - [ ] **Step 2: Run** `npx vitest run src/pages/OverviewPage.test.tsx` — Expected: FAIL.
-- [ ] **Step 3: Implement.** `OverviewPage` renders `RobotTwinPanel`, `DriveStatusLine` (robot sessions only) and `MotionStrip`; no map, DrivePanel, SaveMapButton or LidarMotorControl.
-- [ ] **Step 4: Run** `npx vitest run && npm run lint && npm run build` — Expected: all pass.
-- [ ] **Step 5: Commit** `git commit -am "feat(dashboard): make Overview a status-only page"`
+- [ ] **Step 3: Implement** — Overview renders `RobotTwinPanel`, `DriveStatusLine` (robot mode only), `MotionStrip`. `DriveStatusLine` shows link/armed, mode, `returning home` when true, and `driveStopMessage(stop_reason) ?? stop_reason` when not `none`. Drop now-unused `.overview-drive` CSS.
+- [ ] **Step 4: Run** `npm run lint && npm run build && npx vitest run` — Expected: PASS.
+- [ ] **Step 5: Commit** `feat(dashboard): make Overview a read-only system view`
 
-### Task 9: Documentation
+## Part 2: Autonomy stability
+
+### Task 5: Proximity guard uses the LiDAR mount yaw
 
 **Files:**
-- Modify: `docs/hardware/drive-tuning.md`, `ros2_ws/src/vehicle_bringup/README.md`, `dashboard/README.md` (if it describes Overview driving)
+- Modify: `firmware/esp32_mecanum_controller/lib/lidar/proximity_guard.h`
+- Modify: `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`, `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`
+- Test: `firmware/esp32_mecanum_controller/test/test_proximity_guard.cpp`
 
-- [ ] **Step 1:** Replace the 0.10 m/s / 0.30 rad/s envelope with 0.35 m/s / 1.20 rad/s in active docs (`grep -rn "0.10 m/s\|0.30 rad" docs/hardware ros2_ws/src --include=*.md`). Leave `docs/superpowers/` history untouched.
-- [ ] **Step 2:** In `drive-tuning.md` add the bench check: drive at a box at 0.35 m/s, record the stopping gap, compare to `stop_distance` 0.29 m; and note the proximity stop now uses the mount yaw.
-- [ ] **Step 3:** Document the Map tab (drive controls) vs Overview (status) wherever the dashboard usage is described.
-- [ ] **Step 4: Commit** `git commit -am "docs: describe the Map tab and the 0.35 m/s envelope"`
+**Interfaces:**
+- Produces: `proximity::Geometry` gains `float lidar_yaw_rad = 0.0f;` as the **fifth** member (after `half_width_m`), so existing four-value initializers keep meaning the same thing. `build()` uses angle `i° + lidar_yaw_rad`.
 
-## Final validation (owner, on hardware)
+- [ ] **Step 1: Write the failing test** `TEST(ProximityGuard, BuildRotatesByMountYaw)`: geometry `{0.200f, 0.0f, 0.273f, 0.161f, -0.14f}`; slot 0 range 600 mm; expect one point at `x = 0.200 + 0.6*cos(-0.14)`, `y = 0.6*sin(-0.14)` (≈ 0.7941, −0.0837) within 1e-3. Update the `scan_with_point` helper to subtract the yaw when computing the slot so existing tests stay valid for any yaw.
+- [ ] **Step 2: Run** `cd firmware/esp32_mecanum_controller && pio test -e native -f test_proximity_guard` — Expected: FAIL.
+- [ ] **Step 3: Implement** the yaw in `build()`; pass `orc_robot_config::lidar_offset_yaw` as the fifth value in both geometry instances.
+- [ ] **Step 4: Run** `pio test -e native` — Expected: all PASS.
+- [ ] **Step 5: Commit** `fix(firmware): rotate proximity points by the LiDAR mount yaw`
 
-- `pio run -e s3_serial` and flash; firmware and `drive_bridge` together.
-- STOP from the Map tab while moving in Manual and Auto.
-- Short Auto goal on the saved map; goal right after an RViz pose estimate is not cancelled.
-- Proximity stop at 0.35 m/s against a box; record the gap.
+### Task 6: Stop distance scales with speed
+
+**Files:**
+- Modify: `firmware/esp32_mecanum_controller/lib/lidar/proximity_guard.h`
+- Test: `firmware/esp32_mecanum_controller/test/test_proximity_guard.cpp`
+
+**Interfaces:**
+- Produces: in `Geometry`, replace `stop_distance_m` with `stop_min_m = 0.25f`, `stop_base_m = 0.15f`, `reaction_s = 0.4f`; `keep_radius_m` stays 1.0 (covers the 0.29 m maximum) with its comment updated to 0.35 m/s.
+- Produces: `inline float stop_distance(float speed_mps, const Geometry& g)` returning `std::max(g.stop_min_m, g.stop_base_m + speed_mps * g.reaction_s)`; `blocks()` uses it with `speed = hypot(vx, vy)`.
+
+- [ ] **Step 1: Write failing tests**
+  - `StopDistanceKeepsTodayUpTo025`: `stop_distance(0.10f, g) == 0.25f`, `stop_distance(0.25f, g) == 0.25f`.
+  - `StopDistanceGrowsAt035`: `stop_distance(0.35f, g)` ≈ 0.29 (1e-4).
+  - `BlocksAt035ButNotAt010For027Gap`: obstacle 0.27 m ahead of the front edge (base x = 0.273 + 0.27); `vx = 0.35` blocks, `vx = 0.10` does not.
+  - `RotationOnlyUnchanged`: point inside the corner sweep circle blocks `wz = 0.5` with `vx = vy = 0`; a point at 0.30 m ahead of the front edge does not block it.
+- [ ] **Step 2: Run** `pio test -e native -f test_proximity_guard` — Expected: FAIL.
+- [ ] **Step 3: Implement** as in Interfaces.
+- [ ] **Step 4: Run** `pio test -e native` and `pio run -e s3_serial` — Expected: PASS and a clean build.
+- [ ] **Step 5: Commit** `feat(firmware): scale the proximity stop distance with speed`
+
+### Task 7: Collision monitor stop box
+
+**Files:**
+- Modify: `ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml`
+- Modify: `ros2_ws/src/vehicle_navigation/launch/navigation.launch.py`
+- Test: `ros2_ws/src/vehicle_navigation/test/test_use_sim_time.py`
+
+**Interfaces:**
+- Produces: `_format_stop_box(params: dict[str, float], margin: float = 0.05) -> str` (same point order as `_format_footprint`, half sizes plus margin, rounded to 3 decimals); `_nav2_param_rewrites` adds `'collision_monitor.ros__parameters.PolygonStop.points': _format_stop_box(params)` (the node is top-level in `nav2_mecanum.yaml`); `_navigation_actions` passes the loaded robot params to it alongside the footprint.
+- YAML: `polygons: ["PolygonStop", "FootprintApproach"]`; `PolygonStop: { type: polygon, action_type: stop, points: "<sim profile box>", min_points: 3, visualize: false, enabled: true }`.
+
+- [ ] **Step 1: Write failing tests**
+  - `test_stop_box_is_footprint_plus_margin`: `_format_stop_box({'footprint_half_length': 0.273, 'footprint_half_width': 0.161})` parses to `[[0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211]]`.
+  - `test_real_navigation_has_stop_polygon_first`: in the existing real-robot rewrite test, `monitor['polygons'] == ['PolygonStop', 'FootprintApproach']`, `monitor['PolygonStop']['action_type'] == 'stop'`, points equal the list above, `min_points == 3`.
+- [ ] **Step 2: Run** `cd ros2_ws && colcon test --packages-select vehicle_navigation --event-handlers console_direct+` — Expected: FAIL.
+- [ ] **Step 3: Implement** the YAML block and the rewrite.
+- [ ] **Step 4: Run** the same command, then `bash scripts/test/acceptance_headless.sh` — Expected: PASS; the robot still reaches goals in the headless world.
+- [ ] **Step 5: Commit** `feat(nav): add a collision-monitor stop box around the footprint`
+
+### Task 8: Localization guard refuses goals and tolerates a fresh pose
+
+**Files:**
+- Modify: `ros2_ws/src/vehicle_localization/scripts/localization_policy.py`
+- Modify: `ros2_ws/src/vehicle_localization/scripts/localization_guard.py`
+- Modify: `ros2_ws/src/vehicle_localization/package.xml` (no new deps expected; `action_msgs` already listed)
+- Test: `ros2_ws/src/vehicle_localization/test/test_localization_policy.py`
+
+**Interfaces:**
+- Produces in `LocalizationPolicy`:
+  - `__init__(..., settle_timeout_s: float = 10.0)`
+  - `on_initial_pose(now: float) -> None`: `lost = False`, clear the uncertainty timer, start a settle window until `now + settle_timeout_s`.
+  - `update(now, covariance) -> bool`: while the settle window is open and no confident pose has been seen since `on_initial_pose`, never trips and does not start the timer; the first confident pose (inside both limits) closes the window early; after the window, behavior is today's.
+  - `refuse_goals` property: `True` when `lost`.
+- Node: subscribe `/initialpose` (`PoseWithCovarianceStamped`) → `on_initial_pose`; subscribe `f'{action}/_action/status'` (`action_msgs/msg/GoalStatusArray`); when any status is `STATUS_ACCEPTED` or `STATUS_EXECUTING` and `refuse_goals`, call `_cancel_all()`. Module docstring states: goals are cancelled while lost; a new initial pose clears the state and gets up to 10 s to converge.
+
+- [ ] **Step 1: Write failing tests**
+  - `test_initial_pose_grace_blocks_trip`: `on_initial_pose(0)`; `update(0.5, cov(xy_var=0.25))` and `update(5.0, cov(xy_var=0.25))` return False and `lost` stays False.
+  - `test_grace_ends_after_timeout`: `on_initial_pose(0)`; `update(10.5, cov(xy_var=0.25))` False, `update(11.6, cov(xy_var=0.25))` True.
+  - `test_confident_pose_ends_grace_early`: `on_initial_pose(0)`; `update(1, cov())`; `update(2, cov(xy_var=0.25))` False; `update(3.1, cov(xy_var=0.25))` True.
+  - `test_initial_pose_clears_lost`: trip to lost; `on_initial_pose(t)`; `lost` is False and `refuse_goals` is False.
+  - Existing five tests unchanged and passing (no `on_initial_pose` call means no grace).
+- [ ] **Step 2: Run** `cd ros2_ws/src/vehicle_localization && python3 -m pytest -q test/test_localization_policy.py` — Expected: FAIL.
+- [ ] **Step 3: Implement** the policy and node changes.
+- [ ] **Step 4: Run** the pytest command, then `colcon test --packages-select vehicle_localization` — Expected: PASS (includes flake8/pep257 lint).
+- [ ] **Step 5: Commit** `fix(localization): refuse goals while lost and let a new pose settle`
+
+### Task 9: Drive-bridge odometry stamp and covariance
+
+**Files:**
+- Modify: `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/session.py`
+- Modify: `ros2_ws/src/vehicle_robot_link/vehicle_robot_link/drive_bridge.py`
+- Test: `ros2_ws/src/vehicle_robot_link/test/test_session.py`
+
+**Interfaces:**
+- Produces: `DriveSession.state_latency_s() -> float` — median of RTT samples within `METRICS_WINDOW`, divided by 2, in seconds; `0.0` when there are no samples.
+- drive_bridge: `stamp = now - Duration(seconds=self._link.state_latency_s())`; pose covariance `planar_covariance([0.05, 0.05, 0.1])`, twist covariance `planar_covariance([0.1, 0.1, 0.2])` — `vehicle_robot_link` does not depend on `vehicle_lidar`, so add `vehicle_robot_link/odometry_covariance.py` with `planar_covariance(variances: list[float]) -> list[float]` (same behavior as `vehicle_lidar.odometry.planar_covariance`: diagonal x, y, yaw of a 6×6 row-major list; raises `ValueError` on non-positive or non-finite input).
+
+- [ ] **Step 1: Write failing tests**
+  - `test_state_latency_is_zero_without_rtt_samples`: fresh started session → `0.0`.
+  - `test_state_latency_is_half_median_rtt`: drive the existing `robot` fixture so three CMDs are echoed with RTTs 20, 40, 100 ms → `state_latency_s() == pytest.approx(0.020)`.
+- [ ] **Step 2: Run** `cd ros2_ws/src/vehicle_robot_link && python3 -m pytest -q test/test_session.py -k latency` — Expected: FAIL.
+- [ ] **Step 3: Implement** the method and the bridge changes.
+- [ ] **Step 4: Run** `python3 -m pytest -q test/` and `colcon test --packages-select vehicle_robot_link` — Expected: PASS.
+- [ ] **Step 5: Commit** `fix(robot-link): stamp odometry back by half the link RTT`
+
+### Task 10: Documentation and full verification
+
+**Files:**
+- Modify: `docs/hardware/drive-tuning.md` (0.10 m/s / 0.30 rad/s envelope text → 0.35 m/s / 1.20 rad/s; bench check: drive at a box at 0.35 m/s and record the stopping gap; expected stop distance 0.29 m)
+- Modify: any active README under `ros2_ws/src/*/README.md` or `dashboard/README.md` that states the 0.10/0.30 envelope or says driving is on Overview (Map tab now). Leave `docs/superpowers/plans|specs` history unchanged.
+
+- [ ] **Step 1: Find stale text** `rg -n "0\.10 m/s|0\.30 rad/s|Overview" docs/hardware ros2_ws/src/*/README.md dashboard/README.md`
+- [ ] **Step 2: Edit** each hit that describes current behavior.
+- [ ] **Step 3: Full checks** — `cd dashboard && npm run lint && npm run build && npx vitest run`; `cd firmware/esp32_mecanum_controller && pio test -e native && pio run -e s3_serial`; `cd ros2_ws && colcon build --symlink-install && colcon test && colcon test-result --verbose`; `bash scripts/test/acceptance_headless.sh`. Expected: all PASS.
+- [ ] **Step 4: Real-robot checks (owner)** — flash firmware; STOP from the Map tab while driving manually; one short Auto goal; approach a box at 0.35 m/s and confirm a stop at roughly 0.29 m.
+- [ ] **Step 5: Commit** `docs: describe the Map tab and the 0.35 m/s envelope`
