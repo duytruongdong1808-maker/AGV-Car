@@ -42,7 +42,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     const app = shell.current;
-    if (!app || !menuOpen || !hasDriveWorkspace) return;
+    if (!app || !hasDriveWorkspace) return;
     const workspace = app.querySelector(".map-workspace");
     const safety = workspace?.querySelector(".drive-safety");
     if (!workspace || !safety) return;
@@ -63,7 +63,7 @@ export default function App() {
       window.removeEventListener("scroll", dockDrawer);
       app.style.removeProperty("--map-drawer-top");
     };
-  }, [hasDriveWorkspace, menuOpen]);
+  }, [hasDriveWorkspace]);
   const endpoint = "ROS 2 gateway - 127.0.0.1";
   const operatorStatus = buildOperatorStatus({
     connection: telemetryState.connection,
