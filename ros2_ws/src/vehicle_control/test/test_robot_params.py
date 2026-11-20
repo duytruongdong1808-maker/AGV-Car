@@ -42,6 +42,7 @@ EXPECTED_PARAMS = {
     'lidar_offset_x': 0.190,
     'lidar_offset_y': 0.0,
     'lidar_offset_z': 0.0655,
+    'lidar_offset_yaw': 0.0,
     'mass_base_link': 1.0,
     'mass_wheel_link': 0.06,
     'mass_lidar_link': 0.19,

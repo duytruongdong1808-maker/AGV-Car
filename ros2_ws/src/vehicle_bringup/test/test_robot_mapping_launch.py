@@ -51,15 +51,24 @@ FOOTPRINT = {
 }
 
 
-def _actions(module, context):
+def _actions(module, context, real_profile=False):
     def include(*args, **kwargs):
         return ('include', kwargs)
 
+    root = Path(__file__).resolve().parents[4]
+
+    def share(name):
+        return str(root) if real_profile and name == 'vehicle_lidar' else '/share'
+
+    def mock_footprint(_path):
+        return dict(FOOTPRINT)
+
+    footprint = module.footprint_parameters if real_profile else mock_footprint
     with patch.object(module, 'Node', side_effect=lambda **kw: ('node', kw)), \
             patch.object(module, 'ExecuteProcess', side_effect=lambda **kw: ('process', kw)), \
             patch.object(module, 'IncludeLaunchDescription', side_effect=include), \
-            patch.object(module, 'get_package_share_directory', return_value='/share'), \
-            patch.object(module, 'footprint_parameters', return_value=dict(FOOTPRINT)):
+            patch.object(module, 'get_package_share_directory', side_effect=share), \
+            patch.object(module, 'footprint_parameters', side_effect=footprint):
         return module._mapping_actions(context)
 
 
@@ -129,9 +138,42 @@ def test_robot_mapping_filters_footprint_before_slam(mapping_module):
     assert (box['half_length'], box['half_width']) == (0.293, 0.181)
 
 
-def test_robot_mapping_requires_measured_mount(mapping_module):
-    with pytest.raises(ValueError, match='lidar_xyz'):
-        _actions(mapping_module, _context(lidar_xyz=''))
+def test_robot_mapping_defaults_to_real_profile_mount(mapping_module):
+    import yaml
+
+    root = Path(__file__).resolve().parents[4]
+    profile = root / 'config/robot/robot_params_real.yaml'
+    params = yaml.safe_load(profile.read_text(encoding='utf-8'))
+    actions = _actions(mapping_module, _context(lidar_xyz='', lidar_rpy=''), real_profile=True)
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    args = nodes['static_transform_publisher']['arguments']
+    values = {args[i]: args[i + 1] for i in range(0, len(args), 2)}
+    keys = ('--x', '--y', '--z', '--roll', '--pitch', '--yaw')
+    assert [float(values[key]) for key in keys] == pytest.approx([
+        params['lidar_offset_x'], params['lidar_offset_y'],
+        params['chassis_center_z'] + params['lidar_offset_z'], 0, 0, params['lidar_offset_yaw'],
+    ])
+    box = nodes['footprint_filter']['parameters'][0]
+    assert (box['lidar_x'], box['lidar_y'], box['lidar_yaw']) == pytest.approx((
+        params['lidar_offset_x'], params['lidar_offset_y'], params['lidar_offset_yaw'],
+    ))
+
+
+def test_robot_mapping_explicit_mount_overrides_profile(mapping_module):
+    context = _context(lidar_xyz='1 2 3', lidar_rpy='0.1 0.2 0.3')
+    actions = _actions(mapping_module, context, real_profile=True)
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    args = nodes['static_transform_publisher']['arguments']
+    assert args[:12] == ['--x', '1', '--y', '2', '--z', '3',
+                         '--roll', '0.1', '--pitch', '0.2', '--yaw', '0.3']
+    box = nodes['footprint_filter']['parameters'][0]
+    assert (box['lidar_x'], box['lidar_y'], box['lidar_yaw']) == (1.0, 2.0, 0.3)
+
+
+@pytest.mark.parametrize('xyz,rpy', [('', '0 0 0'), ('0 0 0', '')])
+def test_robot_mapping_requires_both_mount_arguments(mapping_module, xyz, rpy):
+    with pytest.raises(ValueError, match='lidar_xyz.*lidar_rpy'):
+        _actions(mapping_module, _context(lidar_xyz=xyz, lidar_rpy=rpy))
 
 
 def test_robot_mapping_forwards_dashboard_build_to_gateway(mapping_module):

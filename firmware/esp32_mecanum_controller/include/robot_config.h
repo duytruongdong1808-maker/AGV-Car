@@ -39,6 +39,7 @@ inline constexpr float conveyor_support_height = 0.176f;
 inline constexpr float lidar_offset_x = 0.2f;
 inline constexpr float lidar_offset_y = 0.0f;
 inline constexpr float lidar_offset_z = 0.0655f;
+inline constexpr float lidar_offset_yaw = -0.14f;
 inline constexpr float mass_base_link = 0.0f;
 inline constexpr float mass_wheel_link = 0.0f;
 inline constexpr float mass_lidar_link = 0.0f;

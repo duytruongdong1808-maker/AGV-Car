@@ -26,6 +26,7 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from vehicle_lidar.footprint_filter import footprint_parameters
+import yaml
 
 
 def _mapping_actions(context):
@@ -38,14 +39,17 @@ def _mapping_actions(context):
         raise ValueError('nav2:=true requires drive:=true')
 
     xyz, rpy = value('lidar_xyz').split(), value('lidar_rpy').split()
-    try:
-        valid_mount = len(xyz) == 3 and len(rpy) == 3 and all(
-            math.isfinite(float(item)) for item in xyz + rpy
-        )
-    except ValueError:
-        valid_mount = False
-    if not valid_mount:
-        raise ValueError('Provide measured lidar_xyz and lidar_rpy as three numbers each')
+    if bool(xyz) != bool(rpy):
+        raise ValueError('lidar_xyz and lidar_rpy must be provided together')
+    if xyz:
+        try:
+            valid_mount = len(xyz) == 3 and len(rpy) == 3 and all(
+                math.isfinite(float(item)) for item in xyz + rpy
+            )
+        except ValueError:
+            valid_mount = False
+        if not valid_mount:
+            raise ValueError('Provide measured lidar_xyz and lidar_rpy as three numbers each')
 
     host = value('robot_host')
     localization = Path(get_package_share_directory('vehicle_localization'))
@@ -56,6 +60,12 @@ def _mapping_actions(context):
     lidar = Path(get_package_share_directory('vehicle_lidar'))
     robot_params = lidar / 'config' / 'robot' / 'robot_params_real.yaml'
     box = footprint_parameters(str(robot_params))
+    if not xyz:
+        with open(robot_params, encoding='utf-8') as stream:
+            params = yaml.safe_load(stream)
+        xyz = [str(params['lidar_offset_x']), str(params['lidar_offset_y']),
+               str(params['chassis_center_z'] + params['lidar_offset_z'])]
+        rpy = ['0', '0', str(params['lidar_offset_yaw'])]
     # base_footprint and base_link share x/y, so the measured mount wins.
     box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
     odom_parameters = {'telemetry_url': f'http://{host}/status', 'use_sim_time': False}
@@ -130,9 +140,11 @@ def generate_launch_description():
         DeclareLaunchArgument('nav2', default_value='false'),
         DeclareLaunchArgument('secret_file', default_value='~/.config/orc_k2/drive_link_secret'),
         DeclareLaunchArgument('lidar_xyz', default_value='',
-                              description='Measured mount xyz in metres'),
+                              description='Override mount xyz in metres from base_footprint '
+                                          '(with lidar_rpy; default: real profile)'),
         DeclareLaunchArgument('lidar_rpy', default_value='',
-                              description='Measured mount roll pitch yaw in radians'),
+                              description='Override mount roll pitch yaw in radians '
+                                          '(with lidar_xyz; default: real profile)'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('gateway', default_value='true'),
         DeclareLaunchArgument('static_directory', default_value='',

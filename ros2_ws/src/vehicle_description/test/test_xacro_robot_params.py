@@ -101,6 +101,11 @@ def test_xacro_expands_the_installed_shared_robot_params(model):
         origin = _joint(root, name).find('./origin')
         assert [float(value) for value in origin.attrib['xyz'].split()] == expected
 
+    origin = _joint(root, 'lidar_joint').find('./origin')
+    assert [float(value) for value in origin.attrib['rpy'].split()] == [
+        0.0, 0.0, params['lidar_offset_yaw'],
+    ]
+
     lidar = _link(root, 'lidar_link')
     assert _float_attribute(lidar.find('./inertial/mass'), 'value') == (
         params['mass_lidar_link']

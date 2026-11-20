@@ -40,7 +40,7 @@ def footprint_parameters(robot_params_path: str, padding: float = 0.02) -> dict:
     return {
         "lidar_x": float(params["lidar_offset_x"]),
         "lidar_y": float(params["lidar_offset_y"]),
-        "lidar_yaw": 0.0,
+        "lidar_yaw": float(params["lidar_offset_yaw"]),
         "half_length": float(params["footprint_half_length"]) + padding,
         "half_width": float(params["footprint_half_width"]) + padding,
     }

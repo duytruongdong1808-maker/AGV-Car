@@ -45,7 +45,7 @@ uses `robot_mapping.launch.py`:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=<robot IP> lidar_xyz:="<x y z>" lidar_rpy:="<r p y>" \
+  robot_host:=<robot IP> \
   static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
   drive:=true nav2:=true rviz:=false
 ```
@@ -53,7 +53,7 @@ ros2 launch vehicle_bringup robot_mapping.launch.py \
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `robot_host` | `orc-k2.local` | Robot IP or name (use the IP without mDNS) |
-| `lidar_xyz`, `lidar_rpy` | required | Measured LiDAR mount relative to `base_footprint` |
+| `lidar_xyz`, `lidar_rpy` | empty | Together override the mount from `robot_params_real.yaml`, relative to `base_footprint` (metres and radians) |
 | `drive` | `false` | twist_mux + `drive_bridge` (authenticated UDP link; owns `/odom`/TF) + `return_home` supervisor |
 | `nav2` | `false` | Nav2 on the live SLAM map with the real footprint and limits; requires `drive:=true` |
 | `secret_file` | `~/.config/orc_k2/drive_link_secret` | Drive-link secret (same as the firmware's `ORC_DRIVE_LINK_SECRET`) |

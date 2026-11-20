@@ -19,6 +19,7 @@
   <xacro:property name="conveyor_length" value="${p['conveyor_length']}"/><xacro:property name="conveyor_width" value="${p['conveyor_width']}"/><xacro:property name="conveyor_height" value="${p['conveyor_height']}"/>
   <xacro:property name="conveyor_offset_x" value="${p['conveyor_offset_x']}"/><xacro:property name="conveyor_offset_z" value="${p['conveyor_offset_z']}"/>
   <xacro:property name="lidar_offset_x" value="${p['lidar_offset_x']}"/><xacro:property name="lidar_offset_y" value="${p['lidar_offset_y']}"/><xacro:property name="lidar_offset_z" value="${p['lidar_offset_z']}"/>
+  <xacro:property name="lidar_offset_yaw" value="${p['lidar_offset_yaw']}"/>
   <xacro:property name="base_mass" value="${p['mass_base_link']}"/><xacro:property name="wheel_mass" value="${p['mass_wheel_link']}"/><xacro:property name="lidar_mass" value="${p['mass_lidar_link']}"/><xacro:property name="conveyor_mass" value="${p['mass_conveyor_link']}"/>
   <!-- base_link sits base_height above base_footprint; the wheel axle must be
        wheel_r above the floor, so wheel_z follows the wheel radius instead of
@@ -75,7 +76,7 @@
     <xacro:mesh_visual file="lds02rr" material="orange" x="${-lidar_offset_x}" y="${-lidar_offset_y}" z="${-base_height - lidar_offset_z}"/>
     <collision><geometry><cylinder radius="0.035" length="0.026"/></geometry></collision>
   </link>
-  <joint name="lidar_joint" type="fixed"><parent link="base_link"/><child link="lidar_link"/><origin xyz="${lidar_offset_x} ${lidar_offset_y} ${lidar_offset_z}"/></joint>
+  <joint name="lidar_joint" type="fixed"><parent link="base_link"/><child link="lidar_link"/><origin xyz="${lidar_offset_x} ${lidar_offset_y} ${lidar_offset_z}" rpy="0 0 ${lidar_offset_yaw}"/></joint>
   <ros2_control name="GazeboSimSystem" type="system"><hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware><joint name="front_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="front_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="rear_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="rear_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint></ros2_control>
   <!-- Cross-bars are about 0.11 m away and are reported by the real driver.
        A 0.05 m minimum retains them; the 0.035 m turret stays inside that

@@ -195,12 +195,13 @@ disconnect on its own does not stop the motor.
 
 ## Map a room over Wi-Fi
 
-Measure the LiDAR mount relative to `base_footprint` first (x, y, z in metres,
-yaw in radians). Then, on the ROS machine:
+The LiDAR mount defaults to `robot_params_real.yaml`. To override it, pass both
+`lidar_xyz:="x y z"` and `lidar_rpy:="r p y"` relative to `base_footprint`
+(in metres and radians). On the ROS machine:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=<robot IP> lidar_xyz:="0.10 0.00 0.15" lidar_rpy:="0 0 0" \
+  robot_host:=<robot IP> \
   static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
   drive:=true nav2:=true rviz:=false
 ```
