@@ -109,7 +109,7 @@ controller_server:
       visualize: false
       AckermannConstraints:
         min_turning_r: 0.0
-      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "TwirlingCritic"]
+      critics: ["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic", "PathAlignCritic", "PathFollowCritic", "PathAngleCritic", "PreferForwardCritic", "VisibilityCritic", "TwirlingCritic"]
       ConstraintCritic:
         enabled: true
         cost_power: 1
@@ -154,11 +154,28 @@ controller_server:
         cost_weight: 2.0
         offset_from_furthest: 4
         threshold_to_consider: 0.5
+        # Turn the nose towards the path only when it points more than
+        # ~57 deg away, so short sidesteps stay sideways. Mode 0 (forward
+        # preference): the LiDAR sits at the front and the conveyor supports
+        # hide 109-160 deg on both rear sides, so long legs must not be driven
+        # backwards or rear-diagonally. Mode 2 needs planner path orientations,
+        # which NavFn does not provide.
         max_angle_to_furthest: 1.0
-        # a mecanum base has no preferred heading; forcing the nose down the
-        # path would throw away the sideways degree of freedom
-        mode: 2
-        forward_preference: false
+        mode: 0
+      PreferForwardCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 5.0
+        threshold_to_consider: 0.5
+      # vehicle_mppi_critics: cost = weight * metres a sample travels towards
+      # the rear sectors the conveyor supports hide from the LiDAR.
+      VisibilityCritic:
+        enabled: true
+        cost_power: 1
+        cost_weight: 10.0
+        threshold_to_consider: 0.5
+        blind_min_deg: 109.0
+        blind_max_deg: 160.0
       TwirlingCritic:
         enabled: true
         twirling_cost_power: 1
@@ -213,7 +230,9 @@ global_costmap:
       # Roll with the robot instead of shrinking to the SLAM map: with the
       # 6 m LDS02RR the first map can exclude base_footprint (the LiDAR sits
       # ahead of it), which left the start pose outside the costmap and made
-      # the planner abort. 20 m covers the 16 m test world from any pose.
+      # the planner abort. The window is centred on the robot, so SLAM plans
+      # are limited to routes within +/-10 m of it; navigation.launch.py turns
+      # rolling off for AMCL (slam:=false) so the costmap covers the saved map.
       rolling_window: true
       width: 20
       height: 20
@@ -296,7 +315,10 @@ bt_navigator:
     robot_base_frame: base_footprint
     odom_topic: /odom
     bt_loop_duration: 10
-    default_server_timeout: 20
+    # ms to wait for a BT action server to acknowledge a goal. 20 ms (the
+    # Nav2 default) aborted whole goals on a loaded CPU; 100 ms still fails
+    # fast when a server is really gone.
+    default_server_timeout: 100
     wait_for_service_timeout: 1000
     # plugin_lib_names is intentionally omitted: the list is version specific
     # and the built-in default of bt_navigator covers the stock trees.
@@ -363,9 +385,6 @@ collision_monitor:
     scan:
       type: scan
       topic: /scan
-      # Nav2 Jazzy ignores min_height/max_height for type: scan; they apply only to pointcloud.
-      min_height: 0.15
-      max_height: 2.0
       enabled: true
 
 route_server:

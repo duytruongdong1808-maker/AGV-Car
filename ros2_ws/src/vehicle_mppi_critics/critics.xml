@@ -1,0 +1,7 @@
+<class_libraries>
+  <library path="vehicle_mppi_critics">
+    <class type="mppi::critics::VisibilityCritic" base_class_type="mppi::critics::CriticFunction">
+      <description>Penalise travel into the LiDAR's blind rear sectors.</description>
+    </class>
+  </library>
+</class_libraries>
