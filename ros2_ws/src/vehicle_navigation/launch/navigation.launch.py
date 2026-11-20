@@ -72,13 +72,24 @@ def _nav2_use_sim_time_rewrites(use_sim_time) -> dict:
     }
 
 
-def _nav2_param_rewrites(use_sim_time, footprint: str) -> dict:
+def _nav2_param_rewrites(use_sim_time, footprint: str, slam: bool = True) -> dict:
     rewrites = _nav2_use_sim_time_rewrites(use_sim_time)
     rewrites.update({
         'local_costmap.local_costmap.ros__parameters.footprint': footprint,
         'global_costmap.global_costmap.ros__parameters.footprint': footprint,
     })
+    rewrites.update(_global_costmap_rewrites(slam))
     return rewrites
+
+
+def _global_costmap_rewrites(slam: bool) -> dict:
+    # The YAML default rolls a window with the robot, which SLAM needs: the
+    # first map can exclude base_footprint. A window is centred on the robot,
+    # so it cannot plan a route that leaves it. With a saved map (AMCL), size
+    # the costmap to that map so any reachable goal can be planned.
+    if slam:
+        return {}
+    return {'global_costmap.global_costmap.ros__parameters.rolling_window': 'false'}
 
 
 class _RealNav2Params(RewrittenYaml):
@@ -132,7 +143,8 @@ def _navigation_actions(context):
     real_robot = IfCondition(LaunchConfiguration('real_robot')).evaluate(context)
     robot_params_path = Path(LaunchConfiguration('robot_params_file').perform(context))
     footprint = _format_footprint(_load_robot_params(robot_params_path))
-    rewrites = _nav2_param_rewrites(use_sim_time, footprint)
+    slam = context.launch_configurations.get('slam', 'true').strip().lower() != 'false'
+    rewrites = _nav2_param_rewrites(use_sim_time, footprint, slam)
     if real_robot:
         rewrites.update(_real_robot_rewrites())
     # ROS parameter YAML has no include/import mechanism. Rewrite the two
@@ -183,6 +195,10 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('autostart', default_value='true'),
         DeclareLaunchArgument('real_robot', default_value='false'),
+        DeclareLaunchArgument(
+            'slam', default_value='true',
+            description='false when a saved map is localized with AMCL',
+        ),
         DeclareLaunchArgument(
             'robot_params_file',
             default_value=os.path.join(description_share, 'config', 'robot', 'robot_params.yaml'),

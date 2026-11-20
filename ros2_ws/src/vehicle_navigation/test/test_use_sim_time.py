@@ -398,3 +398,24 @@ def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
     navigator = params['bt_navigator']['ros__parameters']
     assert navigator['navigators'] == ['navigate_to_pose']
     assert navigator['navigate_to_pose']['plugin'] == 'nav2_bt_navigator::NavigateToPoseNavigator'
+
+
+@pytest.mark.parametrize('slam, rolling', [('true', True), ('false', False)])
+def test_global_costmap_rolls_only_while_mapping(launch_modules, slam, rolling):
+    """AMCL plans over the whole saved map; SLAM keeps the robot-centred window."""
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false', 'slam': slam,
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    costmap = params['global_costmap']['global_costmap']['ros__parameters']
+    assert costmap['rolling_window'] is rolling

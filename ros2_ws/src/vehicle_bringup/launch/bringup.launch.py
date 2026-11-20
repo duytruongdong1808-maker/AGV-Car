@@ -233,7 +233,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(nav_share, 'launch', 'navigation.launch.py')
         ),
-        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        launch_arguments={'use_sim_time': use_sim_time, 'slam': slam}.items(),
     )
 
     readiness_mode = PythonExpression(
