@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,10 +18,13 @@ struct Geometry {
     float lidar_y_m = 0.0f;
     float half_length_m = 0.0f;  // rectangular footprint, conveyor included
     float half_width_m = 0.0f;
+    float lidar_yaw_rad = 0.0f;
     float self_padding_m = 0.02f;  // returns this close to the body are the body
-    float stop_distance_m = 0.25f;  // clearance ahead of the footprint edge
+    float stop_min_m = 0.25f;      // minimum clearance ahead of the footprint edge
+    float stop_base_m = 0.15f;
+    float reaction_s = 0.4f;
     float side_margin_m = 0.03f;    // corridor widening on each side
-    float keep_radius_m = 1.0f;     // farther points cannot matter at 0.10 m/s
+    float keep_radius_m = 1.0f;     // farther points cannot matter at 0.35 m/s
 };
 
 struct Scan {
@@ -45,7 +49,7 @@ inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
     for (size_t i = 0; i < slots && out.count < Scan::kMaxPoints; ++i) {
         if (ranges_mm[i] == 0) continue;
         const float r = ranges_mm[i] * 0.001f;
-        const float a = static_cast<float>(i) * kDegToRad;
+        const float a = static_cast<float>(i) * kDegToRad + g.lidar_yaw_rad;
         const float x = g.lidar_x_m + r * std::cos(a);
         const float y = g.lidar_y_m + r * std::sin(a);
         if (std::fabs(x) <= body_x && std::fabs(y) <= body_y) continue;  // self
@@ -57,6 +61,10 @@ inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
     return out.count;
 }
 
+inline float stop_distance(float speed_mps, const Geometry& g) {
+    return std::max(g.stop_min_m, g.stop_base_m + speed_mps * g.reaction_s);
+}
+
 // True when moving as commanded would enter an obstacle within the stop
 // distance. Motion away from an obstacle is never blocked.
 inline bool blocks(const Scan& scan, const TwistCmd& cmd, const Geometry& g) {
@@ -64,6 +72,7 @@ inline bool blocks(const Scan& scan, const TwistCmd& cmd, const Geometry& g) {
     const bool translating = speed > 0.005f;
     const bool rotating = std::fabs(cmd.wz) > 0.02f;
     if (!translating && !rotating) return false;
+    const float clearance = stop_distance(speed, g);
     const float ux = translating ? cmd.vx / speed : 0.0f;
     const float uy = translating ? cmd.vy / speed : 0.0f;
     // Rectangle extent along and across the travel direction.
@@ -77,7 +86,7 @@ inline bool blocks(const Scan& scan, const TwistCmd& cmd, const Geometry& g) {
         if (translating) {
             const float along = px * ux + py * uy;
             const float across = std::fabs(px * uy - py * ux);
-            if (along > 0.0f && along - along_extent < g.stop_distance_m &&
+            if (along > 0.0f && along - along_extent < clearance &&
                 across < across_extent + g.side_margin_m) {
                 return true;
             }

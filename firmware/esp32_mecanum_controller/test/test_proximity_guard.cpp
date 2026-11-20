@@ -18,8 +18,9 @@ Scan scan_with_point(float x, float y) {
     uint16_t ranges[360] = {};
     const float dx = x - kGeometry.lidar_x_m;
     const float dy = y - kGeometry.lidar_y_m;
-    int slot = static_cast<int>(std::lround(std::atan2(dy, dx) * 180.0f / 3.14159265f));
-    slot = (slot + 360) % 360;
+    const float lidar_angle = std::atan2(dy, dx) - kGeometry.lidar_yaw_rad;
+    int slot = static_cast<int>(std::lround(lidar_angle * 180.0f / 3.14159265f));
+    slot = (slot % 360 + 360) % 360;
     ranges[slot] = static_cast<uint16_t>(std::lround(std::hypot(dx, dy) * 1000.0f));
     Scan scan;
     proximity::build(ranges, 360, 1000, 1, kGeometry, scan);
@@ -39,11 +40,36 @@ TEST(ProximityGuard, BuildDropsUnknownSelfAndFarReturns) {
     EXPECT_NEAR(scan.y[0], 0.0f, 1e-3f);
 }
 
+TEST(ProximityGuard, BuildRotatesByMountYaw) {
+    const Geometry geometry{0.200f, 0.0f, 0.273f, 0.161f, -0.14f};
+    uint16_t ranges[360] = {};
+    ranges[0] = 600;
+    Scan scan;
+    ASSERT_EQ(proximity::build(ranges, 360, 42, 7, geometry, scan), 1);
+    EXPECT_NEAR(scan.x[0], 0.7941f, 1e-3f);
+    EXPECT_NEAR(scan.y[0], -0.0837f, 1e-3f);
+}
+
 TEST(ProximityGuard, StopsForwardMotionIntoCloseObstacleOnly) {
     const Scan near = scan_with_point(0.273f + 0.20f, 0.0f);  // 0.20 m ahead of the nose
     const Scan far = scan_with_point(0.273f + 0.40f, 0.0f);
     EXPECT_TRUE(proximity::blocks(near, {0.1f, 0, 0}, kGeometry));
     EXPECT_FALSE(proximity::blocks(far, {0.1f, 0, 0}, kGeometry));
+}
+
+TEST(ProximityGuard, StopDistanceKeepsTodayUpTo025) {
+    EXPECT_FLOAT_EQ(proximity::stop_distance(0.10f, kGeometry), 0.25f);
+    EXPECT_FLOAT_EQ(proximity::stop_distance(0.25f, kGeometry), 0.25f);
+}
+
+TEST(ProximityGuard, StopDistanceGrowsAt035) {
+    EXPECT_NEAR(proximity::stop_distance(0.35f, kGeometry), 0.29f, 1e-4f);
+}
+
+TEST(ProximityGuard, BlocksAt035ButNotAt010For027Gap) {
+    const Scan obstacle = scan_with_point(0.273f + 0.27f, 0.0f);
+    EXPECT_TRUE(proximity::blocks(obstacle, {0.35f, 0, 0}, kGeometry));
+    EXPECT_FALSE(proximity::blocks(obstacle, {0.10f, 0, 0}, kGeometry));
 }
 
 TEST(ProximityGuard, MotionAwayOrPastTheObstacleIsAllowed) {
@@ -74,6 +100,13 @@ TEST(ProximityGuard, TurningChecksTheSweptCircle) {
     EXPECT_TRUE(proximity::blocks(corner, {0, 0, 0.3f}, kGeometry));
     const Scan clear = scan_with_point(0.0f, 0.161f + 0.30f);
     EXPECT_FALSE(proximity::blocks(clear, {0, 0, 0.3f}, kGeometry));
+}
+
+TEST(ProximityGuard, RotationOnlyUnchanged) {
+    const Scan corner = scan_with_point(0.20f, 0.161f + 0.08f);
+    const Scan ahead = scan_with_point(0.273f + 0.30f, 0.0f);
+    EXPECT_TRUE(proximity::blocks(corner, {0, 0, 0.5f}, kGeometry));
+    EXPECT_FALSE(proximity::blocks(ahead, {0, 0, 0.5f}, kGeometry));
 }
 
 TEST(ProximityGuard, EmptyScanNeverBlocks) {

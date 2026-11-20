@@ -315,7 +315,8 @@ private:
     static constexpr uint32_t kProximityFreshUs = 500000;
     const proximity::Geometry proximity_geometry_{
         orc_robot_config::lidar_offset_x, orc_robot_config::lidar_offset_y,
-        orc_robot_config::footprint_half_length, orc_robot_config::footprint_half_width};
+        orc_robot_config::footprint_half_length, orc_robot_config::footprint_half_width,
+        orc_robot_config::lidar_offset_yaw};
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;
     const bool calibration_ready_;
