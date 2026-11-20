@@ -18,6 +18,7 @@ Overview shows health, motion, and read-only drive status. Map holds the
 live map and robot drive controls. Details shows motion and hardware, LiDAR
 shows ROS scans, and Settings describes the gateway session. The dashboard
 clears stale live data and retains up to 90 valid motion samples in memory.
+Map displays **No LiDAR signal** when scan data is missing, invalid, or stale.
 
 ## 3D motion view
 

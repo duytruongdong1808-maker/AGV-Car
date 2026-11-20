@@ -342,16 +342,6 @@ export function RosMapCanvas({
     : map
       ? "Map live"
       : "Map unavailable";
-  const lidarLabel =
-    lidarStatus === "ready" && !stale
-      ? showLidar
-        ? "LiDAR on"
-        : "LiDAR off"
-      : lidarStatus === "stale" || stale
-        ? "LiDAR stale"
-        : lidarStatus === "invalid"
-          ? "LiDAR invalid"
-          : "LiDAR unavailable";
 
   const fitMap = () => setCamera(INITIAL_CAMERA);
   const centerRobot = () => {
@@ -499,6 +489,9 @@ export function RosMapCanvas({
             className={`map-live-mark ${stale ? "is-stale" : map ? "is-live" : ""}`}
           />
           {mapState}
+          {!lidarAvailable && (
+            <span className="tag tone-warn">No LiDAR signal</span>
+          )}
         </div>
         <div className="map-toolbar-actions">
           <button
@@ -540,15 +533,16 @@ export function RosMapCanvas({
           >
             Center robot
           </button>
-          <button
-            type="button"
-            data-map-lidar-toggle
-            aria-pressed={showLidar && lidarAvailable}
-            disabled={!lidarAvailable}
-            onClick={() => setShowLidar((current) => !current)}
-          >
-            {lidarLabel}
-          </button>
+          {lidarAvailable && (
+            <button
+              type="button"
+              data-map-lidar-toggle
+              aria-pressed={showLidar}
+              onClick={() => setShowLidar((current) => !current)}
+            >
+              {showLidar ? "LiDAR on" : "LiDAR off"}
+            </button>
+          )}
         </div>
       </div>
 

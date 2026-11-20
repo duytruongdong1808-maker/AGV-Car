@@ -5,21 +5,22 @@ import { MapPage } from "./MapPage";
 import type { PageProps } from "./types";
 
 const command = () => Promise.resolve(null);
+const snapshot = {
+  valid: true,
+  pose: { x: 0, y: 0, yaw: 0 },
+  velocity: { vx: 0.12, vy: 0.16, wz: 0 },
+  map: {
+    width: 1,
+    height: 1,
+    resolution: 1,
+    origin: { x: 0, y: 0, yaw: 0 },
+    data: [0],
+  },
+};
 const props: PageProps = {
   source: "ros2",
   mode: "robot",
-  telemetry: normalizeRosSnapshot({
-    valid: true,
-    pose: { x: 0, y: 0, yaw: 0 },
-    velocity: { vx: 0.12, vy: 0.16, wz: 0 },
-    map: {
-      width: 1,
-      height: 1,
-      resolution: 1,
-      origin: { x: 0, y: 0, yaw: 0 },
-      data: [0],
-    },
-  }),
+  telemetry: normalizeRosSnapshot(snapshot),
   connection: "connected",
   endpoint: "ROS 2 gateway",
   history: [],
@@ -71,4 +72,55 @@ it("labels the live LiDAR scan with a dot swatch", () => {
   expect(markup).toContain(
     '<i class="legend-lidar legend-dot"></i>LiDAR scan (live)',
   );
+});
+
+it.each([
+  ["missing", {}],
+  ["invalid", { lidar: [{ x: "bad", y: 0 }], health: { lidar: true } }],
+  ["stale", { lidar: [{ x: 1, y: 0 }], health: { lidar: false } }],
+] as const)(
+  "reports no LiDAR signal when scan data is %s and the map and motor are live",
+  (_, scan) => {
+    const markup = renderToStaticMarkup(
+      <MapPage
+        {...props}
+        telemetry={normalizeRosSnapshot({ ...snapshot, ...scan })}
+        lidarMotor={{
+          available: true,
+          connected: true,
+          ready: true,
+          motor: "RUN",
+          controlSource: "wifi",
+          pending: null,
+          error: "",
+        }}
+      />,
+    );
+    expect(markup).toContain("No LiDAR signal");
+    expect(markup).toContain("Map live");
+    expect(markup).toContain("map-canvas-layer");
+    expect(markup).toContain("Stop LiDAR");
+    expect(markup).not.toContain("data-map-lidar-toggle");
+  },
+);
+
+it("treats a fresh scan with no returns as a signal", () => {
+  const telemetry = normalizeRosSnapshot({
+    ...snapshot,
+    lidar: [],
+    health: { lidar: true },
+  });
+  const markup = renderToStaticMarkup(
+    <MapPage {...props} telemetry={telemetry} />,
+  );
+  expect(markup).toContain("LiDAR on");
+  expect(markup).not.toContain("No LiDAR signal");
+});
+
+it("reports no LiDAR signal when the gateway snapshot itself is stale", () => {
+  const markup = renderToStaticMarkup(
+    <MapPage {...props} connection="stale" telemetry={null} />,
+  );
+  expect(markup).toContain("No LiDAR signal");
+  expect(markup).toContain("ROS map data is stale");
 });
