@@ -64,15 +64,15 @@ constexpr float kYawRateKd = 0.0f;
 constexpr float kYawRateMaxCorrectionRadps = 0.3f;
 // Open-loop wheel duty normalization reference, not a speed limit.
 constexpr float kWheelDutyReferenceMps = 0.35f;
-// Bench envelope until floor qualification.
-constexpr float kTeleopMaxLinearMps = 0.10f;
-constexpr float kTeleopMaxYawRadps = 0.30f;
+// Full speed (100 % duty at kWheelDutyReferenceMps); 0.10 m/s stalled the motors.
+constexpr float kTeleopMaxLinearMps = 0.35f;
+constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
 // PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
 constexpr int8_t kTeleopTurnDirection = -1;
 
-constexpr float kRemoteMaxLinearMps = 0.10f;
-constexpr float kRemoteMaxYawRadps = 0.30f;
+constexpr float kRemoteMaxLinearMps = 0.35f;
+constexpr float kRemoteMaxYawRadps = 1.20f;
 constexpr float kRemoteMaxLinearAccelMps2 = 0.5f;
 constexpr float kRemoteMaxYawAccelRadps2 = 1.5f;
 constexpr uint16_t kRemoteLeaseStopMs = 200;

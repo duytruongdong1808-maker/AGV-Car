@@ -330,8 +330,8 @@ class TeleopLimits:
     vx_max: float = 0.50
     vy_min: float = -0.40
     vy_max: float = 0.40
-    wz_min: float = -1.00
-    wz_max: float = 1.00
+    wz_min: float = -1.20
+    wz_max: float = 1.20
 
     def __post_init__(self) -> None:
         values = (

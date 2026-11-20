@@ -116,8 +116,8 @@ TEST_F(DriveLink, WelcomeEchoesNonceAndAdvertisesFirmwareLimits) {
     EXPECT_EQ(session.id(), kSession);
     EXPECT_EQ(hex(reply.bytes, reply.size),
         "4f52434403020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
-        "ddccbbaacdcccc3d9a99993ec800e803"
-        "5ef36b4a57facec3c478137f0f4fad13fb55aede98a156d384c197b36a21c72d");
+        "ddccbbaa3333b33e9a99993fc800e803"
+        "0f344c35b1f9cc819ff2860be7a801f2a827494c9a2b6dcfc448ec336a482f11");
 }
 
 TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {

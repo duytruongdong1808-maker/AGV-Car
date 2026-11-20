@@ -82,7 +82,7 @@ describe("drive gateway contract", () => {
   });
 
   it("caps the total translation and serializes the deadman flag", () => {
-    const diagonal = 0.1 / Math.SQRT2;
+    const diagonal = 0.35 / Math.SQRT2;
     expect(
       JSON.stringify(driveMessage(teleopHeartbeat(["w", "a", "q"]), "drive-3")),
     ).toBe(
@@ -91,7 +91,7 @@ describe("drive gateway contract", () => {
         requestId: "drive-3",
         vx: diagonal,
         vy: diagonal,
-        wz: 0.3,
+        wz: 1.2,
         deadman: true,
       }),
     );
@@ -136,7 +136,7 @@ describe("hold to drive", () => {
       expect(send).toHaveBeenCalledTimes(2);
       expect(send).toHaveBeenLastCalledWith({
         type: "teleop_heartbeat",
-        vx: -0.1,
+        vx: -0.35,
         vy: 0,
         wz: 0,
         deadman: true,

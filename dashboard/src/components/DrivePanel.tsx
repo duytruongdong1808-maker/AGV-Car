@@ -249,7 +249,7 @@ export function DrivePanel({
         </div>
         {mode === "manual" && (
           <>
-            <p>Hold a button or W/A/S/D/Q/E · Max 0.10 m/s and 0.30 rad/s</p>
+            <p>Hold a button or W/A/S/D/Q/E · Max 0.35 m/s and 1.20 rad/s</p>
             <div
               className="drive-actions drive-pad"
               role="group"

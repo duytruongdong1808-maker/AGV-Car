@@ -116,13 +116,13 @@ TEST(Ps4MapperBenchTest, HardwareProfileCapsTranslationIncludingDiagonalsAndYaw)
         for (int y : {-100, -50, 0, 50, 100}) {
             for (int yaw : {-100, 0, 100}) {
                 const TwistCmd twist = mapper.map(x, y, yaw);
-                EXPECT_LE(std::hypot(twist.vx, twist.vy), 0.10f + 1e-7f);
-                EXPECT_LE(std::fabs(twist.wz), 0.30f);
+                EXPECT_LE(std::hypot(twist.vx, twist.vy), 0.35f + 1e-6f);
+                EXPECT_LE(std::fabs(twist.wz), 1.20f + 1e-6f);
             }
         }
     }
-    EXPECT_FLOAT_EQ(mapper.map(0, 100, 0).vx, 0.10f);
-    EXPECT_FLOAT_EQ(mapper.map(0, 0, -100).wz, 0.30f);
+    EXPECT_FLOAT_EQ(mapper.map(0, 100, 0).vx, 0.35f);
+    EXPECT_FLOAT_EQ(mapper.map(0, 0, -100).wz, 1.20f);
 }
 
 }  // namespace

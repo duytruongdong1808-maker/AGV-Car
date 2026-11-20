@@ -95,8 +95,8 @@ export const drivePad = [
 ] as const;
 
 type DriveKey = (typeof drivePad)[number]["key"];
-const MAX_TRANSLATION = 0.1;
-const MAX_YAW = 0.3;
+const MAX_TRANSLATION = 0.35;
+const MAX_YAW = 1.2;
 
 export function teleopHeartbeat(keys: readonly DriveKey[]): DriveCommand {
   const forward = Number(keys.includes("w")) - Number(keys.includes("s"));

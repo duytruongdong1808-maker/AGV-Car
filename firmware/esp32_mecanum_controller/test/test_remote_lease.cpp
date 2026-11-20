@@ -296,24 +296,24 @@ TEST_F(RemoteLeaseTest, ClampsDirectionAndYawAndOnlyRampsIncreases) {
     EXPECT_NEAR(lease.output().vx, .006, 1e-7);
     EXPECT_NEAR(lease.output().vy, .008, 1e-7);
     EXPECT_NEAR(lease.output().wz, -.03, 1e-7);
-    for (unsigned ms = 140; ms <= 340; ms += 20) {
+    for (unsigned ms = 140; ms <= 900; ms += 20) {
         cmd(ms, {3, 4, -2});
         tick(ms);
     }
-    EXPECT_NEAR(lease.output().vx, .06, 1e-7);
-    EXPECT_NEAR(lease.output().vy, .08, 1e-7);
-    EXPECT_FLOAT_EQ(lease.output().wz, -.30f);
-    cmd(360, {.012f, .016f, -.05f});
-    tick(360);
+    EXPECT_NEAR(lease.output().vx, .21, 1e-6);
+    EXPECT_NEAR(lease.output().vy, .28, 1e-6);
+    EXPECT_NEAR(lease.output().wz, -1.20, 1e-6);
+    cmd(920, {.012f, .016f, -.05f});
+    tick(920);
     EXPECT_FLOAT_EQ(lease.output().vx, .012f);
     EXPECT_FLOAT_EQ(lease.output().vy, .016f);
     EXPECT_FLOAT_EQ(lease.output().wz, -.05f);
-    cmd(380, {-.1f, 0, .3f});
-    tick(380);
+    cmd(940, {-.1f, 0, .3f});
+    tick(940);
     EXPECT_FLOAT_EQ(lease.output().vx, -.01f);
     EXPECT_FLOAT_EQ(lease.output().wz, .03f);
-    cmd(400);
-    tick(400);
+    cmd(960);
+    tick(960);
     EXPECT_FLOAT_EQ(lease.output().vx, 0);
     EXPECT_FLOAT_EQ(lease.output().wz, 0);
 }
