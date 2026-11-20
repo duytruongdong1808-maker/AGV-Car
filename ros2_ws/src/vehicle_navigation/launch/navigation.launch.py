@@ -45,6 +45,13 @@ def _format_footprint(params: dict[str, float]) -> str:
     )
 
 
+def _format_stop_box(params: dict[str, float], margin: float = 0.05) -> str:
+    return _format_footprint({
+        'footprint_half_length': round(params['footprint_half_length'] + margin, 3),
+        'footprint_half_width': round(params['footprint_half_width'] + margin, 3),
+    })
+
+
 _NAV2_USE_SIM_TIME_PATHS = (
     'amcl.ros__parameters.use_sim_time',
     'map_server.ros__parameters.use_sim_time',
@@ -72,11 +79,13 @@ def _nav2_use_sim_time_rewrites(use_sim_time) -> dict:
     }
 
 
-def _nav2_param_rewrites(use_sim_time, footprint: str, slam: bool = True) -> dict:
+def _nav2_param_rewrites(use_sim_time, footprint: str, params: dict[str, float],
+                         slam: bool = True) -> dict:
     rewrites = _nav2_use_sim_time_rewrites(use_sim_time)
     rewrites.update({
         'local_costmap.local_costmap.ros__parameters.footprint': footprint,
         'global_costmap.global_costmap.ros__parameters.footprint': footprint,
+        'collision_monitor.ros__parameters.PolygonStop.points': _format_stop_box(params),
     })
     rewrites.update(_global_costmap_rewrites(slam))
     return rewrites
@@ -150,13 +159,14 @@ def _navigation_actions(context):
 
     real_robot = IfCondition(LaunchConfiguration('real_robot')).evaluate(context)
     robot_params_path = Path(LaunchConfiguration('robot_params_file').perform(context))
-    footprint = _format_footprint(_load_robot_params(robot_params_path))
+    params = _load_robot_params(robot_params_path)
+    footprint = _format_footprint(params)
     slam = context.launch_configurations.get('slam', 'true').strip().lower() != 'false'
-    rewrites = _nav2_param_rewrites(use_sim_time, footprint, slam)
+    rewrites = _nav2_param_rewrites(use_sim_time, footprint, params, slam)
     if real_robot:
         rewrites.update(_real_robot_rewrites())
     # ROS parameter YAML has no include/import mechanism. Rewrite the two
-    # costmap placeholders and inject use_sim_time into every known Nav2
+    # costmap placeholders and stop box, and inject use_sim_time into every known Nav2
     # parameter tree while preserving the caller's selected params file.
     rewrite_yaml = _RealNav2Params if real_robot else RewrittenYaml
     configured_params = rewrite_yaml(

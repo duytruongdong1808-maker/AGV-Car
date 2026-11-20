@@ -358,6 +358,14 @@ def test_direct_launch_nodes_receive_selected_sim_time(
     assert _include_use_sim_time(slam_include, context) == requested_value
 
 
+def test_stop_box_is_footprint_plus_margin(launch_modules):
+    params = {'footprint_half_length': 0.273, 'footprint_half_width': 0.161}
+    stop_box = launch_modules['navigation']._format_stop_box(params)
+    assert yaml.safe_load(stop_box) == [
+        [0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211],
+    ]
+
+
 def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
     """Inspect the final live-SLAM Nav2 parameters for the real robot."""
     from launch import LaunchContext
@@ -397,9 +405,40 @@ def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
     monitor = params['collision_monitor']['ros__parameters']
     assert monitor['cmd_vel_in_topic'] == '/robot/nav2/cmd_vel_limited'
     assert monitor['cmd_vel_out_topic'] == '/cmd_vel_navigation'
+    assert monitor['polygons'] == ['PolygonStop', 'FootprintApproach']
+    assert monitor['PolygonStop']['action_type'] == 'stop'
+    assert monitor['PolygonStop']['min_points'] == 3
+    assert yaml.safe_load(monitor['PolygonStop']['points']) == [
+        [0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211],
+    ]
     navigator = params['bt_navigator']['ros__parameters']
     assert navigator['navigators'] == ['navigate_to_pose']
     assert navigator['navigate_to_pose']['plugin'] == 'nav2_bt_navigator::NavigateToPoseNavigator'
+
+
+def test_stop_box_uses_selected_robot_profile(launch_modules, tmp_path):
+    from launch import LaunchContext
+
+    profile = tmp_path / 'robot_params.yaml'
+    profile.write_text(
+        'footprint_half_length: 0.3\nfootprint_half_width: 0.2\n', encoding='utf-8',
+    )
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false',
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(profile),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    stop = params['collision_monitor']['ros__parameters']['PolygonStop']
+    assert yaml.safe_load(stop['points']) == [
+        [0.35, 0.25], [0.35, -0.25], [-0.35, -0.25], [-0.35, 0.25],
+    ]
 
 
 @pytest.mark.parametrize('slam, rolling', [('true', True), ('false', False)])
