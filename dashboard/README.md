@@ -14,7 +14,10 @@ Vite remains available for component development. Open http://127.0.0.1:8765/ fo
 
 ## Layout and data
 
-Overview shows health, map and motion; Details shows motion and hardware; LiDAR shows ROS scans; Settings describes the gateway session. The dashboard clears stale live data and retains up to 90 valid motion samples in memory.
+Overview shows health, motion, and read-only drive status. Map holds the
+live map and robot drive controls. Details shows motion and hardware, LiDAR
+shows ROS scans, and Settings describes the gateway session. The dashboard
+clears stale live data and retains up to 90 valid motion samples in memory.
 
 ## 3D motion view
 
@@ -28,7 +31,7 @@ remain visible.
 
 ## Driving the robot
 
-In a robot session, open Overview and check the drive link and lease age.
+In a robot session, open **Map** and check the drive link and lease age.
 The **Manual | Auto** switch follows the gateway's reported mode. A pending
 message appears while a mode request is in flight. **Auto** is available only
 while linked, armed, and not returning home.
@@ -36,8 +39,8 @@ while linked, armed, and not returning home.
 In **Manual**, arm before driving. Hold W/S to move forward/back, A/D to strafe left/right,
 or Q/E to turn left/right. The on-screen pad works with a mouse or touch.
 Release the key or pad to stop manual motion. Moving focus out of the dashboard
-window also releases the drive controls. The pad is limited to 0.10 m/s total
-translation and 0.30 rad/s rotation.
+window or leaving the Map tab also releases the drive controls. The pad is
+limited to 0.35 m/s total translation and 1.20 rad/s rotation.
 
 Use **Disarm** to disable drive. **Stop** is available whenever the drive link
 is up and requests a soft stop, disarm, and cancellation of the active Nav2 goal.

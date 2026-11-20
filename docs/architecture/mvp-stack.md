@@ -53,7 +53,7 @@ owns every motor decision: PS4 teleoperation, interlocks, and the remote lease
 that accepts ROS commands from `drive_bridge` over the authenticated UDP drive
 link. ROS only proposes velocities; the ESP32 arms only on request after a fresh
 zero command, stops after 200 ms and disarms after 1 s without commands, yields
-to PS4 activity in Manual and clamps remote speed (0.10 m/s, 0.30 rad/s).
+to PS4 activity in Manual and clamps remote speed (0.35 m/s, 1.20 rad/s).
 In Auto, sticks, buttons, triggers and Circle are ignored except a fresh
 release-then-press of Cross (✕): stop + disarm (`ps4_estop`). PS4 can drive
 again immediately afterward; Cross is not a latched E-stop
@@ -65,9 +65,9 @@ contract is in
 and the wire format in the plan beside it.
 
 The firmware also holds remote motion that would enter a LiDAR return within
-0.25 m of the footprint (`proximity_stop`), stops Auto and return home on a
-low 2S pack and disarms remote motion on a critical one (`battery_low`), and
-applies the Auto odometry check to return home through CMD flag bit 1. Nav2's
+0.25–0.29 m of the footprint, depending on speed (`proximity_stop`). It stops
+Auto and return home on a low 2S pack and disarms remote motion on a critical
+one (`battery_low`). CMD flag bit 1 applies the Auto odometry check to return home. Nav2's
 MPPI prefers forward travel and penalises travel into the LiDAR's blind rear
 sectors (`vehicle_mppi_critics/VisibilityCritic`). With a saved map, the global
 costmap covers the whole map, and `localization_guard` cancels goals while AMCL

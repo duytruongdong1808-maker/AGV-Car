@@ -15,9 +15,10 @@ others are active. Constants live in
 
 ## Why
 
-- The wheels run open loop: duty = wheel speed / 0.35 m/s. At the 0.10 m/s
-  bench cap a wheel duty is about 0.29, close to a gearmotor's deadband, and
-  the four motors do not start at the same duty.
+- The wheels run open loop: duty = wheel speed / 0.35 m/s. The drive
+  limits are 0.35 m/s translation and 1.20 rad/s rotation. At a low-speed
+  command of 0.10 m/s, wheel duty is about 0.29, close to a gearmotor's deadband.
+  The four motors do not start at the same duty.
 - Only the rear wheels (E1/E2) have encoders, so per-wheel PID is not
   possible. The gyro measures the body yaw rate directly, so the loop closes
   on that instead.
@@ -70,12 +71,14 @@ Recovery needs +0.1 V. Brief sag under motor load is ignored.
 ## 5. LiDAR proximity stop
 
 While the LiDAR is spinning, remote motion (dashboard, Auto, return home) is
-held with `proximity_stop` when a return lies within 0.25 m ahead of the
-footprint in the commanded direction, or inside the corner circle when
-turning. The lease stays armed: motion in another direction continues at
-once. The PS4 is not restricted. With no fresh scan (older than 0.5 s) the
-guard does nothing; Nav2's collision monitor stops on stale scans.
+held with `proximity_stop` when a yaw-corrected return lies within the stop
+distance ahead of the footprint in the commanded direction, or inside the
+corner circle when turning in place. The distance is 0.25 m through 0.25 m/s
+and increases to 0.29 m at 0.35 m/s. The lease stays armed and motion in
+another direction continues at once. The guard applies only to remote motion
+with a fresh scan (no more than 0.5 s old). Nav2's collision monitor stops
+on stale scans.
 
-Bench check: Auto towards a box at 0.10 m/s with the collision monitor
-disabled (`collision_monitor` lifecycle off); the robot must stop with the
-box 0.20–0.25 m from the nose.
+At the bench, command 0.35 m/s towards a box and record the gap from the
+nose when the robot stops. The onboard guard triggers at approximately
+0.29 m at that speed. In Auto, Nav2 may stop the robot sooner.

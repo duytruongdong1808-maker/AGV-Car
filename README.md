@@ -158,14 +158,15 @@ ESP32 ──HTTP /status──▶ odom_node → /robot/hardware_status (health o
    Use the robot's IP on networks without mDNS. `nav2:=true` requires
    `drive:=true`. Stop the USB radar or any other host using the LiDAR first:
    the firmware streams scans to one host only.
-3. Open the printed gateway URL, Start LiDAR, wait for the map, Arm, then drive
-   (hold W/A/S/D/Q/E or the on-screen pad) or click a goal on the map.
+3. Open the printed gateway URL and select **Map**. Start LiDAR, wait for the
+   map, and arm. Drive with W/A/S/D/Q/E or the on-screen pad in Manual, or
+   pick and confirm a goal in Auto.
 
 Safety is enforced on the ESP32: it boots disarmed, arms only after a fresh
 zero command with no PS4 activity, stops after 200 ms and disarms after 1 s
 without commands, disarms on any PS4 stick/button/trigger activity, on STOP, a
 new session, an invalid command or an interlock fault, and caps remote driving
-at 0.10 m/s and 0.30 rad/s with acceleration limits. While armed, the robot
+at 0.35 m/s and 1.20 rad/s with acceleration limits. While armed, the robot
 returns to its start point by itself (Nav2, half speed) if the dashboard is gone
 for 5 s or the link loses over 30 % of packets or exceeds 300 ms p95 RTT for
 3 s; disarm before closing the dashboard if it should stay where it is.

@@ -219,7 +219,7 @@ gateway so the dashboard can start/stop the LiDAR motor), `scan_node` (on
 `odom_node`, the mount TF, `slam_toolbox` on wall-clock time, the dashboard
 gateway and optionally RViz. With `drive:=true` the drive bridge owns `/odom`
 and TF and `odom_node` only publishes `/robot/hardware_status`. Start the LiDAR
-with **Start LiDAR** on the dashboard Overview or the PS4 **Circle** button,
+with **Start LiDAR** on the dashboard Map tab or the PS4 **Circle** button,
 drive the room, and press **Save map** (writes pgm/yaml and a pose graph under
 `maps_directory`, default `~/maps`). A dashboard-started LiDAR motor stops a
 few seconds after the dashboard closes unless the robot is returning home; a
