@@ -8,7 +8,9 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  canvasRobotHeading,
   gridToScreen,
+  MIRROR_MAP_X,
   niceDistance,
   robotGridHeading,
   screenToMapPoint,
@@ -102,7 +104,8 @@ function occupancyRaster(
   for (let row = 0; row < map.height; row += 1) {
     const sourceY = map.height - row - 1;
     for (let x = 0; x < map.width; x += 1) {
-      const value = map.data[sourceY * map.width + x] ?? -1;
+      const sourceX = MIRROR_MAP_X ? map.width - x - 1 : x;
+      const value = map.data[sourceY * map.width + sourceX] ?? -1;
       const color =
         rgb[value < 0 ? "unknown" : value >= 65 ? "occupied" : "free"];
       const offset = (row * map.width + x) * 4;
@@ -300,7 +303,7 @@ export function RosMapCanvas({
         const size = Math.max(8, Math.min(17, view.pixelsPerCell * 0.42));
         context.save();
         context.translate(screen.x, screen.y);
-        context.rotate(-robotGridHeading(pose, map));
+        context.rotate(canvasRobotHeading(robotGridHeading(pose, map)));
         context.fillStyle = cssColor("--map-robot", "#2563eb");
         context.strokeStyle = cssColor("--map-robot-outline", "#ffffff");
         context.lineWidth = 2;
@@ -358,7 +361,7 @@ export function RosMapCanvas({
       const scaleNow = view.pixelsPerCell;
       return {
         ...current,
-        offsetX: -(grid.x - map.width / 2) * scaleNow,
+        offsetX: (MIRROR_MAP_X ? 1 : -1) * (grid.x - map.width / 2) * scaleNow,
         offsetY: (grid.y - map.height / 2) * scaleNow,
       };
     });
