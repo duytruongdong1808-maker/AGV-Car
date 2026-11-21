@@ -129,6 +129,7 @@ def _real_robot_rewrites() -> dict:
     behavior = 'behavior_server.ros__parameters'
     monitor = 'collision_monitor.ros__parameters'
     return {
+        f'{controller}.FollowPath.motion_model': 'Omni',
         f'{controller}.FollowPath.vx_max': str(REAL_MAX_LINEAR_MPS),
         f'{controller}.FollowPath.vx_min': str(-REAL_MAX_LINEAR_MPS),
         f'{controller}.FollowPath.vy_max': str(REAL_MAX_LINEAR_MPS),

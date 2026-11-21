@@ -394,6 +394,7 @@ def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
             [0.273, 0.161], [0.273, -0.161], [-0.273, -0.161], [-0.273, 0.161],
         ]
     mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert mppi['motion_model'] == 'Omni'
     assert [mppi[key] for key in ('vx_max', 'vx_min', 'vy_max', 'wz_max')] == [
         0.35, -0.35, 0.35, 1.20,
     ]
@@ -460,3 +461,14 @@ def test_global_costmap_rolls_only_while_mapping(launch_modules, slam, rolling):
         path.unlink()
     costmap = params['global_costmap']['global_costmap']['ros__parameters']
     assert costmap['rolling_window'] is rolling
+
+
+def test_simulation_navigation_uses_diff_drive():
+    """The default Nav2 profile cannot command lateral motion."""
+    path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
+    params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert mppi['motion_model'] == 'DiffDrive'
+    assert mppi['vy_max'] == 0.0
+    smoother = params['velocity_smoother']['ros__parameters']
+    assert smoother['min_velocity'][1] == smoother['max_velocity'][1] == 0.0

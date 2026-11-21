@@ -12,17 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Nav2 for a holonomic (mecanum) base.
-#
-# The parts specific to holonomy, and expensive to get wrong:
-#   * MPPI runs the Omni motion model and PreferForwardCritic is absent. That
-#     critic penalises sideways motion, which is the whole point of this base.
-#   * The velocity triples in velocity_smoother are [vx, vy, wz]. Leaving the
-#     middle element at zero silently forbids strafing.
-#   * The footprint is a polygon, not robot_radius: the chassis is rectangular
-#     and drives sideways, so a circumscribed circle would refuse gaps it fits.
-#   * NavFn plans holonomically. SmacPlannerHybrid must not be used here; it is
-#     for Ackermann/Reeds-Shepp kinematics.
+# The default simulation profile drives like a differential-drive AGV.
+# MPPI models forward/reverse motion and yaw, and velocity_smoother clamps vy
+# to zero. navigation.launch.py restores omnidirectional motion for the real
+# mecanum robot. Both use the rectangular footprint and NavFn's grid path.
 #
 # In mapping mode slam_toolbox owns map -> odom. In localization mode this same
 # file is reused by nav2_bringup/localization_launch.py, where map_server and
@@ -98,14 +91,14 @@ controller_server:
       wz_std: 0.4
       vx_max: 0.3
       vx_min: -0.25
-      vy_max: 0.25
+      vy_max: 0.0
       wz_max: 0.7
       iteration_count: 1
       prune_distance: 1.7
       transform_tolerance: 0.1
       temperature: 0.3
       gamma: 0.015
-      motion_model: "Omni"
+      motion_model: "DiffDrive"
       visualize: false
       AckermannConstraints:
         min_turning_r: 0.0
@@ -339,8 +332,8 @@ velocity_smoother:
     scale_velocities: false
     feedback: "OPEN_LOOP"
     # [vx, vy, wz] - the middle element is the strafe axis
-    max_velocity: [0.3, 0.25, 0.7]
-    min_velocity: [-0.25, -0.25, -0.7]
+    max_velocity: [0.3, 0.0, 0.7]
+    min_velocity: [-0.25, 0.0, -0.7]
     max_accel: [1.5, 1.5, 3.2]
     max_decel: [-1.5, -1.5, -3.2]
     odom_topic: "odom"
