@@ -124,6 +124,24 @@ class _RealNav2Params(RewrittenYaml):
         params['bt_navigator']['ros__parameters']['navigators'] = ['navigate_to_pose']
 
 
+class _SimNav2Params(RewrittenYaml):
+    """Apply the selected simulation kinematics to both velocity nodes."""
+
+    def __init__(self, motion_model, **kwargs):
+        super().__init__(**kwargs)
+        self._motion_model = motion_model
+
+    def substitute_params(self, params, rewrites):
+        """Keep velocity lists typed as ROS double arrays."""
+        super().substitute_params(params, rewrites)
+        lateral_limit = 0.25 if self._motion_model == 'Omni' else 0.0
+        controller = params['controller_server']['ros__parameters']['FollowPath']
+        controller.update(motion_model=self._motion_model, vy_max=lateral_limit)
+        smoother = params['velocity_smoother']['ros__parameters']
+        smoother['max_velocity'][1] = lateral_limit
+        smoother['min_velocity'][1] = -lateral_limit
+
+
 def _real_robot_rewrites() -> dict:
     controller = 'controller_server.ros__parameters'
     behavior = 'behavior_server.ros__parameters'
@@ -169,12 +187,18 @@ def _navigation_actions(context):
     # ROS parameter YAML has no include/import mechanism. Rewrite the two
     # costmap placeholders and stop box, and inject use_sim_time into every known Nav2
     # parameter tree while preserving the caller's selected params file.
-    rewrite_yaml = _RealNav2Params if real_robot else RewrittenYaml
-    configured_params = rewrite_yaml(
-        source_file=params_file,
-        param_rewrites=rewrites,
-        convert_types=True,
-    )
+    rewrite_options = {
+        'source_file': params_file,
+        'param_rewrites': rewrites,
+        'convert_types': True,
+    }
+    motion_model = context.launch_configurations.get('nav_motion_model', 'default')
+    if real_robot:
+        configured_params = _RealNav2Params(**rewrite_options)
+    elif motion_model == 'default':
+        configured_params = RewrittenYaml(**rewrite_options)
+    else:
+        configured_params = _SimNav2Params(motion_model, **rewrite_options)
 
     # navigation_launch.py, not bringup_launch.py: the latter also starts
     # map_server and amcl, and amcl would fight slam_toolbox for map -> odom.
@@ -214,6 +238,12 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument('autostart', default_value='true'),
         DeclareLaunchArgument('real_robot', default_value='false'),
+        DeclareLaunchArgument(
+            'nav_motion_model',
+            default_value='default',
+            choices=['default', 'Omni', 'DiffDrive'],
+            description='Override the Nav2 motion model and lateral limits in simulation.',
+        ),
         DeclareLaunchArgument(
             'slam', default_value='true',
             description='false when a saved map is localized with AMCL',

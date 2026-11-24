@@ -22,30 +22,64 @@ the Gazebo GUI. Use `vehicle_bringup` for the supported end-to-end stack.
 
 The warehouse has a green start bay, staggered crates that narrow the aisle
 between the racks, and a yellow delivery bay. A blue cart loops across the
-aisle exit. In simulation, Nav2 uses differential-drive motion with zero
-lateral velocity. Start Gazebo and RViz from the sourced workspace:
+aisle exit at 0.140 m/s. The demo selects `DiffDrive` with zero lateral
+velocity. To explore the world with online SLAM, start Gazebo and RViz from
+the sourced workspace:
 
 ```bash
 world="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/warehouse_demo.sdf"
 ros2 launch vehicle_bringup bringup.launch.py world:="$world" \
-  slam:=true nav2:=true headless:=false rviz:=true
+  slam:=true nav2:=true nav_motion_model:=DiffDrive headless:=false rviz:=true
 ```
 
-In RViz, use **Nav2 Goal** to select the delivery bay. For a measured run,
-start the cart ground-truth bridge in another sourced terminal:
+Run the measured staging, yield, and delivery mission from the repository root:
 
 ```bash
-ros2 run ros_gz_bridge parameter_bridge '/warehouse_cart/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry'
+bash scripts/test/acceptance_warehouse.sh
 ```
 
-Once Nav2 is active, run the validator from the repository root. It uses the
-static collision geometry and the live position of the cart, whose 0.48 m
-diameter is checked conservatively with a square envelope.
+The runner generates a static map from the warehouse SDF and initializes AMCL
+at the start bay. The map contains the fixed layout. Live LiDAR observes the
+cart for the costmaps and for the hold upstream of the crossing. Gazebo
+odometry scores cart and robot envelopes throughout staging, waiting, crossing,
+and delivery. Each cart phase (0°, 120°, and 240°) starts with a fresh Gazebo
+and Nav2 stack. Pass one or more phases as arguments to reproduce a run.
+Generated maps, launch logs, and trajectories are saved under
+`logs/ci/warehouse/` by default.
+
+## Mecanum challenge courses
+
+Each course starts at Gazebo world pose `(0.00, -1.00, 0.00)` (X, Y, yaw).
+Live SLAM places the map origin at the spawn. The acceptance goals below are in
+the `map` frame with a requested final yaw of 0 rad.
+
+| Course | Maneuver | Map goals (X, Y) | Gazebo finish target (X, Y) | Maximum XY error |
+|---|---|---|---|---|
+| `mecanum_slalom.sdf` | Weave around three alternating baffles | `(4.95, 0.00)` | `(4.95, -1.00)` | 0.35 m |
+| `mecanum_corner.sdf` | Approach the turn, then navigate north through the 1.65 m aisle | `(3.20, 0.00)`, then `(3.20, 2.50)` | `(3.20, 1.50)` | 0.35 m per goal |
+| `mecanum_docking.sdf` | Align and stop in a 1.20 m wide U-shaped bay | `(3.70, 0.62)` | `(3.70, -0.38)` | 0.22 m |
+
+After building the workspace, run all courses from the repository root or pass
+`slalom`, `corner`, or `docking` to run one.
 
 ```bash
-export VEHICLE_TEST_WORLD="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/warehouse_demo.sdf"
-python3 scripts/test/validate_nav_goal.py --goal-x 4.6 --goal-y 1.65 \
-  --dynamic-obstacle-topic /warehouse_cart/odom --dynamic-obstacle-size 0.48 0.48
+bash scripts/test/acceptance_challenge_worlds.sh
+```
+
+The runner starts a fresh headless Gazebo, SLAM and Nav2 stack with MPPI in
+Omni mode for each course. It checks the live map and TF chain, successful
+Nav2 results, final map-frame XY error, and ground-truth clearance against the
+world collision boxes. The corner course checks that the map expands after
+the turn waypoint before sending the final goal. Logs are under
+`logs/ci/challenge_worlds/` by default.
+
+For an interactive run, choose a course and start Gazebo and RViz from the
+sourced workspace. Use **Nav2 Goal** to select the listed map goals.
+
+```bash
+world="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/mecanum_docking.sdf"
+ros2 launch vehicle_bringup bringup.launch.py world:="$world" \
+  slam:=true nav2:=true nav_motion_model:=Omni headless:=false rviz:=true
 ```
 
 ## Build

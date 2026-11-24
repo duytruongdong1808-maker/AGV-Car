@@ -1,0 +1,130 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="mecanum_docking">
+    <physics name="1ms" type="gz-physics-dartsim">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+
+    <scene>
+      <ambient>0.55 0.58 0.62 1</ambient>
+      <grid>false</grid>
+    </scene>
+    <light type="directional" name="sun">
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.95 0.94 0.90 1</diffuse>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="floor">
+      <static>true</static>
+      <link name="floor">
+        <collision name="plane">
+          <geometry><plane><normal>0 0 1</normal><size>30 30</size></plane></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="concrete">
+          <geometry><plane><normal>0 0 1</normal><size>30 30</size></plane></geometry>
+          <material><ambient>0.29 0.33 0.39 1</ambient><diffuse>0.29 0.33 0.39 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-1.35 -0.425 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.14 4.09 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.14 4.09 0.76</size></box></geometry>
+          <material><ambient>0.40 0.46 0.52 1</ambient><diffuse>0.40 0.46 0.52 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>5.45 -0.425 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.14 4.09 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.14 4.09 0.76</size></box></geometry>
+          <material><ambient>0.40 0.46 0.52 1</ambient><diffuse>0.40 0.46 0.52 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_south">
+      <static>true</static>
+      <pose>2.05 -2.4 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>6.94 0.14 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>6.94 0.14 0.76</size></box></geometry>
+          <material><ambient>0.40 0.46 0.52 1</ambient><diffuse>0.40 0.46 0.52 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>2.05 1.55 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>6.94 0.14 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>6.94 0.14 0.76</size></box></geometry>
+          <material><ambient>0.40 0.46 0.52 1</ambient><diffuse>0.40 0.46 0.52 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- The rails leave a 1.20 m bay, open only toward the approaching robot. -->
+    <model name="dock_rail_north">
+      <static>true</static>
+      <pose>3.40 0.31 0.28 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>2.20 0.18 0.56</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>2.20 0.18 0.56</size></box></geometry>
+          <material><ambient>0.17 0.38 0.72 1</ambient><diffuse>0.17 0.38 0.72 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="dock_rail_south">
+      <static>true</static>
+      <pose>3.40 -1.07 0.28 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>2.20 0.18 0.56</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>2.20 0.18 0.56</size></box></geometry>
+          <material><ambient>0.17 0.38 0.72 1</ambient><diffuse>0.17 0.38 0.72 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="dock_backstop">
+      <static>true</static>
+      <pose>4.50 -0.38 0.28 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.18 1.56 0.56</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.18 1.56 0.56</size></box></geometry>
+          <material><ambient>0.17 0.38 0.72 1</ambient><diffuse>0.17 0.38 0.72 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="parking_marker">
+      <static>true</static>
+      <pose>3.7 -0.38 0.003 0 0 0</pose>
+      <link name="body">
+        <visual name="surface">
+          <geometry><box><size>0.62 0.40 0.006</size></box></geometry>
+          <material><ambient>0.93 0.69 0.18 1</ambient><diffuse>0.93 0.69 0.18 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

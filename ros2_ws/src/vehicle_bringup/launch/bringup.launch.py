@@ -125,6 +125,12 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('nav2', default_value='true'),
+        DeclareLaunchArgument(
+            'nav_motion_model',
+            default_value='default',
+            choices=['default', 'Omni', 'DiffDrive'],
+            description='Override the Nav2 motion model in simulation.',
+        ),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false'),
         DeclareLaunchArgument(
@@ -233,7 +239,11 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(nav_share, 'launch', 'navigation.launch.py')
         ),
-        launch_arguments={'use_sim_time': use_sim_time, 'slam': slam}.items(),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'slam': slam,
+            'nav_motion_model': LaunchConfiguration('nav_motion_model'),
+        }.items(),
     )
 
     readiness_mode = PythonExpression(

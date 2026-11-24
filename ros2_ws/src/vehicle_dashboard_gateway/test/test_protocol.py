@@ -21,16 +21,17 @@ def test_teleop_rejects_nonfinite_and_non_numeric_values(value):
         })
 
 
-def test_teleop_is_clamped_to_dashboard_limits():
+@pytest.mark.parametrize('yaw_sign', [1.0, -1.0])
+def test_teleop_is_clamped_to_dashboard_limits(yaw_sign):
     command = validate_command({
         'type': 'teleop_heartbeat',
         'requestId': 'teleop-1',
         'vx': 5.0,
         'vy': -5.0,
-        'wz': 5.0,
+        'wz': yaw_sign * 5.0,
         'deadman': True,
     })
-    assert (command['vx'], command['vy'], command['wz']) == (0.5, -0.4, 1.0)
+    assert (command['vx'], command['vy'], command['wz']) == (0.5, -0.4, yaw_sign * 1.2)
 
 
 def test_commands_require_valid_request_id_and_exact_schema():

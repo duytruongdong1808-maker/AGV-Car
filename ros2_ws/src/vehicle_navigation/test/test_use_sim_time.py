@@ -463,12 +463,39 @@ def test_global_costmap_rolls_only_while_mapping(launch_modules, slam, rolling):
     assert costmap['rolling_window'] is rolling
 
 
-def test_simulation_navigation_uses_diff_drive():
-    """The default Nav2 profile cannot command lateral motion."""
+def test_simulation_navigation_defaults_to_omni():
+    """The default mecanum simulation can command lateral motion."""
     path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
     params = yaml.safe_load(path.read_text(encoding='utf-8'))
     mppi = params['controller_server']['ros__parameters']['FollowPath']
-    assert mppi['motion_model'] == 'DiffDrive'
-    assert mppi['vy_max'] == 0.0
+    assert mppi['motion_model'] == 'Omni'
+    assert mppi['vy_max'] == 0.25
     smoother = params['velocity_smoother']['ros__parameters']
-    assert smoother['min_velocity'][1] == smoother['max_velocity'][1] == 0.0
+    assert smoother['min_velocity'][1] == -0.25
+    assert smoother['max_velocity'][1] == 0.25
+
+
+@pytest.mark.parametrize(('motion_model', 'lateral_limit'), [('DiffDrive', 0.0), ('Omni', 0.25)])
+def test_simulation_can_select_motion_model(launch_modules, motion_model, lateral_limit):
+    """The smoother and MPPI use the same lateral limit in each profile."""
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false',
+        'nav_motion_model': motion_model,
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert mppi['motion_model'] == motion_model
+    assert mppi['vy_max'] == lateral_limit
+    smoother = params['velocity_smoother']['ros__parameters']
+    assert smoother['min_velocity'] == [-0.25, -lateral_limit, -0.7]
+    assert smoother['max_velocity'] == [0.3, lateral_limit, 0.7]

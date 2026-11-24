@@ -320,7 +320,8 @@
     </model>
 
     <!-- The cart travels counterclockwise around (4.46, -1.00) at a
-         0.70 m radius. Its leftmost edge clears the racks at x=3.40. -->
+         0.70 m radius. Its leftmost edge clears the racks at x=3.40.
+         The 31 s orbit gives the robot time to cross after yielding. -->
     <model name="warehouse_cart">
       <static>false</static>
       <pose>4.46 -1.70 0.255 0 0 0</pose>
@@ -349,8 +350,8 @@
         </visual>
       </link>
       <plugin filename="gz-sim-velocity-control-system" name="gz::sim::systems::VelocityControl">
-        <initial_linear>0.385 0 0</initial_linear>
-        <initial_angular>0 0 0.55</initial_angular>
+        <initial_linear>0.14 0 0</initial_linear>
+        <initial_angular>0 0 0.20</initial_angular>
       </plugin>
       <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
         <odom_frame>world</odom_frame>
