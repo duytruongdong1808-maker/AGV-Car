@@ -187,7 +187,8 @@ private:
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
             remote_.status().reason == RemoteReason::OdomFault;
-        const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected && !force_stop;
+        const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected &&
+                              !force_stop && !remote_.status().auto_locked;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
             latest_.teleop.twist = remote_.output();
@@ -197,20 +198,85 @@ private:
         } else if (ps4_live) {
             latest_.teleop = mapper_.map_with_details(
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
+            if (proximity_scan_fresh(input.proximity, now_us) &&
+                proximity_guard_holds(input.proximity, now_us,
+                                      latest_.teleop.twist)) {
+                latest_.teleop = {};
+            }
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
         }
         suppress_conveyor_ = force_stop || remote_.status().auto_locked;
     }
 
-    // Hold remote motion that would enter an obstacle within the stop
-    // distance. Acts only on a fresh scan: with the LiDAR stopped or stale,
-    // Nav2's collision monitor (source_timeout) already stops autonomous motion.
-    void guard_proximity(const proximity::Scan* scan, uint32_t now_us) {
-        if (!remote_.status().motion_enabled || scan == nullptr || scan->seq == 0 ||
-            now_us - scan->at_us > kProximityFreshUs) {
-            return;
+    bool proximity_scan_fresh(const proximity::Scan* scan, uint32_t now_us) const {
+        return scan != nullptr && scan->seq != 0 &&
+               now_us - scan->at_us <= kProximityFreshUs;
+    }
+
+    bool proximity_command_moving(const TwistCmd& command) const {
+        return std::hypot(command.vx, command.vy) > 0.005f ||
+               std::fabs(command.wz) > 0.02f;
+    }
+
+    bool changed_direction(const TwistCmd& previous, const TwistCmd& current) const {
+        const bool previous_translates = std::hypot(previous.vx, previous.vy) > 0.005f;
+        const bool current_translates = std::hypot(current.vx, current.vy) > 0.005f;
+        const bool previous_rotates = std::fabs(previous.wz) > 0.02f;
+        const bool current_rotates = std::fabs(current.wz) > 0.02f;
+        if (previous_translates && current_translates) {
+            return previous.vx * current.vx + previous.vy * current.vy <= 0.0f;
         }
-        if (proximity::blocks(*scan, remote_.target(), proximity_geometry_)) {
+        if (previous_translates != current_translates) return true;
+        if (previous_rotates && current_rotates)
+            return std::signbit(previous.wz) != std::signbit(current.wz);
+        return previous_rotates != current_rotates;
+    }
+
+    void reset_proximity_hold() {
+        proximity_hold_active_ = false;
+        proximity_hold_scan_seq_ = 0;
+        proximity_clear_scans_ = 0;
+        proximity_hold_target_ = {};
+    }
+
+    bool proximity_guard_holds(const proximity::Scan* scan, uint32_t now_us,
+                               const TwistCmd& command) {
+        if (!proximity_command_moving(command)) return false;
+        if (!proximity_scan_fresh(scan, now_us)) {
+            if (!proximity_hold_active_) {
+                proximity_hold_active_ = true;
+                proximity_hold_target_ = command;
+                proximity_hold_scan_seq_ = scan != nullptr ? scan->seq : 0;
+            }
+            proximity_clear_scans_ = 0;
+            return true;
+        }
+        if (proximity::blocks(*scan, command, proximity_geometry_)) {
+            proximity_hold_active_ = true;
+            proximity_hold_target_ = command;
+            proximity_hold_scan_seq_ = scan->seq;
+            proximity_clear_scans_ = 0;
+            return true;
+        }
+        if (!proximity_hold_active_) return false;
+        if (changed_direction(proximity_hold_target_, command)) {
+            reset_proximity_hold();
+            return false;
+        }
+        if (scan->seq != proximity_hold_scan_seq_) {
+            proximity_hold_scan_seq_ = scan->seq;
+            if (proximity_clear_scans_ < 2) ++proximity_clear_scans_;
+        }
+        if (proximity_clear_scans_ < 2) return true;
+        reset_proximity_hold();
+        return false;
+    }
+
+    // Remote motion needs fresh LiDAR. PS4 remains the Manual recovery path
+    // when LiDAR is stale; fresh commands use the same directional guard.
+    void guard_proximity(const proximity::Scan* scan, uint32_t now_us) {
+        if (remote_.status().motion_enabled &&
+            proximity_guard_holds(scan, now_us, remote_.target())) {
             remote_.hold(RemoteReason::ProximityStop);
         }
     }
@@ -317,6 +383,10 @@ private:
         orc_robot_config::lidar_offset_x, orc_robot_config::lidar_offset_y,
         orc_robot_config::footprint_half_length, orc_robot_config::footprint_half_width,
         orc_robot_config::lidar_offset_yaw};
+    bool proximity_hold_active_ = false;
+    uint32_t proximity_hold_scan_seq_ = 0;
+    uint8_t proximity_clear_scans_ = 0;
+    TwistCmd proximity_hold_target_{};
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;
     const bool calibration_ready_;

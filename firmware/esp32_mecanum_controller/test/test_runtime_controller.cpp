@@ -342,11 +342,21 @@ class RuntimeRemoteTest : public RuntimeControllerTest {
 protected:
     RemoteMailbox<std::mutex> box;
     const proximity::Scan* scan = nullptr;
+    proximity::Scan clear_scan{};
+    bool scan_absent = false;
     void cycle(uint32_t ms, bool watchdog = true, bool late = false) {
         const uint32_t us = ms * 1000;
         sample.gamepad_packet_us = us;
         sample.encoder_sample_us = us;
-        runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take(), nullptr, scan});
+        if (scan == nullptr && !scan_absent) {
+            clear_scan = {};
+            clear_scan.at_us = us;
+            clear_scan.seq = 1;
+        }
+        const proximity::Scan* current_scan = scan_absent ? nullptr :
+            (scan != nullptr ? scan : &clear_scan);
+        runtime.step({us, us, sample, hw, watchdog, late, nullptr, box.take(), nullptr,
+                      current_scan});
         runtime.finish({us + 1000});
     }
     void drive(bool auto_mode = false) {
@@ -524,21 +534,63 @@ TEST_F(RuntimeRemoteTest, ProximityHoldsForwardRemoteMotionButStaysArmed) {
     EXPECT_LT(motors.get_commanded_duty(0), 0);
 }
 
-TEST_F(RuntimeRemoteTest, StaleOrFarScanDoesNotHoldRemoteMotion) {
-    drive(true);
-    const proximity::Scan stale = obstacle_ahead(0.15f, 150000);
-    const proximity::Scan far = obstacle_ahead(0.60f, 150000);
-    scan = &far;
-    box.command({5, 160, {.1f, 0, 0}, true});
+TEST_F(RuntimeRemoteTest, ProximityHoldRequiresTwoClearScansForSameDirection) {
+    drive();
+    proximity::Scan near = obstacle_ahead(0.10f, 150000);
+    near.seq = 2;
+    scan = &near;
+    box.command({5, 160, {.1f, 0, 0}});
     cycle(160);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    expect_stopped();
+
+    proximity::Scan clear_one{};
+    clear_one.at_us = 180000;
+    clear_one.seq = 3;
+    scan = &clear_one;
+    box.command({6, 180, {.1f, 0, 0}});
+    cycle(180);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    expect_stopped();
+
+    cycle(200);  // Repeated use of the same clear scan is not a second confirmation.
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    expect_stopped();
+
+    proximity::Scan clear_two{};
+    clear_two.at_us = 220000;
+    clear_two.seq = 4;
+    scan = &clear_two;
+    box.command({7, 220, {.1f, 0, 0}});
+    cycle(220);
     EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
-    scan = &stale;
-    box.command({6, 700, {.1f, 0, 0}, true});
-    cycle(700);  // 700 ms after the scan: stale, ignored
-    EXPECT_NE(runtime.snapshot().remote.reason, RemoteReason::ProximityStop);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
 }
 
-TEST_F(RuntimeRemoteTest, ProximityDoesNotRestrictThePs4) {
+TEST_F(RuntimeRemoteTest, StaleOrMissingScanHoldsRemoteMotion) {
+    drive(true);
+    scan_absent = true;
+    box.command({5, 160, {.1f, 0, 0}, true});
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::ProximityStop);
+    expect_stopped();
+
+    const proximity::Scan stale = obstacle_ahead(0.15f, 1);
+    scan_absent = false;
+    scan = &stale;
+    box.command({6, 180, {.1f, 0, 0}, true});
+    cycle(180);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::ProximityStop);
+    expect_stopped();
+}
+
+TEST_F(RuntimeRemoteTest, FreshScanBlocksPs4MotionTowardObstacle) {
     drive();
     const proximity::Scan near = obstacle_ahead(0.10f, 150000);
     scan = &near;
@@ -546,7 +598,43 @@ TEST_F(RuntimeRemoteTest, ProximityDoesNotRestrictThePs4) {
     sample.gamepad.leftY = 100;  // full forward, towards the obstacle
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    expect_stopped();
+}
+
+TEST_F(RuntimeRemoteTest, FreshScanAllowsPs4MotionAwayFromObstacle) {
+    drive();
+    const proximity::Scan near = obstacle_ahead(0.10f, 150000);
+    scan = &near;
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = -100;  // reversing away from the obstacle
+    cycle(160);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, StaleScanAllowsPs4RecoveryInManualMode) {
+    drive();
+    scan_absent = true;
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = 100;
+    cycle(160);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
     EXPECT_GT(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, AutoLockSurvivesProximityHoldAndIgnoresPs4Movement) {
+    drive(true);
+    const proximity::Scan near = obstacle_ahead(0.10f, 150000);
+    scan = &near;
+    sample.gamepad_live = true;
+    sample.gamepad.leftY = 100;
+    box.command({5, 160, {.1f, 0, 0}, true});
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::ProximityStop);
+    expect_stopped();
 }
 
 TEST_F(RuntimeRemoteTest, CriticalBatteryDisarmsRemoteAndBlocksArming) {
@@ -752,7 +840,11 @@ TEST_F(RuntimeRemoteTest, BriefDisconnectInvalidatesCrossReleaseHistory) {
     sample.gamepad_connected = false;
     sample.gamepad_packet_us = 140000;  // Cached release is still fresh.
     sample.encoder_sample_us = 160000;
-    runtime.step({160000, 160000, sample, hw, true});
+    proximity::Scan clear{};
+    clear.at_us = 160000;
+    clear.seq = 1;
+    runtime.step({160000, 160000, sample, hw, true, false, nullptr,
+                  RemoteInput{}, nullptr, &clear});
     runtime.finish({161000});
     ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
     sample.gamepad_connected = true;
