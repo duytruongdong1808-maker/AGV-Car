@@ -24,22 +24,22 @@
 
 - **Encoder topology:** The installed board uses E1 and E2 only; per-wheel PID is not available. Keep control changes compatible with two rear encoders and the gyro.
 - **Geometry provenance:** Real wheel radius and wheelbase are nonzero, but `robot_params_real.yaml` calls them user-confirmed/refinable while the bring-up checklist says to retain zero sentinels until measured. Do not change or treat them as validated until this conflict is resolved.
-- **LiDAR freshness:** Dashboard/Auto motion must not continue blindly on stale scans. The user chose to retain PS4 as a manual recovery override when LiDAR is stale.
-- **Auto lock:** An armed Auto session stays PS4-locked through command lease expiry and safety holds; PS4 sticks remain ignored except for the existing Cross stop. Manual recovery requires an explicit switch to Manual.
+- **LiDAR freshness and hysteresis:** Dashboard/Auto motion must not continue blindly on stale scans. Require two distinct fresh clear scans before releasing a proximity stop in the same direction; a direction the current scan judges safe remains available immediately. The user chose to retain PS4 as a manual recovery override when LiDAR is stale.
+- **Auto lock:** A live Auto command stays PS4-locked through a safety hold. Preserve the existing, tested behavior that a 200 ms Auto command lease stop returns control to PS4; manual recovery from stale LiDAR requires an explicit switch to Manual.
 - **Physical limits:** Unit tests do not establish actual stop distance, motor direction, mapping quality, or 2 m straight-line accuracy.
 
 ---
 
 ## Branch Audit Snapshot
 
-Audit date: 2026-11-26. Branch: `feat/dashboard-glass-redesign`, one commit ahead of `origin/feat/dashboard-glass-redesign`. The ahead commit adds the autonomous-mapping design and plan. Existing user changes are present in `navigation.rviz` and `.claude/`; neither was modified. No tests were run during this read-only audit.
+Audit date: 2026-11-26. Branch: `feat/dashboard-glass-redesign`, one commit ahead of `origin/feat/dashboard-glass-redesign` at audit start. The ahead commit adds the autonomous-mapping design and plan. Existing user changes are present in `navigation.rviz` and `.claude/`; neither was modified. No tests were run during the read-only audit. The implementation status below includes the verified WIFI-01 and WIFI-02 changes made after that audit.
 
 Execution ruling: Work in the named branch in place. Creating a second worktree would move implementation away from the user-specified branch and require carrying user-owned working-tree state across; scope all edits and commits to this plan instead.
 
 | Task | Current implementation | Remaining work | Priority | Dependencies | Verification |
 | --- | --- | --- | --- | --- | --- |
-| WIFI-01 Motor Control | Mecanum mapping, desaturation, E1/E2 odometry, gyro feedback, per-wheel feedforward, and yaw-rate PID exist. Feedforward and yaw-rate PID are disabled. | No hardware root cause for straight-line drift is established. Make the documented per-wheel sweep executable; resolve geometry provenance; tune only from measurements. | P0 | First phase | Native tests and `s3_wheel_test` build; then 3 supervised 2 m runs recording cross-track error and yaw. Hardware status: **Required**. |
-| WIFI-02 Safety & Obstacle Avoidance | ESP32 has a direction-aware translation guard, a conservative full-footprint rotation check, a 500 ms scan freshness limit, 200 ms stop and 1 s disarm leases, STOP and PS4 Cross stop paths. Reverse/strafe escape is tested for remote motion. | Remote commands currently fail open on absent/stale LiDAR; PS4 bypasses the guard; Auto PS4 lock is released by proximity hold and by command lease expiry. Apply freshness policy, check fresh-scan PS4 motion, and preserve Auto lock. Geometry/stop distance need bench evidence. | P0 | WIFI-01 source work; no hardware dependency for host logic | Native regression tests; then bench with wheels lifted, cutoff operator present, fresh/stale scans and manual recovery. Hardware status: **Required**. |
+| WIFI-01 Motor Control | Mecanum mapping, desaturation, E1/E2 odometry, gyro feedback, per-wheel feedforward, and yaw-rate PID exist. Feedforward and yaw-rate PID remain disabled. A bounded one-wheel sweep command and procedure now exist. | Straight-line drift still has no proven hardware root cause. Collect wheel sweeps, resolve geometry provenance, tune from measurements, then perform 3 supervised 2 m runs. Hardware status: **Required**. | P0 | First phase | Native suite: 339/339; `s3_wheel_test` build: pass. Hardware runs still required. |
+| WIFI-02 Safety & Obstacle Avoidance | ESP32 now holds nonzero Dashboard/Auto commands on absent/stale scans, directionally checks fresh remote and PS4 Manual commands, preserves Auto lock during safety holds, requires two distinct clear scans before same-direction resumption, and permits a guard-approved direction change immediately. Existing 200 ms Auto lease takeover remains. | Validate scan geometry, self-return filtering, physical stop distance, PS4 stale-scan override, and stop behavior on the robot. Physical E-stop is still absent. Hardware status: **Required**. | P0 | WIFI-01 source work; no hardware dependency for host logic | Native suite: 343/343; `s3_serial` build: pass. Bench and floor tests still required. |
 | WIFI-03 Wireless ROS & SLAM | Wi-Fi v3 authenticated drive link, TCP LiDAR, `/scan`, `/odom`, `/map`, SLAM, mutually exclusive TF publishers, map save/load, and localization are implemented. | Hardware reliability, packet/scan quality, timestamps, 5 Hz operation, TF accuracy, mapping quality, and a 30-minute run are unverified. `time_increment` is zero; LDS02RR range assumptions differ between docs/config. | P0 | WIFI-01, WIFI-02 | ROS package tests and headless acceptance, followed by rosbag/log evidence and a supervised 30-minute hardware run. |
 | WIFI-04A Auto Navigation | Nav2 MPPI, real-robot command mux, Collision Monitor, dashboard goals, cancel, mode switching, and Return Home are implemented; Gazebo acceptance exists. | Real-robot validation is outstanding. Real launch starts Nav2 alongside SLAM without the simulation readiness gate; startup readiness lacks a real-launch test. | P0 | WIFI-01–03 | Headless acceptance first; then goal/obstacle/takeover/Return Home checklist on hardware. |
 | WIFI-04B Auto Mapping | No frontier/exploration implementation exists. A 2026-11-25 design and unchecked implementation plan are present. The design reuses a gateway-owned session and existing Nav2 goal path rather than adding another velocity authority. | Implement frontier selection, Nav2 known-space exploration behavior, gateway session and cancellation, dashboard status/actions, simulation tests, and honest partial-completion reporting. | P0 | WIFI-01–03 and WIFI-04A | Unit and Gazebo tests, then supervised hardware exploration. |
@@ -48,10 +48,10 @@ Execution ruling: Work in the named branch in place. Creating a second worktree 
 ## Findings and Decisions
 
 1. **Straight-line drift is not yet attributable to a source defect.** Wheel duty is open-loop. Feedforward and yaw-rate correction are present but disabled, and only the two rear wheels have encoders. Motor deadband, wheel speed mismatch, floor friction/load, signs, geometry, and measured yaw must be separated by hardware data before tuning.
-2. **The feedforward procedure is not executable as written.** `docs/hardware/drive-tuning.md` directs the operator to sweep motor duty through the diagnostic console, but that console explicitly never drives motors. `s3_wheel_test` currently permits only fixed 15%/750 ms pulses.
-3. **There is a stale-scan safety gap.** `RuntimeController::guard_proximity()` ignores missing or older-than-500 ms scans. Nav2's source timeout protects only the Nav2 lane; direct Dashboard commands do not receive that protection.
-4. **Auto lock can be lost while Auto is armed.** `RemoteLease::hold()` clears `auto_locked`, and `auto_locked` also currently depends on a fresh command lease. `RuntimeController` can then select a live PS4 command while a proximity or lease stop is active. Existing tests cover neither combination.
-5. **PS4 bypass is an explicit recovery trade-off.** The user chose to keep PS4 as a manual recovery override when LiDAR is stale. With a fresh scan, PS4 commands will be checked directionally. An armed Auto session remains locked to PS4 movement except for the existing Cross emergency stop; PS4 recovery is available after an explicit switch to Manual.
+2. **The feedforward procedure was not executable as written.** `s3_wheel_test` now accepts a bounded one-wheel duty/duration pulse and reports E1/E2 deltas; `drive-tuning.md` uses it. No measurement or gain has been entered.
+3. **The stale-scan safety gap is fixed in code.** Nonzero remote Dashboard/Auto commands now hold on absent/stale scans. Nav2's collision monitor remains on the Nav2 lane, while the ESP32 is the final safety stop for the remote command path.
+4. **Proximity holds no longer release Auto lock during a fresh lease.** Fresh-scan PS4 Manual motion is directionally guarded. A same-direction proximity hold needs two distinct fresh clear scans to release; a guard-approved changed direction can escape immediately. The existing test `StaleAutoCommandGivesThePs4BackAt200Ms` remains green and unchanged.
+5. **PS4 bypass is an explicit recovery trade-off.** The user chose to keep PS4 as a manual recovery override when LiDAR is stale. Require an explicit switch to Manual, apply the directional guard while the scan is fresh, and leave Auto's existing Cross emergency stop intact.
 6. **The bench checklist has stale speed claims.** It expects 0.10 m/s and 0.30 rad/s from full PS4 input, while current firmware profile and tests deliberately restore 0.35 m/s and 1.20 rad/s. Preserve the current limits during this work; reconcile the checklist before hardware use.
 7. **Additional audit gaps:** estimated footprint/LiDAR yaw, conflicting LDS02RR range assumptions, no real-launch Nav2 readiness gate, and an older Wi-Fi plan note that says odometry covariance is missing although current `drive_bridge` publishes covariance and tests it.
 
@@ -68,13 +68,13 @@ Execution ruling: Work in the named branch in place. Creating a second worktree 
 
 **Interface:** Add a pure parser for `PULSE <wheel 1-4> <duty 1-100> <duration_ms 100-10000>`; accept a pulse only after the existing `ARM` command. Each pulse drives one wheel, stops on timeout or any serial input, and disarms afterward. Report E1/E2 encoder deltas for the two encoder wheels; M1/M2 remain a visual-mark revolution count because they have no encoders.
 
-- [ ] Add `WheelTestCommand.ParsesPulse`, `RejectsInvalidWheel`, `RejectsInvalidDuty`, `RejectsInvalidDuration`, and `RejectsMalformedOrTrailingTokens` in `test/test_wheel_test_command.cpp`.
-- [ ] Assert `PULSE 1 15 1000` parses to wheel index 0, 15 percent duty, and 1000 ms; every malformed/out-of-range input returns false.
-- [ ] Run `GTEST_FILTER="WheelTestCommand.*" pio test -e native`; expected: the parser test fails because the command parser is not implemented. PlatformIO's `--filter` selects test environments, not GoogleTest cases.
-- [ ] Run the native firmware test suite and `pio run -e s3_wheel_test`; expected: all tests pass and the one-wheel image builds.
-- [ ] Update the drive-tuning procedure to use this isolated image, record all four wheel curves, and separate lifted-wheel calibration from floor tracking runs.
-- [ ] Do not set measured gains or enable feedforward/yaw correction without real measurements.
-- [ ] Commit only Task 1 files as `feat(firmware): add repeatable wheel calibration sweep`.
+- [x] Add `WheelTestCommand.ParsesPulse`, `RejectsInvalidWheel`, `RejectsInvalidDuty`, `RejectsInvalidDuration`, and `RejectsMalformedOrTrailingTokens` in `test/test_wheel_test_command.cpp`.
+- [x] Assert `PULSE 1 15 1000` parses to wheel index 0, 15 percent duty, and 1000 ms; every malformed/out-of-range input returns false.
+- [x] Observe RED, then GREEN: `GTEST_FILTER="WheelTestCommand.*" pio test -e native` → 5/5.
+- [x] Run the native firmware test suite and `pio run -e s3_wheel_test` → 339/339 tests and image build pass.
+- [x] Update the drive-tuning procedure to use this isolated image, record all four wheel curves, and separate lifted-wheel calibration from floor tracking runs.
+- [x] Do not set measured gains or enable feedforward/yaw correction without real measurements.
+- [x] Commit only Task 1 files as `feat(firmware): add repeatable wheel calibration sweep` (`f5f153d`).
 
 ### Task 2: Close the remote stale-LiDAR and Auto-lock gaps
 
@@ -83,21 +83,26 @@ Execution ruling: Work in the named branch in place. Creating a second worktree 
 - Modify: `firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`
 - Modify: `firmware/esp32_mecanum_controller/test/test_runtime_controller.cpp`
 
-**Behavior:** Hold nonzero Dashboard/Auto commands when the scan is absent or older than 500 ms. Keep Auto's PS4 lock while the Auto session is armed, independent of command lease age or safety holds; a fresh Manual-mode command or disarm ends the lock. When the scan is fresh, apply the directional guard to both the remote command and PS4 Manual command. When the scan is stale, preserve the user's PS4 Manual recovery override; Auto ignores PS4 movement and still accepts the existing Cross emergency stop. Do not add a new motor-command path.
+**Behavior:** Hold nonzero Dashboard/Auto commands when the scan is absent or older than 500 ms. Keep Auto's PS4 lock through a proximity/stale-scan hold while the Auto command lease is fresh. Preserve the existing behavior that a 200 ms Auto lease stop returns control to PS4. When a proximity stop has latched, require two distinct fresh clear scan sequences before resuming the same direction; a changed direction that passes the guard is allowed immediately. When the scan is fresh, apply the directional guard to both the remote command and PS4 Manual command. When the scan is stale, preserve the user's PS4 recovery override after an explicit switch to Manual; Auto ignores PS4 movement and still accepts the existing Cross emergency stop. Do not add a new motor-command path.
 
-- [ ] Add failing tests `StaleOrMissingScanHoldsRemoteMotion`, `StaleScanAllowsPs4RecoveryInManualMode`, `FreshScanBlocksPs4MotionTowardObstacle`, `FreshScanAllowsPs4MotionAwayFromObstacle`, `AutoLockSurvivesProximityHoldAndIgnoresPs4Movement`, and `AutoLockSurvivesLeaseStopAndIgnoresPs4Movement` in `test/test_runtime_controller.cpp`.
-- [ ] Assert remote output is zero on absent/stale scan while remaining armed; stale PS4 Manual recovery moves; fresh PS4 motion toward/away from a detected obstacle is blocked/allowed; armed Auto remains locked and stopped through holds/timeouts despite active PS4 sticks.
-- [ ] Run `GTEST_FILTER="RuntimeRemoteTest.*" pio test -e native`; expected: the new safety regressions fail against the current behavior.
-- [ ] Implement the smallest state/selection changes in the existing runtime and lease.
-- [ ] Run the native firmware suite and build `s3_serial`; expected: all tests pass and the board image builds.
-- [ ] Commit only Task 2 files as `fix(safety): guard stale lidar and preserve auto lock`.
+- [x] Add failing tests `StaleOrMissingScanHoldsRemoteMotion`, `ProximityHoldRequiresTwoClearScansForSameDirection`, `StaleScanAllowsPs4RecoveryInManualMode`, `FreshScanBlocksPs4MotionTowardObstacle`, `FreshScanAllowsPs4MotionAwayFromObstacle`, and `AutoLockSurvivesProximityHoldAndIgnoresPs4Movement` in `test/test_runtime_controller.cpp`.
+- [x] Assert absent/stale remote commands stop while remaining armed; same-direction motion requires two distinct clear scan sequences; guard-approved escape direction is immediate; stale PS4 Manual recovery works; fresh PS4 motion toward/away from an obstacle is blocked/allowed; Auto stays locked through a safety hold. Existing 200 ms Auto lease takeover remains green.
+- [x] Observe RED, then GREEN: `GTEST_FILTER="RuntimeRemoteTest.*" pio test -e native` → 33/33.
+- [x] Run the native firmware suite and build `s3_serial` → 343/343 tests and board build pass.
+- [x] Commit only Task 2 source/tests as `fix(safety): guard stale lidar and preserve auto lock` (`f2f9063`).
 
 ### Task 3: Reconcile documentation after code verification
 
-- [ ] Modify only `docs/hardware/2026-11-19-wifi-drive-bench-checklist.md` to match the verified stale-LiDAR/PS4/Auto behavior and current firmware speed limits.
-- [ ] Keep the estimated/confirmed geometry conflict visible; do not alter measurement constants or claim hardware validation.
-- [ ] Keep the user-owned `navigation.rviz` change and `.claude/` untouched.
-- [ ] Commit the bench-checklist update as `docs(hardware): align Wi-Fi safety checklist`.
+**Files:**
+- Modify: `docs/hardware/drive-tuning.md`
+- Modify: `docs/hardware/2026-11-19-wifi-drive-bench-checklist.md`
+- Modify: `docs/superpowers/plans/2026-11-26-wireless-ros-development-audit.md`
+
+- [x] Modify `docs/hardware/drive-tuning.md` and `docs/hardware/2026-11-19-wifi-drive-bench-checklist.md` to match the verified stale-LiDAR/PS4/Auto behavior, two-clear-scan release, and current firmware speed limits.
+- [x] Keep the estimated/confirmed geometry conflict visible; do not alter measurement constants or claim hardware validation.
+- [x] Update this plan's status table/findings and check off completed WIFI-01/02 work.
+- [x] Keep the user-owned `navigation.rviz` change and `.claude/` untouched.
+- [x] Commit the bench-checklist and plan updates as `docs(hardware): align Wi-Fi safety checklist`.
 
 Later stable-release documentation work: reconcile the old bridge-covariance note and LiDAR range assumptions during WIFI-05, after reviewing source and hardware data.
 

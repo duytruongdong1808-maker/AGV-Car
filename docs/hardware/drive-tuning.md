@@ -10,7 +10,7 @@ others are active. Constants live in
 | Gyro yaw-rate loop (body level, `lib/pid`) | off | `YawRateLoopConfig`, same file |
 | Standstill gyro bias + yaw hold | on | `lib/odometry/odometry.h` |
 | Battery guard, 2S pack | on | `lib/control_loop/battery_guard.h` |
-| LiDAR proximity stop for remote motion | on | `lib/lidar/proximity_guard.h` |
+| LiDAR directional guard for remote and PS4 Manual motion with fresh scans | on | `lib/lidar/proximity_guard.h`, `lib/control_loop/runtime_controller.h` |
 | Odometry required during return home | on | CMD flag bit 1, `lib/teleop/remote_lease.h` |
 
 ## Why
@@ -84,15 +84,24 @@ Recovery needs +0.1 V. Brief sag under motor load is ignored.
 
 ## 5. LiDAR proximity stop
 
-While the LiDAR is spinning, remote motion (dashboard, Auto, return home) is
-held with `proximity_stop` when a yaw-corrected return lies within the stop
-distance ahead of the footprint in the commanded direction, or inside the
-corner circle when turning in place. The distance is 0.25 m through 0.25 m/s
-and increases to 0.29 m at 0.35 m/s. The lease stays armed and motion in
-another direction continues at once. The guard applies only to remote motion
-with a fresh scan (no more than 0.5 s old). Nav2's collision monitor stops
-on stale scans.
+The ESP32 holds nonzero Dashboard/Auto commands with `proximity_stop` when the
+scan is absent or older than 0.5 s. With a fresh scan, it checks the commanded
+translation through the footprint and checks the full corner sweep while
+turning. This guard also checks PS4 Manual commands while scans are fresh. A
+PS4 Manual command remains available as the recovery override while LiDAR is
+stale; switch explicitly to Manual first. Auto ignores PS4 movement while its
+command lease is fresh, and Cross remains the software emergency stop.
 
-At the bench, command 0.35 m/s towards a box and record the gap from the
-nose when the robot stops. The onboard guard triggers at approximately
-0.29 m at that speed. In Auto, Nav2 may stop the robot sooner.
+After a proximity hold, the same direction stays stopped until two distinct
+fresh scan sequences are clear. A changed direction that the current scan
+judges safe is available immediately, including reverse or strafe escape. At
+the configured 5 Hz scan rate, two clear sequences add up to about 0.4 s before
+same-direction resumption. The remote lease remains armed during a proximity
+hold. A 200 ms Auto command lease expiry still stops motion and returns control
+to PS4; the lease disarms at 1 s.
+
+The software threshold is 0.25 m through 0.25 m/s and increases to 0.29 m at
+0.35 m/s. This is clearance from the configured footprint, not a measured
+physical stopping distance. On the bench, command toward a box and record both
+the software hold point and the physical stopping gap. In Auto, Nav2's
+Collision Monitor may stop the robot sooner.
