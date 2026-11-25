@@ -2,6 +2,23 @@
 
 #include "calibration/wheel_test_command.h"
 
+namespace {
+
+class FakeWheelDriver {
+public:
+    void stop(uint8_t ports) {
+        stopped_ports = ports;
+        communication_ok = stop_succeeds;
+    }
+    bool communicationOk() const { return communication_ok; }
+
+    bool stop_succeeds = true;
+    bool communication_ok = true;
+    uint8_t stopped_ports = 0;
+};
+
+}  // namespace
+
 TEST(WheelTestCommand, ParsesPulse) {
     wheel_test::Pulse pulse{};
 
@@ -14,6 +31,24 @@ TEST(WheelTestCommand, ParsesPulse) {
     EXPECT_EQ(pulse.wheel_index, 3);
     EXPECT_EQ(pulse.duty_percent, 100);
     EXPECT_EQ(pulse.duration_ms, 10000u);
+}
+
+TEST(WheelTestCommand, ParsesLegacyPortShortcut) {
+    wheel_test::Pulse pulse{};
+    ASSERT_TRUE(wheel_test::parse_wheel_test_command("3", pulse));
+    EXPECT_EQ(pulse.wheel_index, 2);
+    EXPECT_EQ(pulse.duty_percent, 15);
+    EXPECT_EQ(pulse.duration_ms, 750u);
+}
+
+TEST(WheelTestCommand, StopAndConfirmReturnsDriverStatus) {
+    FakeWheelDriver driver;
+    driver.stop_succeeds = false;
+    EXPECT_FALSE(wheel_test::stop_and_confirm(driver, 0x33));
+    EXPECT_EQ(driver.stopped_ports, 0x33);
+
+    driver.stop_succeeds = true;
+    EXPECT_TRUE(wheel_test::stop_and_confirm(driver, 0x33));
 }
 
 TEST(WheelTestCommand, RejectsInvalidWheel) {

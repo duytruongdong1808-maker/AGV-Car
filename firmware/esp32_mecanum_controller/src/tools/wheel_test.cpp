@@ -15,9 +15,10 @@ MotorDriverV2 driver(Wire, orc_profile::kMotorDriverAddress);
 bool armed = false;
 const char* const kWheelNames[4] = {"M1", "M2", "E1", "E2"};
 
-void stop_wheels() {
-    driver.stop(orc_profile::kWheelPorts[0] | orc_profile::kWheelPorts[1] |
-                orc_profile::kWheelPorts[2] | orc_profile::kWheelPorts[3]);
+bool stop_wheels() {
+    return wheel_test::stop_and_confirm(
+        driver, orc_profile::kWheelPorts[0] | orc_profile::kWheelPorts[1] |
+                    orc_profile::kWheelPorts[2] | orc_profile::kWheelPorts[3]);
 }
 
 bool read_encoder(const wheel_test::Pulse& pulse, int32_t& ticks) {
@@ -33,9 +34,12 @@ void pulse_wheel(const wheel_test::Pulse& pulse) {
     int32_t encoder_before = 0;
     const bool has_encoder = pulse.wheel_index >= 2;
     if (has_encoder && !read_encoder(pulse, encoder_before)) {
-        stop_wheels();
         armed = false;
-        Serial.println("Encoder read failed; stopped and disarmed.");
+        if (stop_wheels()) {
+            Serial.println("Encoder read failed; stopped and disarmed.");
+        } else {
+            Serial.println("STOP not confirmed; remove motor power before continuing.");
+        }
         return;
     }
 
@@ -46,9 +50,12 @@ void pulse_wheel(const wheel_test::Pulse& pulse) {
                   static_cast<unsigned long>(pulse.duration_ms));
     driver.setMotors(port, speed);
     if (!driver.communicationOk()) {
-        stop_wheels();
         armed = false;
-        Serial.println("Motor command failed; stopped and disarmed.");
+        if (stop_wheels()) {
+            Serial.println("Motor command failed; stopped and disarmed.");
+        } else {
+            Serial.println("STOP not confirmed; remove motor power before continuing.");
+        }
         return;
     }
     const uint32_t deadline = millis() + pulse.duration_ms;
@@ -56,9 +63,13 @@ void pulse_wheel(const wheel_test::Pulse& pulse) {
         if (Serial.available()) break;
         delay(10);
     }
+    const bool stopped = stop_wheels();
     while (Serial.available()) Serial.read();
-    stop_wheels();
     armed = false;
+    if (!stopped) {
+        Serial.println("STOP not confirmed; remove motor power before continuing.");
+        return;
+    }
     Serial.println("Stopped and disarmed. Type ARM before the next port.");
 
     if (has_encoder) {
@@ -83,12 +94,13 @@ void setup() {
     Wire.begin(orc_profile::kI2cSdaPin, orc_profile::kI2cSclPin,
                orc_profile::kI2cFrequencyHz);
     Serial.println("\n=== ORC wheel mapping test ===");
-    Serial.println("Lift and secure the chassis. Commands: ARM, PULSE <1-4> <duty 1-100> <ms 100-10000>, 0=stop.");
+    Serial.println("Lift and secure the chassis. Commands: ARM, 1-4=15%/750ms, PULSE <1-4> <duty 1-100> <ms 100-10000>, 0=stop.");
     if (!driver.begin()) {
         Serial.println("Motor Driver V2 missing; no output will be driven.");
         return;
     }
-    stop_wheels();
+    if (!stop_wheels())
+        Serial.println("STOP not confirmed; do not arm until a STOP is acknowledged.");
 }
 
 void loop() {
@@ -96,26 +108,31 @@ void loop() {
     String command = Serial.readStringUntil('\n');
     command.trim();
     if (command == "ARM" || command == "arm") {
-        armed = true;
-        Serial.println("Armed for one pulse. Send the exact PULSE command shown above.");
-    } else if (command == "0") {
-        stop_wheels();
         armed = false;
-        Serial.println("Stopped and disarmed.");
-    } else if (command.startsWith("PULSE")) {
+        if (stop_wheels()) {
+            armed = true;
+            Serial.println("Armed for one pulse. Send PULSE or a legacy port number.");
+        } else {
+            Serial.println("STOP not confirmed; ARM refused. Remove motor power if needed.");
+        }
+    } else if (command == "0") {
+        armed = false;
+        if (stop_wheels()) Serial.println("Stopped and disarmed.");
+        else Serial.println("STOP not confirmed; remove motor power before continuing.");
+    } else {
         wheel_test::Pulse pulse{};
-        if (!armed) {
-            Serial.println("Not armed; type ARM before one pulse.");
-        } else if (!wheel_test::parse_pulse_command(command.c_str(), pulse)) {
-            stop_wheels();
+        if (!wheel_test::parse_wheel_test_command(command.c_str(), pulse)) {
             armed = false;
-            Serial.println("Invalid pulse command; stopped and disarmed.");
+            if (stop_wheels()) Serial.println("Invalid command; stopped and disarmed.");
+            else Serial.println("STOP not confirmed; remove motor power before continuing.");
+        } else if (!armed) {
+            if (!stop_wheels()) {
+                Serial.println("STOP not confirmed; remove motor power before continuing.");
+                return;
+            }
+            Serial.println("Not armed; type ARM before one pulse.");
         } else {
             pulse_wheel(pulse);
         }
-    } else {
-        stop_wheels();
-        armed = false;
-        Serial.println("Invalid command; stopped and disarmed.");
     }
 }

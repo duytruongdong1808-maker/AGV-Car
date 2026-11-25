@@ -54,4 +54,21 @@ inline bool parse_pulse_command(const char* line, Pulse& pulse) {
     return true;
 }
 
+inline bool parse_wheel_test_command(const char* line, Pulse& pulse) {
+    if (line == nullptr) return false;
+    if (line[0] >= '1' && line[0] <= '4' && line[1] == '\0') {
+        pulse.wheel_index = static_cast<uint8_t>(line[0] - '1');
+        pulse.duty_percent = 15;
+        pulse.duration_ms = 750;
+        return true;
+    }
+    return parse_pulse_command(line, pulse);
+}
+
+template <typename Driver>
+inline bool stop_and_confirm(Driver& driver, uint8_t ports) {
+    driver.stop(ports);
+    return driver.communicationOk();
+}
+
 }  // namespace wheel_test
