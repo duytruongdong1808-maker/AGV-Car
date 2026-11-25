@@ -28,7 +28,9 @@ others are active. Constants live in
 Chassis lifted and secured, PS4 disconnected, LiDAR stopped, and an operator
 beside the power cutoff. Use the isolated `s3_wheel_test` image; the diagnostic
 console never drives motors. Each pulse is one wheel only and ends by timeout,
-any serial input, or a driver error.
+any serial input, or a driver error. If the console reports `STOP not confirmed`,
+use the power cutoff before continuing; do not try another pulse until `STOP`
+is acknowledged.
 
 1. Flash `s3_wheel_test`. For each wheel, type `ARM` and then issue
    `PULSE <wheel 1-4> <duty 1-100> <duration_ms 100-10000>`. Sweep duty from
@@ -37,16 +39,22 @@ any serial input, or a driver error.
 2. E1/E2 samples report encoder tick deltas. M1/M2 have no encoders; mark each
    wheel and count revolutions visually over the 10-second pulse. Record each
    wheel's direction, duty, ticks/revolutions, and any no-start sample.
-3. Per wheel, deadband is the highest duty that does not turn the wheel. Convert
-   E1/E2 ticks to revolutions only with the measured ticks-per-wheel-revolution
-   value. Compare wheel speed in revolutions per second; do not convert to m/s
-   until effective wheel radius is measured. Fit speed = k * (duty - deadband)
-   above deadband. Gain for wheel i = k_min / k_i, so the four wheels approach
-   the speed of the slowest wheel.
+3. Per wheel, deadband `b_i` is the highest duty fraction that does not turn the
+   wheel. Convert E1/E2 ticks to revolutions only with the measured
+   ticks-per-wheel-revolution value. Compare speed in revolutions per second;
+   do not convert to m/s until effective wheel radius is measured. Fit
+   `v_i = k_i * (duty - b_i)` above deadband, then calculate the effective
+   normalized slope `s_i = k_i * (1 - b_i)`. Since runtime feedforward commands
+   `duty_i = b_i + (1 - b_i) * gain_i * command`, use
+   `gain_i = min_j(s_j) / s_i`. For example, `k_0=1.0, b_0=0.10` gives
+   `s_0=0.90`; `k_1=1.5, b_1=0.20` gives `s_1=1.20`; therefore
+   `gain_0=1.0` and `gain_1=0.75`.
 4. Review the recorded sweep before entering
    `kMotorFeedforwardDeadband` and `kMotorFeedforwardGain` or enabling
-   `kMotorFeedforwardEnabled`. Rebuild, then repeat selected lifted-wheel
-   samples to check the measured curves.
+   `kMotorFeedforwardEnabled`. Rebuild `s3_serial` and verify compensation with
+   the production control path on the stand using the same repeatable command;
+   compare all four marked wheel speeds and E1/E2 tick deltas. The isolated
+   `s3_wheel_test` image sends raw duty and cannot verify controller feedforward.
 5. After feedforward is measured and enabled, drive forward 2 m at 0.10 m/s
    three times on the floor. Record surface, load, cross-track error and yaw
    change for every run, first with feedforward off and then on. The initial
@@ -93,8 +101,9 @@ stale; switch explicitly to Manual first. Auto ignores PS4 movement while its
 command lease is fresh, and Cross remains the software emergency stop.
 
 After a proximity hold, the same direction stays stopped until two distinct
-fresh scan sequences are clear. A changed direction that the current scan
-judges safe is available immediately, including reverse or strafe escape. At
+fresh scan sequences are clear. A materially changed direction (over about 2.6°)
+that the current scan judges safe is available immediately, including reverse
+or strafe escape. At
 the configured 5 Hz scan rate, two clear sequences add up to about 0.4 s before
 same-direction resumption. The remote lease remains armed during a proximity
 hold. A 200 ms Auto command lease expiry still stops motion and returns control
