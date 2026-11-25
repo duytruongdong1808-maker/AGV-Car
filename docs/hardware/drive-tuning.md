@@ -25,19 +25,33 @@ others are active. Constants live in
 
 ## 1. Motor feedforward
 
-Wheels off the floor, PS4 disconnected, LiDAR stopped.
+Chassis lifted and secured, PS4 disconnected, LiDAR stopped, and an operator
+beside the power cutoff. Use the isolated `s3_wheel_test` image; the diagnostic
+console never drives motors. Each pulse is one wheel only and ends by timeout,
+any serial input, or a driver error.
 
-1. For each wheel, step duty 0.05, 0.10, ... 1.0 with the diagnostic console
-   and record wheel speed: E1/E2 from encoder ticks; front wheels by counting
-   revolutions over 10 s (tape mark).
-2. Deadband = the largest duty at which the wheel does not turn, per wheel.
-3. Fit speed = k * (duty - deadband) above the deadband. Gain for wheel i =
-   k_min / k_i, so every wheel reaches the slowest wheel's speed.
-4. Enter `kMotorFeedforwardDeadband` and `kMotorFeedforwardGain`, set
-   `kMotorFeedforwardEnabled = true`, rebuild, and repeat step 1 at duties
-   0.2 / 0.5: wheel speeds should agree within ~5 %.
-5. On the floor, drive straight 2 m at 0.10 m/s three times with and without
-   feedforward; record the lateral drift at 2 m.
+1. Flash `s3_wheel_test`. For each wheel, type `ARM` and then issue
+   `PULSE <wheel 1-4> <duty 1-100> <duration_ms 100-10000>`. Sweep duty from
+   5% to 100% in 5% steps for 10 seconds per sample. For example: `ARM`, then
+   `PULSE 1 15 10000`.
+2. E1/E2 samples report encoder tick deltas. M1/M2 have no encoders; mark each
+   wheel and count revolutions visually over the 10-second pulse. Record each
+   wheel's direction, duty, ticks/revolutions, and any no-start sample.
+3. Per wheel, deadband is the highest duty that does not turn the wheel. Convert
+   E1/E2 ticks to revolutions only with the measured ticks-per-wheel-revolution
+   value. Compare wheel speed in revolutions per second; do not convert to m/s
+   until effective wheel radius is measured. Fit speed = k * (duty - deadband)
+   above deadband. Gain for wheel i = k_min / k_i, so the four wheels approach
+   the speed of the slowest wheel.
+4. Review the recorded sweep before entering
+   `kMotorFeedforwardDeadband` and `kMotorFeedforwardGain` or enabling
+   `kMotorFeedforwardEnabled`. Rebuild, then repeat selected lifted-wheel
+   samples to check the measured curves.
+5. After feedforward is measured and enabled, drive forward 2 m at 0.10 m/s
+   three times on the floor. Record surface, load, cross-track error and yaw
+   change for every run, first with feedforward off and then on. The initial
+   reference limits are 10 cm cross-track error and 2 degrees yaw; revise only
+   from measured results. Lifted-wheel data does not establish floor accuracy.
 
 ## 2. Gyro yaw-rate loop
 
