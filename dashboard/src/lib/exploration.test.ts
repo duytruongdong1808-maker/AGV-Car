@@ -9,6 +9,7 @@ const payload = {
   readinessReason: null,
   canPause: true,
   canResume: false,
+  waitingForMap: false,
   currentGoal: { x: 1.25, y: -0.5, yaw: 0.2 },
   discoveredAreaM2: 8.45,
   elapsedSeconds: 12.5,
@@ -49,5 +50,15 @@ describe("exploration state parser", () => {
         remainingReachableFrontiers: null,
       }),
     ).not.toBeNull();
+  });
+
+  it("reports when a new occupancy-map observation is pending", () => {
+    expect(parseExplorationState({ ...payload, waitingForMap: true })).toMatchObject({
+      state: "running",
+      waitingForMap: true,
+    });
+    expect(
+      parseExplorationState({ ...payload, waitingForMap: "yes" }),
+    ).toBeNull();
   });
 });

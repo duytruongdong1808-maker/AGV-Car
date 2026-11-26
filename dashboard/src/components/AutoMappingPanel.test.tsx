@@ -42,6 +42,7 @@ const base: ExplorationState = {
   readinessReason: null,
   canPause: false,
   canResume: false,
+  waitingForMap: false,
   currentGoal: null,
   discoveredAreaM2: 4.2,
   elapsedSeconds: 0,
@@ -121,4 +122,19 @@ it("shows the safety readiness reason when Auto Mapping cannot start", () => {
   });
 
   expect(renderToStaticMarkup(tree)).toContain("LiDAR scan is stale");
+});
+
+it("shows that exploration is waiting for a fresh map observation", () => {
+  const tree = AutoMappingPanel({
+    state: {
+      ...base,
+      state: "running",
+      canStart: false,
+      canPause: true,
+      waitingForMap: true,
+    },
+    onCommand: vi.fn(() => Promise.resolve(null)),
+  });
+
+  expect(renderToStaticMarkup(tree)).toContain("Waiting for map update");
 });

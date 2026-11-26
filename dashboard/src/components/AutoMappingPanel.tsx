@@ -55,6 +55,10 @@ export function AutoMappingPanel({
     setError(result);
   };
   const canStop = state.state === "running" || state.state === "paused";
+  const statusLabel =
+    state.state === "running" && state.waitingForMap
+      ? "Waiting for map update"
+      : stateLabels[state.state];
 
   return (
     <section className="auto-mapping glass" aria-label="Auto Mapping">
@@ -64,7 +68,7 @@ export function AutoMappingPanel({
           className={`tag ${state.state === "running" ? "tone-good" : ""}`}
           role="status"
         >
-          {stateLabels[state.state]}
+          {statusLabel}
         </span>
       </div>
       <div className="auto-mapping-actions" role="group" aria-label="Mapping session">

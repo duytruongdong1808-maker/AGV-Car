@@ -2,20 +2,52 @@ from vehicle_dashboard_gateway.exploration import ExplorationRun
 from vehicle_dashboard_gateway.frontier import Viewpoint
 
 
+def start_after_map(run, *, session_id, now, map_receipt):
+    assert run.start(session_id=session_id, now=now, map_receipt=map_receipt)
+    assert run.observe_map(map_receipt=map_receipt + 1, now=now + 0.1)
+
+
+def test_start_waits_for_a_new_map_receipt_before_selecting_frontier():
+    run = ExplorationRun(map_timeout_s=3.0)
+
+    assert run.start(session_id=12, now=20.0, map_receipt=41)
+
+    assert run.waiting_for_map
+    assert not run.selection_due
+    assert not run.observe_map(map_receipt=41, now=20.1)
+    assert run.observe_map(map_receipt=42, now=20.2)
+    assert not run.waiting_for_map
+    assert run.selection_due
+
+
+def test_start_map_timeout_is_reported_without_selecting_a_stale_map():
+    run = ExplorationRun(map_timeout_s=3.0)
+    assert run.start(session_id=13, now=20.0, map_receipt=41)
+
+    run.tick(now=23.0)
+
+    assert run.state == 'stopped'
+    assert run.reason == 'map did not update after exploration start'
+    assert not run.selection_due
+
+
 def test_success_waits_for_new_map_receipt_even_when_content_is_unchanged():
     run = ExplorationRun()
     viewpoint = Viewpoint(1.0, 2.0, 0.5)
 
     assert run.start(session_id=7, now=10.0, map_receipt=12)
+    assert run.observe_map(map_receipt=13, now=10.1)
     assert run.begin_goal(viewpoint, 'explore-7-1')
     assert run.attempts == 1
     assert not run.goal_response('explore-7-1', accepted=True)
-    run.goal_result('explore-7-1', outcome='succeeded', now=11.0, map_receipt=12)
+    run.goal_result(
+        'explore-7-1', outcome='succeeded', now=11.0, map_receipt=13,
+    )
 
     assert run.waiting_for_map
     assert not run.selection_due
-    assert not run.observe_map(map_receipt=12, now=11.1)
-    assert run.observe_map(map_receipt=13, now=11.2)
+    assert not run.observe_map(map_receipt=13, now=11.1)
+    assert run.observe_map(map_receipt=14, now=11.2)
     assert run.selection_due
     assert run.state == 'running'
 
@@ -24,7 +56,7 @@ def test_failed_attempt_records_viewpoint_and_allows_an_alternate():
     run = ExplorationRun()
     first = Viewpoint(1.0, 1.0, 0.0)
     second = Viewpoint(2.0, 1.0, 0.0)
-    run.start(session_id=3, now=0.0, map_receipt=5)
+    start_after_map(run, session_id=3, now=0.0, map_receipt=5)
     run.begin_goal(first, 'explore-3-1')
     assert not run.goal_response('explore-3-1', accepted=True)
     run.goal_result('explore-3-1', outcome='failed', now=1.0, map_receipt=5)
@@ -37,7 +69,7 @@ def test_failed_attempt_records_viewpoint_and_allows_an_alternate():
 
 def test_stop_invalidates_a_pending_goal_until_its_late_acceptance_settles():
     run = ExplorationRun()
-    run.start(session_id=4, now=0.0, map_receipt=1)
+    start_after_map(run, session_id=4, now=0.0, map_receipt=1)
     run.begin_goal(Viewpoint(1.0, 1.0, 0.0), 'explore-4-1')
 
     assert run.stop('operator Stop')
@@ -54,7 +86,7 @@ def test_stop_invalidates_a_pending_goal_until_its_late_acceptance_settles():
 
 def test_rejected_goal_and_cancel_settle_stopping_run_without_restart():
     run = ExplorationRun()
-    run.start(session_id=5, now=0.0, map_receipt=2)
+    start_after_map(run, session_id=5, now=0.0, map_receipt=2)
     run.begin_goal(Viewpoint(1.0, 1.0, 0.0), 'explore-5-1')
     run.stop('Manual takeover')
 
@@ -66,7 +98,7 @@ def test_rejected_goal_and_cancel_settle_stopping_run_without_restart():
 
 def test_timeout_and_attempt_limit_report_blocked():
     run = ExplorationRun(max_attempts=1, timeout_s=15.0)
-    run.start(session_id=6, now=0.0, map_receipt=0)
+    start_after_map(run, session_id=6, now=0.0, map_receipt=0)
     run.begin_goal(Viewpoint(1.0, 1.0, 0.0), 'explore-6-1')
     run.goal_response('explore-6-1', accepted=True)
     run.goal_result('explore-6-1', outcome='failed', now=1.0, map_receipt=0)
@@ -84,10 +116,12 @@ def test_timeout_and_attempt_limit_report_blocked():
 
 def test_map_timeout_after_arrival_stops_instead_of_reporting_completion():
     run = ExplorationRun(map_timeout_s=3.0)
-    run.start(session_id=9, now=0.0, map_receipt=10)
+    start_after_map(run, session_id=9, now=0.0, map_receipt=10)
     run.begin_goal(Viewpoint(1.0, 1.0, 0.0), 'explore-9-1')
     run.goal_response('explore-9-1', accepted=True)
-    run.goal_result('explore-9-1', outcome='succeeded', now=1.0, map_receipt=10)
+    run.goal_result(
+        'explore-9-1', outcome='succeeded', now=1.0, map_receipt=11,
+    )
 
     run.tick(now=4.0)
 
@@ -104,6 +138,7 @@ def test_completion_and_blocked_outcomes_are_distinct_and_restartable():
         'reason': 'No reachable unexplored area',
         'attempts': 0,
         'canStart': True,
+        'waitingForMap': False,
     }
 
     assert run.start(session_id=11, now=2.0, map_receipt=0)
@@ -114,7 +149,7 @@ def test_completion_and_blocked_outcomes_are_distinct_and_restartable():
 
 def test_pause_cancels_current_goal_and_resume_waits_for_it_to_settle():
     run = ExplorationRun()
-    run.start(session_id=21, now=0.0, map_receipt=1)
+    start_after_map(run, session_id=21, now=0.0, map_receipt=1)
     goal = Viewpoint(1.0, 1.0, 0.0)
     run.begin_goal(goal, 'explore-21-1', now=0.1)
     assert not run.goal_response('explore-21-1', accepted=True)

@@ -26,6 +26,7 @@ export interface ExplorationState {
   readinessReason: string | null;
   canPause: boolean;
   canResume: boolean;
+  waitingForMap: boolean;
   currentGoal: Pose | null;
   discoveredAreaM2: number | null;
   elapsedSeconds: number;
@@ -101,6 +102,9 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
   const returnHomeStatus = source.returnHomeStatus ?? "not_requested";
   const returnHomeMessage = source.returnHomeMessage ?? null;
   const readinessReason = source.readinessReason ?? null;
+  const waitingForMap = source.waitingForMap === undefined
+    ? false
+    : source.waitingForMap;
   if (
     (source.reason !== null && typeof source.reason !== "string") ||
     (readinessReason !== null && typeof readinessReason !== "string") ||
@@ -110,6 +114,7 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
     typeof source.canStart !== "boolean" ||
     typeof source.canPause !== "boolean" ||
     typeof source.canResume !== "boolean" ||
+    typeof waitingForMap !== "boolean" ||
     discoveredAreaM2 === undefined ||
     elapsedSeconds === undefined ||
     elapsedSeconds === null ||
@@ -132,6 +137,7 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
     readinessReason: readinessReason as string | null,
     canPause: source.canPause,
     canResume: source.canResume,
+    waitingForMap,
     currentGoal,
     discoveredAreaM2,
     elapsedSeconds,

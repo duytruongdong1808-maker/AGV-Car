@@ -168,6 +168,18 @@ def command(gateway, kind, **fields):
     )
 
 
+def start_exploration(gateway):
+    assert command(gateway, 'start_exploration') == {}
+    gateway._control_tick()
+    assert gateway.sent == []
+    assert gateway._exploration.waiting_for_map
+    gateway._map_receipt += 1
+    assert gateway._exploration.observe_map(
+        map_receipt=gateway._map_receipt, now=100.1,
+    )
+    gateway._control_tick()
+
+
 def test_exploration_start_is_rejected_when_feature_is_disabled(gateway):
     gateway._explore_enabled = False
 
@@ -199,9 +211,7 @@ def test_exploration_start_requires_every_nav2_lifecycle_server_active(gateway):
 
 
 def test_exploration_owns_single_internal_nav_goal_and_blocks_click_goals(gateway):
-    assert command(gateway, 'start_exploration') == {}
-
-    gateway._control_tick()
+    start_exploration(gateway)
 
     assert len(gateway.sent) == 1
     assert gateway.sent[0].behavior_tree == '/trusted/exploration_nav.xml'
@@ -224,8 +234,7 @@ def test_selector_receives_current_robot_yaw_and_profile_footprint(gateway):
         )
 
     gateway._gateway_globals['select_viewpoint'] = select
-    assert command(gateway, 'start_exploration') == {}
-    gateway._control_tick()
+    start_exploration(gateway)
 
     assert observed['kwargs'] == {
         'robot_yaw': 0.0,
@@ -235,8 +244,7 @@ def test_selector_receives_current_robot_yaw_and_profile_footprint(gateway):
 
 
 def test_cancel_before_acceptance_cancels_late_goal_and_never_restarts(gateway):
-    assert command(gateway, 'start_exploration') == {}
-    gateway._control_tick()
+    start_exploration(gateway)
     future = gateway.action_futures[0]
     gateway._motion_pending.add(future)
 
@@ -260,8 +268,7 @@ def test_cancel_before_acceptance_cancels_late_goal_and_never_restarts(gateway):
 
 
 def test_rejected_goal_cancel_retries_without_releasing_navigation_ownership(gateway):
-    assert command(gateway, 'start_exploration') == {}
-    gateway._control_tick()
+    start_exploration(gateway)
     result, cancel_responses = Future(), []
     handle = SimpleNamespace(
         accepted=True, get_result_async=lambda: result,
@@ -288,8 +295,7 @@ def test_rejected_goal_cancel_retries_without_releasing_navigation_ownership(gat
 
 
 def test_pause_settles_goal_and_resume_reuses_the_session(gateway):
-    assert command(gateway, 'start_exploration') == {}
-    gateway._control_tick()
+    start_exploration(gateway)
     result, cancellation = Future(), Future()
     handle = SimpleNamespace(
         accepted=True, get_result_async=lambda: result,
@@ -333,8 +339,7 @@ def test_failed_goal_retries_an_alternate_viewpoint(gateway):
             outcome='candidate',
         )
     )
-    assert command(gateway, 'start_exploration') == {}
-    gateway._control_tick()
+    start_exploration(gateway)
     pending = gateway.action_futures[0]
     result = Future()
     handle = SimpleNamespace(
@@ -352,8 +357,7 @@ def test_failed_goal_retries_an_alternate_viewpoint(gateway):
 
 
 def test_successful_goal_waits_for_new_map_reception_even_when_content_is_same(gateway):
-    assert command(gateway, 'start_exploration') == {}
-    gateway._control_tick()
+    start_exploration(gateway)
     result = Future()
     handle = SimpleNamespace(
         accepted=True, get_result_async=lambda: result,
@@ -418,17 +422,34 @@ def test_exploration_state_is_broadcast_only_when_enabled(gateway):
         'version': 1, 'type': 'exploration_state',
         'payload': {
             'state': 'idle', 'reason': None, 'attempts': 0, 'canStart': True,
+            'waitingForMap': False,
             'readinessReason': None,
             'canPause': False, 'canResume': False, 'currentGoal': None,
             'discoveredAreaM2': 1.0, 'elapsedSeconds': 0.0,
             'remainingReachableFrontiers': None,
             'mapSaveStatus': 'not_requested', 'mapSaveMessage': None,
             'returnHomeStatus': 'not_requested', 'returnHomeMessage': None,
-            'returnHomeStatus': 'not_requested', 'returnHomeMessage': None,
         },
     }]
     gateway._explore_enabled = False
     assert gateway._extra_messages() == []
+
+
+def test_exploration_start_waits_for_a_new_map_before_dispatching_a_goal(gateway):
+    assert command(gateway, 'start_exploration') == {}
+    gateway._control_tick()
+
+    assert gateway.sent == []
+    payload = gateway._extra_messages()[0]['payload']
+    assert payload['waitingForMap'] is True
+    assert payload['state'] == 'running'
+
+    gateway._map_receipt += 1
+    gateway._exploration.observe_map(map_receipt=gateway._map_receipt, now=100.1)
+    gateway._control_tick()
+
+    assert len(gateway.sent) == 1
+    assert gateway._extra_messages()[0]['payload']['waitingForMap'] is False
 
 
 def test_exploration_state_reports_why_start_is_not_ready(gateway):

@@ -26,6 +26,7 @@ class ExplorationRun:
     _goal_accepted: bool = False
     _wait_map_receipt: int | None = None
     _map_deadline: float | None = None
+    _map_wait_reason: str | None = None
     _selection_due: bool = False
     _terminal_state: str = 'stopped'
     _attempted: list[tuple[float, float]] = field(default_factory=list)
@@ -91,9 +92,10 @@ class ExplorationRun:
         self._current_viewpoint = None
         self._goal_pending = False
         self._goal_accepted = False
-        self._wait_map_receipt = None
-        self._map_deadline = None
-        self._selection_due = True
+        self._wait_map_receipt = map_receipt
+        self._map_deadline = now + self.map_timeout_s
+        self._map_wait_reason = 'exploration start'
+        self._selection_due = False
         self._terminal_state = 'stopped'
         self._attempted.clear()
         return True
@@ -156,6 +158,7 @@ class ExplorationRun:
         if outcome == 'succeeded':
             self._wait_map_receipt = map_receipt
             self._map_deadline = now + self.map_timeout_s
+            self._map_wait_reason = 'arrival'
         elif outcome in {'failed', 'canceled'}:
             if self.attempts >= self.max_attempts:
                 self.block('maximum goal attempts reached')
@@ -168,10 +171,11 @@ class ExplorationRun:
         if self._wait_map_receipt is None or map_receipt <= self._wait_map_receipt:
             return False
         if self._map_deadline is None or now > self._map_deadline:
-            self.stop('map did not update after arrival')
+            self.stop(self._map_timeout_message())
             return False
         self._wait_map_receipt = None
         self._map_deadline = None
+        self._map_wait_reason = None
         self._selection_due = True
         return True
 
@@ -180,7 +184,7 @@ class ExplorationRun:
         if self.started_at is not None and self.active and now - self.started_at >= self.timeout_s:
             return self.stop('exploration time limit reached', terminal_state='blocked')
         if self._map_deadline is not None and now >= self._map_deadline:
-            return self.stop('map did not update after arrival')
+            return self.stop(self._map_timeout_message())
         return False
 
     def stop(self, reason: str, *, terminal_state: str = 'stopped') -> bool:
@@ -196,6 +200,7 @@ class ExplorationRun:
         self._selection_due = False
         self._wait_map_receipt = None
         self._map_deadline = None
+        self._map_wait_reason = None
         if self._current_goal_id is not None:
             self.state = 'stopping'
             return True
@@ -230,6 +235,7 @@ class ExplorationRun:
         self._selection_due = False
         self._wait_map_receipt = None
         self._map_deadline = None
+        self._map_wait_reason = None
         return False
 
     def complete(self, reason: str = 'No reachable unexplored area') -> None:
@@ -239,6 +245,7 @@ class ExplorationRun:
             self._selection_due = False
             self._wait_map_receipt = None
             self._map_deadline = None
+            self._map_wait_reason = None
 
     def target_became_unsafe(self) -> bool:
         if self.state != 'running' or self._current_goal_id is None:
@@ -251,6 +258,7 @@ class ExplorationRun:
             'reason': self.reason,
             'attempts': self.attempts,
             'canStart': can_start,
+            'waitingForMap': self.waiting_for_map,
         }
 
     def _record_current_attempt(self) -> None:
@@ -269,3 +277,9 @@ class ExplorationRun:
         self._selection_due = False
         self._wait_map_receipt = None
         self._map_deadline = None
+        self._map_wait_reason = None
+
+    def _map_timeout_message(self) -> str:
+        if self._map_wait_reason == 'exploration start':
+            return 'map did not update after exploration start'
+        return 'map did not update after arrival'
