@@ -711,7 +711,9 @@ class DashboardGateway(Node):
             )
             if readiness_error is not None:
                 return {'error': readiness_error}
-            if not self._exploration.resume(now=time.monotonic()):
+            if not self._exploration.resume(
+                now=time.monotonic(), map_receipt=self._map_receipt,
+            ):
                 return {'error': self._exploration.reason or 'exploration cannot resume'}
             return {}
         exploration = getattr(self, '_exploration', None)

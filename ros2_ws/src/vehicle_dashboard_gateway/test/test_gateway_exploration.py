@@ -311,6 +311,13 @@ def test_pause_settles_goal_and_resume_reuses_the_session(gateway):
 
     assert command(gateway, 'resume_exploration') == {}
     gateway._control_tick()
+    assert gateway._exploration.waiting_for_map
+    assert len(gateway.sent) == 1
+    gateway._map_receipt += 1
+    assert gateway._exploration.observe_map(
+        map_receipt=gateway._map_receipt, now=100.1,
+    )
+    gateway._control_tick()
 
     assert gateway._exploration.session_id == 1
     assert gateway._exploration.state == 'running'
@@ -349,6 +356,14 @@ def test_failed_goal_retries_an_alternate_viewpoint(gateway):
     pending.set_result(handle)
     result.set_result(SimpleNamespace(status=6))
 
+    gateway._control_tick()
+
+    assert len(gateway.sent) == 1
+    assert gateway._exploration.waiting_for_map
+    gateway._map_receipt += 1
+    assert gateway._exploration.observe_map(
+        map_receipt=gateway._map_receipt, now=100.1,
+    )
     gateway._control_tick()
 
     assert len(gateway.sent) == 2

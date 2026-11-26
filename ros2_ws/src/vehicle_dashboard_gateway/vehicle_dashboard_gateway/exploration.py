@@ -163,7 +163,9 @@ class ExplorationRun:
             if self.attempts >= self.max_attempts:
                 self.block('maximum goal attempts reached')
             else:
-                self._selection_due = True
+                self._wait_map_receipt = map_receipt
+                self._map_deadline = now + self.map_timeout_s
+                self._map_wait_reason = 'goal result'
         else:
             raise ValueError('outcome must be succeeded, canceled or failed')
 
@@ -213,9 +215,14 @@ class ExplorationRun:
             return False
         return self.stop('operator paused exploration', terminal_state='paused')
 
-    def resume(self, *, now: float) -> bool:
+    def resume(self, *, now: float, map_receipt: int) -> bool:
         """Resume a settled paused session without clearing attempts or targets."""
-        if self.state != 'paused' or not math.isfinite(now) or self._current_goal_id is not None:
+        if (
+            self.state != 'paused'
+            or not math.isfinite(now)
+            or self._current_goal_id is not None
+            or map_receipt < 0
+        ):
             return False
         if self.started_at is None or now - self.started_at >= self.timeout_s:
             self.state = 'blocked'
@@ -224,7 +231,10 @@ class ExplorationRun:
             return False
         self.state = 'running'
         self.reason = None
-        self._selection_due = True
+        self._wait_map_receipt = map_receipt
+        self._map_deadline = now + self.map_timeout_s
+        self._map_wait_reason = 'exploration resume'
+        self._selection_due = False
         return True
 
     def block(self, reason: str) -> bool:
@@ -282,4 +292,8 @@ class ExplorationRun:
     def _map_timeout_message(self) -> str:
         if self._map_wait_reason == 'exploration start':
             return 'map did not update after exploration start'
+        if self._map_wait_reason == 'goal result':
+            return 'map did not update after goal result'
+        if self._map_wait_reason == 'exploration resume':
+            return 'map did not update after exploration resume'
         return 'map did not update after arrival'

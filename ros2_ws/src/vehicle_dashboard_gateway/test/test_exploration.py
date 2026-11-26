@@ -59,9 +59,13 @@ def test_failed_attempt_records_viewpoint_and_allows_an_alternate():
     start_after_map(run, session_id=3, now=0.0, map_receipt=5)
     run.begin_goal(first, 'explore-3-1')
     assert not run.goal_response('explore-3-1', accepted=True)
-    run.goal_result('explore-3-1', outcome='failed', now=1.0, map_receipt=5)
+    run.goal_result('explore-3-1', outcome='failed', now=1.0, map_receipt=6)
 
     assert run.attempted_xy == ((1.0, 1.0),)
+    assert run.waiting_for_map
+    assert not run.selection_due
+    assert not run.observe_map(map_receipt=6, now=1.1)
+    assert run.observe_map(map_receipt=7, now=1.2)
     assert run.selection_due
     assert run.begin_goal(second, 'explore-3-2')
     assert run.attempts == 2
@@ -156,11 +160,14 @@ def test_pause_cancels_current_goal_and_resume_waits_for_it_to_settle():
 
     assert run.pause()
     assert run.state == 'stopping'
-    assert not run.resume(now=0.3)
+    assert not run.resume(now=0.3, map_receipt=2)
     run.goal_result('explore-21-1', outcome='canceled', now=0.4, map_receipt=1)
     assert run.state == 'paused'
-    assert run.resume(now=0.5)
-    assert run.state == 'running' and run.selection_due
+    assert run.resume(now=0.5, map_receipt=2)
+    assert run.state == 'running' and run.waiting_for_map
+    assert not run.selection_due
+    assert run.observe_map(map_receipt=3, now=0.6)
+    assert run.selection_due
     assert run.session_id == 21 and run.attempts == 1
 
 
