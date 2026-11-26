@@ -71,6 +71,16 @@ def test_scan_diagnostics_name_octants_by_their_center_direction():
     assert diagnostics['valid_per_sector']['front'] == 0
 
 
+def test_scan_subscription_uses_best_effort_sensor_qos():
+    """The scan diagnostic must match Gazebo's best-effort sensor publisher."""
+    from rclpy.qos import ReliabilityPolicy
+
+    assert (
+        MODULE.scan_subscription_qos().reliability
+        == ReliabilityPolicy.BEST_EFFORT
+    )
+
+
 def test_goal_cell_uses_rotated_map_origin():
     """World-to-grid lookup applies the occupancy grid origin yaw."""
     grid = {

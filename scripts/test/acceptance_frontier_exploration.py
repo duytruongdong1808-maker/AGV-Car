@@ -111,6 +111,13 @@ def summarize_scan(
     }
 
 
+def scan_subscription_qos():
+    """Use ROS 2's best-effort QoS profile for sensor scan publishers."""
+    from rclpy.qos import qos_profile_sensor_data
+
+    return qos_profile_sensor_data
+
+
 def world_cell_value(grid: dict[str, Any], x: float, y: float) -> int | None:
     """Look up a world pose in a rotated OccupancyGrid origin."""
     dx, dy = x - grid['origin_x'], y - grid['origin_y']
@@ -278,7 +285,9 @@ class FrontierProbe(NavigationAcceptance):
         self.reference_samples: list[tuple[float, float]] = []
         self.goal_accuracy: list[dict[str, float]] = []
         self.create_subscription(OccupancyGrid, '/map', self._map_callback, map_qos)
-        self.create_subscription(LaserScan, '/scan', self._scan_callback, 10)
+        self.create_subscription(
+            LaserScan, '/scan', self._scan_callback, scan_subscription_qos(),
+        )
         self.create_subscription(
             TwistStamped,
             '/mecanum_drive_controller/reference',
