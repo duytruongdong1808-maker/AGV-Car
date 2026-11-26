@@ -2,6 +2,7 @@ import type { EffectiveTheme } from "../app/useTheme";
 import type { HealthPanelModel } from "../lib/healthPanel";
 import type { DriveCommand, DriveState } from "../lib/robotDrive";
 import type { ExplorationState } from "../lib/exploration";
+import type { InitialPoseEstimate, MapManagerState } from "../lib/mapManager";
 import type { LidarMotorAction, LidarMotorState } from "../lib/lidarMotor";
 import type {
   ConnectionState,
@@ -26,6 +27,9 @@ export interface PageProps {
   lidarMotor?: LidarMotorState | null;
   onLidarMotor?: (action: LidarMotorAction) => Promise<string | null>;
   onSaveMap?: () => Promise<string | null>;
+  mapManager?: MapManagerState | null;
+  onLoadMap?: (name: string) => Promise<string | null>;
+  onSetInitialPose?: (pose: InitialPoseEstimate) => Promise<string | null>;
   driveState?: DriveState | null;
   explorationState?: ExplorationState | null;
   onOpenMap?: () => void;

@@ -43,6 +43,8 @@ The gateway currently consumes data from:
   `docking_server`)
 - Nav2 `/navigate_to_pose` (on the real robot this is the `return_home`
   supervisor's front end)
+- robot mode only: `/map_server/load_map` and `/initialpose` in Localization
+  mode for saved-map selection and operator-supplied pose estimates
 - robot mode only: `/robot/hardware_status`, `/robot/drive_state`,
   `/robot/return_home_state`
 
@@ -66,6 +68,8 @@ Supported command families include:
 - when `explore_enabled:=true`, supervised frontier exploration through the
   same `/navigate_to_pose` action client;
 - `save_map` when the SLAM Toolbox map and pose-graph services are available;
+- robot mode only: `load_map` and `set_initial_pose` when the map-operation
+  safety gate permits them;
 - `set_drive_mode` with `mode: "manual" | "auto"`;
 - robot mode only: `drive_arm` / `drive_disarm` (through the drive bridge),
   `return_home`, `cancel_return_home`, `set_home`, `lidar_motor` start/stop
@@ -73,7 +77,7 @@ Supported command families include:
 
 Commands are dispatched to ROS in arrival order but their acknowledgements are
 awaited concurrently, so Stop and Disarm are never queued behind a slow command
-such as `save_map` (15 s deadline; others 2 s).
+such as `save_map` or `load_map` (15 s deadline; others 2 s).
 
 Browser teleoperation is guarded by a watchdog. If heartbeats stop, a zero
 velocity command is published. Disconnecting the client also requests a teleop
@@ -156,6 +160,35 @@ failed path check suppresses the request. Leave this option off until the
 Return Home hardware sequence has passed. Physical exploration is unvalidated
 and requires a supervising operator; Dashboard STOP and PS4 Cross are not
 independent physical emergency stops.
+
+## Saved-map manager
+
+In robot mode, the Map page lists regular `.yaml` files from `maps_directory`
+and shows their file time and size. `load_map` is available only while the
+existing AMCL Localization stack is active, the gateway is in Manual, the drive
+link is fresh and disarmed, navigation is settled, and no map load is already
+running. The gateway resolves a catalog filename inside the configured map
+folder; it does not accept an arbitrary path. Loading a map does not issue a
+navigation goal. The gateway waits for the matching fresh `/map` update, and a
+successful MapServer load immediately invalidates the previous Home pose even
+if that map update times out.
+
+After loading, enter the robot pose and uncertainty measured or selected by the
+operator. The gateway accepts an initial pose only in known free map space with
+configured footprint clearance. Wait for a fresh localization transform, then
+set Home again before Return Home is available. The gateway will not fill in a
+guessed pose or covariance. Verify that the chassis is physically stationary
+before loading a map or publishing an initial pose; the software cannot detect
+mechanical coasting.
+
+Mapping and Localization are separate launch topologies: SLAM Toolbox owns
+`map -> odom` in Mapping, while `map_server` and AMCL own it in Localization.
+The dashboard reports the current mode but does not hot-swap these processes.
+To change mode, stop the current bringup, then relaunch with `slam:=true` for
+Mapping or with `slam:=false map:=<saved-map.yaml>` for Localization. This also
+prevents two map-to-odometry publishers from running together. Real-robot map
+load, localization, and Home revalidation still require supervised hardware
+validation.
 
 ## Launch
 

@@ -177,6 +177,62 @@
   cursor: crosshair;
 }
 
+.map-manager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  max-width: 520px;
+}
+
+.map-manager h3,
+.map-manager h4,
+.map-manager p {
+  margin: 0;
+}
+
+.map-manager-mode {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-transform: capitalize;
+}
+
+.map-manager-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.map-manager-field input,
+.map-manager-field select {
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-strong);
+  font: inherit;
+}
+
+.map-manager-pose {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.map-manager-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.map-manager-detail {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 @media (max-width: 900px) {
   .map-workspace {
     grid-template-columns: minmax(0, 1fr);

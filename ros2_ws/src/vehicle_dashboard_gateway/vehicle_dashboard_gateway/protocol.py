@@ -65,6 +65,25 @@ def validate_command(message: Any) -> dict[str, Any]:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
 
+    if kind == 'load_map':
+        _exact_keys(message, {'type', 'requestId', 'name'})
+        name = message['name']
+        if not isinstance(name, str) or not name or len(name) > 255:
+            raise ProtocolError('name must be a map filename')
+        return {'type': kind, 'requestId': request_id, 'name': name}
+
+    if kind == 'set_initial_pose':
+        names = ('x', 'y', 'yaw', 'sigma_x', 'sigma_y', 'sigma_yaw')
+        _exact_keys(message, {'type', 'requestId', *names})
+        values = {name: _finite(message[name], name) for name in names}
+        for name in ('sigma_x', 'sigma_y', 'sigma_yaw'):
+            variance = values[name] * values[name]
+            if values[name] <= 0.0 or not math.isfinite(variance) or variance == 0.0:
+                raise ProtocolError(
+                    f'{name} must produce a positive finite covariance variance'
+                )
+        return {'type': kind, 'requestId': request_id, **values}
+
     if kind == 'set_drive_mode':
         _exact_keys(message, {'type', 'requestId', 'mode'})
         if not isinstance(message['mode'], str) or message['mode'] not in {'manual', 'auto'}:

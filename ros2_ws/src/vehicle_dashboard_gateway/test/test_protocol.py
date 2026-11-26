@@ -88,6 +88,30 @@ def test_save_map_is_allowlisted():
         validate_command({**command, 'filename': 'other'})
 
 
+def test_map_load_accepts_a_filename_only():
+    command = {'type': 'load_map', 'requestId': 'map-1', 'name': 'office.yaml'}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='name'):
+        validate_command({'type': 'load_map', 'requestId': 'map-2', 'name': ''})
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'path': '/tmp/office.yaml'})
+
+
+def test_initial_pose_requires_finite_pose_and_positive_finite_uncertainty():
+    command = {
+        'type': 'set_initial_pose', 'requestId': 'pose-1',
+        'x': 1.0, 'y': -2.0, 'yaw': 0.5,
+        'sigma_x': 0.2, 'sigma_y': 0.3, 'sigma_yaw': 0.1,
+    }
+    assert validate_command(command) == command
+    for name, value in (
+        ('sigma_x', 0), ('sigma_y', -1), ('sigma_yaw', 1e-300),
+        ('yaw', math.inf),
+    ):
+        with pytest.raises(ProtocolError):
+            validate_command({**command, name: value})
+
+
 @pytest.mark.parametrize('kind', [
     'start_exploration', 'cancel_exploration', 'pause_exploration',
     'resume_exploration',

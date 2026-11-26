@@ -142,9 +142,8 @@ def _mapping_actions(context):
     # base_footprint and base_link share x/y, so the measured mount wins.
     box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
     navigation = Path(get_package_share_directory('vehicle_navigation'))
-    exploration_clearance = (
-        str(_exploration_clearance(profile, navigation / 'config' / 'nav2_mecanum.yaml'))
-        if explore else ''
+    exploration_clearance = str(
+        _exploration_clearance(profile, navigation / 'config' / 'nav2_mecanum.yaml')
     )
     odom_parameters = {'telemetry_url': f'http://{host}/status', 'use_sim_time': False}
     if drive:

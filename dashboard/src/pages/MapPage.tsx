@@ -1,5 +1,6 @@
 import { DrivePanel } from "../components/DrivePanel";
 import { LidarMotorControl } from "../components/LidarMotorControl";
+import { MapManagerPanel } from "../components/MapManagerPanel";
 import { SaveMapButton } from "../components/SaveMapButton";
 import { MapLocationCard } from "../components/cards/MapLocationCard";
 import type { PageProps } from "./types";
@@ -16,6 +17,9 @@ export function MapPage({
   onLidarMotor,
   onSaveMap,
   explorationState,
+  mapManager,
+  onLoadMap,
+  onSetInitialPose,
 }: PageProps) {
   const mapProps = { source, telemetry, connection, theme };
 
@@ -39,6 +43,13 @@ export function MapPage({
               )}
               {onSaveMap && (
                 <SaveMapButton onSaveMap={onSaveMap} />
+              )}
+              {mode === "robot" && onLoadMap && onSetInitialPose && (
+                <MapManagerPanel
+                  state={mapManager ?? null}
+                  onLoadMap={onLoadMap}
+                  onSetInitialPose={onSetInitialPose}
+                />
               )}
             </>
           }

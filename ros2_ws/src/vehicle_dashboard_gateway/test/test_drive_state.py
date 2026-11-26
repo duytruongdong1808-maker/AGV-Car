@@ -96,6 +96,8 @@ def gateway():
         _last_operator_at=float('-inf'),
         _drive_control=None,
         _home_services={},
+        _home_requires_revalidation=False,
+        _map_catalog_cache_at=float('-inf'),
         _motion_pending=set(), _return_start=None, _goal_handle=None,
         _stop_needed=False, _stop_response=None, _stop_sent_at=float('-inf'),
         _navigation_stop=SimpleNamespace(service_is_ready=lambda: False),
@@ -109,6 +111,7 @@ def gateway():
     )
     for name in (
         '_on_drive_state', '_on_return_home', '_publish_operator_presence', '_handle_command',
+        '_on_set_home_completed',
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',
         '_should_poll_lidar',

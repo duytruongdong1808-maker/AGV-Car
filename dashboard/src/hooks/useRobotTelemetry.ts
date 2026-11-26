@@ -13,6 +13,7 @@ import {
   type DriveCommand,
 } from "../lib/robotDrive";
 import { parseExplorationState } from "../lib/exploration";
+import { parseMapManagerState, type InitialPoseEstimate } from "../lib/mapManager";
 import {
   connectRosGateway,
   type RosGatewayController,
@@ -29,7 +30,7 @@ const DRIVE_STATE_STALE_AFTER_MS = 1_000;
 const MAX_SAMPLES = 90;
 const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
 const DRIVE_COMMAND_TIMEOUT_MS = 4_000;
-// Longer than the gateway's 15 s save_map deadline so its error text arrives first.
+// The map saver takes up to 15 s; map loading has a 10 s server/map-update guard.
 const SAVE_MAP_TIMEOUT_MS = 16_000;
 
 export function applyHardwareMessage(
@@ -70,6 +71,8 @@ export interface RobotTelemetryControls {
   /** ROS sessions only: resolves with an error message, or null on success. */
   sendLidarMotor: (action: LidarMotorAction) => Promise<string | null>;
   saveMap: () => Promise<string | null>;
+  loadMap: (name: string) => Promise<string | null>;
+  setInitialPose: (pose: InitialPoseEstimate) => Promise<string | null>;
   sendDriveCommand: (command: DriveCommand) => Promise<string | null>;
 }
 
@@ -139,6 +142,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               connection: "connected",
               telemetry: null,
               explorationState: null,
+              mapManager: null,
               lastPacketAt: null,
               error: null,
             }));
@@ -185,6 +189,12 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
                   : null;
               if (active)
                 setState((previous) => ({ ...previous, explorationState }));
+              return;
+            }
+            if (message?.type === "map_manager") {
+              const mapManager =
+                message.version === 1 ? parseMapManagerState(message.payload) : null;
+              if (active) setState((previous) => ({ ...previous, mapManager }));
               return;
             }
             if (message?.type === "ack") {
@@ -239,6 +249,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               lidarMotor: null,
               driveState: null,
               explorationState: null,
+              mapManager: null,
               lastPacketAt: null,
               error,
             }));
@@ -258,6 +269,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
           telemetry: null,
           lastPacketAt: null,
           error: "No fresh ROS telemetry",
+          mapManager: null,
         }));
       }, 300);
 
@@ -277,19 +289,40 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       command:
         | DriveCommand
         | { type: "lidar_motor"; action: LidarMotorAction }
-        | { type: "save_map" },
+        | { type: "save_map" }
+        | { type: "load_map"; name: string }
+        | ({ type: "set_initial_pose" } & InitialPoseEstimate),
     ) =>
       new Promise<string | null>((resolve) => {
         nextRequest.current += 1;
         const { type } = command;
         const prefix =
-          type === "lidar_motor" ? "lidar" : type === "save_map" ? "map" : "drive";
+          type === "lidar_motor"
+            ? "lidar"
+            : type === "set_initial_pose"
+              ? "pose"
+              : type === "save_map" || type === "load_map"
+                ? "map"
+                : "drive";
         const requestId = `${prefix}-${nextRequest.current}`;
         const message =
           command.type === "lidar_motor"
             ? { type, requestId, action: command.action }
             : command.type === "save_map"
               ? { type, requestId }
+              : command.type === "load_map"
+                ? { type, requestId, name: command.name }
+                : command.type === "set_initial_pose"
+                  ? {
+                      type,
+                      requestId,
+                      x: command.x,
+                      y: command.y,
+                      yaw: command.yaw,
+                      sigma_x: command.sigma_x,
+                      sigma_y: command.sigma_y,
+                      sigma_yaw: command.sigma_yaw,
+                    }
               : driveMessage(command, requestId);
         const sent = gatewayRef.current?.send(message);
         if (!sent) {
@@ -303,6 +336,8 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
         const timeout =
           type === "save_map"
             ? SAVE_MAP_TIMEOUT_MS
+            : type === "load_map"
+              ? 12_000
             : type === "lidar_motor"
               ? LIDAR_COMMAND_TIMEOUT_MS
               : DRIVE_COMMAND_TIMEOUT_MS;
@@ -322,6 +357,21 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     [sendCommand],
   );
   const saveMap = useCallback(() => sendCommand({ type: "save_map" }), [sendCommand]);
+  const loadMap = useCallback(
+    (name: string) => sendCommand({ type: "load_map", name }),
+    [sendCommand],
+  );
+  const setInitialPose = useCallback(
+    (pose: InitialPoseEstimate) => sendCommand({ type: "set_initial_pose", ...pose }),
+    [sendCommand],
+  );
 
-  return { ...state, sendLidarMotor, saveMap, sendDriveCommand: sendCommand };
+  return {
+    ...state,
+    sendLidarMotor,
+    saveMap,
+    loadMap,
+    setInitialPose,
+    sendDriveCommand: sendCommand,
+  };
 }
