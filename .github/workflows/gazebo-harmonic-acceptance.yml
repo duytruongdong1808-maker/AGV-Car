@@ -85,8 +85,13 @@ jobs:
           fi
           rosdep update
           # ament_python is supplied by colcon-ros, not a rosdep/apt key.
-          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy \
-            --skip-keys=ament_python -r -y
+          if ! rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy \
+            --skip-keys=ament_python -r -y; then
+            echo 'ROS dependency download failed; refreshing apt metadata once before retry.' >&2
+            apt-get update
+            rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy \
+              --skip-keys=ament_python -r -y
+          fi
           rm -rf /var/lib/apt/lists/*
 
       - name: Build and run ROS regression suite
