@@ -3,19 +3,51 @@
 import math
 
 
-def cart_gate_returns(ranges, angle_min, angle_increment, range_min, range_max, pose):
+GATE_X_MIN = 3.55
+GATE_X_MAX = 4.25
+GATE_Y_MIN = -0.94
+GATE_Y_MAX = -0.40
+CART_SCAN_MAX_SKEW_S = 0.15
+SIMULATED_LIDAR_RANGE_NOISE_STDDEV_M = 0.01
+
+
+def cart_position_tolerance(scan_stamp, cart_stamp, cart_speed, range_noise_stddev):
+    """Return a derived position tolerance, or None for a stale cart pose."""
+    stamp_skew = abs(scan_stamp - cart_stamp)
+    if stamp_skew > CART_SCAN_MAX_SKEW_S:
+        return None
+    return cart_speed * stamp_skew + 3.0 * range_noise_stddev
+
+
+def cart_gate_returns(
+    ranges, angle_min, angle_increment, range_min, range_max, pose,
+    cart_position, cart_radius, position_tolerance=0.0,
+):
+    """Count scan endpoints on the live cart while its center is in the gate.
+
+    The cart odometry is test-only Gazebo ground truth. Correlating the scan
+    returns against it prevents fixed rack returns in the gate area from
+    releasing the simulated robot.
+    """
     x, y, yaw = pose
+    cart_x, cart_y = cart_position
     hits = 0
     received_valid_range = False
+    cart_in_gate = (
+        GATE_X_MIN <= cart_x <= GATE_X_MAX
+        and GATE_Y_MIN <= cart_y <= GATE_Y_MAX
+    )
+    cart_scan_radius = cart_radius + position_tolerance
     for index, distance in enumerate(ranges):
         if not range_min <= distance <= range_max:
             continue
         received_valid_range = True
+        if not cart_in_gate:
+            continue
         angle = yaw + angle_min + index * angle_increment
         hit_x = x + distance * math.cos(angle)
         hit_y = y + distance * math.sin(angle)
-        # Below the aisle, where the cart moves east and away from the crossing.
-        if 3.55 <= hit_x <= 4.25 and -0.94 <= hit_y <= -0.40:
+        if math.hypot(hit_x - cart_x, hit_y - cart_y) <= cart_scan_radius:
             hits += 1
     return hits if received_valid_range else None
 

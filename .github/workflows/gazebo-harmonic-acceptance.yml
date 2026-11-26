@@ -103,6 +103,7 @@ jobs:
           colcon test --parallel-workers 2 --event-handlers console_direct+
           colcon test-result --verbose
           cd ..
+          python3 scripts/test/test_warehouse_yield.py
           python3 -m pytest -q scripts/test/test_frontier_acceptance.py
 
       - name: Run Gazebo acceptance suites
