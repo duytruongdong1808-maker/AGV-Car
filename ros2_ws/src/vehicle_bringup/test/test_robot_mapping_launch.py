@@ -40,6 +40,7 @@ def _context(**overrides):
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
+        'slam': 'true', 'map': '', 'readiness_timeout': '60.0',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
@@ -67,6 +68,11 @@ def _actions(module, context, real_profile=False):
     with patch.object(module, 'Node', side_effect=lambda **kw: ('node', kw)), \
             patch.object(module, 'ExecuteProcess', side_effect=lambda **kw: ('process', kw)), \
             patch.object(module, 'IncludeLaunchDescription', side_effect=include), \
+            patch.object(module, 'OnProcessExit', side_effect=lambda **kw: kw), \
+            patch.object(
+                module, 'RegisterEventHandler',
+                side_effect=lambda event: ('handler', event),
+            ), \
             patch.object(module, 'get_package_share_directory', side_effect=share), \
             patch.object(module, 'footprint_parameters', side_effect=footprint):
         return module._mapping_actions(context)
@@ -106,7 +112,9 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     assert nodes['drive_bridge']['parameters'] == [{
         'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
     }]
-    assert nodes['return_home']['parameters'] == [{'use_sim_time': False, 'nav2': False}]
+    assert nodes['return_home']['parameters'] == [{
+        'use_sim_time': False, 'nav2': False, 'localization_mode': 'slam',
+    }]
     mux = nodes['twist_mux']
     assert Path(mux['parameters'][0]) == Path('/share/config/twist_mux.yaml')
     assert mux['parameters'][1] == {'use_sim_time': False}
@@ -121,12 +129,49 @@ def test_nav2_requires_drive(mapping_module):
 def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     actions = _actions(mapping_module, _context(drive='true', nav2='true'))
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
-    assert includes[-1] == {
+    assert includes[-1]['robot_mode'] == 'robot'
+    handler = next(args for kind, args in actions if kind == 'handler')
+    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    assert dict(navigation[1]['launch_arguments']) == {
         'use_sim_time': 'false', 'real_robot': 'true',
         'robot_params_file': str(Path('/share/config/robot/robot_params_real.yaml')),
+        'slam': 'true',
     }
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
-    assert nodes['return_home']['parameters'] == [{'use_sim_time': False, 'nav2': True}]
+    assert nodes['return_home']['parameters'] == [{
+        'use_sim_time': False, 'nav2': True, 'localization_mode': 'slam',
+    }]
+
+
+def test_saved_map_localization_loads_amcl_without_starting_slam(tmp_path, mapping_module):
+    image = tmp_path / 'saved.pgm'
+    image.write_bytes(b'P5\n1 1\n255\n\\x00')
+    map_yaml = tmp_path / 'saved.yaml'
+    map_yaml.write_text('image: saved.pgm\nresolution: 0.05\norigin: [0, 0, 0]\n')
+
+    actions = _actions(mapping_module, _context(
+        drive='true', nav2='true', slam='false', map=str(map_yaml),
+    ))
+    includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
+    assert any(args.get('map') == str(map_yaml) for args in includes)
+    assert not any('slam_params_file' in args for args in includes)
+    gate = next(args for kind, args in actions if kind == 'node'
+                and args['executable'] == 'readiness_gate.py')
+    assert '--mode' in gate['arguments']
+    assert gate['arguments'][gate['arguments'].index('--mode') + 1] == 'real_localization'
+    assert '--wait-for-initial-pose' in gate['arguments']
+    handler = next(args for kind, args in actions if kind == 'handler')
+    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    assert dict(navigation[1]['launch_arguments'])['slam'] == 'false'
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    assert nodes['return_home']['parameters'][0]['localization_mode'] == 'amcl'
+
+
+def test_localization_requires_existing_map_and_image(tmp_path, mapping_module):
+    map_yaml = tmp_path / 'saved.yaml'
+    map_yaml.write_text('image: missing.pgm\nresolution: 0.05\n')
+    with pytest.raises(ValueError, match='map image does not exist'):
+        _actions(mapping_module, _context(slam='false', map=str(map_yaml)))
 
 
 def test_robot_mapping_filters_footprint_before_slam(mapping_module):

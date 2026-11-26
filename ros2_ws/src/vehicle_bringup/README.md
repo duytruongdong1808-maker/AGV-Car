@@ -50,12 +50,30 @@ ros2 launch vehicle_bringup robot_mapping.launch.py \
   drive:=true nav2:=true rviz:=false
 ```
 
+To localize on an existing map, pass `slam:=false` and the saved map YAML:
+
+```bash
+ros2 launch vehicle_bringup robot_mapping.launch.py \
+  robot_host:=<robot IP> drive:=true nav2:=true slam:=false \
+  map:=/absolute/path/to/map.yaml rviz:=true
+```
+
+The launch validates the YAML and its local image, starts map server and AMCL,
+then waits for a fresh scan, odometry/TF, map, active AMCL and `map -> odom`
+before starting Nav2. It does not inject a guessed pose. In RViz, use **2D Pose
+Estimate** after the map appears; loading the map and setting the pose do not
+send a movement goal. Nav2 goals remain rejected until the live robot and
+navigation readiness checks also pass.
+
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `robot_host` | `orc-k2.local` | Robot IP or name (use the IP without mDNS) |
 | `lidar_xyz`, `lidar_rpy` | empty | Together override the mount from `robot_params_real.yaml`, relative to `base_footprint` (metres and radians) |
 | `drive` | `false` | twist_mux + `drive_bridge` (authenticated UDP link; owns `/odom`/TF) + `return_home` supervisor |
-| `nav2` | `false` | Nav2 on the live SLAM map with the real footprint and limits; requires `drive:=true` |
+| `slam` | `true` | `true` starts SLAM Toolbox; `false` selects AMCL on `map:=...` |
+| `map` | empty | Existing map YAML required when `slam:=false` |
+| `nav2` | `false` | Start Nav2 after the real scan/TF/localization readiness gate; requires `drive:=true` |
+| `readiness_timeout` | `60.0` | Seconds to wait for map, sensors, localization and TF before startup fails |
 | `secret_file` | `~/.config/orc_k2/drive_link_secret` | Drive-link secret (same as the firmware's `ORC_DRIVE_LINK_SECRET`) |
 | `static_directory` | empty | Built dashboard served by the gateway (503 without it) |
 | `maps_directory` | `~/maps` | Where the dashboard's Save map writes |
@@ -111,9 +129,24 @@ The gate requires a well-formed, non-empty `/scan` receipt within the last
 positive-infinity no-return samples are valid. The receipt clock uses monotonic
 time, so freshness remains meaningful before `/clock` starts.
 
-The checks cover the active drivetrain/controller path, LiDAR scan, required TF
-chain, map availability and `map -> odom` ownership appropriate to mapping or
-localization mode.
+Simulation checks cover active controllers, LiDAR scan, required TF chain, map
+availability and `map -> odom` ownership. The real-robot startup check omits
+simulation controller-manager/base-link assumptions; localization mode waits
+for an operator-provided initial pose before Nav2 starts. The real goal proxy
+accepts a Dashboard/RViz goal only with a fresh armed link, firmware Auto lock,
+fresh hardware health, fresh stamped LiDAR and odometry, a usable map, current
+localization/TF, every configured Nav2 lifecycle server active, and no firmware
+safety stop or low battery. It cancels an active goal and sends zero velocity
+when a required live condition is lost. Return Home keeps its current operator
+disconnect policy and does not require Auto lock, but it uses the same link,
+sensor, map, localization, Nav2, and safety checks; it will not run as LiDAR
+recovery when LiDAR data is absent or stale.
+
+The 7.2 V autonomous battery threshold matches the existing firmware profile.
+The ROS gate is conservative and may stop earlier than firmware's two-second
+low-voltage hold. The system has no independent physical E-stop. Dashboard
+STOP, firmware interlocks, and PS4 Cross are software paths; keep an operator
+at the power cutoff during hardware validation.
 
 ## Build and test
 

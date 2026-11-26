@@ -60,6 +60,20 @@ connection is lost.
 - Fronts `NavigateToPose` on `/navigate_to_pose` (Nav2 itself is remapped to
   `/robot/nav2/navigate_to_pose`) and gates Nav2's smoothed velocity into
   `/robot/nav2/cmd_vel_limited` before Collision Monitor.
+- For external Dashboard/RViz goals, requires fresh `/robot/drive_state`, the
+  firmware's `auto_locked` flag, healthy `/robot/hardware_status`, fresh stamped
+  `/scan` and `/odom`, a usable `/map`, an active SLAM Toolbox or AMCL localizer,
+  current TF, every configured Nav2 lifecycle node active, and the Nav2 action
+  server. A lost requirement cancels the goal and publishes zero velocity.
+- The existing Return Home policy does not require Auto lock so its current
+  manual recovery behavior remains available. It still requires all link,
+  sensor, map, localization, lifecycle, and firmware safety checks. PS4 manual
+  recovery is only a manual override; it does not provide LiDAR obstacle
+  avoidance when scan data is missing.
+- The 7.2 V autonomous battery gate matches the firmware profile and is
+  deliberately conservative. This system has no independent physical E-stop;
+  Dashboard STOP and PS4 Cross are software paths, so keep an operator at the
+  power cutoff during vehicle tests.
 - Publishes `/robot/return_home_state` (2 Hz, JSON v1: `home`, `returning`,
   `reason`); services `/robot/return_home/start`, `/robot/return_home/cancel`,
   `/robot/return_home/set_home`, `/robot/navigation/stop`.

@@ -22,18 +22,34 @@ from typing import Any
 
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Twist
+from lifecycle_msgs.msg import State
+from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import NavigateToPose
 from nav2_msgs.msg import SpeedLimit
+from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import qos_profile_sensor_data
 from rclpy.task import Future
 from rclpy.time import Time
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from .navigation_readiness import (
+    DRIVE_STATE_FIELDS,
+    fresh_message_stamp,
+    NAV2_LIFECYCLE_NODES,
+    navigation_readiness_missing,
+    usable_drive_status,
+    usable_map,
+    usable_odometry,
+    usable_scan,
+)
 from .return_home import ReturnHomePolicy
 
 # Match the firmware remote envelope (hardware_map.h kRemoteMax*): below about
@@ -59,9 +75,28 @@ class ReturnHomeNode(Node):
         """Set up return policy, velocity gate, and optional Nav2 action proxy."""
         super().__init__('return_home')
         nav2 = self.declare_parameter('nav2', False).value
+        self._localization_mode = self.declare_parameter('localization_mode', 'slam').value
+        if self._localization_mode not in {'slam', 'amcl'}:
+            raise ValueError('localization_mode must be slam or amcl')
         self._policy = ReturnHomePolicy()
         self._drive: dict = {}
         self._drive_at = -math.inf
+        self._hardware_status: dict | None = None
+        self._hardware_at = -math.inf
+        self._hardware_age_s = math.inf
+        self._scan_valid = False
+        self._scan_at = -math.inf
+        self._scan_age_s = math.inf
+        self._odometry_valid = False
+        self._odometry_at = -math.inf
+        self._odometry_age_s = math.inf
+        self._map_valid = False
+        self._localization_guard: dict | None = None
+        self._localization_guard_at: float | None = None
+        self._lifecycle_clients: dict[str, Any] = {}
+        self._lifecycle_pending: dict[str, Any] = {}
+        self._lifecycle_pending_at: dict[str, float] = {}
+        self._lifecycle_states: dict[str, tuple[bool, float]] = {}
         self._present_until = -math.inf
         self._goal: _Goal | None = None
         self._tf = Buffer()
@@ -80,6 +115,32 @@ class ReturnHomeNode(Node):
             )
             self._velocity = self.create_publisher(Twist, '/robot/nav2/cmd_vel_limited', 1)
             self.create_subscription(Twist, '/cmd_vel_smoothed', self._on_velocity, 1)
+            names = set(NAV2_LIFECYCLE_NODES)
+            if self._localization_mode == 'slam':
+                names.add('slam_toolbox')
+            else:
+                names.update({'map_server', 'amcl'})
+            self._lifecycle_clients = {
+                name: self.create_client(GetState, f'/{name}/get_state')
+                for name in sorted(names)
+            }
+            map_qos = QoSProfile(
+                depth=1,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            )
+            self.create_subscription(LaserScan, '/scan', self._on_scan,
+                                     qos_profile_sensor_data)
+            self.create_subscription(Odometry, '/odom', self._on_odometry,
+                                     qos_profile_sensor_data)
+            self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
+            self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
+            if self._localization_mode == 'amcl':
+                self.create_subscription(
+                    String, '/localization_guard/state', self._on_localization_guard,
+                    QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+                )
+            self.create_timer(0.5, self._poll_lifecycle)
         self.create_subscription(String, '/robot/drive_state', self._on_drive, 1)
         self.create_subscription(Bool, '/robot/operator_present', self._on_operator, 1)
         self.create_service(Trigger, '/robot/return_home/start', self._start)
@@ -95,24 +156,184 @@ class ReturnHomeNode(Node):
         except TransformException:
             return None
         stamp = Time.from_msg(sample.header.stamp)
-        if self.get_clock().now().nanoseconds - stamp.nanoseconds > 1_000_000_000:
+        age_ns = self.get_clock().now().nanoseconds - stamp.nanoseconds
+        if age_ns < -100_000_000 or age_ns > 1_000_000_000:
             return None
         p, q = sample.transform.translation, sample.transform.rotation
+        if not all(math.isfinite(value) for value in (p.x, p.y, q.x, q.y, q.z, q.w)):
+            return None
+        if q.x**2 + q.y**2 + q.z**2 + q.w**2 <= 1e-12:
+            return None
         yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y**2 + q.z**2))
         return {'x': p.x, 'y': p.y, 'yaw': yaw}
+
+    def _on_scan(self, message: LaserScan) -> None:
+        now_ros = self.get_clock().now().nanoseconds * 1e-9
+        stamp_ros = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+        self._scan_valid = (
+            message.header.frame_id == 'lidar_link'
+            and math.isfinite(message.scan_time) and message.scan_time > 0.0
+            and math.isfinite(message.time_increment) and message.time_increment >= 0.0
+            and fresh_message_stamp(stamp_ros, now_ros, 1.5)
+            and usable_scan(
+                message.ranges, message.angle_min, message.angle_max,
+                message.angle_increment, message.range_min, message.range_max,
+            )
+        )
+        self._scan_at = time.monotonic() if self._scan_valid else -math.inf
+        self._scan_age_s = max(0.0, now_ros - stamp_ros) if self._scan_valid else math.inf
+
+    def _on_odometry(self, message: Odometry) -> None:
+        now_ros = self.get_clock().now().nanoseconds * 1e-9
+        stamp_ros = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+        self._odometry_valid = (
+            usable_odometry(message)
+            and fresh_message_stamp(stamp_ros, now_ros, 0.45)
+        )
+        self._odometry_at = time.monotonic() if self._odometry_valid else -math.inf
+        self._odometry_age_s = max(0.0, now_ros - stamp_ros) if self._odometry_valid else math.inf
+
+    def _on_map(self, message: OccupancyGrid) -> None:
+        self._map_valid = usable_map(message)
+
+    def _on_hardware_status(self, message: String) -> None:
+        try:
+            sample = json.loads(message.data)
+            age = sample['age_s']
+            status = sample['status']
+            valid = (
+                isinstance(sample, dict)
+                and type(sample.get('version')) is int and sample['version'] == 1
+                and type(age) in (int, float) and math.isfinite(age) and age >= 0.0
+                and isinstance(status, dict)
+            )
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            valid = False
+        if not valid:
+            self._hardware_status = None
+            self._hardware_age_s = math.inf
+            self._hardware_at = -math.inf
+            return
+        self._hardware_status = status
+        self._hardware_age_s = float(age)
+        self._hardware_at = time.monotonic()
+
+    def _on_localization_guard(self, message: String) -> None:
+        try:
+            sample = json.loads(message.data)
+            valid = (
+                isinstance(sample, dict)
+                and type(sample.get('lost')) is bool
+                and all(type(sample.get(name)) in (int, float)
+                        and math.isfinite(sample[name]) and sample[name] >= 0.0
+                        for name in ('xy_std_m', 'yaw_std_rad'))
+            )
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            valid = False
+        self._localization_guard = sample if valid else None
+        self._localization_guard_at = time.monotonic() if valid else None
+
+    def _poll_lifecycle(self) -> None:
+        now = time.monotonic()
+        for name, client in self._lifecycle_clients.items():
+            pending = self._lifecycle_pending.get(name)
+            if pending is not None and not pending.done():
+                if now - self._lifecycle_pending_at.get(name, now) <= 1.5:
+                    continue
+                self._lifecycle_pending.pop(name, None)
+                self._lifecycle_pending_at.pop(name, None)
+                pending.cancel()
+                self._lifecycle_states[name] = (False, now)
+            elif pending is not None:
+                self._lifecycle_pending.pop(name, None)
+                self._lifecycle_pending_at.pop(name, None)
+            if not client.service_is_ready():
+                continue
+            try:
+                future = client.call_async(GetState.Request())
+            except Exception as exc:
+                self.get_logger().warning(f'Cannot query /{name}/get_state: {exc}')
+                self._lifecycle_states[name] = (False, time.monotonic())
+                continue
+            self._lifecycle_pending[name] = future
+            self._lifecycle_pending_at[name] = now
+            future.add_done_callback(
+                lambda result, node=name: self._on_lifecycle_state(node, result)
+            )
+
+    def _on_lifecycle_state(self, name: str, future: Any) -> None:
+        if self._lifecycle_pending.get(name) is not future:
+            return
+        try:
+            active = future.result().current_state.id == State.PRIMARY_STATE_ACTIVE
+        except Exception:
+            active = False
+        self._lifecycle_states[name] = (active, time.monotonic())
+        self._lifecycle_pending.pop(name, None)
+        self._lifecycle_pending_at.pop(name, None)
+
+    def _lifecycle_active(self, names: set[str]) -> bool:
+        now = time.monotonic()
+        return all(
+            name in self._lifecycle_states
+            and self._lifecycle_states[name][0]
+            and 0.0 <= now - self._lifecycle_states[name][1] <= 1.5
+            for name in names
+        )
+
+    def _navigation_missing(self, require_auto_locked: bool) -> tuple[str, ...]:
+        """Fail closed unless the live robot, localizer, TF, and Nav2 are ready."""
+        now = time.monotonic()
+        localizer_names = (
+            {'slam_toolbox'} if self._localization_mode == 'slam'
+            else {'map_server', 'amcl'}
+        )
+        tf_ready = self._pose() is not None and all(
+            self._tf.can_transform(target, source, Time())
+            for target, source in (
+                ('map', 'odom'), ('odom', 'base_footprint'),
+                ('base_footprint', 'lidar_link'),
+            )
+        )
+        return navigation_readiness_missing(
+            now=now,
+            drive=self._drive,
+            drive_at=self._drive_at,
+            hardware_status=self._hardware_status,
+            hardware_at=self._hardware_at,
+            hardware_age_s=self._hardware_age_s,
+            scan_valid=self._scan_valid,
+            scan_at=self._scan_at,
+            scan_age_s=self._scan_age_s,
+            odometry_valid=self._odometry_valid,
+            odometry_at=self._odometry_at,
+            odometry_age_s=self._odometry_age_s,
+            map_valid=self._map_valid,
+            localization_mode=self._localization_mode,
+            localizer_active=self._lifecycle_active(localizer_names),
+            localization_guard=self._localization_guard,
+            localization_guard_at=self._localization_guard_at,
+            transforms_ready=tf_ready,
+            nav2_active=self._lifecycle_active(set(NAV2_LIFECYCLE_NODES)),
+            action_ready=(self._downstream is not None
+                          and self._downstream.server_is_ready()),
+            require_auto_locked=require_auto_locked,
+        )
 
     def _on_drive(self, message: String) -> None:
         try:
             sample = json.loads(message.data)
-            loss, rtt = sample['loss'], sample['rtt_ms_p95']
-            if (type(sample['version']) is not int or sample['version'] != 2
-                    or type(sample['armed']) is not bool
-                    or not isinstance(sample['stop_reason'], str)
-                    or type(loss) not in (int, float) or not 0 <= loss <= 1
-                    or (rtt is not None and (type(rtt) not in (int, float)
-                                             or not math.isfinite(rtt) or rtt < 0))):
-                return
+            if not usable_drive_status(sample):
+                raise ValueError('invalid drive status')
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            self._drive = {}
+            self._drive_at = -math.inf
+            self._evaluate()
+            return
+        if sample.keys() != DRIVE_STATE_FIELDS:
+            self._drive = {}
+            self._drive_at = -math.inf
+            self._evaluate()
             return
         self._drive = sample
         self._drive_at = time.monotonic()
@@ -141,6 +362,16 @@ class ReturnHomeNode(Node):
             self._stop_goal()
             if was_returning:
                 self._publish()
+        goal = getattr(self, '_goal', None)
+        if goal is not None and not goal.cancel and getattr(self, '_downstream', None) is not None:
+            require_auto_locked = goal.dashboard is not None and not self._policy.returning
+            missing = self._navigation_missing(require_auto_locked)
+            if missing:
+                self.get_logger().warning(
+                    'Navigation readiness lost; stopping active goal: ' + ', '.join(missing),
+                    throttle_duration_sec=2.0,
+                )
+                self._stop_goal()
         if reason is not None:
             error = self._begin_return(reason)
             if error is not None:
@@ -160,6 +391,9 @@ class ReturnHomeNode(Node):
     def _begin_return(self, reason: str) -> str | None:
         if self._downstream is None or not self._downstream.server_is_ready():
             return 'Nav2 navigate_to_pose action is unavailable'
+        missing = self._navigation_missing(require_auto_locked=False)
+        if missing:
+            return 'Navigation readiness failed: ' + ', '.join(missing)
         error = self._policy.start(reason)
         if error is None:
             self._publish()
@@ -198,9 +432,15 @@ class ReturnHomeNode(Node):
         return response
 
     def _admit_goal(self, _) -> GoalResponse:
+        missing = self._navigation_missing(require_auto_locked=True)
         if (self._policy.armed and not self._policy.returning and self._goal is None
-                and self._downstream.server_is_ready()):
+                and not missing):
             return GoalResponse.ACCEPT
+        if missing:
+            self.get_logger().warning(
+                'Rejected navigation goal; readiness missing: ' + ', '.join(missing),
+                throttle_duration_sec=2.0,
+            )
         return GoalResponse.REJECT
 
     def _accept_goal(self, handle) -> None:
@@ -219,7 +459,11 @@ class ReturnHomeNode(Node):
         return CancelResponse.ACCEPT
 
     def _send_home_if_idle(self) -> None:
-        if self._goal is not None:
+        if self._goal is not None or not self._policy.returning:
+            return
+        missing = self._navigation_missing(require_auto_locked=False)
+        if missing:
+            self._fail_return('Navigation readiness failed: ' + ', '.join(missing))
             return
         target = self._policy.take_goal()
         if target is None:
@@ -235,6 +479,17 @@ class ReturnHomeNode(Node):
 
     def _send(self, goal: _Goal, request) -> None:
         self._goal = goal
+        if self._downstream is None:
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            return
+        missing = self._navigation_missing(
+            require_auto_locked=goal.dashboard is not None and not self._policy.returning
+        )
+        if missing:
+            self.get_logger().warning('Navigation readiness lost before goal send: '
+                                      + ', '.join(missing))
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            return
 
         def feedback(message):
             if goal.dashboard is not None and not goal.cancel and goal.dashboard.is_active:
@@ -287,6 +542,14 @@ class ReturnHomeNode(Node):
             self._publish()
         self._send_home_if_idle()
 
+    def _fail_return(self, reason: str) -> None:
+        self.get_logger().warning(f'Return home stopped: {reason}')
+        self._policy.finish('failed')
+        self._stop_goal()
+        if self._disarm.service_is_ready():
+            self._disarm.call_async(Trigger.Request())
+        self._publish()
+
     def _stop_goal(self) -> None:
         goal = self._goal
         if goal is not None and not goal.cancel:
@@ -303,7 +566,13 @@ class ReturnHomeNode(Node):
 
     def _on_velocity(self, velocity: Twist) -> None:
         goal = self._goal
-        if not self._policy.armed or goal is None or goal.cancel or goal.handle is None:
+        if (not self._policy.armed or goal is None or goal.cancel or goal.handle is None):
+            self._velocity.publish(Twist())
+            return
+        require_auto_locked = goal.dashboard is not None and not self._policy.returning
+        missing = self._navigation_missing(require_auto_locked)
+        if missing:
+            self._stop_goal()
             self._velocity.publish(Twist())
             return
         # The smoother bounds each axis. Bound the vector and recovery motions

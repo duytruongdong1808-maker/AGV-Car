@@ -1,0 +1,213 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Regression coverage for real-robot Nav2 admission and runtime gates."""
+
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from vehicle_robot_link.navigation_readiness import (
+    fresh_message_stamp,
+    NAV2_LIFECYCLE_NODES,
+    navigation_readiness_missing,
+    usable_map,
+    usable_odometry,
+    usable_scan,
+)
+
+
+def _map(*, data=(0, 100), width=2, height=1, yaw=0.0):
+    return SimpleNamespace(
+        info=SimpleNamespace(
+            width=width,
+            height=height,
+            resolution=0.05,
+            origin=SimpleNamespace(
+                position=SimpleNamespace(x=1.0, y=-2.0, z=0.0),
+                orientation=SimpleNamespace(
+                    x=0.0, y=0.0, z=math.sin(yaw / 2), w=math.cos(yaw / 2),
+                ),
+            ),
+        ),
+        data=list(data),
+    )
+
+
+def _odom(frame='odom', child='base_footprint'):
+    return SimpleNamespace(
+        header=SimpleNamespace(frame_id=frame),
+        child_frame_id=child,
+        pose=SimpleNamespace(pose=SimpleNamespace(
+            position=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            orientation=SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0),
+        )),
+        twist=SimpleNamespace(twist=SimpleNamespace(
+            linear=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            angular=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        )),
+    )
+
+
+def _hardware(**overrides):
+    return {
+        'state': 'ready',
+        'fault': 'none',
+        'stop_reason': 'none',
+        'control': {'snapshot_stale': False},
+        'calibration': {'drive_ready': True, 'odometry_ready': True},
+        'hardware': {
+            'motor_driver': True,
+            'motor_driver_io_ok': True,
+            'imu': True,
+            'heartbeat': True,
+            'loop_task_watchdog': True,
+        },
+        'battery_v': 7.8,
+        **overrides,
+    }
+
+
+def _drive(**overrides):
+    return {
+        'version': 2,
+        'linked': True,
+        'armed': True,
+        'auto_locked': True,
+        'lease_age_ms': 10,
+        'stop_reason': 'none',
+        'rtt_ms_p95': 20.0,
+        'loss': 0.0,
+        'state_age_s': 0.05,
+        'boot_id': 4,
+        **overrides,
+    }
+
+
+def _ready(**overrides):
+    values = {
+        'now': 100.0,
+        'drive': _drive(),
+        'drive_at': 100.0,
+        'hardware_status': _hardware(),
+        'hardware_at': 100.0,
+        'hardware_age_s': 0.1,
+        'scan_valid': True,
+        'scan_at': 100.0,
+        'scan_age_s': 0.05,
+        'odometry_valid': True,
+        'odometry_at': 100.0,
+        'odometry_age_s': 0.05,
+        'map_valid': True,
+        'localization_mode': 'slam',
+        'localizer_active': True,
+        'localization_guard': None,
+        'localization_guard_at': None,
+        'transforms_ready': True,
+        'nav2_active': True,
+        'action_ready': True,
+        'require_auto_locked': True,
+    }
+    values.update(overrides)
+    return navigation_readiness_missing(**values)
+
+
+def test_complete_fresh_robot_stack_is_ready_for_dashboard_navigation():
+    assert _ready() == ()
+
+
+def test_return_home_keeps_manual_recovery_policy_without_auto_lock_bypass():
+    assert _ready(
+        drive=_drive(auto_locked=False), require_auto_locked=False,
+    ) == ()
+    assert _ready(drive=_drive(auto_locked=False)) == ('Auto lock is not active',)
+
+
+@pytest.mark.parametrize('changes, expected', [
+    ({'drive': None}, 'fresh armed drive link'),
+    ({'drive_at': 98.9}, 'fresh armed drive link'),
+    ({'now': 100.2, 'drive': _drive(state_age_s=0.9)}, 'fresh armed drive link'),
+    ({'drive': _drive(linked=False)}, 'fresh armed drive link'),
+    ({'drive': _drive(armed=False)}, 'fresh armed drive link'),
+    ({'drive': _drive(stop_reason='proximity_stop')}, 'drive safety stop'),
+    ({'hardware_at': 98.4}, 'fresh hardware status'),
+    ({'hardware_age_s': 2.0}, 'fresh hardware status'),
+    ({'now': 100.2, 'hardware_age_s': 1.4}, 'fresh hardware status'),
+    ({'hardware_status': _hardware(fault='motor-driver')}, 'hardware interlock or low battery'),
+    ({'hardware_status': _hardware(battery_v=7.1)}, 'hardware interlock or low battery'),
+    ({'scan_at': 98.4}, 'fresh usable LiDAR scan'),
+    ({'now': 100.2, 'scan_age_s': 1.4}, 'fresh usable LiDAR scan'),
+    ({'odometry_at': 99.5}, 'fresh valid odometry'),
+    ({'now': 100.1, 'odometry_age_s': 0.4}, 'fresh valid odometry'),
+    ({'map_valid': False}, 'usable occupancy map'),
+    ({'localizer_active': False}, 'active localization and TF'),
+    ({'transforms_ready': False}, 'active localization and TF'),
+    ({'nav2_active': False}, 'all required Nav2 lifecycle nodes active'),
+    ({'action_ready': False}, 'Nav2 goal action available'),
+])
+def test_each_required_readiness_input_fails_closed(changes, expected):
+    assert expected in _ready(**changes)
+
+
+def test_amcl_requires_a_fresh_non_lost_localization_guard_state():
+    assert _ready(localization_mode='amcl') == ('healthy AMCL localization estimate',)
+    assert _ready(
+        localization_mode='amcl', localization_guard={'lost': False},
+        localization_guard_at=100.0,
+    ) == ()
+    assert _ready(
+        localization_mode='amcl', localization_guard={'lost': True},
+        localization_guard_at=100.0,
+    ) == ('healthy AMCL localization estimate',)
+    assert _ready(
+        localization_mode='amcl', localization_guard={'lost': False},
+        localization_guard_at=97.9,
+    ) == ('healthy AMCL localization estimate',)
+
+
+def test_scan_validator_accepts_valid_returns_and_no_return_ranges():
+    assert usable_scan([1.2, float('inf'), float('nan')], -1.0, 1.0, 0.1, 0.1, 10.0)
+    assert not usable_scan([float('nan'), float('nan')], -1.0, 1.0, 0.1, 0.1, 10.0)
+    assert not usable_scan([0.05, 10.1], -1.0, 1.0, 0.1, 0.1, 10.0)
+
+
+def test_map_validator_handles_rotated_origins_and_rejects_invalid_grids():
+    assert usable_map(_map(yaw=0.7))
+    assert not usable_map(_map(data=(-1, 100)))
+    assert not usable_map(_map(width=0))
+    assert not usable_map(_map(data=(0,), width=2))
+
+
+def test_odometry_validator_requires_finite_values_and_expected_frames():
+    assert usable_odometry(_odom())
+    assert not usable_odometry(_odom(frame='map'))
+    invalid = _odom()
+    invalid.twist.twist.linear.x = float('nan')
+    assert not usable_odometry(invalid)
+
+
+def test_sensor_acquisition_stamps_reject_stale_and_far_future_messages():
+    assert fresh_message_stamp(99.75, 100.0, 0.45)
+    assert not fresh_message_stamp(99.5, 100.0, 0.45)
+    assert fresh_message_stamp(100.05, 100.0, 0.45)
+    assert not fresh_message_stamp(100.2, 100.0, 0.45)
+
+
+def test_nav2_gate_covers_lifecycle_nodes_without_extra_command_authority():
+    assert {
+        'controller_server', 'smoother_server', 'planner_server', 'route_server',
+        'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
+        'waypoint_follower', 'docking_server',
+    } <= NAV2_LIFECYCLE_NODES

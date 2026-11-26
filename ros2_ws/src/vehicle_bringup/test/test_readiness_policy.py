@@ -17,6 +17,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import sys
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -97,3 +99,50 @@ def test_empty_or_unusable_scan_does_not_refresh_readiness(scan):
 def test_scan_freshness_rejects_invalid_timeout(timeout):
     with pytest.raises(ValueError, match='finite and positive'):
         ScanFreshness(timeout)
+
+
+def _real_gate_fixture(mode, *, amcl_active=False, transforms=None):
+    pytest.importorskip('rclpy')
+    from readiness_gate import ReadinessGate
+
+    now = time.monotonic()
+    scan = ScanFreshness()
+    observe_valid_scan(scan, now)
+    transform_set = set(transforms or {
+        ('base_footprint', 'lidar_link'),
+        ('odom', 'base_footprint'),
+        ('map', 'odom'),
+    })
+    published_initial_poses = []
+    gate = SimpleNamespace(
+        mode=mode,
+        require_controllers=not mode.startswith('real_'),
+        wait_for_initial_pose=mode == 'real_localization',
+        controllers_active=False,
+        scan_freshness=scan,
+        map_received=True,
+        amcl_active=amcl_active,
+        initial_pose_published=published_initial_poses,
+        _can_transform=lambda target, source: (target, source) in transform_set,
+        _publish_initial_pose=lambda: published_initial_poses.append(True),
+    )
+    return ReadinessGate, gate, published_initial_poses
+
+
+def test_real_mapping_gate_does_not_require_sim_controllers_or_base_link():
+    readiness_gate, gate, _ = _real_gate_fixture('real_mapping')
+
+    assert readiness_gate._missing_requirements(gate) == []
+
+
+def test_real_localization_waits_for_operator_initial_pose():
+    readiness_gate, gate, published = _real_gate_fixture(
+        'real_localization', amcl_active=True,
+        transforms={
+            ('base_footprint', 'lidar_link'),
+            ('odom', 'base_footprint'),
+        },
+    )
+
+    assert readiness_gate._missing_requirements(gate) == ['TF map -> odom']
+    assert published == []

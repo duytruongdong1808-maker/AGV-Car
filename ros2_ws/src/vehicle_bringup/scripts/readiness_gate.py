@@ -14,7 +14,7 @@
 # limitations under the License.
 
 """
-Fail-fast readiness gate for the simulated robot stack.
+Fail-fast readiness gate for the simulated and Wi-Fi connected robot stacks.
 
 The gate exits zero only after the drivetrain, lidar and transform chain are
 usable. In localization mode it also publishes the configured initial pose so
@@ -57,9 +57,12 @@ class ReadinessGate(Node):
         initial_pose_x: float,
         initial_pose_y: float,
         initial_pose_yaw: float,
+        wait_for_initial_pose: bool = False,
     ) -> None:
         super().__init__('readiness_gate')
         self.mode = mode
+        self.require_controllers = not mode.startswith('real_')
+        self.wait_for_initial_pose = wait_for_initial_pose
         self.deadline = time.monotonic() + timeout
         self.initial_pose = (
             initial_pose_x,
@@ -69,7 +72,7 @@ class ReadinessGate(Node):
         self.exit_code: int | None = None
         self.scan_freshness = ScanFreshness()
         self.map_received = False
-        self.controllers_active = False
+        self.controllers_active = not self.require_controllers
         self.amcl_active = False
         self._controller_future = None
         self._amcl_future = None
@@ -194,11 +197,13 @@ class ReadinessGate(Node):
 
     def _missing_requirements(self) -> list[str]:
         missing: list[str] = []
-        if not self.controllers_active:
+        if self.require_controllers and not self.controllers_active:
             missing.append('active controllers')
         if not self.scan_freshness.is_fresh(time.monotonic()):
             missing.append('/scan data (missing, stale, or unusable)')
-        if not self._can_transform('base_footprint', 'base_link'):
+        if self.require_controllers and not self._can_transform(
+            'base_footprint', 'base_link'
+        ):
             missing.append('TF base_footprint -> base_link')
         if not self._can_transform('base_footprint', 'lidar_link'):
             missing.append('TF base_footprint -> lidar_link')
@@ -206,10 +211,11 @@ class ReadinessGate(Node):
             missing.append('TF odom -> base_footprint')
         if not self.map_received:
             missing.append('/map data')
-        if self.mode == 'localization':
+        if self.mode in ('localization', 'real_localization'):
             if not self.amcl_active:
                 missing.append('AMCL active lifecycle state')
-            if self.map_received and self.amcl_active:
+            if (self.mode == 'localization' and not self.wait_for_initial_pose
+                    and self.map_received and self.amcl_active):
                 self._publish_initial_pose()
         if not self._can_transform('map', 'odom'):
             missing.append('TF map -> odom')
@@ -218,8 +224,9 @@ class ReadinessGate(Node):
     def _check(self) -> None:
         if self.exit_code is not None:
             return
-        self._check_controller()
-        if self.mode == 'localization':
+        if self.require_controllers:
+            self._check_controller()
+        if self.mode in ('localization', 'real_localization'):
             self._check_amcl()
 
         missing = self._missing_requirements()
@@ -245,11 +252,17 @@ class ReadinessGate(Node):
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=('mapping', 'localization'), required=True)
+    parser.add_argument('--mode', choices=(
+        'mapping', 'localization', 'real_mapping', 'real_localization',
+    ), required=True)
     parser.add_argument('--timeout', type=float, default=60.0)
     parser.add_argument('--initial-pose-x', type=float, default=0.0)
     parser.add_argument('--initial-pose-y', type=float, default=-1.0)
     parser.add_argument('--initial-pose-yaw', type=float, default=0.0)
+    parser.add_argument(
+        '--wait-for-initial-pose', action='store_true',
+        help='do not publish a default pose; wait for a pose estimate from RViz or a client',
+    )
     parsed, _unknown = parser.parse_known_args(argv)
     return parsed
 
@@ -263,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         options.initial_pose_x,
         options.initial_pose_y,
         options.initial_pose_yaw,
+        wait_for_initial_pose=options.wait_for_initial_pose,
     )
     try:
         rclpy.spin(node)
