@@ -43,6 +43,25 @@ def test_goal_cell_uses_rotated_map_origin():
     assert MODULE.world_cell_value(grid, 0.5, 0.5) is None
 
 
+def test_pose_diagnostics_report_cell_and_clearance_context():
+    """Blocked starts can be traced to map cells or available clearance."""
+    grid = {
+        'width': 3,
+        'height': 3,
+        'resolution_m': 0.5,
+        'origin_x': 0.0,
+        'origin_y': 0.0,
+        'origin_yaw': 0.0,
+        'cells': (100, 0, 0, 0, 0, 0, 0, 0, -1),
+    }
+
+    diagnostics = MODULE.pose_map_diagnostics(grid, (0.75, 0.75))
+
+    assert diagnostics['cell_value'] == 0
+    assert diagnostics['edge_clearance_m'] == 0.75
+    assert diagnostics['nearest_nonfree_cell_center_m'] == 0.707
+
+
 def test_goals_are_distinct_by_reachable_separation():
     """Repeated nearby poses do not count as separate exploration goals."""
     points = [{'x': 1.0, 'y': 2.0, 'yaw': 0.0}]

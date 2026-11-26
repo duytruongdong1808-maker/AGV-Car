@@ -76,6 +76,75 @@ def world_cell_value(grid: dict[str, Any], x: float, y: float) -> int | None:
     return grid['cells'][row * grid['width'] + column]
 
 
+def pose_map_diagnostics(
+    grid: dict[str, Any], pose_xy: tuple[float, float] | None,
+) -> dict[str, Any]:
+    """Summarize the pose cell, map-edge distance, and nearest blocked cell."""
+    geometry = {
+        key: grid.get(key)
+        for key in (
+            'width', 'height', 'resolution_m', 'origin_x', 'origin_y', 'origin_yaw',
+        )
+    }
+    if (
+        pose_xy is None
+        or len(pose_xy) != 2
+        or not all(math.isfinite(float(value)) for value in pose_xy)
+    ):
+        return {'pose_xy_m': pose_xy, 'map': geometry, 'cell_value': None}
+
+    x, y = (float(value) for value in pose_xy)
+    dx, dy = x - grid['origin_x'], y - grid['origin_y']
+    cosine, sine = math.cos(grid['origin_yaw']), math.sin(grid['origin_yaw'])
+    local_x = cosine * dx + sine * dy
+    local_y = -sine * dx + cosine * dy
+    resolution = grid['resolution_m']
+    column = math.floor(local_x / resolution)
+    row = math.floor(local_y / resolution)
+    in_bounds = 0 <= column < grid['width'] and 0 <= row < grid['height']
+    cell_value = grid['cells'][row * grid['width'] + column] if in_bounds else None
+    edge_clearance = None
+    nearest_blocked_center = None
+    if in_bounds:
+        edge_clearance = min(
+            (column + 0.5) * resolution,
+            (grid['width'] - column - 0.5) * resolution,
+            (row + 0.5) * resolution,
+            (grid['height'] - row - 0.5) * resolution,
+        )
+        blocked_distances = []
+        for index, value in enumerate(grid['cells']):
+            if value == 0:
+                continue
+            blocked_row, blocked_column = divmod(index, grid['width'])
+            center_x = (blocked_column + 0.5) * resolution
+            center_y = (blocked_row + 0.5) * resolution
+            center_world_x = (
+                grid['origin_x'] + cosine * center_x - sine * center_y
+            )
+            center_world_y = (
+                grid['origin_y'] + sine * center_x + cosine * center_y
+            )
+            blocked_distances.append(
+                math.hypot(x - center_world_x, y - center_world_y)
+            )
+        if blocked_distances:
+            nearest_blocked_center = min(blocked_distances)
+    return {
+        'pose_xy_m': [round(x, 3), round(y, 3)],
+        'map': geometry,
+        'cell': [column, row] if in_bounds else None,
+        'cell_value': cell_value,
+        'edge_clearance_m': (
+            round(edge_clearance, 3) if edge_clearance is not None else None
+        ),
+        'nearest_nonfree_cell_center_m': (
+            round(nearest_blocked_center, 3)
+            if nearest_blocked_center is not None else None
+        ),
+    }
+
+
 def distinct_goal(points: list[dict[str, float]], candidate: dict[str, float]) -> bool:
     """Return whether candidate is spatially distinct from recorded goals."""
     return all(
@@ -314,9 +383,24 @@ async def run_acceptance(options: argparse.Namespace) -> int:
                     current_goal = session_state.current_goal
                     if state.get('state') in {'blocked', 'completed', 'failed'}:
                         if len(session_state.goals) < 2:
+                            gateway_pose = session_state.snapshot.get('pose')
+                            gateway_xy = (
+                                (gateway_pose['x'], gateway_pose['y'])
+                                if isinstance(gateway_pose, dict)
+                                else None
+                            )
+                            map_diagnostics = {
+                                'gateway_pose': pose_map_diagnostics(
+                                    node.latest_grid, gateway_xy,
+                                ) if node.latest_grid is not None else None,
+                                'ground_truth_pose': pose_map_diagnostics(
+                                    node.latest_grid, node.last_truth_xy,
+                                ) if node.latest_grid is not None else None,
+                            }
                             raise RuntimeError(
                                 'exploration ended before selecting two distinct goals: '
-                                f'{state.get("state")}: {state.get("reason")}'
+                                f'{state.get("state")}: {state.get("reason")}; '
+                                f'diagnostics={json.dumps(map_diagnostics, sort_keys=True)}'
                             )
                     if not paused and current_goal is not None:
                         pause_started = time.monotonic()
