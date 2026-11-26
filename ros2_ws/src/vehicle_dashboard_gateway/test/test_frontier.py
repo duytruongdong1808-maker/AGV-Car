@@ -126,6 +126,48 @@ def test_unknown_start_can_exit_local_clearance_annulus_on_known_free_cells():
     )
 
 
+def test_known_free_start_inside_self_filter_can_exit_unknown_clearance_annulus():
+    """A free pose cell may still border self-filtered unknown footprint cells."""
+    width, height, resolution = 80, 60, 0.1
+    rows = [[0] * width for _ in range(height)]
+    for column in range(width):
+        rows[0][column] = rows[-1][column] = -1
+    for row in range(height):
+        rows[row][0] = rows[row][-1] = -1
+    start_column, start_row = width // 2, height // 2
+    for row in range(start_row - 2, start_row + 3):
+        for column in range(start_column - 2, start_column + 3):
+            rows[row][column] = -1
+    rows[start_row][start_column] = 0
+    grid = GridSnapshot(
+        width, height, resolution, 0.0, 0.0, 0.0,
+        tuple(cell for row in rows for cell in row),
+    )
+    robot = cell_center(grid, start_column, start_row)
+
+    result = select_viewpoint(
+        grid, robot, 0.5, (), robot_yaw=0.0,
+        start_footprint=(0.2, 0.2),
+    )
+
+    assert result.outcome == 'candidate'
+    assert result.viewpoint is not None
+    assert is_valid_viewpoint(
+        grid, (result.viewpoint.x, result.viewpoint.y), 0.5,
+    )
+
+    occupied_cells = list(grid.cells)
+    occupied_cells[(start_row + 1) * width + start_column] = 100
+    occupied_grid = GridSnapshot(
+        width, height, resolution, 0.0, 0.0, 0.0, tuple(occupied_cells),
+    )
+    occupied_result = select_viewpoint(
+        occupied_grid, robot, 0.5, (), robot_yaw=0.0,
+        start_footprint=(0.2, 0.2),
+    )
+    assert occupied_result.outcome == 'unsafe_start'
+
+
 def test_unknown_start_seed_respects_shifted_rotated_map_and_robot_pose():
     """The mask transforms cells through map and base yaw."""
     grid, _ = self_filtered_start_grid()

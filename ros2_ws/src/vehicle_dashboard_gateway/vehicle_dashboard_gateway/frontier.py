@@ -525,7 +525,7 @@ def select_viewpoint(
     reachability_clearance = clearance
     start_index = start[1] * grid.width + start[0]
     if not _safe_cell(grid, clearance, start[0], start[1], clearance_m):
-        if grid.cells[start_index] != -1 or start_footprint is None:
+        if grid.cells[start_index] not in {0, -1} or start_footprint is None:
             return Selection(None, 'unsafe_start')
         assert robot_yaw is not None
         half_length, half_width = start_footprint
