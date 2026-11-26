@@ -81,6 +81,10 @@ Hardware wiring and calibration safety steps are documented in
 [`docs/hardware/orc-k2-bringup-checklist.md`](docs/hardware/orc-k2-bringup-checklist.md)
 and the active board profile is in
 [`firmware/esp32_mecanum_controller/docs/hardware/orc-platformio-profile.md`](firmware/esp32_mecanum_controller/docs/hardware/orc-platformio-profile.md).
+Use the supervised end-to-end acceptance procedure in
+[`docs/hardware/2026-11-26-agv-validation-checklist.md`](docs/hardware/2026-11-26-agv-validation-checklist.md);
+future Android integration constraints are recorded in
+[`docs/android-handoff.md`](docs/android-handoff.md).
 
 ## Build
 
@@ -99,7 +103,13 @@ The React dashboard in `dashboard/` is the only operator dashboard and is
 served by `vehicle_dashboard_gateway`. In robot sessions it shows hardware
 health, the SLAM map and LiDAR, starts/stops the LiDAR motor, saves maps,
 arms/disarms and drives the robot, sends Nav2 goals and manages the
-return-home point.
+return-home point. The Map page also lists saved maps, loads a selected map in
+Localization mode, and accepts an operator-supplied initial pose with
+uncertainty. Map loading requires Manual mode, a fresh linked and disarmed
+drive, and settled navigation; verify the chassis is physically stationary
+before map operations. After loading, relocalize and set Home again. Mapping
+and Localization are separate ROS launch modes, so stop and relaunch the
+bringup to switch between them.
 
 1. Build the static files (Windows PowerShell or WSL):
 
