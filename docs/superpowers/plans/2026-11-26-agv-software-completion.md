@@ -1,9 +1,9 @@
 # AGV Mecanum Software Completion Plan
 
 > Audit baseline: `feat/dashboard-glass-redesign` at `3e1b179fedf9f3ec58ac0b9e24a0cdee270cf04b`.
-> Latest verified published source head: `de4a7e9`; the warehouse map-frame correction is being
-> prepared after Gazebo run `45819111087`. Frontier simulation acceptance was added in `cb4851d`.
-> The feature branch was fetched and verified at `de4a7e9` (0 ahead / 0 behind) before this fix.
+> Latest verified published source head: `c344fbc`; the warehouse map-frame correction was pushed
+> before Gazebo run `45824207287`. Frontier simulation acceptance was added in `cb4851d`. The feature
+> branch was fetched and verified at `c344fbc` (0 ahead / 0 behind).
 > Current workspace: ROS 2 Jazzy container `agv-jazzy-dev`, checkout mounted at
 > `/workspace/mecanum-autonomous-robot`. Hardware has not been operated.
 
