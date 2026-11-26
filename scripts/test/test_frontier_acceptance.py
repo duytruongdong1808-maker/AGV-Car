@@ -81,6 +81,14 @@ def test_scan_subscription_uses_best_effort_sensor_qos():
     )
 
 
+def test_simulation_slam_grid_matches_observed_lds02rr_beam_spacing():
+    """The map cell width must match the measured near-range scan spacing."""
+    slam_config = SCRIPT.parents[2] / 'ros2_ws/src/vehicle_localization/config/slam.yaml'
+    parameters = MODULE.yaml.safe_load(slam_config.read_text(encoding='utf-8'))
+
+    assert parameters['slam_toolbox']['ros__parameters']['resolution'] == 0.05
+
+
 def test_goal_cell_uses_rotated_map_origin():
     """World-to-grid lookup applies the occupancy grid origin yaw."""
     grid = {
