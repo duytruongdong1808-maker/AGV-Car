@@ -65,6 +65,9 @@ def test_pose_diagnostics_report_cell_and_clearance_context():
     assert neighborhood[2][2] == 0
     assert neighborhood[1][1] == 100
     assert neighborhood[3][3] == -1
+    local_window = diagnostics['local_map_window_1m']
+    assert local_window['rows_y_descending'] == ['..?', '...', '#..']
+    assert local_window['codes']['?'] == 'unknown'
 
 
 def test_gateway_session_keeps_last_fresh_pose_when_snapshot_goes_stale():

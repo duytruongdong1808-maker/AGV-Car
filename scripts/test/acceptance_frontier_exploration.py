@@ -107,6 +107,7 @@ def pose_map_diagnostics(
     conservative_cell_clearance = None
     nearest_blocked_center = None
     neighborhood_cells = None
+    local_map_window = None
     if in_bounds:
         edge_clearance = min(
             (column + 0.5) * resolution,
@@ -149,6 +150,33 @@ def pose_map_diagnostics(
             ]
             for neighbor_row in range(row - 2, row + 3)
         ]
+        radius_cells = math.ceil(1.0 / resolution)
+        column_min = max(0, column - radius_cells)
+        column_max = min(grid['width'], column + radius_cells + 1)
+        row_min = max(0, row - radius_cells)
+        row_max = min(grid['height'], row + radius_cells + 1)
+        def cell_code(value: int) -> str:
+            if value < 0:
+                return '?'
+            if value == 0:
+                return '.'
+            return '#' if value >= 50 else '+'
+
+        local_map_window = {
+            'column_range': [column_min, column_max],
+            'row_range': [row_min, row_max],
+            'codes': {
+                '?': 'unknown', '.': 'free', '#': 'occupied',
+                '+': 'inflated/uncertain',
+            },
+            'rows_y_descending': [
+                ''.join(
+                    cell_code(grid['cells'][window_row * grid['width'] + window_column])
+                    for window_column in range(column_min, column_max)
+                )
+                for window_row in range(row_max - 1, row_min - 1, -1)
+            ],
+        }
     return {
         'pose_xy_m': [round(x, 3), round(y, 3)],
         'map': geometry,
@@ -166,6 +194,7 @@ def pose_map_diagnostics(
             if nearest_blocked_center is not None else None
         ),
         'neighborhood_cells_5x5': neighborhood_cells,
+        'local_map_window_1m': local_map_window,
     }
 
 
