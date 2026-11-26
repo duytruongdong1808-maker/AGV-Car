@@ -87,6 +87,32 @@ class WarehouseYieldTest(unittest.TestCase):
             self.assertFalse(gate.observe(*observation))
         self.assertTrue(gate.observe(*observations[-1]))
 
+    def test_ambiguous_scan_cannot_erase_confirmed_cart_entry_or_count_as_clear(self):
+        gate = CartReleaseGate()
+        observations = [
+            (0.0, 0), (0.2, 0),  # fresh clear baseline
+            (0.4, 4), (0.6, 4),  # confirmed entry
+            (0.8, None),          # weak/occluded scan is unknown, not clear
+            (1.0, 0),             # first valid clear scan
+            (1.2, 0),             # second valid clear scan releases the gate
+        ]
+        for observation in observations[:-1]:
+            self.assertFalse(gate.observe(*observation))
+        self.assertTrue(gate.observe(*observations[-1]))
+
+    def test_explicit_reset_requires_a_new_clear_baseline_and_passage(self):
+        gate = CartReleaseGate()
+        for observation in ((0.0, 0), (0.2, 0), (0.4, 4), (0.6, 4)):
+            self.assertFalse(gate.observe(*observation))
+
+        gate.reset()  # e.g. the supposedly stationary robot unexpectedly moved
+        observations = [
+            (1.0, 0), (1.2, 0), (1.4, 4), (1.6, 4), (1.8, 0), (2.0, 0),
+        ]
+        for observation in observations[:-1]:
+            self.assertFalse(gate.observe(*observation))
+        self.assertTrue(gate.observe(*observations[-1]))
+
     def test_gap_or_invalid_sample_requires_a_new_outbound_edge(self):
         for gap, returns in ((0.2, None), (0.7, 4)):
             with self.subTest(gap=gap, returns=returns):

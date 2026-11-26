@@ -64,6 +64,9 @@ def cart_gate_returns(
 
 class CartReleaseGate:
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.last_stamp = None
         self.clear_scans = 0
         self.occupied_scans = 0
@@ -73,14 +76,17 @@ class CartReleaseGate:
         # Require a fresh clear baseline, a confirmed cart entry, and then two
         # clear scans after it exits. This avoids sending the robot into the
         # crossing while the cart is still occupying it. Gazebo scans at 5 Hz.
-        if returns is None or (
-            self.last_stamp is not None and not 0.0 < stamp - self.last_stamp <= 0.35
-        ):
-            self.clear_scans = 0
-            self.occupied_scans = 0
-            self.passage_seen = False
+        if (self.last_stamp is not None
+                and not 0.0 < stamp - self.last_stamp <= 0.35):
+            self.reset()
         self.last_stamp = stamp
         if returns is None:
+            # Unknown is never evidence that the cart cleared. Once two
+            # occupied scans confirmed entry, preserve that fact through a
+            # weak/occluded echo and wait for two later, valid clear scans.
+            self.clear_scans = 0
+            if not self.passage_seen:
+                self.occupied_scans = 0
             return False
         if returns < 3:
             self.clear_scans += 1

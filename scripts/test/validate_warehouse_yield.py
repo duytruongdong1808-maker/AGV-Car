@@ -34,6 +34,9 @@ CART_TOPIC = '/warehouse_cart/odom'
 STAGING_GOAL = (2.90, -0.80)
 # Keep the rectangular footprint south of the rack until its east end clears.
 AISLE_EXIT_GOAL = (3.94, -0.68)
+# The direct diagonal to delivery crosses the cart's swept circle at its north
+# edge. Route north of that circle before moving east to the delivery marker.
+DELIVERY_APPROACH_GOAL = (3.94, 0.40)
 DELIVERY_GOAL = (4.60, 0.65)
 # The 65 s trial ended with the robot still moving, 0.435 m from staging.
 STAGING_GOAL_TIMEOUT_S = 120.0
@@ -144,7 +147,7 @@ class WarehouseAcceptance(NavigationAcceptance):
             last_scan = scanned_at
             twist = self.odom.twist.twist
             if math.hypot(twist.linear.x, twist.linear.y) > 0.025 or abs(twist.angular.z) > 0.08:
-                gate.observe(scanned_at, None)
+                gate.reset()
                 continue
             skew = (float('inf') if self.cart_stamp is None
                     else abs(scanned_at - self.cart_stamp))
@@ -200,6 +203,11 @@ class WarehouseAcceptance(NavigationAcceptance):
         self._wait_for_crossing(deadline)
         self.phase = 'crossing'
         self._navigate(AISLE_EXIT_GOAL, min(deadline, time.monotonic() + NAVIGATION_LEG_TIMEOUT_S))
+        self.phase = 'delivery_approach'
+        self._navigate(
+            DELIVERY_APPROACH_GOAL,
+            min(deadline, time.monotonic() + NAVIGATION_LEG_TIMEOUT_S),
+        )
         self.phase = 'delivering'
         self._navigate(DELIVERY_GOAL, min(deadline, time.monotonic() + NAVIGATION_LEG_TIMEOUT_S))
 
