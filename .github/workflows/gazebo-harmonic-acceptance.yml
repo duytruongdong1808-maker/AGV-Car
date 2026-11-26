@@ -110,9 +110,11 @@ jobs:
         env:
           ACCEPTANCE_SUITE: ${{ github.event.inputs.suite || 'all' }}
         run: |
-          set -Eeuo pipefail
+          set -Ee -o pipefail
+          # ROS setup scripts read optional trace variables under nounset.
           source /opt/ros/jazzy/setup.bash
           source ros2_ws/install/setup.bash
+          set -u
           case "${ACCEPTANCE_SUITE}" in
             all)
               bash scripts/test/acceptance_headless.sh
