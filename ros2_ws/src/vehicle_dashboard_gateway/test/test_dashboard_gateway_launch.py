@@ -59,8 +59,11 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert local_costmap['footprint_padding'] == global_costmap['footprint_padding']
     robot_params_file = context.launch_configurations['robot_params_file']
     start_footprint = module.footprint_parameters(robot_params_file)
-    half_length = start_footprint['half_length']
-    half_width = start_footprint['half_width']
+    robot_profile = yaml.safe_load(
+        Path(robot_params_file).read_text(encoding='utf-8')
+    )
+    half_length = float(robot_profile['footprint_half_length'])
+    half_width = float(robot_profile['footprint_half_width'])
     tolerance = nav_params['controller_server']['ros__parameters']
     tolerance = tolerance['general_goal_checker']['xy_goal_tolerance']
     expected_clearance = (half_length ** 2 + half_width ** 2) ** 0.5
@@ -73,10 +76,10 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert isinstance(params['explore_clearance_m'], float)
     assert params['explore_clearance_m'] == pytest.approx(expected_clearance)
     assert params['explore_start_footprint_half_length_m'] == pytest.approx(
-        half_length,
+        start_footprint['half_length'],
     )
     assert params['explore_start_footprint_half_width_m'] == pytest.approx(
-        half_width,
+        start_footprint['half_width'],
     )
 
 
