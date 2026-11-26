@@ -6,6 +6,7 @@ const payload = {
   reason: null,
   attempts: 2,
   canStart: false,
+  readinessReason: null,
   canPause: true,
   canResume: false,
   currentGoal: { x: 1.25, y: -0.5, yaw: 0.2 },
@@ -26,6 +27,7 @@ describe("exploration state parser", () => {
   it.each([
     { ...payload, attempts: -1 },
     { ...payload, canStart: 1 },
+    { ...payload, readinessReason: 1 },
     { ...payload, state: "returning" },
     { ...payload, currentGoal: { x: Infinity, y: 0, yaw: 0 } },
     { ...payload, discoveredAreaM2: -1 },

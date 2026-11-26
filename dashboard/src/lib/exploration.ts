@@ -23,6 +23,7 @@ export interface ExplorationState {
   reason: string | null;
   attempts: number;
   canStart: boolean;
+  readinessReason: string | null;
   canPause: boolean;
   canResume: boolean;
   currentGoal: Pose | null;
@@ -99,8 +100,10 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
   const mapSaveMessage = source.mapSaveMessage ?? null;
   const returnHomeStatus = source.returnHomeStatus ?? "not_requested";
   const returnHomeMessage = source.returnHomeMessage ?? null;
+  const readinessReason = source.readinessReason ?? null;
   if (
     (source.reason !== null && typeof source.reason !== "string") ||
+    (readinessReason !== null && typeof readinessReason !== "string") ||
     attempts === null ||
     !Number.isInteger(attempts) ||
     attempts < 0 ||
@@ -126,6 +129,7 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
     reason: source.reason as string | null,
     attempts,
     canStart: source.canStart,
+    readinessReason: readinessReason as string | null,
     canPause: source.canPause,
     canResume: source.canResume,
     currentGoal,

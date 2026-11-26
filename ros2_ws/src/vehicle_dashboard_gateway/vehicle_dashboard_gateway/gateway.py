@@ -2034,6 +2034,7 @@ class DashboardGateway(Node):
                 can_start=(self._exploration.can_start and ready_error is None),
             )
             payload.update({
+                'readinessReason': ready_error,
                 'canPause': self._exploration.state == 'running',
                 'canResume': (
                     self._exploration.state == 'paused' and ready_error is None

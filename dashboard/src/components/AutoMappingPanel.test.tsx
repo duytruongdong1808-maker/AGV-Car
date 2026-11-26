@@ -39,6 +39,7 @@ const base: ExplorationState = {
   reason: null,
   attempts: 0,
   canStart: true,
+  readinessReason: null,
   canPause: false,
   canResume: false,
   currentGoal: null,
@@ -107,4 +108,17 @@ it("reports measurements without presenting room coverage as a percentage", () =
   expect(markup).toContain("save service unavailable");
   expect(markup).toContain("No safe path to Home");
   expect(markup).not.toContain("% complete");
+});
+
+it("shows the safety readiness reason when Auto Mapping cannot start", () => {
+  const tree = AutoMappingPanel({
+    state: {
+      ...base,
+      canStart: false,
+      readinessReason: "LiDAR scan is stale",
+    },
+    onCommand: vi.fn(() => Promise.resolve(null)),
+  });
+
+  expect(renderToStaticMarkup(tree)).toContain("LiDAR scan is stale");
 });

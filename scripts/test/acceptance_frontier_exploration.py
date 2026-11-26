@@ -238,7 +238,11 @@ class GatewaySession:
             if predicate():
                 return
             await self.receive_one(socket)
-        raise TimeoutError(f'timed out waiting for {message}')
+        readiness = ''
+        if self.exploration.get('canStart') is False:
+            reason = self.exploration.get('readinessReason') or 'not reported'
+            readiness = f'; Auto Mapping readiness reason: {reason}'
+        raise TimeoutError(f'timed out waiting for {message}{readiness}')
 
     async def command(self, socket, kind: str, timeout: float = 18.0) -> dict[str, Any]:
         """Send one gateway command and return its successful acknowledgement."""

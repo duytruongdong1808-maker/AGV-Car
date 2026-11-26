@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 import unittest
 
 from warehouse_yield import (
@@ -10,6 +11,14 @@ from warehouse_yield import (
 
 
 class WarehouseYieldTest(unittest.TestCase):
+    def test_warehouse_acceptance_uses_mecanum_omni_motion_model(self):
+        script = Path(__file__).with_name('acceptance_warehouse.sh').read_text(
+            encoding='utf-8',
+        )
+
+        self.assertIn('nav_motion_model:=Omni', script)
+        self.assertNotIn('nav_motion_model:=DiffDrive', script)
+
     def test_scan_points_and_cart_ground_truth_share_the_map_frame(self):
         self.assertEqual(CART_SCAN_REFERENCE_FRAME, 'map')
 

@@ -13,8 +13,8 @@
 # limitations under the License.
 
 # MPPI and velocity_smoother allow lateral motion for the mecanum simulation.
-# The warehouse AGV demo selects nav_motion_model:=DiffDrive in its launch
-# command. navigation.launch.py applies the separate real-robot speed limits.
+# Warehouse acceptance explicitly selects Omni to exercise the mecanum base.
+# navigation.launch.py applies the separate real-robot speed limits.
 #
 # In mapping mode slam_toolbox owns map -> odom. In localization mode this same
 # file is reused by nav2_bringup/localization_launch.py, where map_server and

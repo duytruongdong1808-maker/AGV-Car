@@ -391,6 +391,7 @@ def test_exploration_state_is_broadcast_only_when_enabled(gateway):
         'version': 1, 'type': 'exploration_state',
         'payload': {
             'state': 'idle', 'reason': None, 'attempts': 0, 'canStart': True,
+            'readinessReason': None,
             'canPause': False, 'canResume': False, 'currentGoal': None,
             'discoveredAreaM2': 1.0, 'elapsedSeconds': 0.0,
             'remainingReachableFrontiers': None,
@@ -401,6 +402,15 @@ def test_exploration_state_is_broadcast_only_when_enabled(gateway):
     }]
     gateway._explore_enabled = False
     assert gateway._extra_messages() == []
+
+
+def test_exploration_state_reports_why_start_is_not_ready(gateway):
+    gateway._exploration_readiness_error = lambda *_, **__: 'LiDAR scan is stale'
+
+    payload = gateway._extra_messages()[0]['payload']
+
+    assert payload['canStart'] is False
+    assert payload['readinessReason'] == 'LiDAR scan is stale'
 
 
 def test_completed_exploration_saves_map_when_configured(gateway):

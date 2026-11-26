@@ -20,7 +20,7 @@ if [[ ! -f "${WORLD}" ]]; then
 fi
 export VEHICLE_TEST_WORLD="${WORLD}"
 
-start_stack frontier-exploration vehicle_bringup frontier_exploration.launch.py \
+start_stack frontier-exploration.launch vehicle_bringup frontier_exploration.launch.py \
   world:="${WORLD}" headless:=true rviz:=false \
   maps_directory:="${MAPS_DIRECTORY}" readiness_timeout:=120.0
 wait_for_action /navigate_to_pose 180
@@ -28,6 +28,6 @@ wait_for_topic /map 60
 
 python3 -u "${SCRIPT_DIR}/acceptance_frontier_exploration.py" \
   --world "${WORLD}" --maps-directory "${MAPS_DIRECTORY}" \
-  2>&1 | tee "${LOG_DIR}/frontier-exploration.log"
+  2>&1 | tee "${LOG_DIR}/frontier-exploration.acceptance.log"
 
 echo 'FRONTIER EXPLORATION ACCEPTANCE PASSES'

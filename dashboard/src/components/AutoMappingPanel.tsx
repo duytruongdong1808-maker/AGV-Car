@@ -153,7 +153,8 @@ export function AutoMappingPanel({
       )}
       {!state.canStart && state.state === "idle" && (
         <p className="auto-mapping-detail" role="status">
-          Select Auto and wait for fresh map, LiDAR, odometry, TF and Nav2.
+          {state.readinessReason ??
+            "Select Auto and wait for fresh map, LiDAR, odometry, TF and Nav2."}
         </p>
       )}
       {error && (

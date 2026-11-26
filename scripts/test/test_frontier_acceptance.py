@@ -64,3 +64,38 @@ def test_frontier_world_has_bounded_rooms_and_collision_geometry():
         'partition_entry_west', 'hall_west', 'north_partition_lower',
         'sealed_pocket_south', 'south_room_obstacle',
     }
+
+
+def test_frontier_shell_keeps_launch_and_acceptance_logs_separate():
+    """Acceptance output must not truncate the live ROS/Gazebo launch log."""
+    shell_script = SCRIPT.with_suffix('.sh').read_text(encoding='utf-8')
+
+    assert 'start_stack frontier-exploration.launch' in shell_script
+    assert 'tee "${LOG_DIR}/frontier-exploration.acceptance.log"' in shell_script
+
+
+def test_gateway_readiness_timeout_reports_the_last_reason():
+    """A failed preflight should include the gateway's current readiness reason."""
+    import asyncio
+
+    session = MODULE.GatewaySession.__new__(MODULE.GatewaySession)
+    session.exploration = {
+        'state': 'idle',
+        'canStart': False,
+        'readinessReason': 'LiDAR scan is stale',
+    }
+
+    async def receive_one(*_, **__):
+        return None
+
+    session.receive_one = receive_one
+
+    async def wait_for_readiness():
+        await session.wait_for(None, lambda: False, 0.0, 'Auto Mapping readiness')
+
+    try:
+        asyncio.run(wait_for_readiness())
+    except TimeoutError as error:
+        assert 'LiDAR scan is stale' in str(error)
+    else:
+        raise AssertionError('readiness timeout unexpectedly succeeded')
