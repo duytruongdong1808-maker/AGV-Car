@@ -1,0 +1,68 @@
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+import yaml
+
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def _module():
+    path = REPO_ROOT / 'ros2_ws/src/vehicle_dashboard_gateway/launch/dashboard_gateway.launch.py'
+    spec = importlib.util.spec_from_file_location('dashboard_gateway_launch_under_test', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree():
+    from launch import LaunchContext
+
+    module = _module()
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'static_directory': '/dashboard/dist',
+        'robot_mode': 'simulation',
+        'use_sim_time': 'true',
+        'lidar_radar_url': '',
+        'lidar_radar_token': '',
+        'maps_directory': '~/maps',
+        'explore_enabled': 'true',
+        'explore_behavior_tree': '',
+        'explore_clearance_m': '',
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+        'nav2_params_file': str(
+            REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
+        ),
+    })
+    node = SimpleNamespace()
+    nav_share = REPO_ROOT / 'ros2_ws/src/vehicle_navigation'
+    with patch.object(
+        module, 'Node', create=True,
+        side_effect=lambda **kwargs: setattr(node, 'kwargs', kwargs),
+    ), patch.object(
+        module, 'get_package_share_directory', create=True, return_value=str(nav_share),
+    ):
+        module._dashboard_gateway(context)
+
+    params = node.kwargs['parameters'][0]
+    nav_params = yaml.safe_load(
+        Path(context.launch_configurations['nav2_params_file']).read_text(encoding='utf-8')
+    )
+    local_costmap = nav_params['local_costmap']['local_costmap']['ros__parameters']
+    global_costmap = nav_params['global_costmap']['global_costmap']['ros__parameters']
+    assert local_costmap['footprint_padding'] == global_costmap['footprint_padding']
+    half_length = 0.273
+    half_width = 0.161
+    tolerance = nav_params['controller_server']['ros__parameters']
+    tolerance = tolerance['general_goal_checker']['xy_goal_tolerance']
+    expected_clearance = (half_length ** 2 + half_width ** 2) ** 0.5
+    expected_clearance += 2 ** 0.5 * local_costmap['footprint_padding'] + tolerance
+
+    assert params['explore_enabled'] is True
+    assert params['explore_behavior_tree'] == str(nav_share / 'config/exploration_nav.xml')
+    assert isinstance(params['explore_clearance_m'], float)
+    assert params['explore_clearance_m'] == pytest.approx(expected_clearance)

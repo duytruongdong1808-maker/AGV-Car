@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import importlib.util
+import math
 from pathlib import Path
 from unittest.mock import patch
 
@@ -40,7 +41,7 @@ def _context(**overrides):
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
-        'slam': 'true', 'map': '', 'readiness_timeout': '60.0',
+        'slam': 'true', 'explore': 'false', 'map': '', 'readiness_timeout': '60.0',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
@@ -59,7 +60,11 @@ def _actions(module, context, real_profile=False):
     root = Path(__file__).resolve().parents[4]
 
     def share(name):
-        return str(root) if real_profile and name == 'vehicle_lidar' else '/share'
+        if name == 'vehicle_lidar':
+            return str(root)
+        if name == 'vehicle_navigation':
+            return str(root / 'ros2_ws/src/vehicle_navigation')
+        return '/share'
 
     def mock_footprint(_path):
         return dict(FOOTPRINT)
@@ -126,6 +131,51 @@ def test_nav2_requires_drive(mapping_module):
         _actions(mapping_module, _context(nav2='true'))
 
 
+@pytest.mark.parametrize(
+    ('overrides', 'message'),
+    [
+        ({'drive': 'true', 'nav2': 'false'}, 'explore:=true requires nav2:=true'),
+        ({'drive': 'true', 'nav2': 'true', 'gateway': 'false'},
+         'explore:=true requires gateway:=true'),
+        ({'drive': 'true', 'nav2': 'true', 'slam': 'false'},
+         'explore:=true requires slam:=true'),
+    ],
+)
+def test_exploration_requires_real_drive_nav2_and_gateway(mapping_module, overrides, message):
+    with pytest.raises(ValueError, match=message):
+        _actions(mapping_module, _context(explore='true', **overrides))
+
+
+def test_exploration_forwards_real_profile_clearance_and_tree(mapping_module):
+    import yaml
+
+    actions = _actions(mapping_module, _context(
+        drive='true', nav2='true', explore='true',
+    ))
+    includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
+    gateway = includes[1]
+    assert gateway['explore_enabled'] == 'true'
+    root = Path(__file__).resolve().parents[4]
+    navigation = root / 'ros2_ws/src/vehicle_navigation'
+    assert gateway['explore_behavior_tree'] == str(
+        navigation / 'config/exploration_nav.xml'
+    )
+    profile_path = root / 'config/robot/robot_params_real.yaml'
+    assert gateway['robot_params_file'] == str(profile_path)
+    nav_yaml = yaml.safe_load(
+        (navigation / 'config/nav2_mecanum.yaml')
+        .read_text(encoding='utf-8')
+    )
+    padding = nav_yaml['global_costmap']['global_costmap']['ros__parameters']['footprint_padding']
+    profile = yaml.safe_load(profile_path.read_text(encoding='utf-8'))
+    expected = math.hypot(profile['footprint_half_length'], profile['footprint_half_width'])
+    expected += math.sqrt(2) * padding + 0.15
+    assert float(gateway['explore_clearance_m']) == pytest.approx(expected)
+    handler = next(args for kind, args in actions if kind == 'handler')
+    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    assert dict(navigation[1]['launch_arguments'])['explore'] == 'true'
+
+
 def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     actions = _actions(mapping_module, _context(drive='true', nav2='true'))
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
@@ -134,8 +184,10 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
     assert dict(navigation[1]['launch_arguments']) == {
         'use_sim_time': 'false', 'real_robot': 'true',
-        'robot_params_file': str(Path('/share/config/robot/robot_params_real.yaml')),
-        'slam': 'true',
+        'robot_params_file': str(
+            Path(__file__).resolve().parents[4] / 'config/robot/robot_params_real.yaml'
+        ),
+        'slam': 'true', 'explore': 'false',
     }
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     assert nodes['return_home']['parameters'] == [{

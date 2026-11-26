@@ -59,6 +59,36 @@ def _validate_saved_map(map_value):
     return str(map_path)
 
 
+def _exploration_clearance(robot_params, nav2_params_path):
+    """Use configured footprint, both costmap paddings and Nav2 goal tolerance."""
+    try:
+        with Path(nav2_params_path).open(encoding='utf-8') as stream:
+            nav2_params = yaml.safe_load(stream)
+        local = nav2_params['local_costmap']['local_costmap']['ros__parameters']
+        global_ = nav2_params['global_costmap']['global_costmap']['ros__parameters']
+        padding = max(float(local['footprint_padding']), float(global_['footprint_padding']))
+        goal_tolerance = float(
+            nav2_params['controller_server']['ros__parameters']
+            ['general_goal_checker']['xy_goal_tolerance']
+        )
+        half_length = float(robot_params['footprint_half_length'])
+        half_width = float(robot_params['footprint_half_width'])
+    except (KeyError, OSError, TypeError, ValueError, yaml.YAMLError) as error:
+        message = f'cannot calculate exploration clearance from profiles: {error}'
+        raise ValueError(message) from error
+    if (
+        not all(math.isfinite(value) for value in (
+            padding, goal_tolerance, half_length, half_width,
+        ))
+        or padding < 0.0
+        or goal_tolerance < 0.0
+        or half_length <= 0.0
+        or half_width <= 0.0
+    ):
+        raise ValueError('exploration clearance profile values must be finite and nonnegative')
+    return math.hypot(half_length, half_width) + math.sqrt(2.0) * padding + goal_tolerance
+
+
 def _mapping_actions(context):
     def value(name):
         return LaunchConfiguration(name).perform(context)
@@ -66,6 +96,17 @@ def _mapping_actions(context):
     drive = IfCondition(LaunchConfiguration('drive')).evaluate(context)
     nav2 = IfCondition(LaunchConfiguration('nav2')).evaluate(context)
     slam = IfCondition(LaunchConfiguration('slam')).evaluate(context)
+    explore = IfCondition(LaunchConfiguration('explore')).evaluate(context)
+    gateway_enabled = IfCondition(LaunchConfiguration('gateway')).evaluate(context)
+    if explore:
+        if not nav2:
+            raise ValueError('explore:=true requires nav2:=true')
+        if not drive:
+            raise ValueError('explore:=true requires drive:=true')
+        if not gateway_enabled:
+            raise ValueError('explore:=true requires gateway:=true')
+        if not slam:
+            raise ValueError('explore:=true requires slam:=true mapping mode')
     if nav2 and not drive:
         raise ValueError('nav2:=true requires drive:=true')
     map_path = None if slam else _validate_saved_map(value('map'))
@@ -91,15 +132,20 @@ def _mapping_actions(context):
     radar_token = secrets.token_urlsafe(24)
     lidar = Path(get_package_share_directory('vehicle_lidar'))
     robot_params = lidar / 'config' / 'robot' / 'robot_params_real.yaml'
+    with robot_params.open(encoding='utf-8') as stream:
+        profile = yaml.safe_load(stream)
     box = footprint_parameters(str(robot_params))
     if not xyz:
-        with open(robot_params, encoding='utf-8') as stream:
-            params = yaml.safe_load(stream)
-        xyz = [str(params['lidar_offset_x']), str(params['lidar_offset_y']),
-               str(params['chassis_center_z'] + params['lidar_offset_z'])]
-        rpy = ['0', '0', str(params['lidar_offset_yaw'])]
+        xyz = [str(profile['lidar_offset_x']), str(profile['lidar_offset_y']),
+               str(profile['chassis_center_z'] + profile['lidar_offset_z'])]
+        rpy = ['0', '0', str(profile['lidar_offset_yaw'])]
     # base_footprint and base_link share x/y, so the measured mount wins.
     box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
+    navigation = Path(get_package_share_directory('vehicle_navigation'))
+    exploration_clearance = (
+        str(_exploration_clearance(profile, navigation / 'config' / 'nav2_mecanum.yaml'))
+        if explore else ''
+    )
     odom_parameters = {'telemetry_url': f'http://{host}/status', 'use_sim_time': False}
     if drive:
         odom_parameters['publish_odometry'] = False
@@ -139,6 +185,12 @@ def _mapping_actions(context):
             launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
                               'static_directory': value('static_directory'),
                               'maps_directory': value('maps_directory'),
+                              'explore_enabled': str(explore).lower(),
+                              'explore_behavior_tree': str(
+                                  navigation / 'config' / 'exploration_nav.xml'
+                              ),
+                              'explore_clearance_m': exploration_clearance,
+                              'robot_params_file': str(robot_params),
                               'lidar_radar_url': 'http://127.0.0.1:8768/',
                               'lidar_radar_token': radar_token}.items(),
         ),
@@ -164,13 +216,13 @@ def _mapping_actions(context):
                               'localization_mode': 'slam' if slam else 'amcl'}]),
         ])
     if nav2:
-        navigation = Path(get_package_share_directory('vehicle_navigation'))
         navigation_action = IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(navigation / 'launch' / 'navigation.launch.py')),
             launch_arguments={
                 'use_sim_time': 'false', 'real_robot': 'true',
                 'robot_params_file': str(robot_params),
                 'slam': str(slam).lower(),
+                'explore': str(explore).lower(),
             }.items(),
         )
         readiness_gate = Node(
@@ -208,6 +260,11 @@ def generate_launch_description():
         DeclareLaunchArgument('robot_port', default_value='8770'),
         DeclareLaunchArgument('drive', default_value='false'),
         DeclareLaunchArgument('nav2', default_value='false'),
+        DeclareLaunchArgument(
+            'explore',
+            default_value='false',
+            description='Enable supervised frontier exploration in SLAM mode.',
+        ),
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('map', default_value='',
                               description='Saved map YAML when slam:=false'),

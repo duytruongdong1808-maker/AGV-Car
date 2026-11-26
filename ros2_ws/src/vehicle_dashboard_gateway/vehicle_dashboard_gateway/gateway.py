@@ -54,11 +54,28 @@ class DashboardGateway(Node):
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
         self.declare_parameter('maps_directory', '~/maps')
+        self.declare_parameter('explore_enabled', False)
+        self.declare_parameter('explore_behavior_tree', '')
+        self.declare_parameter('explore_clearance_m', 0.0)
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._explore_enabled = bool(self.get_parameter('explore_enabled').value)
+        self._explore_behavior_tree = str(
+            self.get_parameter('explore_behavior_tree').value
+        )
+        self._explore_clearance_m = float(
+            self.get_parameter('explore_clearance_m').value
+        )
+        if not math.isfinite(self._explore_clearance_m) or self._explore_clearance_m < 0.0:
+            raise ValueError('explore_clearance_m must be finite and nonnegative')
+        if self._explore_enabled and (
+            self._explore_clearance_m <= 0.0
+            or not Path(self._explore_behavior_tree).is_file()
+        ):
+            raise ValueError('enabled exploration needs a valid clearance and behavior tree')
         self.drive_mode = 'manual'
         self._drive_boot_id: int | None = None
         self._max_lidar_points = int(self.get_parameter('max_lidar_points').value)

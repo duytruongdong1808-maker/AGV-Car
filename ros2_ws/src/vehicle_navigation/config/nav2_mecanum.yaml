@@ -187,6 +187,7 @@ local_costmap:
       # Injected by navigation.launch.py from robot_params.yaml. Keeping the
       # value out of this file prevents local/global costmaps from drifting.
       footprint: __robot_footprint_from_robot_params__
+      footprint_padding: 0.0
       plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -230,6 +231,7 @@ global_costmap:
       height: 20
       # Injected by navigation.launch.py from robot_params.yaml.
       footprint: __robot_footprint_from_robot_params__
+      footprint_padding: 0.0
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -263,6 +265,11 @@ planner_server:
       tolerance: 0.25
       use_astar: false
       allow_unknown: true
+    ExploreGridBased:
+      plugin: "nav2_navfn_planner::NavfnPlanner"
+      tolerance: 0.0
+      use_astar: false
+      allow_unknown: false
 
 smoother_server:
   ros__parameters:
