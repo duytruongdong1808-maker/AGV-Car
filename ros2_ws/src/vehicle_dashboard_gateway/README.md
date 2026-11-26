@@ -74,13 +74,21 @@ stop; in robot mode it does not disarm — the return-home supervisor decides
 (5 s grace, then drive home). In robot mode teleop is allowed only while
 `/odom`, `map -> base_footprint` and a linked `/robot/drive_state` are fresh,
 so the LiDAR and SLAM must be running before the robot can be driven.
+Robot-mode teleoperation also requires fresh `/scan` data (≤ 1.5 s); invalid,
+stale, or untransformable scans clear displayed scan points and stop the
+Dashboard watchdog. Auto mode requires a fresh scan to engage and falls back to
+Manual with a zero command if scan freshness expires.
 
 Drive mode starts in Manual. Send
 `{"type":"set_drive_mode","mode":"auto","requestId":"mode-1"}` to select
 Auto; command handling returns `{}` on success or `{"error":"..."}` (the
 WebSocket layer sends the usual correlated acknowledgement). On the real robot,
-Auto requires fresh linked and armed drive feedback and no return-home request
-in progress. Switching to Auto clears any held teleop command. Switching back
+Auto requires fresh linked and armed drive feedback, fresh LiDAR data, and no
+return-home request in progress. The real Nav2 action proxy further requires
+fresh hardware health, odometry, map, localization/TF, Nav2 lifecycle state,
+and firmware Auto lock before admitting a goal. It cancels active goals and
+publishes zero when a required input is lost. Switching to Auto clears any held
+teleop command. Switching back
 to Manual publishes a zero and cancels navigation while staying armed, including
 goals accepted after the switch. Disarm, link loss, expired feedback, session
 replacement or a new robot boot resets the requested mode to Manual.

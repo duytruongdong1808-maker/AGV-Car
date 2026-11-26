@@ -224,8 +224,11 @@ class DashboardGateway(Node):
         if self._mode != 'robot' or self.drive_mode != 'auto':
             return
         sample = self._drive_state.message(now)['payload']
+        with self._lock:
+            freshness = dict(self._last_seen)
         if (sample is None or not sample['linked'] or not sample['armed']
-                or sample['stop_reason'] == 'session_replaced'):
+                or sample['stop_reason'] == 'session_replaced'
+                or not self._teleop.gate.is_fresh('scan', now, freshness)):
             self._change_drive_mode('manual')
 
     def _change_drive_mode(self, mode: str, *, cancel_operator_only: bool = False) -> None:
@@ -282,6 +285,17 @@ class DashboardGateway(Node):
                 self._map_revision += 1
 
     def _on_scan(self, message: LaserScan) -> None:
+        now_ros = self.get_clock().now().nanoseconds
+        stamp_ns = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
+        stamp_age_ns = now_ros - stamp_ns
+        if (
+            message.header.frame_id.lstrip('/') != 'lidar_link'
+            or not math.isfinite(message.scan_time) or message.scan_time <= 0.0
+            or not math.isfinite(message.time_increment) or message.time_increment < 0.0
+            or stamp_age_ns < -100_000_000 or stamp_age_ns > 1_500_000_000
+        ):
+            self._discard_scan()
+            return
         points = try_laser_scan_to_points(
             message.ranges,
             message.angle_min,
@@ -291,6 +305,7 @@ class DashboardGateway(Node):
             max_points=self._max_lidar_points,
         )
         if points is None:
+            self._discard_scan()
             return
         try:
             transform = self._tf_buffer.lookup_transform(
@@ -301,11 +316,17 @@ class DashboardGateway(Node):
             )
             map_points = apply_ros_transform_2d(points, transform)
         except (TransformException, TypeError, ValueError):
-            self._seen('scan_raw')
+            self._discard_scan()
             return
         with self._lock:
             self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
+
+    def _discard_scan(self) -> None:
+        """Clear stale map points and remove LiDAR from the control freshness gate."""
+        with self._lock:
+            self._lidar = []
+            self._last_seen.pop('scan', None)
 
     def _on_odom(self, message: Odometry) -> None:
         twist = message.twist.twist
@@ -461,6 +482,10 @@ class DashboardGateway(Node):
                     if (sample is None or not sample['linked'] or not sample['armed']
                             or sample['stop_reason'] == 'session_replaced'):
                         return {'error': 'Auto mode needs a linked and armed drive'}
+                    with self._lock:
+                        freshness = dict(self._last_seen)
+                    if not self._teleop.gate.is_fresh('scan', now, freshness):
+                        return {'error': 'Auto mode needs fresh LiDAR data'}
                     if self._return_start is not None or self._drive_state.returning_home(now):
                         return {'error': 'return home is in progress'}
             self._change_drive_mode(command['mode'])
@@ -584,8 +609,9 @@ class DashboardGateway(Node):
     def _request_navigation_stop(self, *, force: bool = False) -> None:
         now = time.monotonic()
         pending = self._stop_response
-        if pending is not None and (force or (not pending.done()
-                                               and now - self._stop_sent_at >= 2.0)):
+        if pending is not None and (
+            force or (not pending.done() and now - self._stop_sent_at >= 2.0)
+        ):
             self._stop_response = None
             if not pending.done():
                 pending.cancel()

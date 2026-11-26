@@ -52,7 +52,7 @@ def test_robot_and_simulation_require_different_drive_inputs():
     sim = RosFreshnessGate()
     gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
     safety = TeleopSafety(gate=gate)
-    freshness = {'odom': 1.0, 'map_to_base': 1.0, 'controller': 1.0}
+    freshness = {'odom': 1.0, 'map_to_base': 1.0, 'controller': 1.0, 'scan': 1.0}
     assert sim.ready(1.0, freshness)
     assert gate.missing(1.0, freshness) == ('drive_state',)
     freshness.pop('controller')

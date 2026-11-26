@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from threading import Lock
 from types import SimpleNamespace
 
 import pytest
@@ -33,7 +34,8 @@ def test_map_to_base_transform_produces_map_pose():
 
 def test_scan_points_are_rotated_and_translated_into_map_frame():
     transform = _transform(2.0, 3.0, math.pi / 2.0)
-    assert transform_point_2d(1, 0, 2, 3, 0, 0, math.sqrt(0.5), math.sqrt(0.5)) == pytest.approx((2, 4))
+    point = transform_point_2d(1, 0, 2, 3, 0, 0, math.sqrt(0.5), math.sqrt(0.5))
+    assert point == pytest.approx((2, 4))
     points = apply_ros_transform_2d(((1.0, 0.0), (0.0, 2.0)), transform)
     assert points[0] == pytest.approx({'x': 2.0, 'y': 4.0})
     assert points[1] == pytest.approx({'x': 0.0, 'y': 3.0})
@@ -74,3 +76,30 @@ def test_occupancy_payload_rejects_incomplete_or_invalid_map():
     )
     with pytest.raises(ValueError, match='length'):
         occupancy_grid_payload(message)
+
+
+def test_gateway_discards_stale_lidar_timestamp_and_clears_old_map_points():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('slam_toolbox.srv')
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+
+    node = SimpleNamespace(
+        _lock=Lock(),
+        _last_seen={'scan': 9.9},
+        _lidar=[{'x': 1.0, 'y': 2.0}],
+        get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=10_000_000_000)),
+    )
+    node._discard_scan = DashboardGateway._discard_scan.__get__(node)
+    node._on_scan = DashboardGateway._on_scan.__get__(node)
+    scan = SimpleNamespace(
+        header=SimpleNamespace(
+            frame_id='lidar_link', stamp=SimpleNamespace(sec=8, nanosec=0),
+        ),
+        scan_time=0.2,
+        time_increment=0.0,
+    )
+
+    node._on_scan(scan)
+
+    assert node._lidar == []
+    assert 'scan' not in node._last_seen

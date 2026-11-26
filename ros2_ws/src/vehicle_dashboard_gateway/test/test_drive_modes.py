@@ -20,7 +20,7 @@ import pytest
 
 from vehicle_dashboard_gateway.drive_state import DriveStateCache
 from vehicle_dashboard_gateway.navigation import NavigationLifecycle
-from vehicle_dashboard_gateway.safety import TeleopSafety
+from vehicle_dashboard_gateway.safety import ROBOT_ROS_MAX_AGE, RosFreshnessGate, TeleopSafety
 
 
 STATE = {
@@ -50,8 +50,10 @@ def gateway():
     velocity, auto, stops, disarms = [], [], [], []
     node.__dict__.update(
         _mode='robot', drive_mode='manual', _lock=Lock(), _commands=deque(),
-        _drive_state=DriveStateCache(), _drive_boot_id=None, _last_seen={},
-        _teleop=TeleopSafety(), _navigation=NavigationLifecycle(), _goal_handle=None,
+        _drive_state=DriveStateCache(), _drive_boot_id=None,
+        _last_seen={'scan': now[0]},
+        _teleop=TeleopSafety(gate=RosFreshnessGate(ROBOT_ROS_MAX_AGE)),
+        _navigation=NavigationLifecycle(), _goal_handle=None,
         _motion_pending=set(), _mode_canceled_goals=set(), _return_start=None,
         _stop_needed=False, _stop_response=None, _stop_sent_at=-math.inf,
         _drive_auto_publisher=SimpleNamespace(publish=lambda msg: auto.append(msg.data)),
@@ -97,6 +99,41 @@ def test_auto_requires_live_armed_link(gateway, changes):
     }
     assert gateway.drive_mode == 'manual'
     assert True not in gateway.auto
+
+
+def test_robot_auto_mode_requires_fresh_lidar(gateway):
+    gateway._last_seen.pop('scan')
+
+    assert command(gateway, 'set_drive_mode', mode='auto') == {
+        'error': 'Auto mode needs fresh LiDAR data',
+    }
+    assert gateway.drive_mode == 'manual' and True not in gateway.auto
+
+
+def test_active_auto_returns_to_manual_when_lidar_becomes_stale(gateway):
+    assert command(gateway, 'set_drive_mode', mode='auto') == {}
+    gateway._last_seen.pop('scan')
+
+    gateway._control_tick()
+
+    assert gateway.drive_mode == 'manual' and gateway.auto[-1] is False
+    assert gateway.velocity[-1] == (0.0, 0.0, 0.0)
+
+
+def test_dashboard_teleop_stops_when_lidar_becomes_stale(gateway):
+    gateway._last_seen.update({
+        'odom': gateway.now[0], 'map_to_base': gateway.now[0],
+        'drive_state': gateway.now[0],
+    })
+    gateway._teleop.watchdog.heartbeat(
+        gateway.now[0], (0.2, 0.0, 0.0), True,
+    )
+    gateway._last_seen.pop('scan')
+
+    gateway._control_tick()
+
+    assert gateway.velocity[-1] == (0.0, 0.0, 0.0)
+    assert not gateway._teleop.watchdog.active
 
 
 def test_auto_rejects_expired_feedback_and_return_home(gateway):
@@ -247,6 +284,7 @@ def supervisor(gateway):
     """Connect the real return-home callbacks through fake ROS action boundaries."""
     package = SOURCE.parents[2] / 'vehicle_robot_link/vehicle_robot_link'
     policy = runpy.run_path(str(package / 'return_home.py'))['ReturnHomePolicy']()
+    readiness = runpy.run_path(str(package / 'navigation_readiness.py'))
     source = package / 'return_home_node.py'
     tree = ast.parse(source.read_text(encoding='utf-8'))
     tree.body = [ast.parse('from __future__ import annotations').body[0]] + [
@@ -264,6 +302,8 @@ def supervisor(gateway):
     scope = {
         '__name__': __name__, 'Node': object, 'Future': Future, 'dataclass': dataclass,
         'json': json, 'math': math,
+        'DRIVE_STATE_FIELDS': readiness['DRIVE_STATE_FIELDS'],
+        'usable_drive_status': readiness['usable_drive_status'],
         'time': SimpleNamespace(monotonic=lambda: gateway.now[0]),
         'Twist': lambda: (0.0, 0.0, 0.0),
         'NavigateToPose': SimpleNamespace(Goal=goal_request, Result=SimpleNamespace),
@@ -288,6 +328,7 @@ def supervisor(gateway):
         get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: None)),
         get_logger=gateway.get_logger, sent=sent, velocity=velocity,
     )
+    node._navigation_missing = lambda require_auto_locked: ()
     node._publish = lambda: gateway._on_return_home(SimpleNamespace(
         data=json.dumps(policy.state()),
     ))

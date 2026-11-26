@@ -19,6 +19,9 @@ live map and robot drive controls. Details shows motion and hardware, LiDAR
 shows ROS scans, and Settings describes the gateway session. The dashboard
 clears stale live data and retains up to 90 valid motion samples in memory.
 Map displays **No LiDAR signal** when scan data is missing, invalid, or stale.
+Robot Dashboard driving is stopped when the scan is invalid or older than
+1.5 seconds; Auto switches back to Manual and zeros motion when scan freshness
+expires.
 
 ## 3D motion view
 
@@ -35,7 +38,7 @@ remain visible.
 In a robot session, open **Map** and check the drive link and lease age.
 The **Manual | Auto** switch follows the gateway's reported mode. A pending
 message appears while a mode request is in flight. **Auto** is available only
-while linked, armed, and not returning home.
+while linked, armed, not returning home, and receiving fresh LiDAR scans.
 
 In **Manual**, arm before driving. Hold W/S to move forward/back, A/D to strafe left/right,
 or Q/E to turn left/right. The on-screen pad works with a mouse or touch.
@@ -55,6 +58,9 @@ except **X (Cross)**, which stops and disarms the robot. The panel shows
 is missing for 0.5 s, it warns **Robot is not in Auto**. A PS4 emergency stop
 shows **Stopped by PS4 X**; the gateway falls back to Manual on disarm or link
 loss. Switching back to Manual stops motion and cancels the active Nav2 goal.
+There is no independent physical E-stop. Dashboard **Stop**, firmware stops,
+and PS4 Cross are software controls; keep an operator at the battery cutoff
+during hardware validation.
 
 To send a Nav2 goal in Auto, click the live occupancy map, review the pending marker,
 and press **Confirm goal**. The target keeps the robot heading at the time of
