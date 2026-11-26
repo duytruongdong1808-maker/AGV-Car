@@ -116,29 +116,46 @@ jobs:
           source /opt/ros/jazzy/setup.bash
           source ros2_ws/install/setup.bash
           set -u
+          suite_summary="${CI_LOG_DIR}/acceptance-summary.tsv"
+          mkdir -p "${CI_LOG_DIR}"
+          : > "${suite_summary}"
+          failed_suites=()
+          run_suite() {
+            local suite="$1" status=0
+            shift
+            echo "=== acceptance suite: ${suite} ==="
+            if "$@"; then
+              printf '%s\tPASS\t0\n' "${suite}" | tee -a "${suite_summary}"
+            else
+              status=$?
+              failed_suites+=("${suite}")
+              printf '%s\tFAIL\t%d\n' "${suite}" "${status}" | tee -a "${suite_summary}"
+            fi
+            return 0
+          }
           case "${ACCEPTANCE_SUITE}" in
             all)
-              bash scripts/test/acceptance_headless.sh
-              bash scripts/test/acceptance_dynamic_obstacle.sh
-              bash scripts/test/acceptance_warehouse.sh
-              bash scripts/test/acceptance_challenge_worlds.sh
-              bash scripts/test/acceptance_frontier_exploration.sh \
+              run_suite headless bash scripts/test/acceptance_headless.sh
+              run_suite dynamic_obstacle bash scripts/test/acceptance_dynamic_obstacle.sh
+              run_suite warehouse bash scripts/test/acceptance_warehouse.sh
+              run_suite mecanum_challenges bash scripts/test/acceptance_challenge_worlds.sh
+              run_suite frontier_exploration bash scripts/test/acceptance_frontier_exploration.sh \
                 "${CI_LOG_DIR}/frontier/maps"
               ;;
             headless)
-              bash scripts/test/acceptance_headless.sh
+              run_suite headless bash scripts/test/acceptance_headless.sh
               ;;
             dynamic_obstacle)
-              bash scripts/test/acceptance_dynamic_obstacle.sh
+              run_suite dynamic_obstacle bash scripts/test/acceptance_dynamic_obstacle.sh
               ;;
             warehouse)
-              bash scripts/test/acceptance_warehouse.sh
+              run_suite warehouse bash scripts/test/acceptance_warehouse.sh
               ;;
             mecanum_challenges)
-              bash scripts/test/acceptance_challenge_worlds.sh
+              run_suite mecanum_challenges bash scripts/test/acceptance_challenge_worlds.sh
               ;;
             frontier_exploration)
-              bash scripts/test/acceptance_frontier_exploration.sh \
+              run_suite frontier_exploration bash scripts/test/acceptance_frontier_exploration.sh \
                 "${CI_LOG_DIR}/frontier/maps"
               ;;
             *)
@@ -146,6 +163,11 @@ jobs:
               exit 2
               ;;
           esac
+          if (( ${#failed_suites[@]} > 0 )); then
+            printf '[FAIL] acceptance suites: %s\n' "${failed_suites[*]}" >&2
+            exit 1
+          fi
+          echo '[PASS] all requested acceptance suites'
 
       - name: Upload logs, maps, trajectories, and ROS test results
         if: always()
