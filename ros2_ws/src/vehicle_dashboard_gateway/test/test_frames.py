@@ -83,17 +83,21 @@ def test_gateway_discards_stale_lidar_timestamp_and_clears_old_map_points():
     pytest.importorskip('slam_toolbox.srv')
     from vehicle_dashboard_gateway.gateway import DashboardGateway
 
+    clock = SimpleNamespace(
+        now=lambda: SimpleNamespace(nanoseconds=10_000_000_000),
+    )
     node = SimpleNamespace(
         _lock=Lock(),
         _last_seen={'scan': 9.9},
         _lidar=[{'x': 1.0, 'y': 2.0}],
-        get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=10_000_000_000)),
+        get_clock=lambda: clock,
     )
     node._discard_scan = DashboardGateway._discard_scan.__get__(node)
     node._on_scan = DashboardGateway._on_scan.__get__(node)
     scan = SimpleNamespace(
         header=SimpleNamespace(
-            frame_id='lidar_link', stamp=SimpleNamespace(sec=8, nanosec=0),
+            frame_id='lidar_link',
+            stamp=SimpleNamespace(sec=8, nanosec=0),
         ),
         scan_time=0.2,
         time_increment=0.0,
@@ -103,3 +107,38 @@ def test_gateway_discards_stale_lidar_timestamp_and_clears_old_map_points():
 
     assert node._lidar == []
     assert 'scan' not in node._last_seen
+
+
+def test_gateway_reports_lidar_rejection_reason_for_diagnostics():
+    """Expose the reason invalid LiDAR input is rejected."""
+    pytest.importorskip('rclpy')
+    pytest.importorskip('slam_toolbox.srv')
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+
+    clock = SimpleNamespace(
+        now=lambda: SimpleNamespace(nanoseconds=10_000_000_000),
+    )
+    node = SimpleNamespace(
+        _lock=Lock(),
+        _last_seen={'scan': 9.9},
+        _lidar=[{'x': 1.0, 'y': 2.0}],
+        get_clock=lambda: clock,
+    )
+    node._discard_scan = DashboardGateway._discard_scan.__get__(node)
+    node._on_scan = DashboardGateway._on_scan.__get__(node)
+    scan = SimpleNamespace(
+        header=SimpleNamespace(
+            frame_id='mecanum_vehicle/lidar',
+            stamp=SimpleNamespace(sec=10, nanosec=0),
+        ),
+        scan_time=0.2,
+        time_increment=0.0,
+    )
+
+    node._on_scan(scan)
+
+    assert node._lidar == []
+    assert 'scan' not in node._last_seen
+    assert node._last_scan_rejection == (
+        "unexpected frame_id 'mecanum_vehicle/lidar'"
+    )

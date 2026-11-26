@@ -121,6 +121,7 @@ class DashboardGateway(Node):
         if self._mode == 'robot':
             self._teleop.gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
         self._last_seen: dict[str, float] = {}
+        self._last_scan_rejection: str | None = 'no valid LiDAR scan received'
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
         self._map: dict[str, Any] = {
@@ -416,15 +417,38 @@ class DashboardGateway(Node):
 
     def _on_scan(self, message: LaserScan) -> None:
         now_ros = self.get_clock().now().nanoseconds
-        stamp_ns = message.header.stamp.sec * 1_000_000_000 + message.header.stamp.nanosec
+        stamp_ns = (
+            message.header.stamp.sec * 1_000_000_000
+            + message.header.stamp.nanosec
+        )
         stamp_age_ns = now_ros - stamp_ns
+        frame_id = message.header.frame_id.lstrip('/')
+        if frame_id != 'lidar_link':
+            self._discard_scan(
+                f'unexpected frame_id {message.header.frame_id!r}'
+            )
+            return
         if (
-            message.header.frame_id.lstrip('/') != 'lidar_link'
-            or not math.isfinite(message.scan_time) or message.scan_time <= 0.0
-            or not math.isfinite(message.time_increment) or message.time_increment < 0.0
-            or stamp_age_ns < -100_000_000 or stamp_age_ns > 1_500_000_000
+            not math.isfinite(message.scan_time)
+            or message.scan_time <= 0.0
         ):
-            self._discard_scan()
+            self._discard_scan(f'invalid scan_time {message.scan_time!r}')
+            return
+        if (
+            not math.isfinite(message.time_increment)
+            or message.time_increment < 0.0
+        ):
+            self._discard_scan(
+                f'invalid time_increment {message.time_increment!r}'
+            )
+            return
+        if stamp_age_ns < -100_000_000:
+            self._discard_scan(
+                'scan timestamp is more than 100 ms in the future'
+            )
+            return
+        if stamp_age_ns > 1_500_000_000:
+            self._discard_scan('scan timestamp is more than 1.5 s old')
             return
         points = try_laser_scan_to_points(
             message.ranges,
@@ -435,7 +459,7 @@ class DashboardGateway(Node):
             max_points=self._max_lidar_points,
         )
         if points is None:
-            self._discard_scan()
+            self._discard_scan('scan contains no usable range points')
             return
         try:
             transform = self._tf_buffer.lookup_transform(
@@ -445,18 +469,23 @@ class DashboardGateway(Node):
                 timeout=Duration(seconds=0.02),
             )
             map_points = apply_ros_transform_2d(points, transform)
-        except (TransformException, TypeError, ValueError):
-            self._discard_scan()
+        except (TransformException, TypeError, ValueError) as exc:
+            detail = f'{type(exc).__name__}: {exc}'
+            self._discard_scan(
+                'map-to-LiDAR TF lookup failed: ' + detail[:160]
+            )
             return
         with self._lock:
             self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
+            self._last_scan_rejection = None
 
-    def _discard_scan(self) -> None:
-        """Clear stale map points and remove LiDAR from the control freshness gate."""
+    def _discard_scan(self, reason: str = 'invalid or stale scan') -> None:
+        """Clear stale map points and remove LiDAR from the freshness gate."""
         with self._lock:
             self._lidar = []
             self._last_seen.pop('scan', None)
+            self._last_scan_rejection = reason
 
     def _on_odom(self, message: Odometry) -> None:
         twist = message.twist.twist
@@ -867,6 +896,9 @@ class DashboardGateway(Node):
         if not self._teleop.gate.is_fresh('map_to_base', now, freshness):
             return 'map to base transform is stale'
         if now - freshness.get('scan', -math.inf) > EXPLORATION_SCAN_MAX_AGE:
+            rejection = getattr(self, '_last_scan_rejection', None)
+            if rejection:
+                return f'LiDAR scan is stale ({rejection})'
             return 'LiDAR scan is stale'
         if now - freshness.get('map', -math.inf) > EXPLORATION_MAP_MAX_AGE:
             return 'map is stale'

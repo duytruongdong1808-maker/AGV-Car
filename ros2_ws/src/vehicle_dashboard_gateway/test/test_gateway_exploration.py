@@ -421,6 +421,17 @@ def test_exploration_readiness_identifies_inactive_nav2_lifecycle_server(gateway
     assert reason == 'Nav2 lifecycle servers are not active: docking_server'
 
 
+def test_exploration_readiness_includes_lidar_rejection_diagnostic(gateway):
+    """Include the most recent scan rejection in mapping readiness state."""
+    gateway._last_seen.pop('scan')
+    frame_id = 'mecanum_vehicle/lidar'
+    gateway._last_scan_rejection = f'unexpected frame_id {frame_id!r}'
+
+    reason = gateway._exploration_readiness_error(100.0)
+
+    assert reason == f'LiDAR scan is stale (unexpected frame_id {frame_id!r})'
+
+
 def test_completed_exploration_saves_map_when_configured(gateway):
     saves = []
     gateway._explore_auto_save_on_complete = True
