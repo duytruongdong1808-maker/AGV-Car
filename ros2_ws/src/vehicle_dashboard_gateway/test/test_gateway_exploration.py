@@ -413,6 +413,14 @@ def test_exploration_state_reports_why_start_is_not_ready(gateway):
     assert payload['readinessReason'] == 'LiDAR scan is stale'
 
 
+def test_exploration_readiness_identifies_inactive_nav2_lifecycle_server(gateway):
+    gateway._nav2_lifecycle_states['docking_server'] = False
+
+    reason = gateway._exploration_readiness_error(100.0)
+
+    assert reason == 'Nav2 lifecycle servers are not active: docking_server'
+
+
 def test_completed_exploration_saves_map_when_configured(gateway):
     saves = []
     gateway._explore_auto_save_on_complete = True

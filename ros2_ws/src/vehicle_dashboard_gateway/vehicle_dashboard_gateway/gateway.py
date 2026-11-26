@@ -851,8 +851,12 @@ class DashboardGateway(Node):
             return 'Nav2 navigate_to_pose action is unavailable'
         if for_start and self._navigation.state in {'pending', 'active', 'canceling'}:
             return 'another navigation goal is in progress'
-        if self._explore_enabled and not self._nav2_lifecycle_ready(now):
-            return 'Nav2 lifecycle servers are not all active'
+        inactive_nav2_servers = self._nav2_lifecycle_unready(now)
+        if inactive_nav2_servers:
+            return (
+                'Nav2 lifecycle servers are not active: '
+                + ', '.join(inactive_nav2_servers)
+            )
 
         with self._lock:
             freshness = dict(self._last_seen)
@@ -897,14 +901,17 @@ class DashboardGateway(Node):
                 return 'return home is in progress'
         return None
 
-    def _nav2_lifecycle_ready(self, now: float) -> bool:
+    def _nav2_lifecycle_unready(self, now: float) -> list[str]:
         if not self._nav2_lifecycle_clients:
-            return False
-        return all(
-            self._nav2_lifecycle_states.get(name) is True
-            and now - self._nav2_lifecycle_updated_at.get(name, -math.inf) <= 1.0
-            for name in EXPLORATION_NAV2_LIFECYCLE_NODES
-        )
+            return list(EXPLORATION_NAV2_LIFECYCLE_NODES)
+        return [
+            name for name in EXPLORATION_NAV2_LIFECYCLE_NODES
+            if self._nav2_lifecycle_states.get(name) is not True
+            or now - self._nav2_lifecycle_updated_at.get(name, -math.inf) > 1.0
+        ]
+
+    def _nav2_lifecycle_ready(self, now: float) -> bool:
+        return not self._nav2_lifecycle_unready(now)
 
     def _invalidate_exploration(
         self,

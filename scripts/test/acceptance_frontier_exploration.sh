@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/acceptance_headless.sh"
 prepare_environment
 install_cleanup_traps
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
 
 SIM_SHARE="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation"
 WORLD="${VEHICLE_TEST_WORLD:-${SIM_SHARE}/worlds/frontier_exploration.sdf}"
