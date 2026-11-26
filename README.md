@@ -297,10 +297,14 @@ localization from the demo map (≥ 250 × 250 cells), and checks the goal
 
 ## CI and scope roadmap
 
-`.github/workflows/ci.yml` runs the dashboard checks and both firmware
-projects' native tests and board builds on pushes and pull requests. ROS
-`colcon build`/`colcon test` and the headless Gazebo/Nav2 acceptance are not in
-the workflow; run them locally in WSL. No workflow pushes to a remote.
+`.github/workflows/ci.yml` runs dashboard checks and firmware native tests and
+board builds. `.github/workflows/ros2-jazzy.yml` runs a clean Jazzy workspace
+build, package tests and result reporting when `ros2_ws/` changes, with a
+two-worker, 30-minute job limit and seven-day log artifacts. It deliberately
+does not cache compiled ROS outputs; each run starts clean and avoids stale
+ABI-sensitive build state and Actions cache usage. Gazebo simulation acceptance
+remains a separately supervised/manual check and is not part of this workflow.
+No workflow pushes to a remote.
 
 The real-robot drive link, Nav2 on the real robot and return home on dashboard
 or link loss are implemented and host-tested; their on-robot qualification and
