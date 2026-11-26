@@ -22,6 +22,7 @@ from tf2_ros import TransformException
 from validate_nav_goal import NavigationAcceptance, _load_world_geometry, quaternion_yaw
 from warehouse_yield import (
     CART_SCAN_MAX_SKEW_S,
+    CART_SCAN_REFERENCE_FRAME,
     SIMULATED_LIDAR_RANGE_NOISE_STDDEV_M,
     CartReleaseGate,
     cart_gate_returns,
@@ -135,7 +136,8 @@ class WarehouseAcceptance(NavigationAcceptance):
                 continue
             try:
                 transform = self.tf_buffer.lookup_transform(
-                    'odom', self.scan.header.frame_id, Time.from_msg(self.scan.header.stamp),
+                    CART_SCAN_REFERENCE_FRAME, self.scan.header.frame_id,
+                    Time.from_msg(self.scan.header.stamp),
                 ).transform
             except TransformException:
                 continue

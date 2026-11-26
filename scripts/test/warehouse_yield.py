@@ -1,4 +1,4 @@
-"""LiDAR gate for the warehouse aisle, in odom metres from the start bay."""
+"""LiDAR gate for the warehouse aisle, in map/world metres."""
 
 import math
 
@@ -7,6 +7,7 @@ GATE_X_MIN = 3.55
 GATE_X_MAX = 4.25
 GATE_Y_MIN = -0.94
 GATE_Y_MAX = -0.40
+CART_SCAN_REFERENCE_FRAME = 'map'
 CART_SCAN_MAX_SKEW_S = 0.15
 SIMULATED_LIDAR_RANGE_NOISE_STDDEV_M = 0.01
 
@@ -25,9 +26,10 @@ def cart_gate_returns(
 ):
     """Count scan endpoints on the live cart while its center is in the gate.
 
-    The cart odometry is test-only Gazebo ground truth. Correlating the scan
-    returns against it prevents fixed rack returns in the gate area from
-    releasing the simulated robot.
+    The cart odometry is test-only Gazebo ground truth. ``pose`` must be
+    expressed in the same map/world frame as cart odometry. Correlating scan
+    returns against the cart prevents fixed rack returns from releasing the
+    simulated robot.
     """
     x, y, yaw = pose
     cart_x, cart_y = cart_position

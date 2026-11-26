@@ -1,13 +1,39 @@
 import math
 import unittest
 
-from warehouse_yield import CartReleaseGate, cart_gate_returns, cart_position_tolerance
+from warehouse_yield import (
+    CART_SCAN_REFERENCE_FRAME,
+    CartReleaseGate,
+    cart_gate_returns,
+    cart_position_tolerance,
+)
 
 
 class WarehouseYieldTest(unittest.TestCase):
-    def test_scan_uses_odom_coordinates_and_filters_out_of_range_returns(self):
+    def test_scan_points_and_cart_ground_truth_share_the_map_frame(self):
+        self.assertEqual(CART_SCAN_REFERENCE_FRAME, 'map')
+
+    def test_cart_hit_does_not_correlate_with_local_odom_origin_offset(self):
+        cart = (3.866, -0.630)
+        distance = math.dist((2.8, -0.75), cart)
+        world_angle = math.atan2(cart[1] + 0.75, cart[0] - 2.8)
+        scan_angle = world_angle - 0.105
+
+        world_frame_hit = cart_gate_returns(
+            (distance,), scan_angle, 0.0, 0.05, 6.0,
+            (2.8, -0.75, 0.105), cart, 0.24, 0.03,
+        )
+        robot_local_odom_hit = cart_gate_returns(
+            (distance,), scan_angle, 0.0, 0.05, 6.0,
+            (2.8, 0.25, 0.105), cart, 0.24, 0.03,
+        )
+
+        self.assertEqual(world_frame_hit, 1)
+        self.assertEqual(robot_local_odom_hit, 0)
+
+    def test_scan_uses_map_coordinates_and_filters_out_of_range_returns(self):
         # LiDAR at (2.8, 0.35), facing south. A range of sqrt(2) at 45°
-        # reaches (3.8, -0.65), the cart's outbound edge in odom.
+        # reaches (3.8, -0.65), the cart's outbound edge in map/world.
         returns = cart_gate_returns(
             (math.sqrt(2), math.inf, math.nan, 0.01, 7.0),
             math.pi / 4, 0.0, 0.05, 6.0, (2.8, 0.35, -math.pi / 2),
