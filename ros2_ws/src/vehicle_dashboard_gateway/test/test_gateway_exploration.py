@@ -75,7 +75,7 @@ def gateway():
         'ExplorationRun': ExplorationRun,
         'GridSnapshot': GridSnapshot,
         'Viewpoint': Viewpoint,
-        'select_viewpoint': lambda *_: SimpleNamespace(
+        'select_viewpoint': lambda *_, **__: SimpleNamespace(
             viewpoint=Viewpoint(1.5, 1.5, 0.0), outcome='candidate',
             remaining_frontiers=2,
         ),
@@ -99,7 +99,8 @@ def gateway():
     node.__dict__.update(
         _mode='simulation', drive_mode='auto', _lock=RLock(), _commands=deque(),
         _explore_enabled=True, _explore_behavior_tree='/trusted/exploration_nav.xml',
-        _explore_clearance_m=0.3, _exploration=ExplorationRun(),
+        _explore_clearance_m=0.3, _explore_start_footprint=(0.273, 0.161),
+        _exploration=ExplorationRun(),
         _exploration_session_counter=0, _exploration_goal_futures={},
         _exploration_cancel_requested=False, _exploration_cancel_future=None,
         _exploration_cancel_retry_at=-math.inf, _map_receipt=1,
@@ -210,6 +211,29 @@ def test_exploration_owns_single_internal_nav_goal_and_blocks_click_goals(gatewa
     assert len(gateway.sent) == 1
 
 
+def test_selector_receives_current_robot_yaw_and_profile_footprint(gateway):
+    observed = {}
+
+    def select(*args, **kwargs):
+        observed['args'] = args
+        observed['kwargs'] = kwargs
+        return SimpleNamespace(
+            viewpoint=Viewpoint(1.5, 1.5, 0.0),
+            outcome='candidate',
+            remaining_frontiers=1,
+        )
+
+    gateway._gateway_globals['select_viewpoint'] = select
+    assert command(gateway, 'start_exploration') == {}
+    gateway._control_tick()
+
+    assert observed['kwargs'] == {
+        'robot_yaw': 0.0,
+        'start_footprint': (0.273, 0.161),
+    }
+    assert gateway._exploration_remaining_frontiers == 1
+
+
 def test_cancel_before_acceptance_cancels_late_goal_and_never_restarts(gateway):
     assert command(gateway, 'start_exploration') == {}
     gateway._control_tick()
@@ -303,8 +327,11 @@ def test_same_tick_stop_supersedes_queued_exploration_start(gateway):
 
 
 def test_failed_goal_retries_an_alternate_viewpoint(gateway):
-    gateway._gateway_globals['select_viewpoint'] = lambda _, __, ___, attempted: SimpleNamespace(
-        viewpoint=Viewpoint(1.5 + len(attempted), 1.5, 0.0), outcome='candidate',
+    gateway._gateway_globals['select_viewpoint'] = (
+        lambda _, __, ___, attempted, **kwargs: SimpleNamespace(
+            viewpoint=Viewpoint(1.5 + len(attempted), 1.5, 0.0),
+            outcome='candidate',
+        )
     )
     assert command(gateway, 'start_exploration') == {}
     gateway._control_tick()

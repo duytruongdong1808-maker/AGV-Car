@@ -72,6 +72,8 @@ class DashboardGateway(Node):
         self.declare_parameter('explore_enabled', False)
         self.declare_parameter('explore_behavior_tree', '')
         self.declare_parameter('explore_clearance_m', 0.0)
+        self.declare_parameter('explore_start_footprint_half_length_m', 0.0)
+        self.declare_parameter('explore_start_footprint_half_width_m', 0.0)
         self.declare_parameter('explore_auto_save_on_complete', False)
         self.declare_parameter('explore_return_home_on_complete', False)
 
@@ -102,6 +104,22 @@ class DashboardGateway(Node):
         )
         if not math.isfinite(self._explore_clearance_m) or self._explore_clearance_m < 0.0:
             raise ValueError('explore_clearance_m must be finite and nonnegative')
+        start_half_length = self.get_parameter(
+            'explore_start_footprint_half_length_m',
+        ).value
+        start_half_width = self.get_parameter(
+            'explore_start_footprint_half_width_m',
+        ).value
+        self._explore_start_footprint = (
+            float(start_half_length), float(start_half_width),
+        )
+        if self._explore_enabled and (
+            not all(math.isfinite(value) and value > 0.0
+                    for value in self._explore_start_footprint)
+        ):
+            raise ValueError(
+                'enabled exploration needs a valid start footprint'
+            )
         if self._explore_enabled and (
             self._explore_clearance_m <= 0.0
             or not Path(self._explore_behavior_tree).is_file()
@@ -1059,6 +1077,8 @@ class DashboardGateway(Node):
             (self._pose['x'], self._pose['y']),
             self._explore_clearance_m,
             run.attempted_xy,
+            robot_yaw=self._pose['yaw'],
+            start_footprint=getattr(self, '_explore_start_footprint', None),
         )
         if selection.outcome == 'no_frontier':
             self._exploration_remaining_frontiers = 0

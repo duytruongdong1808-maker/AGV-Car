@@ -37,6 +37,28 @@ def _profile_clearance(robot_params_path: str, nav2_params_path: str) -> float:
     return math.hypot(half_length, half_width) + math.sqrt(2.0) * padding + tolerance
 
 
+def _profile_start_footprint(robot_params_path: str) -> tuple[float, float]:
+    """Return half-length and half-width from the selected robot profile."""
+    with Path(robot_params_path).expanduser().open(encoding='utf-8') as stream:
+        robot = yaml.safe_load(stream)
+    try:
+        half_length = float(robot['footprint_half_length'])
+        half_width = float(robot['footprint_half_width'])
+    except (KeyError, TypeError, ValueError) as error:
+        message = f'cannot read start footprint from robot profile: {error}'
+        raise ValueError(message) from error
+    if (
+        not math.isfinite(half_length)
+        or not math.isfinite(half_width)
+        or half_length <= 0.0
+        or half_width <= 0.0
+    ):
+        raise ValueError(
+            'start footprint dimensions must be finite and positive'
+        )
+    return half_length, half_width
+
+
 def _dashboard_gateway(context):
     def value(name):
         return LaunchConfiguration(name).perform(context)
@@ -58,6 +80,7 @@ def _dashboard_gateway(context):
             'automatic Return Home on completion requires exploration and robot mode'
         )
     navigation_share = Path(get_package_share_directory('vehicle_navigation'))
+    start_footprint = _profile_start_footprint(value('robot_params_file'))
     behavior_tree = value('explore_behavior_tree').strip() or str(
         navigation_share / 'config' / 'exploration_nav.xml'
     )
@@ -96,6 +119,8 @@ def _dashboard_gateway(context):
             'explore_return_home_on_complete': return_home_on_complete,
             'explore_behavior_tree': behavior_tree,
             'explore_clearance_m': clearance,
+            'explore_start_footprint_half_length_m': start_footprint[0],
+            'explore_start_footprint_half_width_m': start_footprint[1],
         }],
     )
     return [node]

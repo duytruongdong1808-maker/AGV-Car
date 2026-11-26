@@ -154,6 +154,129 @@ def _safe_cell(
     return edge_distance > clearance_m
 
 
+def _fully_inside_robot_footprint(
+    grid: GridSnapshot,
+    column: int,
+    row: int,
+    robot_xy: tuple[float, float],
+    robot_yaw: float,
+    half_length: float,
+    half_width: float,
+) -> bool:
+    """Return whether all cell corners lie inside the current footprint."""
+    map_cosine, map_sine = math.cos(grid.origin_yaw), math.sin(grid.origin_yaw)
+    robot_cosine, robot_sine = math.cos(robot_yaw), math.sin(robot_yaw)
+    tolerance = grid.resolution * 1e-9
+    for local_x, local_y in (
+        (column * grid.resolution, row * grid.resolution),
+        ((column + 1) * grid.resolution, row * grid.resolution),
+        (column * grid.resolution, (row + 1) * grid.resolution),
+        ((column + 1) * grid.resolution, (row + 1) * grid.resolution),
+    ):
+        world_x = (
+            grid.origin_x + map_cosine * local_x - map_sine * local_y
+        )
+        world_y = (
+            grid.origin_y + map_sine * local_x + map_cosine * local_y
+        )
+        dx, dy = world_x - robot_xy[0], world_y - robot_xy[1]
+        base_x = robot_cosine * dx + robot_sine * dy
+        base_y = -robot_sine * dx + robot_cosine * dy
+        if (
+            abs(base_x) > half_length + tolerance
+            or abs(base_y) > half_width + tolerance
+        ):
+            return False
+    return True
+
+
+def _robot_footprint_seed_cells(
+    grid: GridSnapshot,
+    robot_xy: tuple[float, float],
+    robot_yaw: float,
+    half_length: float,
+    half_width: float,
+) -> set[int]:
+    """Return unoccupied cells wholly inside the robot's current footprint."""
+    map_cosine, map_sine = math.cos(grid.origin_yaw), math.sin(grid.origin_yaw)
+    robot_cosine, robot_sine = math.cos(robot_yaw), math.sin(robot_yaw)
+    map_corners = []
+    for base_x, base_y in (
+        (-half_length, -half_width), (-half_length, half_width),
+        (half_length, -half_width), (half_length, half_width),
+    ):
+        world_x = robot_xy[0] + robot_cosine * base_x - robot_sine * base_y
+        world_y = robot_xy[1] + robot_sine * base_x + robot_cosine * base_y
+        dx, dy = world_x - grid.origin_x, world_y - grid.origin_y
+        map_corners.append((
+            map_cosine * dx + map_sine * dy,
+            -map_sine * dx + map_cosine * dy,
+        ))
+    if any(
+        x < 0.0 or y < 0.0 or x > grid.width * grid.resolution
+        or y > grid.height * grid.resolution
+        for x, y in map_corners
+    ):
+        return set()
+    column_start = max(
+        0,
+        math.floor(
+            min(point[0] for point in map_corners) / grid.resolution
+        ),
+    )
+    column_end = min(
+        grid.width,
+        math.ceil(
+            max(point[0] for point in map_corners) / grid.resolution
+        ),
+    )
+    row_start = max(
+        0,
+        math.floor(
+            min(point[1] for point in map_corners) / grid.resolution
+        ),
+    )
+    row_end = min(
+        grid.height,
+        math.ceil(
+            max(point[1] for point in map_corners) / grid.resolution
+        ),
+    )
+    result: set[int] = set()
+    for row in range(row_start, row_end):
+        for column in range(column_start, column_end):
+            index = row * grid.width + column
+            if (
+                grid.cells[index] in {0, -1}
+                and _fully_inside_robot_footprint(
+                    grid, column, row, robot_xy, robot_yaw,
+                    half_length, half_width,
+                )
+            ):
+                result.add(index)
+    return result
+
+
+def _occupied_cell_near_robot_footprint(
+    grid: GridSnapshot,
+    robot_xy: tuple[float, float],
+    half_length: float,
+    half_width: float,
+) -> bool:
+    """Reject occupied cells that may overlap the robot's current footprint."""
+    conservative_radius = (
+        math.hypot(half_length, half_width)
+        + _CELL_HALF_DIAGONAL * grid.resolution
+    )
+    for index, value in enumerate(grid.cells):
+        if value in {0, -1}:
+            continue
+        center = _cell_center(grid, index % grid.width, index // grid.width)
+        if math.dist(center, robot_xy) <= conservative_radius:
+            return True
+    return False
+
+
 def is_valid_viewpoint(
     grid: GridSnapshot,
     xy: tuple[float, float],
@@ -309,6 +432,7 @@ def _reachable_cells(
     clearance: list[int],
     start: tuple[int, int],
     clearance_m: float,
+    footprint_seed_cells: set[int] | None = None,
 ) -> list[int]:
     distances = [-1] * (grid.width * grid.height)
     start_index = start[1] * grid.width + start[0]
@@ -321,9 +445,19 @@ def _reachable_cells(
             (column - 1, row), (column + 1, row),
             (column, row - 1), (column, row + 1),
         ):
-            if not _safe_cell(grid, clearance, next_column, next_row, clearance_m):
+            if not (
+                0 <= next_column < grid.width
+                and 0 <= next_row < grid.height
+            ):
                 continue
             next_index = next_row * grid.width + next_column
+            if not (
+                footprint_seed_cells is not None
+                and next_index in footprint_seed_cells
+            ) and not _safe_cell(
+                grid, clearance, next_column, next_row, clearance_m,
+            ):
+                continue
             if distances[next_index] != -1:
                 continue
             distances[next_index] = distances[index] + 1
@@ -336,6 +470,9 @@ def select_viewpoint(
     robot_xy: tuple[float, float],
     clearance_m: float,
     attempted_xy: Sequence[tuple[float, float]],
+    *,
+    robot_yaw: float | None = None,
+    start_footprint: tuple[float, float] | None = None,
 ) -> Selection:
     """Choose the nearest reachable free viewpoint that can observe a frontier."""
     if (
@@ -345,6 +482,16 @@ def select_viewpoint(
         or not all(_finite_number(value) for value in robot_xy)
         or not _finite_number(clearance_m)
         or clearance_m < 0.0
+        or (
+            start_footprint is not None
+            and (
+                not isinstance(start_footprint, (tuple, list))
+                or len(start_footprint) != 2
+                or not all(_finite_number(value) and value > 0.0
+                           for value in start_footprint)
+                or not _finite_number(robot_yaw)
+            )
+        )
     ):
         return Selection(None, 'invalid_map')
     start = _world_to_cell(grid, robot_xy[0], robot_xy[1])
@@ -352,14 +499,46 @@ def select_viewpoint(
         return Selection(None, 'unsafe_start')
 
     clearance = _clearance_field(grid)
+    footprint_seed_cells: set[int] | None = None
+    reachability_grid = grid
+    reachability_clearance = clearance
+    start_index = start[1] * grid.width + start[0]
     if not _safe_cell(grid, clearance, start[0], start[1], clearance_m):
-        return Selection(None, 'unsafe_start')
+        if grid.cells[start_index] != -1 or start_footprint is None:
+            return Selection(None, 'unsafe_start')
+        assert robot_yaw is not None
+        half_length, half_width = start_footprint
+        footprint_seed_cells = _robot_footprint_seed_cells(
+            grid, (robot_xy[0], robot_xy[1]), robot_yaw,
+            half_length, half_width,
+        )
+        if start_index not in footprint_seed_cells:
+            return Selection(None, 'unsafe_start')
+        if _occupied_cell_near_robot_footprint(
+            grid, (robot_xy[0], robot_xy[1]), half_length, half_width,
+        ):
+            return Selection(None, 'unsafe_start')
+        cells = tuple(
+            0 if index in footprint_seed_cells and value == -1 else value
+            for index, value in enumerate(grid.cells)
+        )
+        reachability_grid = GridSnapshot(
+            grid.width, grid.height, grid.resolution,
+            grid.origin_x, grid.origin_y, grid.origin_yaw, cells,
+        )
+        reachability_clearance = _clearance_field(reachability_grid)
     frontiers = _frontiers(grid)
     if not frontiers:
         return Selection(None, 'no_frontier', 0)
     frontier_cluster_ids = _frontier_cluster_ids(frontiers)
 
-    reachable = _reachable_cells(grid, clearance, start, clearance_m)
+    reachable = _reachable_cells(
+        reachability_grid,
+        reachability_clearance,
+        start,
+        clearance_m,
+        footprint_seed_cells,
+    )
     attempted = tuple(
         (float(point[0]), float(point[1]))
         for point in attempted_xy

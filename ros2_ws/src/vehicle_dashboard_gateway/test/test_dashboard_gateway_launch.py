@@ -70,6 +70,12 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert params['explore_behavior_tree'] == str(nav_share / 'config/exploration_nav.xml')
     assert isinstance(params['explore_clearance_m'], float)
     assert params['explore_clearance_m'] == pytest.approx(expected_clearance)
+    assert params['explore_start_footprint_half_length_m'] == pytest.approx(
+        half_length,
+    )
+    assert params['explore_start_footprint_half_width_m'] == pytest.approx(
+        half_width,
+    )
 
 
 def test_auto_return_home_requires_robot_exploration_mode():

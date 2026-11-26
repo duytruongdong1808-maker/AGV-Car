@@ -2,8 +2,9 @@ import math
 
 import pytest
 
-from vehicle_dashboard_gateway.frontier import _line_is_clear
 from vehicle_dashboard_gateway.frontier import GridSnapshot
+from vehicle_dashboard_gateway.frontier import _line_is_clear
+from vehicle_dashboard_gateway.frontier import _reachable_cells
 from vehicle_dashboard_gateway.frontier import is_path_clear
 from vehicle_dashboard_gateway.frontier import is_valid_viewpoint, select_viewpoint
 
@@ -38,6 +39,26 @@ def cell_center(grid, x, y):
     )
 
 
+def self_filtered_start_grid():
+    """Build a known room with an unknown patch under the robot footprint."""
+    width, height = 20, 12
+    rows = [[0] * width for _ in range(height)]
+    for column in range(width):
+        rows[0][column] = -1
+        rows[height - 1][column] = -1
+    for row in range(height):
+        rows[row][0] = -1
+        rows[row][width - 1] = -1
+    for row in range(3, 6):
+        for column in range(3, 6):
+            rows[row][column] = -1
+    grid = GridSnapshot(
+        width, height, 0.1, 0.0, 0.0, 0.0,
+        tuple(cell for row in rows for cell in row),
+    )
+    return grid, cell_center(grid, 4, 4)
+
+
 def test_known_viewpoint_can_observe_doorway():
     grid = doorway_grid()
     result = select_viewpoint(grid, cell_center(grid, 3, 3), 0.1, ())
@@ -54,6 +75,111 @@ def test_known_viewpoint_can_observe_doorway():
     ))
     assert is_valid_viewpoint(grid, (result.viewpoint.x, result.viewpoint.y), 0.1)
     assert result.remaining_frontiers == 1
+
+
+def test_unknown_cells_inside_current_footprint_can_seed_reachability():
+    """Self-filtered unknown cells under the chassis may seed reachability."""
+    grid, robot = self_filtered_start_grid()
+    width = grid.width
+
+    result = select_viewpoint(
+        grid, robot, 0.1, (), robot_yaw=0.0,
+        start_footprint=(0.2, 0.2),
+    )
+
+    assert grid.cells[4 * width + 4] == -1
+    assert result.outcome == 'candidate'
+    assert result.viewpoint is not None
+    assert is_valid_viewpoint(
+        grid, (result.viewpoint.x, result.viewpoint.y), 0.1,
+    )
+    assert math.dist((result.viewpoint.x, result.viewpoint.y), robot) > 0.25
+
+
+def test_unknown_start_seed_respects_shifted_rotated_map_and_robot_pose():
+    """The mask transforms cells through map and base yaw."""
+    grid, _ = self_filtered_start_grid()
+    origin_yaw = math.pi / 3.0
+    shifted = GridSnapshot(
+        grid.width, grid.height, grid.resolution, 2.0, -3.0, origin_yaw,
+        grid.cells,
+    )
+    robot = cell_center(shifted, 4, 4)
+
+    result = select_viewpoint(
+        shifted, robot, 0.1, (), robot_yaw=origin_yaw,
+        start_footprint=(0.2, 0.18),
+    )
+
+    assert result.outcome == 'candidate'
+
+
+def test_start_footprint_seed_rejects_uncovered_unknown_or_occupied_cells():
+    """Only unknown cells wholly inside the active footprint may seed a run."""
+    grid, robot = self_filtered_start_grid()
+
+    uncovered = select_viewpoint(
+        grid, robot, 0.1, (), robot_yaw=0.0,
+        start_footprint=(0.04, 0.04),
+    )
+    assert uncovered.outcome == 'unsafe_start'
+
+    occupied_cells = list(grid.cells)
+    start_column = math.floor(robot[0] / grid.resolution)
+    start_row = math.floor(robot[1] / grid.resolution)
+    occupied_cells[(start_row + 1) * grid.width + start_column] = 100
+    occupied = GridSnapshot(
+        grid.width, grid.height, grid.resolution,
+        grid.origin_x, grid.origin_y, grid.origin_yaw, tuple(occupied_cells),
+    )
+    result = select_viewpoint(
+        occupied, robot, 0.1, (), robot_yaw=0.0,
+        start_footprint=(0.2, 0.2),
+    )
+    assert result.outcome == 'unsafe_start'
+
+    edge_cells = list(grid.cells)
+    edge_cells[1 * grid.width + 1] = -1
+    edge_grid = GridSnapshot(
+        grid.width, grid.height, grid.resolution,
+        grid.origin_x, grid.origin_y, grid.origin_yaw, tuple(edge_cells),
+    )
+    edge_robot = cell_center(edge_grid, 1, 1)
+    edge_result = select_viewpoint(
+        edge_grid, edge_robot, 0.1, (), robot_yaw=0.0,
+        start_footprint=(0.2, 0.2),
+    )
+    assert edge_result.outcome == 'unsafe_start'
+
+
+def test_footprint_seed_does_not_wrap_across_map_edges():
+    """An out-of-bounds neighbor cannot alias a valid seed cell index."""
+    grid = GridSnapshot(
+        3, 2, 0.1, 0.0, 0.0, 0.0,
+        (0, 100, -1, -1, 100, 100),
+    )
+
+    reachable = _reachable_cells(
+        grid, [10] * len(grid.cells), (0, 1), 0.0, {2},
+    )
+
+    assert reachable[2] == -1
+
+
+def test_unknown_cells_outside_footprint_seed_remain_blocked():
+    """Reachability cannot cross an unknown cell beyond the current footprint."""
+    grid = GridSnapshot(
+        5, 1, 0.1, 0.0, 0.0, 0.0,
+        (0, 0, -1, 0, 0),
+    )
+
+    reachable = _reachable_cells(
+        grid, [10] * len(grid.cells), (0, 0), 0.0, {0},
+    )
+
+    assert reachable[1] >= 0
+    assert reachable[2] == -1
+    assert reachable[4] == -1
 
 
 def test_reports_distinct_reachable_frontier_clusters():
