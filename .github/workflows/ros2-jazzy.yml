@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ros2-jazzy-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -35,7 +39,6 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             python3-colcon-common-extensions python3-rosdep
-          rm -rf /var/lib/apt/lists/*
 
       - name: Resolve ROS dependencies
         run: |
@@ -44,7 +47,9 @@ jobs:
           fi
           rosdep update
           cd ros2_ws
-          rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
+          # ament_python is the colcon Python build type, not a rosdep/apt key.
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy \
+            --skip-keys=ament_python -r -y
 
       - name: Build workspace
         run: |

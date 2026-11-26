@@ -33,6 +33,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: gazebo-harmonic-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -68,7 +72,11 @@ jobs:
             "$(dpkg --print-architecture)" "$(lsb_release -cs)" \
             > /etc/apt/sources.list.d/gazebo-stable.list
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gz-harmonic
+          if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gz-harmonic; then
+            echo 'Gazebo dependency download failed; refreshing apt metadata once before retry.' >&2
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gz-harmonic
+          fi
 
       - name: Resolve ROS dependencies
         run: |
@@ -76,7 +84,9 @@ jobs:
             rosdep init
           fi
           rosdep update
-          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy -r -y
+          # ament_python is supplied by colcon-ros, not a rosdep/apt key.
+          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy \
+            --skip-keys=ament_python -r -y
           rm -rf /var/lib/apt/lists/*
 
       - name: Build and run ROS regression suite

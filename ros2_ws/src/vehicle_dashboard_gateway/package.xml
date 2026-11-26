@@ -26,7 +26,6 @@
   <exec_depend>vehicle_navigation</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
 
-  <test_depend>ament_pytest</test_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>
