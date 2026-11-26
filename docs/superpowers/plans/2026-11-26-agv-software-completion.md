@@ -1,6 +1,7 @@
 # AGV Mecanum Software Completion Plan
 
 > Audit baseline: `feat/dashboard-glass-redesign` at `3e1b179fedf9f3ec58ac0b9e24a0cdee270cf04b`.
+> Current committed HEAD: `846a3da`; the Auto Mapping save/optional Return Home group is in progress in the worktree.
 > Current workspace: ROS 2 Jazzy container `agv-jazzy-dev`, checkout mounted at
 > `/workspace/mecanum-autonomous-robot`. Hardware has not been operated.
 
@@ -16,19 +17,20 @@
 | Real saved-map localization | Implemented in `robot_mapping.launch.py`; AMCL waits for an operator pose, no default pose is injected | Launch and readiness policy tests passed | Localization and relocalization not exercised on the vehicle | Hardware validation required |
 | Real Nav2 readiness and goal admission | Implemented; one action proxy checks link/Auto lock, hardware, stamped sensors, map, localizer/TF, lifecycle servers and safety; cancels on loss | Regression and full ROS suite passed | No real goal admitted on the robot | Hardware validation required |
 | Auto Navigation, Collision Monitor and Return Home | Implemented in software; existing command lane and thresholds preserved | Existing ROS, gateway and simulation unit coverage passed | Vehicle acceptance not performed | Hardware validation required |
-| Frontier exploration and Auto Mapping | Gateway-owned frontier exploration now has Start/Pause/Resume/Stop, bounded run states, known-space planning, reachable frontier count and map-receipt wait; auto-save-on-completion and optional safe Return Home are still outstanding | Gateway 169 tests; full ROS workspace 689 passed, 0 failed, 4 skipped | Not tested | In progress |
-| Dashboard mapping/localization manager and Auto Mapping progress | Auto Mapping controls and progress are wired to the existing goal lane; Save Map is available in simulation or robot mode when SLAM services exist; saved-map listing/load and dynamic mode switching remain | Lint, typecheck, 197 tests and production build passed | Live map, diagnostics and missions not accepted | In progress |
+| Frontier exploration and Auto Mapping | Gateway-owned frontier exploration includes Start/Pause/Resume/Stop, bounded run states, known-space planning, reachable frontier count, fresh-map-receipt waits, optional natural-completion map/pose-graph save, and optional Return Home after fresh readiness, Home and path checks | Gateway 181 passed; full ROS result 703 passed, 0 failed, 4 skipped; Dashboard lint/typecheck, 201 tests and production build passed | Gazebo acceptance unavailable; real-robot sequence not run | In progress |
+| Dashboard mapping/localization manager and Auto Mapping progress | Auto Mapping controls/progress/status and Save Map are wired to existing services; saved-map listing/load, live Mapping/Localization switching and initial-pose UI remain | Lint, typecheck, 201 tests and production build passed | Live map, diagnostics and missions not accepted | In progress |
 | ROS 2 Jazzy CI | Added path-filtered Jazzy build/test workflow, bounded at 2 workers and 30 minutes; clean runner with no build cache; artifacts retained 7 days | Workflow YAML parsed; matching local full workspace build/test passed | N/A | Implemented |
 | Gazebo exploration and regression acceptance | Existing worlds and acceptance scripts exist; no exploration acceptance | Blocked in this cloud container: `gz` and `gazebo` executables are absent; acceptance not run | N/A | Blocked |
 | Stable release and Android handoff | Documentation and Wi-Fi protocol exist; release checklist and handoff reconciliation incomplete | Documentation review ongoing | Hardware sign-off pending | In progress |
-| Cloud development environment | Persistent ROS 2 Jazzy Docker container is built and checkout is mounted | 10 ROS packages build; current full ROS suite 639 tests, 0 failures, 4 skipped | No hardware access in the container | Done |
+| Cloud development environment | Persistent ROS 2 Jazzy Docker container is built and checkout is mounted | 10 ROS packages build; current cumulative ROS suite 703 passed, 0 failures, 4 skipped | No hardware access in the container | Done |
 
 ## Current implementation order
 
-1. **Auto Mapping lifecycle and UI:** Start/Pause/Resume/Stop, status/progress, partial/blocked completion, frontier count, known-space planner integration and manual map saving are implemented. Add configured automatic map saving and safe optional Return Home; then exercise simulation acceptance.
-3. **ROS 2 CI:** add Jazzy dependency install, workspace build/test/results and resource/time limits; avoid heavyweight Gazebo runner costs until quota is known.
-4. **Simulation acceptance:** install/use a supported Gazebo runtime and record actual outcomes for exploration, dynamic obstacles, warehouse and Mecanum challenge worlds.
-5. **Stable handoff:** reconcile architecture, launch, troubleshooting, Android transport/protocol and map storage docs; publish hardware checklist and only label a release stable after the vehicle acceptance sequence.
+1. **Auto Mapping software:** Lifecycle/UI, known-space frontier selection, optional automatic save and guarded Return Home are implemented. Run full regression; Gazebo acceptance remains blocked by the missing runtime.
+2. **Dashboard map operations:** finish saved-map listing/loading, safe Mapping/Localization switching and initial-pose UI, reusing the existing launch modes and map storage.
+3. **Hardware and handoff docs:** complete the measured calibration workflow, supervised real-robot checklist, known limitations and Android transfer notes without inventing calibration data.
+4. **Simulation acceptance:** make a supported Gazebo runtime available and record actual exploration, dynamic-obstacle, warehouse and Mecanum challenge outcomes.
+5. **Stable baseline:** only identify a stable commit after software CI, simulation acceptance and the supervised vehicle validation sequence pass.
 
 Motor feedforward, yaw PID and Heading Hold remain disabled until the owner supplies repeatable wheel, battery and gyro measurements. Do not invent encoder resolution, geometry or calibration values. No independent physical E-stop exists; Dashboard STOP and PS4 Cross are software paths and require an operator at the power cutoff during vehicle tests.
 
@@ -42,9 +44,9 @@ Motor feedforward, yaw PID and Heading Hold remain disabled until the owner supp
 
 ## Cloud verification and constraints
 
-- ROS 2 Jazzy: `colcon build --symlink-install` passed for 10 packages; `colcon test` passed 639 tests with 0 errors, 0 failures and 4 skips.
+- ROS 2 Jazzy: `colcon build --symlink-install` passed for 10 packages; after sourcing both `/opt/ros/jazzy/setup.bash` and `ros2_ws/install/setup.bash`, full `colcon test` passed 703 tests with 0 errors, 0 failures and 4 skips. The first invocation omitted the workspace overlay and produced dependency lookup errors in `vehicle_description` and `vehicle_navigation`; rerunning with the built overlay resolved them. Latest Gateway suite passed 181 tests.
 - Firmware: `pio test -e native` passed 351/351. ESP32 production/diagnostic/wheel-test board builds could not complete: the 7.9 GB container ran out of disk while downloading the toolchain; no build failure was diagnosed.
-- Dashboard: `npm run lint`, `npm run typecheck`, 187 tests and `npm run build` passed before the documentation-only edits in this group. Host Node is v24 while CI pins Node 22.
+- Dashboard: `npm run lint`, `npm run typecheck`, 201 tests and `npm run build` passed after Auto Mapping UI/status changes. Vite reports the existing 892 kB RobotModel chunk warning; build succeeds. Host Node is v24 while CI pins Node 22.
 - Calibration calculator: 6 Python tests passed; template has 84 blank rows and contains no assumed measurements.
 - Hardware motion tests were not run. Gazebo acceptance has not been run in this ROS-core container. CI is not evidence of real vehicle stability.
 - Preserve generated `log/`, ROS build outputs, ignored secrets and `.pio/` as local artifacts; do not commit them.
@@ -58,3 +60,5 @@ Motor feedforward, yaw PID and Heading Hold remain disabled until the owner supp
 - 2026-11-26: Gateway exploration lifecycle added with action ownership, stamped map reception counting, ten-server Nav2 lifecycle monitoring, stale-input invalidation and cancellation retry. Gateway package suite: 163 passed; exploration/protocol subset: 45 passed. Gazebo and hardware acceptance remain unrun.
 - 2026-11-26: Added Dashboard Start/Pause/Resume/Stop mapping controls, state parsing, map goal suppression, simulation Save Map availability and reachable frontier cluster count. Full ROS workspace rebuilt (10/10 packages) and tested (689 passed, 0 failed, 4 skipped); Dashboard lint, typecheck, 197 tests and production build passed. Gazebo executables are absent from the cloud container, so simulation acceptance is blocked and no physical motion was attempted.
 - 2026-11-26: Added `.github/workflows/ros2-jazzy.yml` with change-path filters, two-worker/30-minute limits and seven-day logs/results. GitHub Actions billing endpoint returned 404, so quota totals were unavailable; the workflow avoids persistent cache usage and does not include Gazebo acceptance. Workflow YAML parses locally; no remote workflow run has occurred.
+- 2026-11-26: Added `explore_auto_save_on_complete` (default off) to the gateway and robot mapping launch. Natural completion saves the occupancy map and pose graph, reports saved/failed status, and explicit Stop/cancel never auto-saves. Added launch, gateway and Dashboard tests; gateway 172 and bringup launch suite passed, with cumulative full workspace results now 693 passed, 0 failed, 4 skipped. Dashboard lint/typecheck and 199 tests passed; production build is pending after this addition.
+- 2026-11-26: Added opt-in real-robot Return Home after natural Auto Mapping completion. Gateway rechecks live readiness, armed/Auto-locked drive, fresh Home, Home footprint clearance, a successful Nav2 ComputePathToPose result, and every path segment against the latest known-free occupancy map before asking the existing supervisor. During path computation it cancels on timeout, stale readiness, changed map/Home, Stop or Manual; accepted path goals are canceled even when their submission response arrives late. Regression caught and fixed telemetry arriving while the gateway's own Return Home service request is pending. Gateway suite passed 181 tests; full ROS build/test passed 10 packages and 703 tests (0 failures, 4 skipped). Dashboard lint/typecheck, 201 tests and production build passed. Gazebo and real-robot acceptance remain unrun.

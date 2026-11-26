@@ -176,6 +176,50 @@ def is_valid_viewpoint(
     return _safe_cell(grid, field, cell[0], cell[1], clearance_m)
 
 
+def is_path_clear(
+    grid: GridSnapshot,
+    path_xy: Sequence[tuple[float, float]],
+    clearance_m: float,
+) -> bool:
+    """Check that a path stays inside known free space with footprint clearance."""
+    if (
+        not _valid_grid(grid)
+        or not isinstance(path_xy, (tuple, list))
+        or not path_xy
+        or not _finite_number(clearance_m)
+        or clearance_m < 0.0
+    ):
+        return False
+    points = tuple(
+        (point[0], point[1])
+        for point in path_xy
+        if isinstance(point, (tuple, list))
+        and len(point) == 2
+        and all(_finite_number(value) for value in point)
+    )
+    if len(points) != len(path_xy):
+        return False
+    if any(_world_to_cell(grid, x, y) is None for x, y in points):
+        return False
+
+    clearance = _clearance_field(grid)
+    segments = list(zip(points, points[1:])) or [(points[0], points[0])]
+    sample_step = grid.resolution / 2.0
+    for start, end in segments:
+        distance = math.dist(start, end)
+        samples = max(1, math.ceil(distance / sample_step))
+        for sample in range(samples + 1):
+            ratio = sample / samples
+            x = start[0] + (end[0] - start[0]) * ratio
+            y = start[1] + (end[1] - start[1]) * ratio
+            cell = _world_to_cell(grid, x, y)
+            if cell is None or not _safe_cell(
+                grid, clearance, cell[0], cell[1], clearance_m,
+            ):
+                return False
+    return True
+
+
 def _line_is_clear(
     grid: GridSnapshot,
     start: tuple[int, int],

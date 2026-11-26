@@ -12,6 +12,10 @@ const payload = {
   discoveredAreaM2: 8.45,
   elapsedSeconds: 12.5,
   remainingReachableFrontiers: 3,
+  mapSaveStatus: "not_requested",
+  mapSaveMessage: null,
+  returnHomeStatus: "not_requested",
+  returnHomeMessage: null,
 };
 
 describe("exploration state parser", () => {
@@ -26,6 +30,10 @@ describe("exploration state parser", () => {
     { ...payload, currentGoal: { x: Infinity, y: 0, yaw: 0 } },
     { ...payload, discoveredAreaM2: -1 },
     { ...payload, remainingReachableFrontiers: 0.5 },
+    { ...payload, mapSaveStatus: "done" },
+    { ...payload, mapSaveMessage: 4 },
+    { ...payload, returnHomeStatus: "running" },
+    { ...payload, returnHomeMessage: false },
   ])("rejects malformed state %j", (value) => {
     expect(parseExplorationState(value)).toBeNull();
   });

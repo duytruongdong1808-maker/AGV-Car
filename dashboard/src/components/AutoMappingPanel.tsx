@@ -31,6 +31,24 @@ export function AutoMappingPanel({
   onCommand: (command: DriveCommand) => Promise<string | null>;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const mapSaveDetail =
+    state.mapSaveStatus === "not_requested"
+      ? null
+      : state.mapSaveStatus === "saving"
+        ? "Saving occupancy map and SLAM pose graph…"
+        : state.mapSaveStatus === "failed"
+          ? `Automatic map save failed: ${state.mapSaveMessage ?? "unknown error"}`
+          : state.mapSaveMessage ?? "Map and pose graph saved";
+  const returnHomeDetail =
+    state.returnHomeStatus === "not_requested"
+      ? null
+      : state.returnHomeStatus === "planning"
+        ? "Checking a known-safe path to Home…"
+        : state.returnHomeStatus === "requesting"
+          ? "Requesting Return Home…"
+          : state.returnHomeStatus === "requested"
+            ? state.returnHomeMessage ?? "Return Home requested"
+            : `Return Home ${state.returnHomeStatus}: ${state.returnHomeMessage ?? "not available"}`;
   const run = async (type: DriveCommand["type"]) => {
     setError(null);
     const result = await onCommand({ type } as DriveCommand);
@@ -121,6 +139,16 @@ export function AutoMappingPanel({
       {state.reason && (
         <p className="auto-mapping-detail" role="status">
           {state.reason}
+        </p>
+      )}
+      {mapSaveDetail && (
+        <p className="auto-mapping-detail" role="status">
+          {mapSaveDetail}
+        </p>
+      )}
+      {returnHomeDetail && (
+        <p className="auto-mapping-detail" role="status">
+          {returnHomeDetail}
         </p>
       )}
       {!state.canStart && state.state === "idle" && (

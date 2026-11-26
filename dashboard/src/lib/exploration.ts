@@ -9,6 +9,15 @@ export type ExplorationPhase =
   | "blocked"
   | "stopped";
 
+export type MapSaveStatus = "not_requested" | "saving" | "saved" | "failed";
+export type ReturnHomeStatus =
+  | "not_requested"
+  | "planning"
+  | "requesting"
+  | "requested"
+  | "skipped"
+  | "failed";
+
 export interface ExplorationState {
   state: ExplorationPhase;
   reason: string | null;
@@ -20,6 +29,10 @@ export interface ExplorationState {
   discoveredAreaM2: number | null;
   elapsedSeconds: number;
   remainingReachableFrontiers: number | null;
+  mapSaveStatus: MapSaveStatus;
+  mapSaveMessage: string | null;
+  returnHomeStatus: ReturnHomeStatus;
+  returnHomeMessage: string | null;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -57,6 +70,20 @@ const phases = new Set<ExplorationPhase>([
   "blocked",
   "stopped",
 ]);
+const mapSaveStatuses = new Set<MapSaveStatus>([
+  "not_requested",
+  "saving",
+  "saved",
+  "failed",
+]);
+const returnHomeStatuses = new Set<ReturnHomeStatus>([
+  "not_requested",
+  "planning",
+  "requesting",
+  "requested",
+  "skipped",
+  "failed",
+]);
 
 export function parseExplorationState(value: unknown): ExplorationState | null {
   const source = record(value);
@@ -68,6 +95,10 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
     source.remainingReachableFrontiers,
   );
   const currentGoal = pose(source.currentGoal);
+  const mapSaveStatus = source.mapSaveStatus ?? "not_requested";
+  const mapSaveMessage = source.mapSaveMessage ?? null;
+  const returnHomeStatus = source.returnHomeStatus ?? "not_requested";
+  const returnHomeMessage = source.returnHomeMessage ?? null;
   if (
     (source.reason !== null && typeof source.reason !== "string") ||
     attempts === null ||
@@ -82,7 +113,11 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
     remainingReachableFrontiers === undefined ||
     (remainingReachableFrontiers !== null &&
       !Number.isInteger(remainingReachableFrontiers)) ||
-    currentGoal === undefined
+    currentGoal === undefined ||
+    !mapSaveStatuses.has(mapSaveStatus as MapSaveStatus) ||
+    (mapSaveMessage !== null && typeof mapSaveMessage !== "string") ||
+    !returnHomeStatuses.has(returnHomeStatus as ReturnHomeStatus) ||
+    (returnHomeMessage !== null && typeof returnHomeMessage !== "string")
   ) {
     return null;
   }
@@ -97,5 +132,9 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
     discoveredAreaM2,
     elapsedSeconds,
     remainingReachableFrontiers,
+    mapSaveStatus: mapSaveStatus as MapSaveStatus,
+    mapSaveMessage: mapSaveMessage as string | null,
+    returnHomeStatus: returnHomeStatus as ReturnHomeStatus,
+    returnHomeMessage: returnHomeMessage as string | null,
   };
 }

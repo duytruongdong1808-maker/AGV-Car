@@ -4,6 +4,7 @@ import pytest
 
 from vehicle_dashboard_gateway.frontier import _line_is_clear
 from vehicle_dashboard_gateway.frontier import GridSnapshot
+from vehicle_dashboard_gateway.frontier import is_path_clear
 from vehicle_dashboard_gateway.frontier import is_valid_viewpoint, select_viewpoint
 
 
@@ -196,3 +197,13 @@ def test_line_of_sight_rejects_a_corner_squeeze_between_obstacles():
     )
 
     assert not _line_is_clear(grid, (0, 0), (1, 1))
+
+
+def test_return_path_requires_known_free_clearance_for_every_segment():
+    grid = doorway_grid()
+    known = [cell_center(grid, x, 3) for x in range(2, 5)]
+    through_unknown = [cell_center(grid, 5, 3), cell_center(grid, 7, 3)]
+
+    assert is_path_clear(grid, known, 0.1)
+    assert not is_path_clear(grid, through_unknown, 0.1)
+    assert not is_path_clear(grid, (), 0.1)

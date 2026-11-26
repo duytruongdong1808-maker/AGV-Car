@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from vehicle_dashboard_gateway.exploration import ExplorationRun
-from vehicle_dashboard_gateway.frontier import GridSnapshot, Viewpoint
+from vehicle_dashboard_gateway.frontier import GridSnapshot, Viewpoint, is_path_clear
 from vehicle_dashboard_gateway.navigation import NavigationLifecycle
 from vehicle_dashboard_gateway.safety import RosFreshnessGate, TeleopSafety
 
@@ -63,7 +63,12 @@ def gateway():
         'time': SimpleNamespace(monotonic=lambda: now[0]),
         'Bool': SimpleNamespace,
         'PoseStamped': FakePoseStamped,
+        'Trigger': SimpleNamespace(Request=lambda: SimpleNamespace()),
         'NavigateToPose': SimpleNamespace(Goal=FakeGoal),
+        'ComputePathToPose': SimpleNamespace(
+            Goal=lambda: SimpleNamespace(goal=FakePoseStamped(), use_start=True),
+            Result=SimpleNamespace(NONE=0),
+        ),
         'GoalStatus': SimpleNamespace(
             STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6,
         ),
@@ -75,6 +80,7 @@ def gateway():
             remaining_frontiers=2,
         ),
         'is_valid_viewpoint': lambda *_: True,
+        'is_path_clear': is_path_clear,
         'occupancy_grid_payload': __import__(
             'vehicle_dashboard_gateway.frames', fromlist=['occupancy_grid_payload'],
         ).occupancy_grid_payload,
@@ -141,6 +147,13 @@ def gateway():
         '_nav2_lifecycle_ready',
         '_invalidate_exploration', '_request_exploration_goal_cancel',
         '_on_exploration_cancel_response',
+        '_complete_exploration', '_on_exploration_map_saved',
+        '_on_exploration_map_saved_result',
+        '_begin_auto_return_home', '_auto_return_home_preflight',
+        '_supervise_auto_return_home',
+        '_on_auto_return_home_plan_response', '_on_auto_return_home_plan_result',
+        '_on_auto_return_home_requested', '_set_auto_return_home_status',
+        '_cancel_auto_return_home',
     ):
         if hasattr(cls, method):
             setattr(node, method, getattr(cls, method).__get__(node))
@@ -381,7 +394,167 @@ def test_exploration_state_is_broadcast_only_when_enabled(gateway):
             'canPause': False, 'canResume': False, 'currentGoal': None,
             'discoveredAreaM2': 1.0, 'elapsedSeconds': 0.0,
             'remainingReachableFrontiers': None,
+            'mapSaveStatus': 'not_requested', 'mapSaveMessage': None,
+            'returnHomeStatus': 'not_requested', 'returnHomeMessage': None,
+            'returnHomeStatus': 'not_requested', 'returnHomeMessage': None,
         },
     }]
     gateway._explore_enabled = False
     assert gateway._extra_messages() == []
+
+
+def test_completed_exploration_saves_map_when_configured(gateway):
+    saves = []
+    gateway._explore_auto_save_on_complete = True
+    gateway._save_map = lambda completion: saves.append(completion)
+    assert gateway._exploration.start(session_id=1, now=100.0, map_receipt=1)
+
+    gateway._complete_exploration()
+
+    assert gateway._exploration.state == 'completed'
+    assert gateway._exploration_map_save_status == 'saving'
+    assert len(saves) == 1
+    saves[0].set_result({})
+    assert gateway._exploration_map_save_status == 'saved'
+    payload = gateway._extra_messages()[0]['payload']
+    assert payload['mapSaveStatus'] == 'saved'
+
+
+def test_failed_automatic_map_save_is_reported(gateway):
+    gateway._explore_auto_save_on_complete = True
+    gateway._save_map = lambda _: {'error': 'map service unavailable'}
+    assert gateway._exploration.start(session_id=1, now=100.0, map_receipt=1)
+
+    gateway._complete_exploration()
+
+    payload = gateway._extra_messages()[0]['payload']
+    assert payload['mapSaveStatus'] == 'failed'
+    assert payload['mapSaveMessage'] == 'map service unavailable'
+
+
+def test_operator_stop_does_not_auto_save_map(gateway):
+    saves = []
+    gateway._explore_auto_save_on_complete = True
+    gateway._save_map = lambda completion: saves.append(completion)
+    assert command(gateway, 'start_exploration') == {}
+
+    assert command(gateway, 'cancel_exploration') == {}
+
+    assert gateway._exploration.state == 'stopped'
+    assert saves == []
+
+
+def _prepare_auto_home(gateway):
+    gateway._mode = 'robot'
+    gateway._explore_return_home_on_complete = True
+    gateway._exploration.start(session_id=4, now=100.0, map_receipt=1)
+    gateway._exploration.complete()
+    gateway._exploration_return_home_session_id = 4
+    gateway._exploration_return_home_canceled = False
+    home = {'x': 0.55, 'y': 0.55, 'yaw': 0.0}
+    drive = {
+        'linked': True, 'armed': True, 'auto_locked': True,
+        'stop_reason': 'none', 'returning_home': False, 'home': home,
+    }
+    gateway._drive_state = SimpleNamespace(message=lambda _: {'payload': drive})
+    gateway._home_services = {
+        'return_home': SimpleNamespace(service_is_ready=lambda: True),
+    }
+    gateway._exploration_readiness_error = lambda *_, **__: None
+    gateway.plan_future = Future()
+    gateway._compute_path_to_pose = SimpleNamespace(
+        server_is_ready=lambda: True,
+        send_goal_async=lambda goal: gateway.plan_future,
+    )
+    gateway.return_requests = []
+    gateway._request_service = lambda client, request, completion, starts_return=False: (
+        gateway.return_requests.append(completion)
+    )
+
+
+def _path_pose(x, y):
+    return SimpleNamespace(pose=SimpleNamespace(position=SimpleNamespace(x=x, y=y)))
+
+
+def test_auto_return_home_requires_safe_planned_known_path(gateway):
+    _prepare_auto_home(gateway)
+
+    gateway._begin_auto_return_home(4)
+    handle = SimpleNamespace(
+        accepted=True,
+        get_result_async=lambda: gateway.plan_result,
+    )
+    gateway.plan_result = Future()
+    gateway.plan_future.set_result(handle)
+    gateway.plan_result.set_result(SimpleNamespace(result=SimpleNamespace(
+        error_code=0, error_msg='',
+        path=SimpleNamespace(poses=[_path_pose(0.45, 0.55), _path_pose(0.55, 0.55)]),
+    )))
+
+    assert gateway._exploration_return_home_status == 'requesting', (
+        gateway._exploration_return_home_status,
+        gateway._exploration_return_home_message,
+    )
+    assert len(gateway.return_requests) == 1
+    assert gateway._exploration_return_home_status == 'requesting'
+    gateway.return_requests[0].set_result({})
+    assert gateway._exploration_return_home_status == 'requested'
+
+
+def test_auto_return_home_rejects_path_outside_known_map(gateway):
+    _prepare_auto_home(gateway)
+    gateway._begin_auto_return_home(4)
+    gateway.plan_result = Future()
+    gateway.plan_future.set_result(SimpleNamespace(
+        accepted=True, get_result_async=lambda: gateway.plan_result,
+    ))
+    gateway.plan_result.set_result(SimpleNamespace(result=SimpleNamespace(
+        error_code=0, error_msg='',
+        path=SimpleNamespace(poses=[_path_pose(0.45, 0.55), _path_pose(2.0, 0.55)]),
+    )))
+
+    assert gateway.return_requests == []
+    assert gateway._exploration_return_home_status == 'skipped'
+    assert 'known free space' in gateway._exploration_return_home_message
+
+
+def test_stop_during_auto_return_path_check_prevents_return_request(gateway):
+    _prepare_auto_home(gateway)
+    gateway._begin_auto_return_home(4)
+    gateway._cancel_auto_return_home('operator stopped navigation')
+    gateway.plan_future.set_result(SimpleNamespace(
+        accepted=True, get_result_async=lambda: Future(),
+    ))
+
+    assert gateway._exploration_return_home_status == 'skipped'
+    assert gateway._exploration_return_home_message == 'operator stopped navigation'
+    assert gateway.return_requests == []
+
+
+def test_auto_return_home_path_check_cancels_when_readiness_is_lost(gateway):
+    _prepare_auto_home(gateway)
+    gateway._begin_auto_return_home(4)
+    gateway._exploration_readiness_error = lambda *_, **__: 'LiDAR is stale'
+
+    gateway._supervise_auto_return_home(100.1)
+
+    assert gateway._exploration_return_home_canceled
+    assert gateway._exploration_return_home_status == 'skipped'
+    assert gateway._exploration_return_home_message == 'LiDAR is stale'
+
+
+@pytest.mark.parametrize('accepted', [True, False])
+def test_cancel_during_goal_submission_preserves_cancel_status(gateway, accepted):
+    _prepare_auto_home(gateway)
+    gateway._begin_auto_return_home(4)
+    gateway._cancel_auto_return_home('operator stopped navigation')
+    canceled = []
+    handle = SimpleNamespace(
+        accepted=accepted,
+        cancel_goal_async=lambda: canceled.append(True) or Future(),
+    )
+
+    gateway.plan_future.set_result(handle)
+
+    assert canceled == ([True] if accepted else [])
+    assert gateway._exploration_return_home_status == 'skipped'

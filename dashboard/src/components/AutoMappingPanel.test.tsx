@@ -45,6 +45,10 @@ const base: ExplorationState = {
   discoveredAreaM2: 4.2,
   elapsedSeconds: 0,
   remainingReachableFrontiers: 2,
+  mapSaveStatus: "not_requested",
+  mapSaveMessage: null,
+  returnHomeStatus: "not_requested",
+  returnHomeMessage: null,
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -89,6 +93,10 @@ it("reports measurements without presenting room coverage as a percentage", () =
       elapsedSeconds: 65,
       discoveredAreaM2: 8.45,
       remainingReachableFrontiers: 3,
+      mapSaveStatus: "failed",
+      mapSaveMessage: "save service unavailable",
+      returnHomeStatus: "skipped",
+      returnHomeMessage: "No safe path to Home",
     },
     onCommand: vi.fn(() => Promise.resolve(null)),
   });
@@ -96,5 +104,7 @@ it("reports measurements without presenting room coverage as a percentage", () =
   expect(markup).toContain("no reachable safe frontier viewpoint remains");
   expect(markup).toContain("Current exploration goal");
   expect(markup).toContain("Reachable frontiers");
+  expect(markup).toContain("save service unavailable");
+  expect(markup).toContain("No safe path to Home");
   expect(markup).not.toContain("% complete");
 });

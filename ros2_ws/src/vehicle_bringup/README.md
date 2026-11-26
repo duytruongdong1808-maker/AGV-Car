@@ -77,6 +77,8 @@ navigation readiness checks also pass.
 | `secret_file` | `~/.config/orc_k2/drive_link_secret` | Drive-link secret (same as the firmware's `ORC_DRIVE_LINK_SECRET`) |
 | `static_directory` | empty | Built dashboard served by the gateway (503 without it) |
 | `maps_directory` | `~/maps` | Where the dashboard's Save map writes |
+| `explore_auto_save_on_complete` | `false` | Save the map and SLAM pose graph after Auto Mapping finds no reachable frontiers |
+| `explore_return_home_on_complete` | `false` | Optional real-robot return after gateway checks Home, connectivity and a known-free Nav2 path |
 | `gateway`, `rviz` | `true` | Start the dashboard gateway / RViz |
 
 See `vehicle_robot_link/README.md` and the root README section "Real robot over

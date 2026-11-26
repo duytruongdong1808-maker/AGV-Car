@@ -42,6 +42,8 @@ def _context(**overrides):
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
         'slam': 'true', 'explore': 'false', 'map': '', 'readiness_timeout': '60.0',
+        'explore_auto_save_on_complete': 'false',
+        'explore_return_home_on_complete': 'false',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
@@ -284,6 +286,22 @@ def test_robot_mapping_forwards_maps_directory(mapping_module):
     actions = _actions(mapping_module, _context(maps_directory='/data/maps'))
     gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
     assert gateway['maps_directory'] == '/data/maps'
+
+
+def test_robot_mapping_forwards_auto_save_policy(mapping_module):
+    actions = _actions(
+        mapping_module, _context(explore_auto_save_on_complete='true'),
+    )
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    assert gateway['explore_auto_save_on_complete'] == 'true'
+
+
+def test_robot_mapping_forwards_optional_return_home_policy(mapping_module):
+    actions = _actions(
+        mapping_module, _context(explore_return_home_on_complete='true'),
+    )
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    assert gateway['explore_return_home_on_complete'] == 'true'
 
 
 def test_robot_mapping_shares_one_radar_token_with_the_gateway(mapping_module):

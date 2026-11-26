@@ -186,6 +186,12 @@ def _mapping_actions(context):
                               'static_directory': value('static_directory'),
                               'maps_directory': value('maps_directory'),
                               'explore_enabled': str(explore).lower(),
+                              'explore_auto_save_on_complete': value(
+                                  'explore_auto_save_on_complete'
+                              ),
+                              'explore_return_home_on_complete': value(
+                                  'explore_return_home_on_complete'
+                              ),
                               'explore_behavior_tree': str(
                                   navigation / 'config' / 'exploration_nav.xml'
                               ),
@@ -281,5 +287,13 @@ def generate_launch_description():
         DeclareLaunchArgument('static_directory', default_value='',
                               description='Built dashboard/dist served by the gateway'),
         DeclareLaunchArgument('maps_directory', default_value='~/maps'),
+        DeclareLaunchArgument(
+            'explore_auto_save_on_complete', default_value='false',
+            description='Save a map and SLAM pose graph after exploration completes.',
+        ),
+        DeclareLaunchArgument(
+            'explore_return_home_on_complete', default_value='false',
+            description='Return Home after checking a known-safe Nav2 path on completion.',
+        ),
         OpaqueFunction(function=_mapping_actions),
     ])

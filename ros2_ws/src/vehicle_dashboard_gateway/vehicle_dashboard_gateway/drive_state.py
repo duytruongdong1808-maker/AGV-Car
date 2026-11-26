@@ -102,7 +102,10 @@ class DriveStateCache:
     def message(self, now: float) -> dict:
         """Return the dashboard message with an expiry of one second."""
         sample = self._fresh_sample(now)
+        home = (
+            self._home if now - self._home_sample_at <= RETURN_HOME_STATE_MAX_AGE else None
+        )
         payload = None if sample is None else dict(
-            sample, returning_home=self.returning_home(now), home=self._home,
+            sample, returning_home=self.returning_home(now), home=home,
         )
         return {'type': 'drive_state', 'payload': payload}

@@ -33,6 +33,8 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
         'explore_enabled': 'true',
         'explore_behavior_tree': '',
         'explore_clearance_m': '',
+        'explore_auto_save_on_complete': 'true',
+        'explore_return_home_on_complete': 'false',
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
         'nav2_params_file': str(
             REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
@@ -63,6 +65,34 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     expected_clearance += 2 ** 0.5 * local_costmap['footprint_padding'] + tolerance
 
     assert params['explore_enabled'] is True
+    assert params['explore_auto_save_on_complete'] is True
+    assert params['explore_return_home_on_complete'] is False
     assert params['explore_behavior_tree'] == str(nav_share / 'config/exploration_nav.xml')
     assert isinstance(params['explore_clearance_m'], float)
     assert params['explore_clearance_m'] == pytest.approx(expected_clearance)
+
+
+def test_auto_return_home_requires_robot_exploration_mode():
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'static_directory': '',
+        'robot_mode': 'simulation',
+        'use_sim_time': 'true',
+        'lidar_radar_url': '',
+        'lidar_radar_token': '',
+        'maps_directory': '~/maps',
+        'explore_enabled': 'true',
+        'explore_behavior_tree': '',
+        'explore_clearance_m': '',
+        'explore_auto_save_on_complete': 'false',
+        'explore_return_home_on_complete': 'true',
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+        'nav2_params_file': str(
+            REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
+        ),
+    })
+
+    with pytest.raises(ValueError, match='robot mode'):
+        _module()._dashboard_gateway(context)

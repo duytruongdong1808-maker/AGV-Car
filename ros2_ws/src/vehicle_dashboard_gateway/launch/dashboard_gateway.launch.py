@@ -45,6 +45,18 @@ def _dashboard_gateway(context):
     if explore_value not in {'true', 'false'}:
         raise ValueError("explore_enabled must be 'true' or 'false'")
     explore_enabled = explore_value == 'true'
+    auto_save_value = value('explore_auto_save_on_complete').strip().lower()
+    if auto_save_value not in {'true', 'false'}:
+        raise ValueError("explore_auto_save_on_complete must be 'true' or 'false'")
+    auto_save_on_complete = auto_save_value == 'true'
+    return_home_value = value('explore_return_home_on_complete').strip().lower()
+    if return_home_value not in {'true', 'false'}:
+        raise ValueError("explore_return_home_on_complete must be 'true' or 'false'")
+    return_home_on_complete = return_home_value == 'true'
+    if return_home_on_complete and (not explore_enabled or value('robot_mode') != 'robot'):
+        raise ValueError(
+            'automatic Return Home on completion requires exploration and robot mode'
+        )
     navigation_share = Path(get_package_share_directory('vehicle_navigation'))
     behavior_tree = value('explore_behavior_tree').strip() or str(
         navigation_share / 'config' / 'exploration_nav.xml'
@@ -80,6 +92,8 @@ def _dashboard_gateway(context):
                 LaunchConfiguration('maps_directory'), value_type=str,
             ),
             'explore_enabled': explore_enabled,
+            'explore_auto_save_on_complete': auto_save_on_complete,
+            'explore_return_home_on_complete': return_home_on_complete,
             'explore_behavior_tree': behavior_tree,
             'explore_clearance_m': clearance,
         }],
@@ -103,6 +117,14 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_radar_token', default_value=''),
         DeclareLaunchArgument('maps_directory', default_value='~/maps'),
         DeclareLaunchArgument('explore_enabled', default_value='false'),
+        DeclareLaunchArgument(
+            'explore_auto_save_on_complete', default_value='false',
+            description='Save the occupancy map and SLAM pose graph after exploration completes.',
+        ),
+        DeclareLaunchArgument(
+            'explore_return_home_on_complete', default_value='false',
+            description='Request real-robot Return Home after a safe planned route check.',
+        ),
         DeclareLaunchArgument(
             'explore_behavior_tree',
             default_value=os.path.join(navigation_share, 'config', 'exploration_nav.xml'),
