@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from vehicle_lidar.footprint_filter import footprint_parameters, mask_footprint
+from vehicle_lidar.footprint_filter import (
+    footprint_parameters,
+    mask_footprint,
+    measured_scan_time,
+)
 
 STEP = math.radians(1.0)
 BOX = {"lidar_x": 0.19, "lidar_y": 0.0, "lidar_yaw": 0.0,
@@ -42,6 +46,22 @@ def test_yaw_rotates_rays_into_base_link():
     box = dict(BOX, lidar_yaw=math.pi / 2)
     assert math.isnan(mask_footprint([0.15], 0.0, STEP, **box)[0])
     assert mask_footprint([0.15], 0.0, STEP, **BOX)[0] == 0.15
+
+
+def test_measured_scan_time_uses_positive_sensor_stamp_delta():
+    """Use the actual nanosecond stamp interval as the scan period."""
+    period = measured_scan_time(1_200_000_000, 1_000_000_000)
+    assert period == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(('current_ns', 'previous_ns'), [
+    (1_000_000_000, None),
+    (1_000_000_000, 1_000_000_000),
+    (999_000_000, 1_000_000_000),
+])
+def test_scan_period_rejects_invalid_deltas(current_ns, previous_ns):
+    """Wait for two strictly increasing source timestamps before publishing."""
+    assert measured_scan_time(current_ns, previous_ns) is None
 
 
 @pytest.mark.parametrize("profile,lidar_x,lidar_yaw", [

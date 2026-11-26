@@ -46,6 +46,19 @@ def footprint_parameters(robot_params_path: str, padding: float = 0.02) -> dict:
     }
 
 
+def measured_scan_time(
+    current_stamp_ns: int,
+    previous_stamp_ns: int | None,
+) -> float | None:
+    """Derive scan period from consecutive source timestamps when possible."""
+    if previous_stamp_ns is None:
+        return None
+    elapsed_ns = current_stamp_ns - previous_stamp_ns
+    if elapsed_ns <= 0:
+        return None
+    return elapsed_ns / 1_000_000_000.0
+
+
 def main(args=None) -> int:
     import rclpy
     from rclpy.node import Node
@@ -59,6 +72,11 @@ def main(args=None) -> int:
             for name in names:
                 self.declare_parameter(name, 0.0)
             self.box = {name: float(self.get_parameter(name).value) for name in names}
+            self.declare_parameter("derive_scan_time_from_stamp", False)
+            self.derive_scan_time_from_stamp = bool(
+                self.get_parameter("derive_scan_time_from_stamp").value
+            )
+            self._previous_scan_stamp_ns: int | None = None
             if self.box["half_length"] <= 0 or self.box["half_width"] <= 0:
                 raise ValueError("half_length and half_width must be positive")
             self.publisher = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
@@ -67,6 +85,22 @@ def main(args=None) -> int:
             self.get_logger().info(f"/scan_raw -> /scan, footprint box {self.box}")
 
         def _on_scan(self, message: LaserScan) -> None:
+            if self.derive_scan_time_from_stamp:
+                stamp_ns = (
+                    message.header.stamp.sec * 1_000_000_000
+                    + message.header.stamp.nanosec
+                )
+                measured_period = measured_scan_time(
+                    stamp_ns, self._previous_scan_stamp_ns,
+                )
+                self._previous_scan_stamp_ns = stamp_ns
+                if (
+                    not math.isfinite(message.scan_time)
+                    or message.scan_time <= 0.0
+                ):
+                    if measured_period is None:
+                        return
+                    message.scan_time = measured_period
             message.ranges = mask_footprint(
                 message.ranges, message.angle_min, message.angle_increment, **self.box)
             self.publisher.publish(message)

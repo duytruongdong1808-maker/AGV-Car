@@ -18,6 +18,12 @@ ros2 launch vehicle_simulation sim.launch.py headless:=true
 `world` defaults to `worlds/test_world.sdf`; set `headless:=false` to include
 the Gazebo GUI. Use `vehicle_bringup` for the supported end-to-end stack.
 
+The Gazebo Harmonic LaserScan bridge leaves `scan_time` unset. In simulation,
+`footprint_filter` derives it from consecutive sensor header timestamps and
+withholds the first sample until it can measure that interval. The fallback is
+enabled only by `vehicle_simulation`; the real LiDAR launch keeps it disabled
+and uses the measured scan period provided by the LDS02RR driver.
+
 ## Warehouse Nav2 demo
 
 The warehouse has a green start bay, staggered crates that narrow the aisle
