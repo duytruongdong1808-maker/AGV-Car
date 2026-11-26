@@ -249,6 +249,7 @@ export function normalizeFirmwareStatus(
     },
     rosHealth: emptyRosHealth(),
     navigationState: null,
+    driveMode: null,
   };
 }
 
@@ -334,6 +335,10 @@ export function normalizeRosSnapshot(
       amcl: boolean(health.amcl),
     },
     navigationState: string(navigation.state),
+    driveMode:
+      payload.drive_mode === "manual" || payload.drive_mode === "auto"
+        ? payload.drive_mode
+        : null,
   };
 }
 

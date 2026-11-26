@@ -132,6 +132,7 @@ export default function App() {
             onLidarMotor={telemetryState.sendLidarMotor}
             onSaveMap={telemetryState.saveMap}
             driveState={telemetryState.driveState}
+            explorationState={telemetryState.explorationState}
             onDriveCommand={telemetryState.sendDriveCommand}
             onOpenMap={() => selectPage("map")}
           />

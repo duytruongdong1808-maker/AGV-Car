@@ -88,6 +88,17 @@ def test_save_map_is_allowlisted():
         validate_command({**command, 'filename': 'other'})
 
 
+@pytest.mark.parametrize('kind', [
+    'start_exploration', 'cancel_exploration', 'pause_exploration',
+    'resume_exploration',
+])
+def test_exploration_commands_only_accept_request_envelope(kind):
+    command = {'type': kind, 'requestId': 'explore-1'}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'behaviorTree': '/untrusted/tree.xml'})
+
+
 @pytest.mark.parametrize('kind', ['drive_arm', 'drive_disarm'])
 def test_drive_controls_are_allowlisted(kind):
     """Accept only the request envelope for each drive service."""

@@ -12,6 +12,7 @@ import {
   parseDriveState,
   type DriveCommand,
 } from "../lib/robotDrive";
+import { parseExplorationState } from "../lib/exploration";
 import {
   connectRosGateway,
   type RosGatewayController,
@@ -137,12 +138,15 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               ...previous,
               connection: "connected",
               telemetry: null,
+              explorationState: null,
               lastPacketAt: null,
               error: null,
             }));
           },
           onMessage: (data) => {
-            let message: { type?: string; payload?: unknown } | null;
+            let message:
+              | { type?: string; payload?: unknown; version?: unknown }
+              | null;
             try {
               message = JSON.parse(String(data)) as typeof message;
             } catch {
@@ -172,6 +176,15 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
                   setState((previous) => ({ ...previous, driveState: null }));
                 }, DRIVE_STATE_STALE_AFTER_MS);
               }
+              return;
+            }
+            if (message?.type === "exploration_state") {
+              const explorationState =
+                message.version === 1
+                  ? parseExplorationState(message.payload)
+                  : null;
+              if (active)
+                setState((previous) => ({ ...previous, explorationState }));
               return;
             }
             if (message?.type === "ack") {
@@ -225,6 +238,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               hardware: null,
               lidarMotor: null,
               driveState: null,
+              explorationState: null,
               lastPacketAt: null,
               error,
             }));

@@ -36,6 +36,11 @@ The gateway currently consumes data from:
 - `/clock`
 - controller-manager state
 - AMCL lifecycle state
+- when `explore_enabled:=true`, lifecycle state for all ten configured Nav2
+  servers (`controller_server`, `smoother_server`, `planner_server`,
+  `route_server`, `behavior_server`, `velocity_smoother`,
+  `collision_monitor`, `bt_navigator`, `waypoint_follower`, and
+  `docking_server`)
 - Nav2 `/navigate_to_pose` (on the real robot this is the `return_home`
   supervisor's front end)
 - robot mode only: `/robot/hardware_status`, `/robot/drive_state`,
@@ -58,10 +63,12 @@ Supported command families include:
 - teleoperation heartbeat with dead-man state (`/cmd_vel_dashboard`);
 - soft stop;
 - Nav2 navigation goal and cancellation;
+- when `explore_enabled:=true`, supervised frontier exploration through the
+  same `/navigate_to_pose` action client;
+- `save_map` when the SLAM Toolbox map and pose-graph services are available;
 - `set_drive_mode` with `mode: "manual" | "auto"`;
 - robot mode only: `drive_arm` / `drive_disarm` (through the drive bridge),
-  `return_home`, `cancel_return_home`, `set_home`, `save_map` (pgm/yaml plus a
-  slam_toolbox pose graph under `maps_directory`), `lidar_motor` start/stop
+  `return_home`, `cancel_return_home`, `set_home`, `lidar_motor` start/stop
   (through the local radar bridge).
 
 Commands are dispatched to ROS in arrival order but their acknowledgements are
@@ -100,6 +107,46 @@ to mean `simulation` or `robot`: simulation enforces the same command gates
 without needing drive-link feedback or arming, and still sends no drive-state
 message.
 
+## Supervised Auto Mapping
+
+Auto Mapping is opt-in. Start the gateway with `explore_enabled:=true` and use
+the known-space NavFn configuration (`explore:=true`) in the matching mapping
+launch. Start requires Auto mode, a connected operator, fresh stamped map and
+LiDAR inputs, odometry, `map -> base_footprint`, the simulation drive
+controller (simulation only), and active Nav2 lifecycle servers. On a real
+robot, the existing drive link must also be linked, armed, Auto locked and free
+of a reported stop reason; the real-robot navigation proxy remains the final
+admission authority.
+
+Send `start_exploration`, `pause_exploration`, `resume_exploration`, and
+`cancel_exploration` commands with only a `requestId`. The gateway chooses
+reachable viewpoints in known free map cells,
+with clearance taken from the selected robot and Nav2 profiles. Its internal
+goal carries the installed exploration behavior tree; the client cannot
+provide a behavior tree. Exploration owns the existing Nav2 goal lane, so a
+second start and click-to-go are rejected until the goal settles. Stop, Manual,
+disarm, operator loss, stale input, PS4 Manual takeover, Return Home and an
+unsafe changed map invalidate the session before cancellation. A late goal
+acceptance is canceled, and a rejected cancellation is retried while the
+gateway retains goal ownership. Operator loss and Return Home use only the
+individual goal cancel path; the existing outage Return Home policy is kept.
+
+After each successful viewpoint, exploration waits for a newly received,
+freshly stamped `/map` message before choosing another goal, even if the
+occupancy content is unchanged. The MVP ends as completed when no reachable
+frontier remains, blocked when no safe candidate or a bounded failure occurs,
+and stopped when an operator or required input invalidates the run. This
+reports reachable frontier clusters that have at least one reachable, clear
+viewpoint, not complete coverage of an unknown room. The dashboard reports
+elapsed time, attempted goals, known free area, the current viewpoint and this
+reachable-frontier count. Pause cancels and settles the current goal before
+Resume can issue another; Stop does not save or return home. Automatic map
+saving and Return Home on completion are not enabled. `save_map` remains a
+separate manual command and works in either mode when SLAM Toolbox exposes both
+save services. Physical exploration is unvalidated and requires a
+supervising operator; Dashboard STOP and PS4 Cross are not independent
+physical emergency stops.
+
 ## Launch
 
 Build and source the workspace first:
@@ -129,6 +176,9 @@ Launch arguments:
 | `use_sim_time` | `true` | Use ROS simulation clock |
 | `maps_directory` | `~/maps` | Where `save_map` writes |
 | `lidar_radar_url` / `lidar_radar_token` | empty | Local radar bridge for LiDAR motor control (set by `robot_mapping.launch.py`) |
+| `explore_enabled` | `false` | Enable Gateway frontier session commands and Nav2 lifecycle readiness checks |
+| `explore_behavior_tree` | installed `exploration_nav.xml` | Internal behavior tree used only for Gateway-owned exploration goals |
+| `explore_clearance_m` | profile-derived when empty | Minimum candidate clearance computed from footprint, costmap padding and goal tolerance |
 
 If no valid static directory is supplied, the ROS/WebSocket service can still
 start, but static dashboard pages are unavailable.

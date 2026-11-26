@@ -111,6 +111,7 @@ def gateway():
         '_request_navigation_stop', '_on_navigation_stop',
         '_should_poll_lidar',
         '_change_drive_mode', '_reset_drive_mode_if_needed',
+        '_invalidate_exploration',
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node

@@ -1,5 +1,6 @@
 import type { LidarMotorState } from "../lib/lidarMotor";
 import type { DriveState } from "../lib/robotDrive";
+import type { ExplorationState } from "../lib/exploration";
 export type DataSource = "esp32" | "ros2";
 
 export interface Velocity {
@@ -107,6 +108,7 @@ export interface RobotTelemetry {
   };
   rosHealth: RosHealth;
   navigationState: string | null;
+  driveMode: "manual" | "auto" | null;
 }
 
 export interface TrendSample extends Velocity {
@@ -130,4 +132,5 @@ export interface TelemetryState {
   /** ROS sessions only: LiDAR motor state relayed by the gateway. */
   lidarMotor?: LidarMotorState | null;
   driveState?: DriveState | null;
+  explorationState?: ExplorationState | null;
 }

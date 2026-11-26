@@ -15,25 +15,31 @@ export function MapPage({
   lidarMotor,
   onLidarMotor,
   onSaveMap,
+  explorationState,
 }: PageProps) {
   const mapProps = { source, telemetry, connection, theme };
 
   return (
     <div className="page map-page">
-      {source === "ros2" && mode === "robot" && onDriveCommand ? (
+      {source === "ros2" && onDriveCommand ? (
         <DrivePanel
           driveState={driveState ?? null}
           onCommand={onDriveCommand}
           mapProps={mapProps}
+          sessionMode={mode}
+          driveMode={telemetry?.driveMode ?? "manual"}
+          explorationState={explorationState}
           tools={
             <>
-              {lidarMotor && onLidarMotor && (
+              {mode === "robot" && lidarMotor && onLidarMotor && (
                 <LidarMotorControl
                   state={lidarMotor}
                   onCommand={onLidarMotor}
                 />
               )}
-              {onSaveMap && <SaveMapButton onSaveMap={onSaveMap} />}
+              {onSaveMap && (
+                <SaveMapButton onSaveMap={onSaveMap} />
+              )}
             </>
           }
         />

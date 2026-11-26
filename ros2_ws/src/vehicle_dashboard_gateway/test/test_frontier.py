@@ -52,6 +52,26 @@ def test_known_viewpoint_can_observe_doorway():
         doorway[0] - result.viewpoint.x,
     ))
     assert is_valid_viewpoint(grid, (result.viewpoint.x, result.viewpoint.y), 0.1)
+    assert result.remaining_frontiers == 1
+
+
+def test_reports_distinct_reachable_frontier_clusters():
+    width, height, resolution = 12, 8, 0.25
+    rows = [[100] * width for _ in range(height)]
+    for y in range(1, 7):
+        for x in range(1, 11):
+            rows[y][x] = 0
+    rows[3][5] = -1
+    rows[3][9] = -1
+    grid = GridSnapshot(
+        width, height, resolution, 0.0, 0.0, 0.0,
+        tuple(cell for row in rows for cell in row),
+    )
+
+    result = select_viewpoint(grid, cell_center(grid, 2, 3), 0.1, ())
+
+    assert result.outcome == 'candidate'
+    assert result.remaining_frontiers == 2
 
 
 def test_island_and_narrow_gap_are_unreachable():
@@ -75,6 +95,7 @@ def test_island_and_narrow_gap_are_unreachable():
 
     assert result.outcome == 'blocked'
     assert result.viewpoint is None
+    assert result.remaining_frontiers == 0
     assert not is_valid_viewpoint(
         grid, ((6 + 0.5) * resolution, (4 + 0.5) * resolution), 0.15,
     )
@@ -160,6 +181,7 @@ def test_fully_known_map_without_frontiers_is_complete_not_unsafe():
 
     assert result.outcome == 'no_frontier'
     assert result.viewpoint is None
+    assert result.remaining_frontiers == 0
 
 
 def test_line_of_sight_rejects_a_corner_squeeze_between_obstacles():

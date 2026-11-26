@@ -45,7 +45,8 @@
 }
 
 .drive-controls,
-.drive-safety {
+.drive-safety,
+.auto-mapping {
   padding: 12px;
   border-radius: var(--radius);
 }
@@ -55,7 +56,8 @@
 }
 
 .map-workspace-controls,
-.drive-controls {
+.drive-controls,
+.auto-mapping {
   display: grid;
   align-content: start;
   gap: 10px;
@@ -78,6 +80,53 @@
 .map-goal-actions {
   margin: 0;
   font-size: 0.8125rem;
+}
+
+.auto-mapping-heading,
+.auto-mapping-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.auto-mapping-heading {
+  justify-content: space-between;
+}
+
+.auto-mapping-heading h2 {
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.auto-mapping-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.auto-mapping-metrics div {
+  min-width: 0;
+}
+
+.auto-mapping-metrics dt {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.auto-mapping-metrics dd {
+  margin: 2px 0 0;
+  color: var(--text-strong);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.auto-mapping-detail {
+  color: var(--muted);
 }
 
 .drive-safety .button {

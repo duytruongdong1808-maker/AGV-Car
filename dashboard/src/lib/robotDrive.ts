@@ -76,7 +76,11 @@ type DriveAction =
   | "cancel_navigation"
   | "return_home"
   | "cancel_return_home"
-  | "set_home";
+  | "set_home"
+  | "start_exploration"
+  | "pause_exploration"
+  | "resume_exploration"
+  | "cancel_exploration";
 
 export type DriveCommand =
   | { type: DriveAction }

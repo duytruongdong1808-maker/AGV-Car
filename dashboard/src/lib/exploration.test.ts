@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { parseExplorationState } from "./exploration";
+
+const payload = {
+  state: "running",
+  reason: null,
+  attempts: 2,
+  canStart: false,
+  canPause: true,
+  canResume: false,
+  currentGoal: { x: 1.25, y: -0.5, yaw: 0.2 },
+  discoveredAreaM2: 8.45,
+  elapsedSeconds: 12.5,
+  remainingReachableFrontiers: 3,
+};
+
+describe("exploration state parser", () => {
+  it("accepts finite progress data and a current goal", () => {
+    expect(parseExplorationState(payload)).toEqual(payload);
+  });
+
+  it.each([
+    { ...payload, attempts: -1 },
+    { ...payload, canStart: 1 },
+    { ...payload, state: "returning" },
+    { ...payload, currentGoal: { x: Infinity, y: 0, yaw: 0 } },
+    { ...payload, discoveredAreaM2: -1 },
+    { ...payload, remainingReachableFrontiers: 0.5 },
+  ])("rejects malformed state %j", (value) => {
+    expect(parseExplorationState(value)).toBeNull();
+  });
+
+  it("accepts nullable map statistics for an unavailable map", () => {
+    expect(
+      parseExplorationState({
+        ...payload,
+        currentGoal: null,
+        discoveredAreaM2: null,
+        remainingReachableFrontiers: null,
+      }),
+    ).not.toBeNull();
+  });
+});

@@ -43,6 +43,7 @@ class Viewpoint:
 class Selection:
     viewpoint: Viewpoint | None
     outcome: str
+    remaining_frontiers: int | None = None
 
 
 def _valid_grid(grid: GridSnapshot) -> bool:
@@ -235,6 +236,30 @@ def _frontiers(grid: GridSnapshot) -> list[tuple[int, int]]:
     return result
 
 
+def _frontier_cluster_ids(frontiers: list[tuple[int, int]]) -> dict[tuple[int, int], int]:
+    """Group touching frontier cells into eight-connected frontier regions."""
+    remaining = set(frontiers)
+    cluster_ids: dict[tuple[int, int], int] = {}
+    cluster_id = 0
+    while remaining:
+        start = remaining.pop()
+        cluster_ids[start] = cluster_id
+        queue = deque([start])
+        while queue:
+            column, row = queue.popleft()
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dx == 0 and dy == 0:
+                        continue
+                    neighbor = (column + dx, row + dy)
+                    if neighbor in remaining:
+                        remaining.remove(neighbor)
+                        cluster_ids[neighbor] = cluster_id
+                        queue.append(neighbor)
+        cluster_id += 1
+    return cluster_ids
+
+
 def _reachable_cells(
     grid: GridSnapshot,
     clearance: list[int],
@@ -287,7 +312,8 @@ def select_viewpoint(
         return Selection(None, 'unsafe_start')
     frontiers = _frontiers(grid)
     if not frontiers:
-        return Selection(None, 'no_frontier')
+        return Selection(None, 'no_frontier', 0)
+    frontier_cluster_ids = _frontier_cluster_ids(frontiers)
 
     reachable = _reachable_cells(grid, clearance, start, clearance_m)
     attempted = tuple(
@@ -302,6 +328,7 @@ def select_viewpoint(
         math.ceil(MAX_OBSERVATION_DISTANCE_M / grid.resolution),
     )
     candidates: list[tuple[int, int, int, Viewpoint]] = []
+    eligible_clusters: set[int] = set()
     for frontier_x, frontier_y in frontiers:
         frontier_world = _cell_center(grid, frontier_x, frontier_y)
         row_start = max(0, frontier_y - radius_cells)
@@ -327,6 +354,7 @@ def select_viewpoint(
                     for prior in attempted
                 ):
                     continue
+                eligible_clusters.add(frontier_cluster_ids[(frontier_x, frontier_y)])
                 yaw = math.atan2(
                     frontier_world[1] - viewpoint_world[1],
                     frontier_world[0] - viewpoint_world[0],
@@ -334,6 +362,6 @@ def select_viewpoint(
                 candidates.append((reachable[index], row, column,
                                    Viewpoint(viewpoint_world[0], viewpoint_world[1], yaw)))
     if not candidates:
-        return Selection(None, 'blocked')
+        return Selection(None, 'blocked', 0)
     _, _, _, viewpoint = min(candidates, key=lambda item: (item[0], item[1], item[2]))
-    return Selection(viewpoint, 'candidate')
+    return Selection(viewpoint, 'candidate', len(eligible_clusters))
