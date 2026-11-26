@@ -63,6 +63,54 @@ def summarize_grid(width: int, height: int, resolution: float, cells) -> dict[st
     }
 
 
+def summarize_scan(
+    ranges,
+    angle_min: float,
+    angle_increment: float,
+    range_min: float,
+    range_max: float,
+    scan_time: float,
+) -> dict[str, Any]:
+    """Report valid LaserScan returns overall and in eight angular sectors."""
+    sector_names = (
+        'front', 'front_left', 'left', 'rear_left',
+        'rear', 'rear_right', 'right', 'front_right',
+    )
+    sectors = [0] * len(sector_names)
+    valid = []
+    nan_count = 0
+    infinite_count = 0
+    for index, distance in enumerate(ranges):
+        if math.isnan(distance):
+            nan_count += 1
+            continue
+        if math.isinf(distance):
+            infinite_count += 1
+            continue
+        if range_min <= distance <= range_max:
+            angle = (angle_min + index * angle_increment) % (2.0 * math.pi)
+            half_sector = math.pi / len(sectors)
+            sector = int(
+                ((angle + half_sector) % (2.0 * math.pi)) / (2.0 * half_sector)
+            )
+            sectors[sector] += 1
+            valid.append(distance)
+    return {
+        'sample_count': len(ranges),
+        'valid_count': len(valid),
+        'nan_count': nan_count,
+        'infinite_count': infinite_count,
+        'range_min_m': range_min,
+        'range_max_m': range_max,
+        'scan_time_s': scan_time,
+        'angle_min_rad': angle_min,
+        'angle_increment_rad': angle_increment,
+        'valid_per_sector': dict(zip(sector_names, sectors)),
+        'valid_range_min_m': min(valid) if valid else None,
+        'valid_range_max_m': max(valid) if valid else None,
+    }
+
+
 def world_cell_value(grid: dict[str, Any], x: float, y: float) -> int | None:
     """Look up a world pose in a rotated OccupancyGrid origin."""
     dx, dy = x - grid['origin_x'], y - grid['origin_y']
@@ -214,6 +262,7 @@ class FrontierProbe(NavigationAcceptance):
         super().__init__(0.0, 0.0, 1.0, 0.35, _load_world_geometry(world_path))
         from geometry_msgs.msg import TwistStamped
         from nav_msgs.msg import OccupancyGrid
+        from sensor_msgs.msg import LaserScan
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
         map_qos = QoSProfile(
@@ -222,11 +271,14 @@ class FrontierProbe(NavigationAcceptance):
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         self.latest_grid: dict[str, Any] | None = None
+        self.scan_count = 0
+        self.latest_scan: dict[str, Any] | None = None
         self.map_history: list[tuple[float, dict[str, Any]]] = []
         self.last_truth_xy: tuple[float, float] | None = None
         self.reference_samples: list[tuple[float, float]] = []
         self.goal_accuracy: list[dict[str, float]] = []
         self.create_subscription(OccupancyGrid, '/map', self._map_callback, map_qos)
+        self.create_subscription(LaserScan, '/scan', self._scan_callback, 10)
         self.create_subscription(
             TwistStamped,
             '/mecanum_drive_controller/reference',
@@ -263,6 +315,18 @@ class FrontierProbe(NavigationAcceptance):
         })
         self.latest_grid = grid
         self.map_history.append((time.monotonic(), grid))
+
+    def _scan_callback(self, message) -> None:
+        """Track the latest scan coverage to diagnose sparse startup maps."""
+        self.scan_count += 1
+        self.latest_scan = summarize_scan(
+            message.ranges,
+            message.angle_min,
+            message.angle_increment,
+            message.range_min,
+            message.range_max,
+            message.scan_time,
+        )
 
     def _reference_callback(self, message) -> None:
         """Record the controller reference magnitude for Stop verification."""
@@ -454,6 +518,10 @@ async def run_acceptance(options: argparse.Namespace) -> int:
                             )
                             health = session_state.snapshot.get('health')
                             map_diagnostics = {
+                                'scan_diagnostics': {
+                                    'received_count': node.scan_count,
+                                    'latest_scan': node.latest_scan,
+                                },
                                 'localization_health': (
                                     health.get('localization')
                                     if isinstance(health, dict) else None

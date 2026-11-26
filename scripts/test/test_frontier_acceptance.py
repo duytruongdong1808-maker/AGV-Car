@@ -29,6 +29,48 @@ def test_grid_coverage_counts_unknown_separately():
     }
 
 
+def test_scan_diagnostics_count_valid_returns_in_each_sector():
+    """Range limits, invalid returns, and scan directions stay observable."""
+    from math import nan, inf, pi
+
+    diagnostics = MODULE.summarize_scan(
+        [1.0, nan, inf, 2.0, 3.0, 5.0, 7.0, 0.1],
+        angle_min=0.0,
+        angle_increment=pi / 4.0,
+        range_min=0.2,
+        range_max=6.0,
+        scan_time=0.2,
+    )
+
+    assert diagnostics['sample_count'] == 8
+    assert diagnostics['valid_count'] == 4
+    assert diagnostics['nan_count'] == 1
+    assert diagnostics['infinite_count'] == 1
+    assert diagnostics['valid_range_min_m'] == 1.0
+    assert diagnostics['valid_range_max_m'] == 5.0
+    assert diagnostics['valid_per_sector'] == {
+        'front': 1, 'front_left': 0, 'left': 0, 'rear_left': 1,
+        'rear': 1, 'rear_right': 1, 'right': 0, 'front_right': 0,
+    }
+
+
+def test_scan_diagnostics_name_octants_by_their_center_direction():
+    """A diagonal return is assigned to its nearest robot-relative heading."""
+    from math import pi
+
+    diagnostics = MODULE.summarize_scan(
+        [1.0],
+        angle_min=pi / 8.0,
+        angle_increment=0.0,
+        range_min=0.1,
+        range_max=6.0,
+        scan_time=0.2,
+    )
+
+    assert diagnostics['valid_per_sector']['front_left'] == 1
+    assert diagnostics['valid_per_sector']['front'] == 0
+
+
 def test_goal_cell_uses_rotated_map_origin():
     """World-to-grid lookup applies the occupancy grid origin yaw."""
     grid = {
