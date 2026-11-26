@@ -154,7 +154,7 @@ def _safe_cell(
     return edge_distance > clearance_m
 
 
-def _fully_inside_robot_footprint(
+def _cell_center_inside_start_filter_box(
     grid: GridSnapshot,
     column: int,
     row: int,
@@ -163,31 +163,17 @@ def _fully_inside_robot_footprint(
     half_length: float,
     half_width: float,
 ) -> bool:
-    """Return whether all cell corners lie inside the current footprint."""
-    map_cosine, map_sine = math.cos(grid.origin_yaw), math.sin(grid.origin_yaw)
+    """Check whether a grid cell center lies in the active self-return mask."""
     robot_cosine, robot_sine = math.cos(robot_yaw), math.sin(robot_yaw)
     tolerance = grid.resolution * 1e-9
-    for local_x, local_y in (
-        (column * grid.resolution, row * grid.resolution),
-        ((column + 1) * grid.resolution, row * grid.resolution),
-        (column * grid.resolution, (row + 1) * grid.resolution),
-        ((column + 1) * grid.resolution, (row + 1) * grid.resolution),
-    ):
-        world_x = (
-            grid.origin_x + map_cosine * local_x - map_sine * local_y
-        )
-        world_y = (
-            grid.origin_y + map_sine * local_x + map_cosine * local_y
-        )
-        dx, dy = world_x - robot_xy[0], world_y - robot_xy[1]
-        base_x = robot_cosine * dx + robot_sine * dy
-        base_y = -robot_sine * dx + robot_cosine * dy
-        if (
-            abs(base_x) > half_length + tolerance
-            or abs(base_y) > half_width + tolerance
-        ):
-            return False
-    return True
+    world_x, world_y = _cell_center(grid, column, row)
+    dx, dy = world_x - robot_xy[0], world_y - robot_xy[1]
+    base_x = robot_cosine * dx + robot_sine * dy
+    base_y = -robot_sine * dx + robot_cosine * dy
+    return (
+        abs(base_x) <= half_length + tolerance
+        and abs(base_y) <= half_width + tolerance
+    )
 
 
 def _robot_footprint_seed_cells(
@@ -197,7 +183,7 @@ def _robot_footprint_seed_cells(
     half_length: float,
     half_width: float,
 ) -> set[int]:
-    """Return unoccupied cells wholly inside the robot's current footprint."""
+    """Return free or unknown cell centers in the active self-return mask."""
     map_cosine, map_sine = math.cos(grid.origin_yaw), math.sin(grid.origin_yaw)
     robot_cosine, robot_sine = math.cos(robot_yaw), math.sin(robot_yaw)
     map_corners = []
@@ -248,7 +234,7 @@ def _robot_footprint_seed_cells(
             index = row * grid.width + column
             if (
                 grid.cells[index] in {0, -1}
-                and _fully_inside_robot_footprint(
+                and _cell_center_inside_start_filter_box(
                     grid, column, row, robot_xy, robot_yaw,
                     half_length, half_width,
                 )
@@ -275,6 +261,35 @@ def _occupied_cell_near_robot_footprint(
         if math.dist(center, robot_xy) <= conservative_radius:
             return True
     return False
+
+
+def _known_free_start_escape_cells(
+    grid: GridSnapshot,
+    robot_xy: tuple[float, float],
+    radius_m: float,
+    robot_radius_m: float,
+) -> set[int]:
+    """Return nearby known-free cells clear of occupied cells and map edges."""
+    occupied_cells = tuple(
+        0 if value == -1 else value for value in grid.cells
+    )
+    occupied_grid = GridSnapshot(
+        grid.width, grid.height, grid.resolution,
+        grid.origin_x, grid.origin_y, grid.origin_yaw, occupied_cells,
+    )
+    occupied_clearance = _clearance_field(occupied_grid)
+    result: set[int] = set()
+    for index, value in enumerate(grid.cells):
+        if value != 0:
+            continue
+        column, row = index % grid.width, index // grid.width
+        if math.dist(_cell_center(grid, column, row), robot_xy) > radius_m:
+            continue
+        if _safe_cell(
+            occupied_grid, occupied_clearance, column, row, robot_radius_m,
+        ):
+            result.add(index)
+    return result
 
 
 def is_valid_viewpoint(
@@ -433,6 +448,7 @@ def _reachable_cells(
     start: tuple[int, int],
     clearance_m: float,
     footprint_seed_cells: set[int] | None = None,
+    known_free_escape_cells: set[int] | None = None,
 ) -> list[int]:
     distances = [-1] * (grid.width * grid.height)
     start_index = start[1] * grid.width + start[0]
@@ -454,6 +470,10 @@ def _reachable_cells(
             if not (
                 footprint_seed_cells is not None
                 and next_index in footprint_seed_cells
+            ) and not (
+                known_free_escape_cells is not None
+                and next_index in known_free_escape_cells
+                and grid.cells[next_index] == 0
             ) and not _safe_cell(
                 grid, clearance, next_column, next_row, clearance_m,
             ):
@@ -500,6 +520,7 @@ def select_viewpoint(
 
     clearance = _clearance_field(grid)
     footprint_seed_cells: set[int] | None = None
+    known_free_escape_cells: set[int] | None = None
     reachability_grid = grid
     reachability_clearance = clearance
     start_index = start[1] * grid.width + start[0]
@@ -527,6 +548,15 @@ def select_viewpoint(
             grid.origin_x, grid.origin_y, grid.origin_yaw, cells,
         )
         reachability_clearance = _clearance_field(reachability_grid)
+        robot_radius_m = math.hypot(half_length, half_width)
+        escape_radius_m = (
+            clearance_m + robot_radius_m
+            + _CELL_HALF_DIAGONAL * grid.resolution
+        )
+        known_free_escape_cells = _known_free_start_escape_cells(
+            grid, (robot_xy[0], robot_xy[1]), escape_radius_m,
+            robot_radius_m,
+        )
     frontiers = _frontiers(grid)
     if not frontiers:
         return Selection(None, 'no_frontier', 0)
@@ -538,6 +568,7 @@ def select_viewpoint(
         start,
         clearance_m,
         footprint_seed_cells,
+        known_free_escape_cells,
     )
     attempted = tuple(
         (float(point[0]), float(point[1]))

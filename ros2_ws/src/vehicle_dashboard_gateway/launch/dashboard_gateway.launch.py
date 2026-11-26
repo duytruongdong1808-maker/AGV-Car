@@ -8,6 +8,7 @@ from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from vehicle_lidar.footprint_filter import footprint_parameters
 import yaml
 
 
@@ -38,15 +39,11 @@ def _profile_clearance(robot_params_path: str, nav2_params_path: str) -> float:
 
 
 def _profile_start_footprint(robot_params_path: str) -> tuple[float, float]:
-    """Return half-length and half-width from the selected robot profile."""
-    with Path(robot_params_path).expanduser().open(encoding='utf-8') as stream:
-        robot = yaml.safe_load(stream)
-    try:
-        half_length = float(robot['footprint_half_length'])
-        half_width = float(robot['footprint_half_width'])
-    except (KeyError, TypeError, ValueError) as error:
-        message = f'cannot read start footprint from robot profile: {error}'
-        raise ValueError(message) from error
+    """Return the active LiDAR self-return filter box dimensions."""
+    box = footprint_parameters(
+        str(Path(robot_params_path).expanduser()),
+    )
+    half_length, half_width = box['half_length'], box['half_width']
     if (
         not math.isfinite(half_length)
         or not math.isfinite(half_width)

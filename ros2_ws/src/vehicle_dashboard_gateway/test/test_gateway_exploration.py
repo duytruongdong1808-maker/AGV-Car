@@ -99,7 +99,7 @@ def gateway():
     node.__dict__.update(
         _mode='simulation', drive_mode='auto', _lock=RLock(), _commands=deque(),
         _explore_enabled=True, _explore_behavior_tree='/trusted/exploration_nav.xml',
-        _explore_clearance_m=0.3, _explore_start_footprint=(0.273, 0.161),
+        _explore_clearance_m=0.3, _explore_start_footprint=(0.293, 0.181),
         _exploration=ExplorationRun(),
         _exploration_session_counter=0, _exploration_goal_futures={},
         _exploration_cancel_requested=False, _exploration_cancel_future=None,
@@ -229,7 +229,7 @@ def test_selector_receives_current_robot_yaw_and_profile_footprint(gateway):
 
     assert observed['kwargs'] == {
         'robot_yaw': 0.0,
-        'start_footprint': (0.273, 0.161),
+        'start_footprint': (0.293, 0.181),
     }
     assert gateway._exploration_remaining_frontiers == 1
 

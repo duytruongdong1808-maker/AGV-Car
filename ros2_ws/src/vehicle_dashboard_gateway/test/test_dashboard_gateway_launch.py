@@ -57,8 +57,10 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     local_costmap = nav_params['local_costmap']['local_costmap']['ros__parameters']
     global_costmap = nav_params['global_costmap']['global_costmap']['ros__parameters']
     assert local_costmap['footprint_padding'] == global_costmap['footprint_padding']
-    half_length = 0.273
-    half_width = 0.161
+    robot_params_file = context.launch_configurations['robot_params_file']
+    start_footprint = module.footprint_parameters(robot_params_file)
+    half_length = start_footprint['half_length']
+    half_width = start_footprint['half_width']
     tolerance = nav_params['controller_server']['ros__parameters']
     tolerance = tolerance['general_goal_checker']['xy_goal_tolerance']
     expected_clearance = (half_length ** 2 + half_width ** 2) ** 0.5

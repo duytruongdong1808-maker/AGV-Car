@@ -96,6 +96,36 @@ def test_unknown_cells_inside_current_footprint_can_seed_reachability():
     assert math.dist((result.viewpoint.x, result.viewpoint.y), robot) > 0.25
 
 
+def test_unknown_start_can_exit_local_clearance_annulus_on_known_free_cells():
+    """Self-filtered starts can reach clear goals through known-free cells."""
+    width, height, resolution = 80, 60, 0.1
+    rows = [[0] * width for _ in range(height)]
+    for column in range(width):
+        rows[0][column] = rows[-1][column] = -1
+    for row in range(height):
+        rows[row][0] = rows[row][-1] = -1
+    start_column, start_row = width // 2, height // 2
+    for row in range(start_row - 2, start_row + 3):
+        for column in range(start_column - 2, start_column + 3):
+            rows[row][column] = -1
+    grid = GridSnapshot(
+        width, height, resolution, 0.0, 0.0, 0.0,
+        tuple(cell for row in rows for cell in row),
+    )
+    robot = cell_center(grid, start_column, start_row)
+
+    result = select_viewpoint(
+        grid, robot, 0.5, (), robot_yaw=0.0,
+        start_footprint=(0.2, 0.2),
+    )
+
+    assert result.outcome == 'candidate'
+    assert result.viewpoint is not None
+    assert is_valid_viewpoint(
+        grid, (result.viewpoint.x, result.viewpoint.y), 0.5,
+    )
+
+
 def test_unknown_start_seed_respects_shifted_rotated_map_and_robot_pose():
     """The mask transforms cells through map and base yaw."""
     grid, _ = self_filtered_start_grid()
@@ -115,14 +145,14 @@ def test_unknown_start_seed_respects_shifted_rotated_map_and_robot_pose():
 
 
 def test_start_footprint_seed_rejects_uncovered_unknown_or_occupied_cells():
-    """Only unknown cells wholly inside the active footprint may seed a run."""
+    """Unknown cells outside the active filter mask still block the start."""
     grid, robot = self_filtered_start_grid()
 
     uncovered = select_viewpoint(
         grid, robot, 0.1, (), robot_yaw=0.0,
         start_footprint=(0.04, 0.04),
     )
-    assert uncovered.outcome == 'unsafe_start'
+    assert uncovered.outcome == 'blocked'
 
     occupied_cells = list(grid.cells)
     start_column = math.floor(robot[0] / grid.resolution)
@@ -174,7 +204,7 @@ def test_unknown_cells_outside_footprint_seed_remain_blocked():
     )
 
     reachable = _reachable_cells(
-        grid, [10] * len(grid.cells), (0, 0), 0.0, {0},
+        grid, [10] * len(grid.cells), (0, 0), 0.0, {0}, {1, 3, 4},
     )
 
     assert reachable[1] >= 0
