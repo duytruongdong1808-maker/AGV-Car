@@ -29,7 +29,9 @@ def cart_gate_returns(
     The cart odometry is test-only Gazebo ground truth. ``pose`` must be
     expressed in the same map/world frame as cart odometry. Correlating scan
     returns against the cart prevents fixed rack returns from releasing the
-    simulated robot.
+    simulated robot. Invalid scans and weak/occluded echoes while the cart is
+    in the gate return ``None`` (unknown); zero means a valid clear scan with
+    the cart outside the gate.
     """
     x, y, yaw = pose
     cart_x, cart_y = cart_position
@@ -51,7 +53,13 @@ def cart_gate_returns(
         hit_y = y + distance * math.sin(angle)
         if math.hypot(hit_x - cart_x, hit_y - cart_y) <= cart_scan_radius:
             hits += 1
-    return hits if received_valid_range else None
+    if not received_valid_range:
+        return None
+    if cart_in_gate and hits < 3:
+        # Missing/weak echoes while ground truth says the cart is in the gate
+        # are ambiguous (occlusion or a scan dropout), not a safe clear.
+        return None
+    return hits
 
 
 class CartReleaseGate:
@@ -59,21 +67,36 @@ class CartReleaseGate:
         self.last_stamp = None
         self.clear_scans = 0
         self.occupied_scans = 0
+        self.passage_seen = False
 
     def observe(self, stamp, returns):
-        # Require the leading edge of a passage, even if the cart was already
-        # in the gate when the robot arrived. The simulated scan runs at 5 Hz.
+        # Require a fresh clear baseline, a confirmed cart entry, and then two
+        # clear scans after it exits. This avoids sending the robot into the
+        # crossing while the cart is still occupying it. Gazebo scans at 5 Hz.
         if returns is None or (
             self.last_stamp is not None and not 0.0 < stamp - self.last_stamp <= 0.35
         ):
             self.clear_scans = 0
             self.occupied_scans = 0
+            self.passage_seen = False
         self.last_stamp = stamp
         if returns is None:
             return False
         if returns < 3:
             self.clear_scans += 1
             self.occupied_scans = 0
+            if self.passage_seen and self.clear_scans >= 2:
+                return True
+            return False
+        if self.passage_seen:
+            self.clear_scans = 0
+            return False
+        if self.clear_scans < 2:
+            self.clear_scans = 0
+            self.occupied_scans = 0
             return False
         self.occupied_scans += 1
-        return self.clear_scans >= 2 and self.occupied_scans >= 2
+        if self.occupied_scans >= 2:
+            self.passage_seen = True
+            self.clear_scans = 0
+        return False

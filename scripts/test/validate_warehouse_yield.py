@@ -176,7 +176,8 @@ class WarehouseAcceptance(NavigationAcceptance):
                     )
             if gate.observe(scanned_at, returns):
                 print(f'[INFO] yielded for {scanned_at - started:.2f} sim s at staging. '
-                      f'Cart pose matched {returns} fresh LiDAR returns at t={scanned_at:.2f}.')
+                      'The cart passage was observed and cleared by two fresh LiDAR scans; '
+                      f'max correlated returns={self.max_cart_gate_returns}.')
                 return
         raise RuntimeError(
             'no fresh outbound cart passage detected while stationary at staging; '
