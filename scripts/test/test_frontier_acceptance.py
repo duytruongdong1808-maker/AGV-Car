@@ -59,7 +59,24 @@ def test_pose_diagnostics_report_cell_and_clearance_context():
 
     assert diagnostics['cell_value'] == 0
     assert diagnostics['edge_clearance_m'] == 0.75
+    assert diagnostics['conservative_cell_clearance_m'] == 0.146
     assert diagnostics['nearest_nonfree_cell_center_m'] == 0.707
+    neighborhood = diagnostics['neighborhood_cells_5x5']
+    assert neighborhood[2][2] == 0
+    assert neighborhood[1][1] == 100
+    assert neighborhood[3][3] == -1
+
+
+def test_gateway_session_keeps_last_fresh_pose_when_snapshot_goes_stale():
+    """Keep the last usable map-frame pose after a stale snapshot arrives."""
+    session = MODULE.GatewaySession(None)
+    session.consume({
+        'type': 'snapshot',
+        'payload': {'pose': {'x': 1.25, 'y': -0.5, 'yaw': 0.2}},
+    })
+    session.consume({'type': 'snapshot', 'payload': {'pose': None}})
+
+    assert session.last_fresh_pose == {'x': 1.25, 'y': -0.5, 'yaw': 0.2}
 
 
 def test_goals_are_distinct_by_reachable_separation():

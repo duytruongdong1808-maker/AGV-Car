@@ -104,7 +104,9 @@ def pose_map_diagnostics(
     in_bounds = 0 <= column < grid['width'] and 0 <= row < grid['height']
     cell_value = grid['cells'][row * grid['width'] + column] if in_bounds else None
     edge_clearance = None
+    conservative_cell_clearance = None
     nearest_blocked_center = None
+    neighborhood_cells = None
     if in_bounds:
         edge_clearance = min(
             (column + 0.5) * resolution,
@@ -113,10 +115,14 @@ def pose_map_diagnostics(
             (grid['height'] - row - 0.5) * resolution,
         )
         blocked_distances = []
+        blocked_steps = []
         for index, value in enumerate(grid['cells']):
             if value == 0:
                 continue
             blocked_row, blocked_column = divmod(index, grid['width'])
+            blocked_steps.append(max(
+                abs(column - blocked_column), abs(row - blocked_row),
+            ))
             center_x = (blocked_column + 0.5) * resolution
             center_y = (blocked_row + 0.5) * resolution
             center_world_x = (
@@ -130,6 +136,19 @@ def pose_map_diagnostics(
             )
         if blocked_distances:
             nearest_blocked_center = min(blocked_distances)
+            conservative_cell_clearance = (
+                min(blocked_steps) * resolution
+                - math.sqrt(2.0) * 0.5 * resolution
+            )
+        neighborhood_cells = [
+            [
+                grid['cells'][neighbor_row * grid['width'] + neighbor_column]
+                if 0 <= neighbor_column < grid['width']
+                and 0 <= neighbor_row < grid['height'] else None
+                for neighbor_column in range(column - 2, column + 3)
+            ]
+            for neighbor_row in range(row - 2, row + 3)
+        ]
     return {
         'pose_xy_m': [round(x, 3), round(y, 3)],
         'map': geometry,
@@ -138,10 +157,15 @@ def pose_map_diagnostics(
         'edge_clearance_m': (
             round(edge_clearance, 3) if edge_clearance is not None else None
         ),
+        'conservative_cell_clearance_m': (
+            round(conservative_cell_clearance, 3)
+            if conservative_cell_clearance is not None else None
+        ),
         'nearest_nonfree_cell_center_m': (
             round(nearest_blocked_center, 3)
             if nearest_blocked_center is not None else None
         ),
+        'neighborhood_cells_5x5': neighborhood_cells,
     }
 
 
@@ -234,6 +258,7 @@ class GatewaySession:
         self.goals: list[dict[str, float]] = []
         self.previous_navigation_state: str | None = None
         self.navigation_state = 'unknown'
+        self.last_fresh_pose: dict[str, float] | None = None
 
     def consume(self, message: dict[str, Any]) -> None:
         """Update the latest gateway snapshot or exploration event."""
@@ -255,6 +280,9 @@ class GatewaySession:
                     self.goals.append(point)
         elif kind == 'snapshot' and isinstance(message.get('payload'), dict):
             self.snapshot = message['payload']
+            pose = self.snapshot.get('pose')
+            if isinstance(pose, dict):
+                self.last_fresh_pose = dict(pose)
             navigation = self.snapshot.get('navigation')
             if isinstance(navigation, dict):
                 state = str(navigation.get('state', 'unknown'))
@@ -389,10 +417,26 @@ async def run_acceptance(options: argparse.Namespace) -> int:
                                 if isinstance(gateway_pose, dict)
                                 else None
                             )
+                            last_pose = session_state.last_fresh_pose
+                            last_pose_xy = (
+                                (last_pose['x'], last_pose['y'])
+                                if isinstance(last_pose, dict)
+                                else None
+                            )
+                            health = session_state.snapshot.get('health')
                             map_diagnostics = {
+                                'localization_health': (
+                                    health.get('localization')
+                                    if isinstance(health, dict) else None
+                                ),
                                 'gateway_pose': pose_map_diagnostics(
                                     node.latest_grid, gateway_xy,
                                 ) if node.latest_grid is not None else None,
+                                'gateway_last_fresh_pose': (
+                                    pose_map_diagnostics(
+                                        node.latest_grid, last_pose_xy,
+                                    ) if node.latest_grid is not None else None
+                                ),
                                 'ground_truth_pose': pose_map_diagnostics(
                                     node.latest_grid, node.last_truth_xy,
                                 ) if node.latest_grid is not None else None,
