@@ -1,0 +1,142 @@
+name: Gazebo Harmonic acceptance
+
+on:
+  push:
+    branches:
+      - feat/dashboard-glass-redesign
+    paths:
+      - 'ros2_ws/**'
+      - 'scripts/test/**'
+      - 'tools/simulation/**'
+      - '.github/workflows/gazebo-harmonic-acceptance.yml'
+  pull_request:
+    paths:
+      - 'ros2_ws/**'
+      - 'scripts/test/**'
+      - 'tools/simulation/**'
+      - '.github/workflows/gazebo-harmonic-acceptance.yml'
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Run all required scenarios or one acceptance suite.'
+        type: choice
+        options:
+          - all
+          - headless
+          - dynamic_obstacle
+          - warehouse
+          - mecanum_challenges
+          - frontier_exploration
+        default: all
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gazebo-harmonic-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  simulation-acceptance:
+    name: Headless Gazebo Harmonic scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    container:
+      image: ros:jazzy-ros-base
+      options: --cpus 2 --memory 6g
+    env:
+      QT_QPA_PLATFORM: offscreen
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      MESA_GL_VERSION_OVERRIDE: '3.3'
+      RCUTILS_LOGGING_BUFFERED_STREAM: '1'
+      CI_LOG_DIR: ${{ github.workspace }}/logs/ci
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Gazebo Harmonic and ROS build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl gnupg lsb-release \
+            python3-colcon-common-extensions python3-rosdep python3-pytest
+          install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://packages.osrfoundation.org/gazebo.gpg \
+            | gpg --dearmor --yes -o /etc/apt/keyrings/pkgs-osrf-archive-keyring.gpg
+          printf 'deb [arch=%s signed-by=/etc/apt/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable %s main\n' \
+            "$(dpkg --print-architecture)" "$(lsb_release -cs)" \
+            > /etc/apt/sources.list.d/gazebo-stable.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gz-harmonic
+
+      - name: Resolve ROS dependencies
+        run: |
+          if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then
+            rosdep init
+          fi
+          rosdep update
+          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy -r -y
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Build and run ROS regression suite
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          colcon build --symlink-install --parallel-workers 2
+          source install/setup.bash
+          colcon test --parallel-workers 2 --event-handlers console_direct+
+          colcon test-result --verbose
+          cd ..
+          python3 -m pytest -q scripts/test/test_frontier_acceptance.py
+
+      - name: Run Gazebo acceptance suites
+        timeout-minutes: 220
+        env:
+          ACCEPTANCE_SUITE: ${{ github.event.inputs.suite || 'all' }}
+        run: |
+          set -Eeuo pipefail
+          source /opt/ros/jazzy/setup.bash
+          source ros2_ws/install/setup.bash
+          case "${ACCEPTANCE_SUITE}" in
+            all)
+              bash scripts/test/acceptance_headless.sh
+              bash scripts/test/acceptance_dynamic_obstacle.sh
+              bash scripts/test/acceptance_warehouse.sh
+              bash scripts/test/acceptance_challenge_worlds.sh
+              bash scripts/test/acceptance_frontier_exploration.sh \
+                "${CI_LOG_DIR}/frontier/maps"
+              ;;
+            headless)
+              bash scripts/test/acceptance_headless.sh
+              ;;
+            dynamic_obstacle)
+              bash scripts/test/acceptance_dynamic_obstacle.sh
+              ;;
+            warehouse)
+              bash scripts/test/acceptance_warehouse.sh
+              ;;
+            mecanum_challenges)
+              bash scripts/test/acceptance_challenge_worlds.sh
+              ;;
+            frontier_exploration)
+              bash scripts/test/acceptance_frontier_exploration.sh \
+                "${CI_LOG_DIR}/frontier/maps"
+              ;;
+            *)
+              echo "Unsupported suite: ${ACCEPTANCE_SUITE}" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Upload logs, maps, trajectories, and ROS test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gazebo-harmonic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            logs/ci/**
+            ros2_ws/log/**
+            ros2_ws/build/**/test_results/**
+          if-no-files-found: ignore
+          retention-days: 14

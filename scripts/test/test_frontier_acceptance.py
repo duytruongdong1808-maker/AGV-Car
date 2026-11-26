@@ -1,0 +1,66 @@
+"""Unit checks for frontier simulation acceptance measurements."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).with_name('acceptance_frontier_exploration.py')
+SPEC = importlib.util.spec_from_file_location('frontier_acceptance', SCRIPT)
+MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC is not None and SPEC.loader is not None
+SPEC.loader.exec_module(MODULE)
+
+
+def test_grid_coverage_counts_unknown_separately():
+    """Known, free, and occupied cells remain separately measurable."""
+    summary = MODULE.summarize_grid(2, 2, 0.5, [0, -1, 100, 50])
+
+    assert summary == {
+        'width': 2,
+        'height': 2,
+        'resolution_m': 0.5,
+        'known_cells': 3,
+        'free_cells': 1,
+        'occupied_cells': 2,
+        'known_area_m2': 0.75,
+    }
+
+
+def test_goal_cell_uses_rotated_map_origin():
+    """World-to-grid lookup applies the occupancy grid origin yaw."""
+    grid = {
+        'width': 2,
+        'height': 2,
+        'resolution_m': 1.0,
+        'origin_x': 0.0,
+        'origin_y': 0.0,
+        'origin_yaw': 1.5707963267948966,
+        'cells': (0, -1, 100, 0),
+    }
+
+    assert MODULE.world_cell_value(grid, -0.5, 0.5) == 0
+    assert MODULE.world_cell_value(grid, 0.5, 0.5) is None
+
+
+def test_goals_are_distinct_by_reachable_separation():
+    """Repeated nearby poses do not count as separate exploration goals."""
+    points = [{'x': 1.0, 'y': 2.0, 'yaw': 0.0}]
+
+    assert not MODULE.distinct_goal(points, {'x': 1.1, 'y': 2.0, 'yaw': 0.0})
+    assert MODULE.distinct_goal(points, {'x': 1.3, 'y': 2.0, 'yaw': 0.0})
+
+
+def test_frontier_world_has_bounded_rooms_and_collision_geometry():
+    """The test course has bounded rooms and an intentionally sealed pocket."""
+    sys.path.insert(0, str(SCRIPT.parents[2] / 'tools' / 'simulation'))
+    from sdf_geometry import parse_world_geometry
+
+    world = SCRIPT.parents[2] / 'ros2_ws/src/vehicle_simulation/worlds/frontier_exploration.sdf'
+    geometry = parse_world_geometry(world)
+
+    assert len(geometry.walls) == 4
+    assert {box.model_name for box in geometry.obstacles} >= {
+        'partition_entry_west', 'hall_west', 'north_partition_lower',
+        'sealed_pocket_south', 'south_room_obstacle',
+    }
