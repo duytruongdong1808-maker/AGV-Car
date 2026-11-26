@@ -1,8 +1,10 @@
 """Unit checks for frontier simulation acceptance measurements."""
 
 import importlib.util
+import math
 import sys
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 
 SCRIPT = Path(__file__).with_name('acceptance_frontier_exploration.py')
@@ -101,8 +103,26 @@ def test_frontier_world_has_bounded_rooms_and_collision_geometry():
     assert len(geometry.walls) == 4
     assert {box.model_name for box in geometry.obstacles} >= {
         'partition_entry_west', 'hall_west', 'north_partition_lower',
-        'sealed_pocket_south', 'south_room_obstacle',
+        'sealed_pocket_south', 'south_room_obstacle', 'starter_room_west',
+        'starter_room_east', 'starter_room_south',
     }
+    starter_walls = {
+        box.model_name: box for box in geometry.obstacles
+        if box.model_name.startswith('starter_room_')
+    }
+    lidar_model = SCRIPT.parents[2] / (
+        'ros2_ws/src/vehicle_description/urdf/vehicle.urdf.xacro'
+    )
+    lidar = next(
+        node for node in ET.parse(lidar_model).getroot().iter('sensor')
+        if node.get('name') == 'lidar'
+    )
+    max_range = float(lidar.findtext('./lidar/range/max'))
+    lidar_start = (0.19, -1.0)
+    for wall in starter_walls.values():
+        distance_x = max(0.0, abs(lidar_start[0] - wall.x) - wall.size_x / 2)
+        distance_y = max(0.0, abs(lidar_start[1] - wall.y) - wall.size_y / 2)
+        assert math.hypot(distance_x, distance_y) < max_range
 
 
 def test_frontier_shell_keeps_launch_and_acceptance_logs_separate():

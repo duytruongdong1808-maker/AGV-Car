@@ -15,7 +15,8 @@
   limitations under the License.
 -->
 <!--
-  Bounded multi-room exploration course. The south room is the spawn area; a
+  Bounded multi-room exploration course. A 10 x 6 m starter chamber keeps
+  initial scan boundary returns within the simulated LDS02RR's 6 m range. Its
   doorway opens into a short hall, then into two north rooms. The sealed pocket
   in the west room is intentionally unreachable and must not be represented as
   a reachable exploration target.
@@ -60,6 +61,22 @@
     <model name="wall_west">
       <static>true</static><pose>0 8 0.5 0 0 0</pose>
       <link name="link"><collision name="collision"><geometry><box><size>16.15 0.15 1</size></box></geometry></collision><visual name="visual"><geometry><box><size>16.15 0.15 1</size></box></geometry></visual></link>
+    </model>
+
+    <!-- Starter room boundaries at x = +/-5 m and y = -5 m. These surfaces
+         give the 6 m simulated LiDAR finite returns around the initial pose;
+         the main partition closes the north side except for its 3 m doorway. -->
+    <model name="starter_room_west">
+      <static>true</static><pose>-5 -2 0.5 0 0 0</pose>
+      <link name="link"><collision name="collision"><geometry><box><size>0.15 6 1</size></box></geometry></collision><visual name="visual"><geometry><box><size>0.15 6 1</size></box></geometry></visual></link>
+    </model>
+    <model name="starter_room_east">
+      <static>true</static><pose>5 -2 0.5 0 0 0</pose>
+      <link name="link"><collision name="collision"><geometry><box><size>0.15 6 1</size></box></geometry></collision><visual name="visual"><geometry><box><size>0.15 6 1</size></box></geometry></visual></link>
+    </model>
+    <model name="starter_room_south">
+      <static>true</static><pose>0 -5 0.5 0 0 0</pose>
+      <link name="link"><collision name="collision"><geometry><box><size>10 0.15 1</size></box></geometry></collision><visual name="visual"><geometry><box><size>10 0.15 1</size></box></geometry></visual></link>
     </model>
 
     <!-- Main partition at y=1 m leaves a 3 m entrance. -->
