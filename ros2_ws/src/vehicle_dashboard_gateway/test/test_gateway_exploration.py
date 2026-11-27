@@ -371,6 +371,26 @@ def test_failed_goal_retries_an_alternate_viewpoint(gateway):
     assert gateway.sent[1].pose.pose.position.x == pytest.approx(2.5)
 
 
+def test_nav2_rejection_waits_for_a_fresh_map_before_retry(gateway):
+    start_exploration(gateway)
+    rejected = gateway.action_futures[0]
+
+    rejected.set_result(SimpleNamespace(accepted=False))
+    gateway._control_tick()
+
+    assert len(gateway.sent) == 1
+    assert gateway._exploration.waiting_for_map
+    assert not gateway._exploration.selection_due
+
+    gateway._map_receipt += 1
+    assert gateway._exploration.observe_map(
+        map_receipt=gateway._map_receipt, now=100.1,
+    )
+    gateway._control_tick()
+
+    assert len(gateway.sent) == 2
+
+
 def test_successful_goal_waits_for_new_map_reception_even_when_content_is_same(gateway):
     start_exploration(gateway)
     result = Future()

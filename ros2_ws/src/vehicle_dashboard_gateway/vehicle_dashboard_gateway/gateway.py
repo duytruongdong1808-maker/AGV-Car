@@ -1111,7 +1111,12 @@ class DashboardGateway(Node):
             exploration_session_id=run.session_id,
         )
         if result is not None:
-            run.goal_response(goal_id, accepted=False)
+            run.goal_response(
+                goal_id,
+                accepted=False,
+                now=time.monotonic(),
+                map_receipt=self._map_receipt,
+            )
 
     def _complete_exploration(self) -> None:
         """Complete in place and optionally save the map/pose graph once."""
@@ -1803,9 +1808,15 @@ class DashboardGateway(Node):
             self.get_logger().error(f'Nav2 rejected dashboard goal: {exc}')
             with self._lock:
                 response = self._navigation.goal_response(False, str(exc))
-            if exploration_owner is not None:
+            if (
+                exploration_owner is not None
+                and self._exploration.session_id == exploration_owner[0]
+            ):
                 self._exploration.goal_response(
-                    exploration_owner[1], accepted=False,
+                    exploration_owner[1],
+                    accepted=False,
+                    now=time.monotonic(),
+                    map_receipt=self._map_receipt,
                 )
             if not completion.done():
                 completion.set_result(response)
@@ -1813,9 +1824,15 @@ class DashboardGateway(Node):
         if not handle.accepted:
             with self._lock:
                 response = self._navigation.goal_response(False)
-            if exploration_owner is not None:
+            if (
+                exploration_owner is not None
+                and self._exploration.session_id == exploration_owner[0]
+            ):
                 self._exploration.goal_response(
-                    exploration_owner[1], accepted=False,
+                    exploration_owner[1],
+                    accepted=False,
+                    now=time.monotonic(),
+                    map_receipt=self._map_receipt,
                 )
             if not completion.done():
                 completion.set_result(response)

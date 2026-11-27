@@ -119,7 +119,14 @@ class ExplorationRun:
         self._selection_due = False
         return True
 
-    def goal_response(self, request_id: str, *, accepted: bool) -> bool:
+    def goal_response(
+        self,
+        request_id: str,
+        *,
+        accepted: bool,
+        now: float | None = None,
+        map_receipt: int | None = None,
+    ) -> bool:
         if self._current_goal_id != request_id or not self._goal_pending:
             return False
         self._goal_pending = False
@@ -130,8 +137,18 @@ class ExplorationRun:
                 self._finish_stop()
             elif self.attempts >= self.max_attempts:
                 self.block('maximum goal attempts reached')
+            elif (
+                now is None
+                or not math.isfinite(now)
+                or map_receipt is None
+                or map_receipt < 0
+            ):
+                self.block('goal rejection has no valid map receipt baseline')
             else:
-                self._selection_due = True
+                self._wait_map_receipt = map_receipt
+                self._map_deadline = now + self.map_timeout_s
+                self._map_wait_reason = 'goal rejection'
+                self._selection_due = False
             return False
         self._goal_accepted = True
         return self.state == 'stopping'
@@ -294,6 +311,8 @@ class ExplorationRun:
             return 'map did not update after exploration start'
         if self._map_wait_reason == 'goal result':
             return 'map did not update after goal result'
+        if self._map_wait_reason == 'goal rejection':
+            return 'map did not update after rejected goal'
         if self._map_wait_reason == 'exploration resume':
             return 'map did not update after exploration resume'
         return 'map did not update after arrival'

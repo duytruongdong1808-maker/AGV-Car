@@ -71,6 +71,24 @@ def test_failed_attempt_records_viewpoint_and_allows_an_alternate():
     assert run.attempts == 2
 
 
+def test_rejected_goal_waits_for_a_new_map_receipt_before_retry():
+    run = ExplorationRun()
+    first = Viewpoint(1.0, 1.0, 0.0)
+
+    start_after_map(run, session_id=31, now=0.0, map_receipt=5)
+    assert run.begin_goal(first, 'explore-31-1', now=0.1)
+    assert not run.goal_response(
+        'explore-31-1', accepted=False, now=0.2, map_receipt=6,
+    )
+
+    assert run.attempted_xy == ((1.0, 1.0),)
+    assert run.waiting_for_map
+    assert not run.selection_due
+    assert not run.observe_map(map_receipt=6, now=0.3)
+    assert run.observe_map(map_receipt=7, now=0.4)
+    assert run.selection_due
+
+
 def test_stop_invalidates_a_pending_goal_until_its_late_acceptance_settles():
     run = ExplorationRun()
     start_after_map(run, session_id=4, now=0.0, map_receipt=1)

@@ -12,9 +12,58 @@ command lease, or stop confirmation to make a test pass. PS4 Manual recovery
 while LiDAR is stale is a deliberate recovery override, not obstacle avoidance.
 No real-robot motion test was performed while preparing this document.
 
+## Required execution order
+
+Run these gates in sequence and record each as `PASS`, `FAIL`, `NOT RUN`, or
+`BLOCKED`. Do not start step 12 until steps 1–11 pass. The detailed procedures
+below define the measurement and acceptance record for each step; their
+grouping is for reference and does not replace this sequence. Simulation
+results do not change a hardware status to PASS.
+
+| Step | Test | Method and record | Expected result |
+| --- | --- | --- | --- |
+| 1 | Firmware identity | Build and flash the intended PlatformIO image; record source commit, build identity, board/port, ROS commit and protocol version. | Boot remains disarmed; the flashed image reports the expected identity. |
+| 2 | Robot geometry | Measure effective wheel radius, mecanum geometry, encoder scale/polarity, LiDAR extrinsics and gyro bias using the methods below; record units, repeats and uncertainty. | Every configured physical value has a measurement source; estimated sentinels remain unchanged. |
+| 3 | LiDAR mount and support-bar occlusion | Inspect the existing mount, yaw and the two rear support bars at the scan plane; compare measured mounting with the configured profile and record blocked angular sectors. | No mount or filter dimensions are changed from visual guesswork; occlusion evidence is retained. |
+| 4 | Lifted-wheel setup | Secure the chassis so all wheels are clear, verify the battery cutoff is reachable, keep PS4 available and keep people clear of rotating wheels. | Chassis cannot fall or roll; an operator can remove motor power immediately. |
+| 5 | Motor directions | With wheels lifted, check forward/reverse, left/right strafe, both rotations, both diagonals and combined commands at the existing low test limits. | Each logical command matches the configured Mecanum wheel signs; unrelated wheels remain stopped. |
+| 6 | Motor calibration | Use the `s3_wheel_test` image and blank CSV; record wheel, duty, actual pulse, ticks/revolutions, direction, deadband and available battery voltage. | One wheel responds per pulse, every pulse stops, and ARM is rejected until STOP has been confirmed. |
+| 7 | STOP and disarm | Verify Dashboard STOP, PS4 Cross software STOP, explicit disarm, command expiry and wheel coast-down while lifted. | Output goes to zero and disarms at the flashed configuration's deadlines; no path resumes by itself. |
+| 8 | Stale scan protection | With wheels lifted, note live Dashboard LiDAR status, stop the LiDAR using its supported Dashboard control, then issue a harmless Manual command and cancel any active navigation goal. Restart LiDAR only after confirming stop. | Dashboard/Auto rejects or cancels motion when the scan becomes absent/stale; LiDAR recovery does not restart the old command or goal. |
+| 9 | Wi-Fi loss | With wheels lifted and supervised, interrupt the laptop/robot link during Manual, during an Auto goal and while idle; restore the link without sending a command. | Drive lease stops/disarms as configured; stale commands/goals do not resume after reconnect. |
+| 10 | PS4 command freshness | With wheels lifted, send a low test input, then turn off/disconnect the controller and wait through the configured freshness deadline; reconnect without pressing a control. | Stale PS4 packets cannot sustain motion; reconnect alone does not create a command or arm the drive. |
+| 11 | Directional proximity guard | With wheels lifted, place a soft stationary target at a measured, recorded position. Check approach directions and safe reversal using the existing guard and its two-clear-scan hysteresis. | Motion toward a detected obstacle stops; reversal is allowed only after the guard's existing clear-scan policy passes. Do not lower thresholds. |
+| 12 | Supervised low-speed floor motion | After steps 1–11 pass, move on a clear bounded floor area with one operator at the cutoff and a second observer at the Dashboard. Use only the reviewed existing velocity profile. | Robot starts, steers and stops as commanded without crossing the cleared area; log every stop and measured clearance. |
+| 13 | Straight-line repeatability | Mark a 2 m line and perform at least three independent forward trials; record cross-track and yaw error for each run. | Each run stops at the commanded end; compare against the initial references of 10 cm cross-track and 2 degrees yaw without tuning from assumed values. |
+| 14 | Wireless RViz and SLAM | Run Mapping over Wi-Fi; inspect `/scan`, map, footprint, robot model, paths/costmaps and the complete TF chain; perform a supervised loop and save map plus pose graph. | One `map → odom` authority, fresh transforms and scans, and map/scan alignment without unexplained jumps. |
+| 15 | Saved-map Localization | Stop Mapping, relaunch with the saved YAML and `slam:=false`, then enter a measured initial pose while Manual and disarmed. | Loading alone does not move the robot; AMCL health and fresh `map → odom` must become valid before Home or navigation is accepted. |
+| 16 | Auto Navigation | Submit one dashboard goal only after readiness is valid; exercise goal cancellation and a safely placed static/dynamic obstacle with stopping room. | Goal admission fails closed on missing readiness; cancellation, obstacle response and manual takeover stop the old goal. |
+| 17 | Auto Mapping | Start without a clicked goal; observe at least two distinct reachable goals, map growth, Pause/Resume/Stop, cancellation and Save Map. | No unknown-space shortcut, no goal after Stop, and completion/blocked status matches actual explored reachability. |
+| 18 | Return Home | Set Home in the active map, verify a known-free path, test preemption/STOP/Manual takeover and the existing operator-disconnect policy. | Return Home rejects invalid Home, map, localization or path; no docking/charging claim is made. |
+| 19 | Continuous operation | Agree the run duration and battery range in advance; run the intended Wi-Fi, LiDAR, odometry, Dashboard and navigation load while supervised. | No unexplained process restart, command/mode/goal resume or protection fault; all gaps and stops are recorded. |
+
+To build and flash, replace `<PORT>` with the serial port shown by `pio device
+list`; do not assume a fixed `/dev/tty*` path:
+
+```bash
+cd firmware/esp32_mecanum_controller
+pio device list
+pio run -e s3_serial
+pio run -e s3_serial -t upload --upload-port <PORT>
+pio device monitor --port <PORT> --baud 115200
+# Diagnostic and guarded wheel-test images, when their checklist steps apply:
+pio run -e s3_diagnostic -t upload --upload-port <PORT>
+pio run -e s3_wheel_test -t upload --upload-port <PORT>
+```
+
+Record the build identity reported after boot and check the flashed source
+revision before using the robot. The wheel-test firmware is for the lifted
+chassis procedure only. The project has no independent hardware E-stop; tests
+require a supervising person at the battery cutoff.
+
 ## Before motion
 
-### 1. Firmware identity and build
+### Firmware identity and build
 
 **Method:** Build `s3_serial`, `s3_diagnostic`, and `s3_wheel_test`; record the
 firmware build identity. Flash only the intended image and verify its reported
@@ -28,7 +77,7 @@ ARM and confirmed STOP sequence.
 **Accept:** Identity, firmware commit, ROS commit, and secret-file presence are
 recorded. No drive command is accepted before a fresh zero and explicit ARM.
 
-### 2. Lifted-wheel calibration collection
+### Lifted-wheel calibration collection
 
 **Method:** Follow
 [`orc-k2-bringup-checklist.md`](orc-k2-bringup-checklist.md) to secure the
@@ -56,7 +105,7 @@ deadband/gain output against the raw data. This calculation does not enable
 feedforward; enabling it remains blocked until the vehicle owner reviews the
 measurements and it passes follow-up motion tests.
 
-### 3. Geometry and sensor mounting
+### Geometry and sensor mounting
 
 **Method:** Measure effective wheel radius and the longitudinal/lateral wheel
 geometry using the procedure in
@@ -73,7 +122,7 @@ or measurement resolution. Unmeasured firmware sentinels remain locked.
 firmware and ROS report matching profile/build identities. Do not enter
 estimated geometry, encoder resolution, bias or PID values.
 
-### 4. LiDAR and scan verification
+### LiDAR and scan verification
 
 **Method:** Verify power, UART wiring, packet identity, scan ordering, angle
 convention, timestamp, `scan_time`, `time_increment`, range limits, and
@@ -91,7 +140,7 @@ packet-loss data. Confirm scan points lie at the expected physical obstacle
 positions in RViz. The existing 5 Hz target is a configuration value, not a
 hardware result.
 
-### 5. Motor direction
+### Motor direction
 
 **Method:** With wheels lifted, check forward, reverse, left/right strafe,
 clockwise/counter-clockwise rotation and both diagonal commands at low speed.
@@ -103,7 +152,7 @@ an unrelated direction command.
 **Accept:** Record wheel direction and any reversal required. Resolve wrong-sign
 behavior before floor testing.
 
-### 6. Safety STOP and takeover
+### Safety STOP and takeover
 
 **Method:** With wheels lifted, verify Dashboard STOP, PS4 Cross in Auto, PS4
 Manual takeover, firmware command expiry, and drive disarm. Measure
@@ -118,7 +167,7 @@ physical E-stop.
 event. Record electrical command-to-zero latency and physical coast-down
 separately; both require the project's hardware acceptance review.
 
-### 7. Wi-Fi loss and reconnect
+### Wi-Fi loss and reconnect
 
 **Method:** On lifted wheels, interrupt Wi-Fi during Manual motion, during an
 Auto goal, and while idle. Restore the link without sending a new command.
@@ -133,7 +182,7 @@ configuration. Report RTT separately from motor actuation latency.
 
 ## Mapping and navigation
 
-### 8. Straight-line repeatability
+### Straight-line repeatability
 
 **Prerequisite:** All lifted-wheel, STOP, LiDAR, odometry and safety checks pass;
 an operator supervises a clear floor area.
@@ -151,7 +200,7 @@ than 10 cm cross-track error and 2 degrees yaw error; compare before/after and
 adjust those targets only from reviewed real measurements. Do not enable
 feedforward or yaw PID solely because simulation passes.
 
-### 9. Mecanum motion and odometry
+### Mecanum motion and odometry
 
 **Method:** Measure forward, reverse, lateral strafe both ways, rotation both
 ways, and diagonal trajectories. Compare commanded and measured displacement,
@@ -168,7 +217,7 @@ wheels.
 Run EKF or RF2O evaluation only if these measurements show the current odometry
 is inadequate; compare against the same recorded trajectory.
 
-### 10. RViz and SLAM mapping
+### RViz and SLAM mapping
 
 **Method:** In Mapping mode, verify the `map -> odom -> base_footprint ->
 base_link -> lidar_link` chain, `/scan`, footprint, robot model, map, paths,
@@ -182,7 +231,7 @@ the map grows and loop closure does not create unexplained jumps.
 behavior and any transform extrapolation. A visually plausible map alone is
 not localization acceptance.
 
-### 11. Saved-map Localization
+### Saved-map Localization
 
 **Method:** Stop Mapping and relaunch `robot_mapping.launch.py` with
 `slam:=false map:=<saved-map.yaml>`. Use Map Manager to select/load a saved
@@ -200,7 +249,7 @@ localization status, relocalization time and map-to-robot error. Verify Nav2
 goal admission is blocked until the existing localization/TF and readiness
 checks pass.
 
-### 12. Auto Navigation and collision response
+### Auto Navigation and collision response
 
 **Method:** With localization accepted, fresh LiDAR and odometry, linked/armed
 drive, Auto lock and every configured Nav2 lifecycle node active, send one
@@ -217,7 +266,7 @@ collision envelope.
 freshness, path, minimum measured clearance and stop distance. A successful
 simulation is not a substitute for this robot test.
 
-### 13. Auto Mapping / frontier exploration
+### Auto Mapping / frontier exploration
 
 **Method:** First run the documented Gazebo acceptance world. For a later
 supervised robot run, use Mapping mode, fresh sensors, a clear bounded area and
@@ -235,7 +284,7 @@ logs. Record selected frontiers, map expansion, failed attempts, elapsed time,
 map artifacts and all cancellations. Hardware acceptance remains pending
 until the robot run is reviewed.
 
-### 14. Return Home and operator disconnect
+### Return Home and operator disconnect
 
 **Method:** Verify Home belongs to the active map and current localization.
 Test explicit Return Home, path rejection, cancellation, manual takeover, and
@@ -251,7 +300,7 @@ not auto-resume the canceled goal.
 error, speed, stop distance and cancellation behavior. Optional Auto Mapping
 Return Home remains off unless this test passes.
 
-### 15. Continuous operation
+### Continuous operation
 
 **Method:** Agree the run duration and battery range before the test; do not
 derive them from this template. Operate with the intended concurrent Wi-Fi,

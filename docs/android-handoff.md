@@ -29,6 +29,29 @@ Internet or connect Android to it over Wi-Fi without a reviewed network and
 authentication design. The current WSL 2 laptop is the ROS host and remains
 required for mapping, localization, Nav2, the gateway and map files.
 
+## Current validation baseline
+
+As of 2026-11-27, `feat/dashboard-glass-redesign` is a software candidate, not a
+stable or hardware-verified release. The latest full Gazebo runs are
+`45889676750` and `45891125226`. Both passed headless navigation, dynamic
+obstacle acceptance and warehouse acceptance; both failed Mecanum Corner map
+readiness because the validator still required 117 cells after map resolution
+changed to 0.05 m (85 cells represent 4.25 m). The Corner goals themselves
+completed without recorded collisions. Frontier failed differently between
+runs: the first reported no reachable safe viewpoint before goal selection;
+the second timed out after 1200 seconds before Stop acceptance. It did not
+record the Gateway/Nav2 goal lifecycle, so its cause remains unresolved.
+
+The old Frontier artifacts recorded filtered `/scan`, not paired raw and
+filtered data. Rear support-bar occlusion is plausible in simulation because
+the support mesh intersects the scan plane, but that is not enough evidence to
+change the self-filter. The simulation LiDAR maximum is 6 m while SLAM is
+configured for 11.5 m; the effect is also unproven. New focused runs are being
+prepared to record synchronized raw/filtered scans, map statistics, TF, pose,
+Gateway events and goal lifecycle. Hardware sensor measurements and all
+physical acceptance remain pending; no vehicle motion has been performed from
+Cloud.
+
 ## Firmware protocol and transports
 
 | Link | Current contract | Handoff requirement |
@@ -58,11 +81,13 @@ Real-robot launch entry point:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=<robot-ip> drive:=true nav2:=true \
+  robot_host:=<robot-ip> drive:=true nav2:=true explore:=true \
   static_directory:=<dashboard-dist> maps_directory:=<maps-directory>
 ```
 
-Mapping uses `slam:=true`. Saved-map Localization uses:
+Mapping uses `slam:=true`. Pass `explore:=true` to expose the supervised Auto
+Mapping controls; the launch does not start exploration until the operator
+requests it from the Dashboard. Saved-map Localization uses:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
@@ -76,8 +101,10 @@ localization topology may own `map -> odom`. Dynamic mode switching is not
 implemented; stop and relaunch the bringup.
 
 The dashboard is built from `dashboard/` (`npm ci`, lint, typecheck, tests,
-`npm run build`) and served by the ROS gateway from `static_directory`. Do not
-give Android a second motor authority or bypass the gateway's command and goal
+`npm run build`) and served by the ROS gateway from `static_directory`. Its
+Auto Mapping panel exposes Start/Pause/Resume/Stop, exploration state, current
+goal, reachable frontier count, elapsed time and failure reason. Do not give
+Android a second motor authority or bypass the gateway's command and goal
 validation.
 
 ## Maps and persistence
@@ -115,8 +142,8 @@ in this branch.
   another robot.
 - Real-robot saved-map localization, Nav2, Auto Mapping, Return Home, LiDAR
   performance, wireless latency and continuous operation have not been
-  accepted on hardware. Gazebo exploration acceptance is also pending in the
-  current cloud environment.
+  accepted on hardware. Current Gazebo Frontier and Corner acceptance are
+  failing and require focused reruns; full simulation acceptance is not passed.
 - The dashboard gateway is loopback-only and unauthenticated. Its current
   network exposure is unsuitable for direct Android Wi-Fi access.
 
