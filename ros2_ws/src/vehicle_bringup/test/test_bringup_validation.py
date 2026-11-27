@@ -76,8 +76,10 @@ def bringup_module():
 
 def _launch_context(
     *,
+    sim: str = 'true',
     nav2: str = 'true',
     slam: str = 'true',
+    explore: str = 'false',
     map_value: str = '',
     readiness_timeout: str = '60.0',
 ):
@@ -85,8 +87,10 @@ def _launch_context(
 
     context = LaunchContext()
     context.launch_configurations.update({
+        'sim': sim,
         'nav2': nav2,
         'slam': slam,
+        'explore': explore,
         'map': map_value,
         'readiness_timeout': readiness_timeout,
     })
@@ -207,6 +211,25 @@ def test_validate_mode_allows_mapping_without_map(bringup_module):
     assert bringup_module._validate_mode(context) == []
 
 
+def test_bringup_forwards_explore_flag_to_navigation(bringup_module):
+    from types import SimpleNamespace
+
+    from launch import LaunchContext
+    from launch.actions import RegisterEventHandler
+
+    description = bringup_module.generate_launch_description()
+    context = LaunchContext()
+    context.launch_configurations['explore'] = 'true'
+    handler_action = next(
+        action for action in description.entities if isinstance(action, RegisterEventHandler)
+    )
+    callback = handler_action.event_handler._OnActionEventBase__on_event
+    include, = callback(SimpleNamespace(returncode=0), context)
+    arguments = dict(include.launch_arguments)
+
+    assert arguments['explore'].perform(context) == 'true'
+
+
 def test_validate_mode_allows_localization_with_existing_map_and_image(
     tmp_path,
     bringup_module,
@@ -225,3 +248,21 @@ def test_validate_mode_allows_localization_with_existing_map_and_image(
     )
 
     assert bringup_module._validate_mode(context) == []
+
+
+@pytest.mark.parametrize(
+    ('overrides', 'expected_message'),
+    [
+        ({'nav2': 'false'}, 'explore:=true requires nav2:=true'),
+        ({'slam': 'false', 'map_value': 'unused.yaml'}, 'explore:=true requires slam:=true'),
+        ({'sim': 'false'}, 'explore:=true requires sim:=true'),
+    ],
+)
+def test_validate_mode_restricts_exploration_to_simulation_mapping(
+    bringup_module, overrides, expected_message,
+):
+    context_values = {'explore': 'true', **overrides}
+    context = _launch_context(**context_values)
+
+    with pytest.raises(RuntimeError, match=expected_message):
+        bringup_module._validate_mode(context)

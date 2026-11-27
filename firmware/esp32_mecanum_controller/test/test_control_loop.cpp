@@ -492,6 +492,29 @@ TEST(MotorFeedforwardTest, LiftsSmallDutiesOutOfTheDeadbandAndScalesPerWheel) {
     EXPECT_FLOAT_EQ(ff.apply(1, 1.0f), 1.0f);           // clamped
 }
 
+TEST(MotorFeedforwardTest, EffectiveSlopeGainCompensatesDifferentDeadbands) {
+    const float slope[4] = {1.0f, 1.5f, 0.8f, 1.2f};
+    const float deadband[4] = {0.10f, 0.20f, 0.05f, 0.15f};
+    float effective_slope[4] = {};
+    float slowest = 1e9f;
+    for (int i = 0; i < 4; ++i) {
+        effective_slope[i] = slope[i] * (1.0f - deadband[i]);
+        if (effective_slope[i] < slowest) slowest = effective_slope[i];
+    }
+
+    MotorFeedforward ff;
+    ff.enabled = true;
+    for (int i = 0; i < 4; ++i) {
+        ff.deadband[i] = deadband[i];
+        ff.gain[i] = slowest / effective_slope[i];
+    }
+    constexpr float command = 0.5f;
+    for (int i = 0; i < 4; ++i) {
+        const float measured_speed = slope[i] * (ff.apply(i, command) - deadband[i]);
+        EXPECT_NEAR(measured_speed, slowest * command, 1e-6f);
+    }
+}
+
 TEST_F(DriveTuningTest, FeedforwardChangesOnlyTheWrittenDuty) {
     FakeMotors motors;
     ControlLoop loop(motors, kinematics, 0.35f, true);

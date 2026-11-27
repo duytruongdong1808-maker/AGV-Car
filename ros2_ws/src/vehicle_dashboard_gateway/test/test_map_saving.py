@@ -103,8 +103,10 @@ def test_save_map_waits_for_both_services(gateway, serialize_result):
         assert 'failed to write' in response['error']
 
 
-def test_save_map_rejects_simulation(gateway):
+def test_simulation_saves_map_when_slam_services_are_available(gateway):
     gateway._mode = 'simulation'
-    assert _request_save(gateway, Future()) == {
-        'error': 'map saving is available on the real robot',
-    }
+    completion = Future()
+    assert _request_save(gateway, completion) is None
+    assert gateway._save_map_client.response.callback_registered.wait(2)
+    gateway._save_map_client.response.set_result(SimpleNamespace(result=1))
+    assert 'no map' in completion.result(timeout=2)['error']

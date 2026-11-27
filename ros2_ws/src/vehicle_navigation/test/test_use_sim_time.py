@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import pytest
 import yaml
@@ -499,3 +500,90 @@ def test_simulation_can_select_motion_model(launch_modules, motion_model, latera
     smoother = params['velocity_smoother']['ros__parameters']
     assert smoother['min_velocity'] == [-0.25, -lateral_limit, -0.7]
     assert smoother['max_velocity'] == [0.3, lateral_limit, 0.7]
+
+
+def _navigation_params(launch_module, **overrides):
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true',
+        'autostart': 'true',
+        'real_robot': 'false',
+        'slam': 'true',
+        'explore': 'false',
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+        **overrides,
+    })
+    action, = launch_module._navigation_actions(context)
+    include = action if hasattr(action, 'launch_arguments') else next(
+        child for child in action.get_sub_entities() if hasattr(child, 'launch_arguments')
+    )
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        return yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+
+
+def test_exploration_planner_is_opt_in_and_rejects_unknown(launch_modules):
+    source = yaml.safe_load(
+        (REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml')
+        .read_text(encoding='utf-8')
+    )
+    default_planners = source['planner_server']['ros__parameters']['planner_plugins']
+    assert default_planners == ['GridBased']
+
+    params = _navigation_params(launch_modules['navigation'], explore='true')
+    planner = params['planner_server']['ros__parameters']
+    assert planner['planner_plugins'] == ['GridBased', 'ExploreGridBased']
+    assert planner['ExploreGridBased'] == {
+        'plugin': 'nav2_navfn_planner::NavfnPlanner',
+        'tolerance': 0.0,
+        'use_astar': False,
+        'allow_unknown': False,
+    }
+
+
+@pytest.mark.parametrize(
+    ('real_robot', 'nav_motion_model'),
+    [('false', 'default'), ('false', 'Omni'), ('true', 'default')],
+)
+def test_exploration_planner_id_array_stays_typed_across_nav_profiles(
+    launch_modules, real_robot, nav_motion_model,
+):
+    params = _navigation_params(
+        launch_modules['navigation'],
+        explore='true',
+        real_robot=real_robot,
+        nav_motion_model=nav_motion_model,
+    )
+
+    assert params['planner_server']['ros__parameters']['planner_plugins'] == [
+        'GridBased', 'ExploreGridBased',
+    ]
+
+
+def test_navigation_exploration_argument_defaults_off(launch_modules):
+    from launch import LaunchContext
+
+    description = launch_modules['navigation'].generate_launch_description()
+    argument = next(
+        entity for entity in description.entities
+        if getattr(entity, 'name', None) == 'explore'
+    )
+
+    assert _perform_substitutions(LaunchContext(), argument.default_value) == 'false'
+
+
+def test_exploration_behavior_tree_is_installed_and_has_no_recovery_motion():
+    path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/exploration_nav.xml'
+    assert path.is_file()
+    root = ET.parse(path).getroot()
+    tree = path.read_text(encoding='utf-8')
+    assert root.tag == 'root'
+    assert 'planner_id="ExploreGridBased"' in tree
+    assert 'controller_id="FollowPath"' in tree
+    assert 'RateController hz="1.0"' in tree
+    assert not any(tag in tree for tag in ('<Spin', '<BackUp', 'ClearEntireCostmap'))

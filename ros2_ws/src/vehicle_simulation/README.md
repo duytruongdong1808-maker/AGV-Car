@@ -18,6 +18,12 @@ ros2 launch vehicle_simulation sim.launch.py headless:=true
 `world` defaults to `worlds/test_world.sdf`; set `headless:=false` to include
 the Gazebo GUI. Use `vehicle_bringup` for the supported end-to-end stack.
 
+The Gazebo Harmonic LaserScan bridge leaves `scan_time` unset. In simulation,
+`footprint_filter` derives it from consecutive sensor header timestamps and
+withholds the first sample until it can measure that interval. The fallback is
+enabled only by `vehicle_simulation`; the real LiDAR launch keeps it disabled
+and uses the measured scan period provided by the LDS02RR driver.
+
 ## Warehouse Nav2 demo
 
 The warehouse has a green start bay, staggered crates that narrow the aisle
@@ -81,6 +87,36 @@ world="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/mec
 ros2 launch vehicle_bringup bringup.launch.py world:="$world" \
   slam:=true nav2:=true nav_motion_model:=Omni headless:=false rviz:=true
 ```
+
+## Dashboard Auto Mapping
+
+`frontier_exploration.launch.py` starts the existing headless Gazebo, SLAM,
+Nav2 known-space planner, and Dashboard Gateway in one simulation launch. Its
+default world has a partitioned room, a hallway, two doorways, static obstacles,
+and a sealed pocket that is intentionally unreachable. The gateway runs in
+simulation mode; it does not create a real-robot motor link or a second command
+authority.
+
+```bash
+ros2 launch vehicle_bringup frontier_exploration.launch.py \
+  headless:=true rviz:=false maps_directory:=/tmp/agv-frontier-maps
+```
+
+Build the dashboard and pass its `dist/` directory as `static_directory:=...`
+for interactive use. The automated acceptance connects through the same
+Dashboard Gateway WebSocket and exercises Start, Pause, Resume, Stop, and Save
+Map without issuing a manual navigation goal:
+
+```bash
+bash scripts/test/acceptance_frontier_exploration.sh
+```
+
+Acceptance records distinct frontier goals and ground-truth goal errors, map
+known-cell growth, footprint collision samples, Stop-to-settled time, final
+controller reference, and the saved map files. It checks that chosen goals are
+in known-free cells and that no new goal is issued after Stop. The sealed
+pocket is not reachable, so the test does not claim that the whole modeled
+environment was mapped.
 
 ## Build
 

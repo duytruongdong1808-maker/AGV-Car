@@ -53,7 +53,6 @@ it("shows measured speed and puts Save map and the LiDAR control after Stop in a
 });
 
 it.each([
-  { mode: "simulation" },
   { onDriveCommand: undefined },
   { source: "esp32" },
 ] satisfies Partial<PageProps>[])(
@@ -66,6 +65,18 @@ it.each([
     expect(markup).not.toContain("Start LiDAR");
   },
 );
+
+it("shows simulation Manual/Auto controls without robot-only arm or LiDAR controls", () => {
+  const markup = renderToStaticMarkup(
+    <MapPage {...props} mode="simulation" />,
+  );
+  expect(markup).toContain("drive-stop");
+  expect(markup).toContain(">Manual</button>");
+  expect(markup).toContain(">Auto</button>");
+  expect(markup).not.toContain(">Arm</button>");
+  expect(markup).not.toContain("Start LiDAR");
+  expect(markup).toContain("Save map");
+});
 
 it("labels the live LiDAR scan with a dot swatch", () => {
   const markup = renderToStaticMarkup(<MapPage {...props} mode="simulation" />);

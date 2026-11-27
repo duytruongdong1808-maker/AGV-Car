@@ -140,7 +140,11 @@ def generate_launch_description():
         return [Node(
             package='vehicle_lidar',
             executable='footprint_filter',
-            parameters=[dict(box, use_sim_time=use_sim_time)],
+            parameters=[dict(
+                box,
+                use_sim_time=use_sim_time,
+                derive_scan_time_from_stamp=True,
+            )],
             output='screen',
         )]
 

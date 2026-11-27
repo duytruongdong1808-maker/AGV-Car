@@ -115,18 +115,20 @@ def check_hardware_status(monkeypatch, valid=True, enabled=True, publish_odometr
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
-    process = subprocess.Popen([
-        sys.executable, "-m", "vehicle_lidar.odom_node", "--ros-args", "-p",
-        f"telemetry_url:=http://127.0.0.1:{server.server_port}/status", "-p",
-        "poll_hz:=0.01", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
-        f"publish_hardware_status:={str(enabled).lower()}", "-p",
-        f"publish_odometry:={str(publish_odometry).lower()}",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Create subscriptions first and use the normal telemetry rate so the test
+    # does not depend on DDS matching before one deliberately isolated sample.
     rclpy.init()
     node = rclpy.create_node("orc_hardware_acceptance")
     odometry, health = [], []
     node.create_subscription(Odometry, "/odom", odometry.append, 10)
     node.create_subscription(String, "/robot/hardware_status", health.append, 10)
+    process = subprocess.Popen([
+        sys.executable, "-m", "vehicle_lidar.odom_node", "--ros-args", "-p",
+        f"telemetry_url:=http://127.0.0.1:{server.server_port}/status", "-p",
+        "poll_hz:=10.0", "-p", "request_timeout_s:=8.0", "-p", "max_sample_age_s:=8.0", "-p",
+        f"publish_hardware_status:={str(enabled).lower()}", "-p",
+        f"publish_odometry:={str(publish_odometry).lower()}",
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def spin_until(predicate, timeout=8):
         deadline = time.monotonic() + timeout
@@ -143,9 +145,9 @@ def check_hardware_status(monkeypatch, valid=True, enabled=True, publish_odometr
         release.set()
         assert spin_until(lambda: bool(health if enabled else odometry))
         spin_until(lambda: False, timeout=0.5)
-        assert requests == ["/status"]
-        assert len(health) == int(enabled)
-        assert len(odometry) == int(valid and publish_odometry)
+        assert requests and all(path == "/status" for path in requests)
+        assert bool(health) is enabled
+        assert bool(odometry) is (valid and publish_odometry)
         if not publish_odometry:
             assert node.count_publishers("/odom") == 0
             assert node.count_publishers("/tf") == 0

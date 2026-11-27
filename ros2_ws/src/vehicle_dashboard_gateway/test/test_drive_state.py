@@ -52,7 +52,7 @@ def test_robot_and_simulation_require_different_drive_inputs():
     sim = RosFreshnessGate()
     gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
     safety = TeleopSafety(gate=gate)
-    freshness = {'odom': 1.0, 'map_to_base': 1.0, 'controller': 1.0}
+    freshness = {'odom': 1.0, 'map_to_base': 1.0, 'controller': 1.0, 'scan': 1.0}
     assert sim.ready(1.0, freshness)
     assert gate.missing(1.0, freshness) == ('drive_state',)
     freshness.pop('controller')
@@ -75,6 +75,8 @@ def test_drive_state_merges_supervisor_state_without_changing_drive_expiry():
     assert cache.message(5.0)['payload']['home'] == home
     assert cache.message(5.01)['payload'] is None
     assert not cache.returning_home(5.51)
+    assert cache.update(json.dumps(STATE), 6.0)
+    assert cache.message(6.0)['payload']['home'] is None
 
 
 @pytest.fixture
@@ -94,6 +96,8 @@ def gateway():
         _last_operator_at=float('-inf'),
         _drive_control=None,
         _home_services={},
+        _home_requires_revalidation=False,
+        _map_catalog_cache_at=float('-inf'),
         _motion_pending=set(), _return_start=None, _goal_handle=None,
         _stop_needed=False, _stop_response=None, _stop_sent_at=float('-inf'),
         _navigation_stop=SimpleNamespace(service_is_ready=lambda: False),
@@ -107,13 +111,32 @@ def gateway():
     )
     for name in (
         '_on_drive_state', '_on_return_home', '_publish_operator_presence', '_handle_command',
+        '_on_set_home_completed',
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',
         '_should_poll_lidar',
         '_change_drive_mode', '_reset_drive_mode_if_needed',
+        '_invalidate_exploration', '_cancel_auto_return_home',
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node
+
+
+def test_own_auto_return_telemetry_does_not_cancel_pending_request(gateway):
+    gateway._explore_return_home_on_complete = True
+    gateway._exploration_return_home_status = 'requesting'
+    gateway._exploration_return_home_message = 'requesting Return Home'
+    gateway._exploration_return_home_session_id = 7
+    gateway._exploration_return_home_canceled = False
+    gateway._return_start = Future()
+
+    gateway._on_return_home(SimpleNamespace(data=json.dumps({
+        'version': 1, 'home': {'x': 1, 'y': 2, 'yaw': 0},
+        'returning': True, 'reason': 'l1',
+    })))
+
+    assert gateway._exploration_return_home_status == 'requesting'
+    assert not gateway._exploration_return_home_canceled
 
 
 def test_state_callback_clears_readiness_immediately_when_unlinked(gateway):

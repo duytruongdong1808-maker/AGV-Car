@@ -14,12 +14,14 @@ from typing import Any
 
 from action_msgs.msg import GoalStatus
 from controller_manager_msgs.srv import ListControllers
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
 from lifecycle_msgs.srv import GetState
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import ComputePathToPose, NavigateToPose
+from nav2_msgs.srv import LoadMap
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.clock import Clock as SteadyClock, ClockType
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -33,9 +35,12 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .drive_state import DriveStateCache
+from .exploration import ExplorationRun
 from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
+from .frontier import GridSnapshot, is_path_clear, is_valid_viewpoint, select_viewpoint
 from .hardware_status import HardwareStatusCache, map_base_path
+from .map_catalog import list_saved_maps, resolve_saved_map
 from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
@@ -43,6 +48,17 @@ from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .transforms import try_laser_scan_to_points
 from .web_server import DashboardWebServer
+
+
+EXPLORATION_MAP_MAX_AGE = 3.0
+EXPLORATION_SCAN_MAX_AGE = 1.5
+EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS = 100_000_000
+MAP_LOAD_TIMEOUT_S = 10.0
+EXPLORATION_NAV2_LIFECYCLE_NODES = (
+    'controller_server', 'smoother_server', 'planner_server', 'route_server',
+    'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
+    'waypoint_follower', 'docking_server',
+)
 
 
 class DashboardGateway(Node):
@@ -54,11 +70,62 @@ class DashboardGateway(Node):
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
         self.declare_parameter('maps_directory', '~/maps')
+        self.declare_parameter('explore_enabled', False)
+        self.declare_parameter('explore_behavior_tree', '')
+        self.declare_parameter('explore_clearance_m', 0.0)
+        self.declare_parameter('explore_start_footprint_half_length_m', 0.0)
+        self.declare_parameter('explore_start_footprint_half_width_m', 0.0)
+        self.declare_parameter('explore_auto_save_on_complete', False)
+        self.declare_parameter('explore_return_home_on_complete', False)
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._explore_enabled = bool(self.get_parameter('explore_enabled').value)
+        self._explore_auto_save_on_complete = bool(
+            self.get_parameter('explore_auto_save_on_complete').value
+        )
+        self._explore_return_home_on_complete = bool(
+            self.get_parameter('explore_return_home_on_complete').value
+        )
+        if self._explore_auto_save_on_complete and not self._explore_enabled:
+            raise ValueError('automatic map save on completion needs exploration enabled')
+        if self._explore_return_home_on_complete and (
+            not self._explore_enabled or mode != 'robot'
+        ):
+            raise ValueError(
+                'automatic Return Home on completion requires enabled exploration and robot mode'
+            )
+        self._explore_behavior_tree = str(
+            self.get_parameter('explore_behavior_tree').value
+        )
+        self._explore_clearance_m = float(
+            self.get_parameter('explore_clearance_m').value
+        )
+        if not math.isfinite(self._explore_clearance_m) or self._explore_clearance_m < 0.0:
+            raise ValueError('explore_clearance_m must be finite and nonnegative')
+        start_half_length = self.get_parameter(
+            'explore_start_footprint_half_length_m',
+        ).value
+        start_half_width = self.get_parameter(
+            'explore_start_footprint_half_width_m',
+        ).value
+        self._explore_start_footprint = (
+            float(start_half_length), float(start_half_width),
+        )
+        if self._explore_enabled and (
+            not all(math.isfinite(value) and value > 0.0
+                    for value in self._explore_start_footprint)
+        ):
+            raise ValueError(
+                'enabled exploration needs a valid start footprint'
+            )
+        if self._explore_enabled and (
+            self._explore_clearance_m <= 0.0
+            or not Path(self._explore_behavior_tree).is_file()
+        ):
+            raise ValueError('enabled exploration needs a valid clearance and behavior tree')
         self.drive_mode = 'manual'
         self._drive_boot_id: int | None = None
         self._max_lidar_points = int(self.get_parameter('max_lidar_points').value)
@@ -73,6 +140,7 @@ class DashboardGateway(Node):
         if self._mode == 'robot':
             self._teleop.gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
         self._last_seen: dict[str, float] = {}
+        self._last_scan_rejection: str | None = 'no valid LiDAR scan received'
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
         self._map: dict[str, Any] = {
@@ -83,11 +151,34 @@ class DashboardGateway(Node):
             'data': [],
         }
         self._map_revision = 0
+        self._map_receipt = 0
+        self._map_ros_stamp_ns: int | None = None
         self._lidar: list[dict[str, float]] = []
         self._controller_active = False
         self._localization_active = False
+        self._localization_active_at = -math.inf
         self._map_base_stamp = TransformStampTracker()
         self._navigation = NavigationLifecycle()
+        self._exploration = ExplorationRun()
+        self._exploration_remaining_frontiers: int | None = None
+        self._exploration_map_save_status = 'not_requested'
+        self._exploration_map_save_message: str | None = None
+        self._exploration_map_save_session_id = 0
+        self._exploration_return_home_status = 'not_requested'
+        self._exploration_return_home_message: str | None = None
+        self._exploration_return_home_session_id = 0
+        self._exploration_return_home_canceled = False
+        self._exploration_return_home_plan_future: Any = None
+        self._exploration_return_home_result_future: Any = None
+        self._exploration_return_home_plan_handle: Any = None
+        self._exploration_return_home_started_at = -math.inf
+        self._exploration_return_home_map_revision = -1
+        self._exploration_return_home_target: dict[str, float] | None = None
+        self._exploration_session_counter = 0
+        self._exploration_goal_futures: dict[Any, tuple[int, str]] = {}
+        self._exploration_cancel_future: Any = None
+        self._exploration_cancel_retry_at = -math.inf
+        self._exploration_target_revision = -1
         self._goal_handle: Any = None
         self._motion_pending: set[Any] = set()
         self._mode_canceled_goals: set[Any] = set()
@@ -141,7 +232,19 @@ class DashboardGateway(Node):
         self._amcl_state = self.create_client(GetState, '/amcl/get_state')
         self._controller_request: Any = None
         self._amcl_request: Any = None
+        self._nav2_lifecycle_clients = {
+            name: self.create_client(GetState, f'/{name}/get_state')
+            for name in EXPLORATION_NAV2_LIFECYCLE_NODES
+        } if self._explore_enabled else {}
+        self._nav2_lifecycle_pending: dict[str, Any] = {}
+        self._nav2_lifecycle_requested_at: dict[str, float] = {}
+        self._nav2_lifecycle_states: dict[str, bool] = {}
+        self._nav2_lifecycle_updated_at: dict[str, float] = {}
         self._navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
+        self._compute_path_to_pose = (
+            ActionClient(self, ComputePathToPose, '/compute_path_to_pose')
+            if self._explore_return_home_on_complete else None
+        )
 
         if self._mode == 'robot':
             self._drive_state = DriveStateCache()
@@ -159,16 +262,37 @@ class DashboardGateway(Node):
             self.create_timer(0.2, self._publish_operator_presence)
             self._hardware_status = HardwareStatusCache()
             self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
-            self._maps_directory = str(self.get_parameter('maps_directory').value)
-            self._map_save_pending: tuple[float, Future] | None = None
-            self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
-            self._serialize_map_client = self.create_client(
-                SerializePoseGraph, '/slam_toolbox/serialize_map'
-            )
+
+        self._maps_directory = str(self.get_parameter('maps_directory').value)
+        self._map_save_pending: tuple[float, Future] | None = None
+        self._map_catalog_cache_at = -math.inf
+        self._map_catalog_cache: list[dict[str, object]] = []
+        self._map_catalog_error: str | None = None
+        self._map_load_pending: dict[str, Any] | None = None
+        self._map_load_status = 'not_requested'
+        self._map_load_message: str | None = None
+        self._loaded_map_name: str | None = None
+        self._home_requires_revalidation = False
+        self._map_load_completed_at: float | None = None
+        self._initial_pose_after_map_at: float | None = None
+        self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
+        self._serialize_map_client = self.create_client(
+            SerializePoseGraph, '/slam_toolbox/serialize_map'
+        )
+        self._map_load_client = (
+            self.create_client(LoadMap, '/map_server/load_map')
+            if self._mode == 'robot' else None
+        )
+        self._initial_pose_publisher = (
+            self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
+            if self._mode == 'robot' else None
+        )
 
         self.create_timer(0.05, self._control_tick)
         self.create_timer(0.1, self._transform_tick)
-        self.create_timer(0.25, self._health_tick)
+        self.create_timer(
+            0.25, self._health_tick, clock=SteadyClock(clock_type=ClockType.STEADY_TIME),
+        )
 
         # LiDAR motor control is a real-robot feature only; Gazebo has none.
         radar_url = str(self.get_parameter('lidar_radar_url').value)
@@ -224,11 +348,17 @@ class DashboardGateway(Node):
         if self._mode != 'robot' or self.drive_mode != 'auto':
             return
         sample = self._drive_state.message(now)['payload']
+        with self._lock:
+            freshness = dict(self._last_seen)
         if (sample is None or not sample['linked'] or not sample['armed']
-                or sample['stop_reason'] == 'session_replaced'):
+                or sample['stop_reason'] == 'session_replaced'
+                or not self._teleop.gate.is_fresh('scan', now, freshness)):
             self._change_drive_mode('manual')
 
     def _change_drive_mode(self, mode: str, *, cancel_operator_only: bool = False) -> None:
+        if mode == 'manual':
+            self._cancel_auto_return_home('Manual mode selected')
+            self._invalidate_exploration('manual mode selected')
         if mode == self.drive_mode:
             return
         self.drive_mode = mode
@@ -258,13 +388,36 @@ class DashboardGateway(Node):
         self._operator_publisher.publish(Bool(data=present))
 
     def _on_return_home(self, message: String) -> None:
+        started = False
         with self._lock:
             now = time.monotonic()
             updated = self._drive_state.update_return_home(message.data, now)
             if updated and self._drive_state.returning_home(now):
                 self._teleop.watchdog.stop()
+                started = True
+        if started:
+            auto_return_pending = (
+                getattr(self, '_exploration_return_home_status', None) == 'requesting'
+                and getattr(self, '_return_start', None) is not None
+                and not getattr(self, '_exploration_return_home_canceled', False)
+            )
+            if not auto_return_pending:
+                self._cancel_auto_return_home('another Return Home started')
+            self._invalidate_exploration('return home started')
 
     def _on_map(self, message: OccupancyGrid) -> None:
+        stamp_ns = (
+            message.header.stamp.sec * 1_000_000_000
+            + message.header.stamp.nanosec
+        )
+        now_ros = self.get_clock().now().nanoseconds
+        stamp_age_ns = now_ros - stamp_ns
+        if (
+            stamp_ns <= 0
+            or stamp_age_ns < -EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS
+            or stamp_age_ns > EXPLORATION_MAP_MAX_AGE * 1_000_000_000
+        ):
+            return
         try:
             payload = occupancy_grid_payload(message)
         except (TypeError, ValueError):
@@ -272,16 +425,52 @@ class DashboardGateway(Node):
             return
         payload['data'] = tuple(payload['data'])
         with self._lock:
-            current_map = self._map
             self._last_seen['map'] = time.monotonic()
-        if payload == current_map:
-            return
-        with self._lock:
+            self._map_receipt += 1
+            self._map_ros_stamp_ns = stamp_ns
             if payload != self._map:
                 self._map = payload
                 self._map_revision += 1
+            receipt = self._map_receipt
+        self._exploration.observe_map(map_receipt=receipt, now=time.monotonic())
+        if getattr(self, '_map_load_pending', None) is not None:
+            self._maybe_finish_map_load(payload, receipt)
 
     def _on_scan(self, message: LaserScan) -> None:
+        now_ros = self.get_clock().now().nanoseconds
+        stamp_ns = (
+            message.header.stamp.sec * 1_000_000_000
+            + message.header.stamp.nanosec
+        )
+        stamp_age_ns = now_ros - stamp_ns
+        frame_id = message.header.frame_id.lstrip('/')
+        if frame_id != 'lidar_link':
+            self._discard_scan(
+                f'unexpected frame_id {message.header.frame_id!r}'
+            )
+            return
+        if (
+            not math.isfinite(message.scan_time)
+            or message.scan_time <= 0.0
+        ):
+            self._discard_scan(f'invalid scan_time {message.scan_time!r}')
+            return
+        if (
+            not math.isfinite(message.time_increment)
+            or message.time_increment < 0.0
+        ):
+            self._discard_scan(
+                f'invalid time_increment {message.time_increment!r}'
+            )
+            return
+        if stamp_age_ns < -100_000_000:
+            self._discard_scan(
+                'scan timestamp is more than 100 ms in the future'
+            )
+            return
+        if stamp_age_ns > 1_500_000_000:
+            self._discard_scan('scan timestamp is more than 1.5 s old')
+            return
         points = try_laser_scan_to_points(
             message.ranges,
             message.angle_min,
@@ -291,6 +480,7 @@ class DashboardGateway(Node):
             max_points=self._max_lidar_points,
         )
         if points is None:
+            self._discard_scan('scan contains no usable range points')
             return
         try:
             transform = self._tf_buffer.lookup_transform(
@@ -300,12 +490,23 @@ class DashboardGateway(Node):
                 timeout=Duration(seconds=0.02),
             )
             map_points = apply_ros_transform_2d(points, transform)
-        except (TransformException, TypeError, ValueError):
-            self._seen('scan_raw')
+        except (TransformException, TypeError, ValueError) as exc:
+            detail = f'{type(exc).__name__}: {exc}'
+            self._discard_scan(
+                'map-to-LiDAR TF lookup failed: ' + detail[:160]
+            )
             return
         with self._lock:
             self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
+            self._last_scan_rejection = None
+
+    def _discard_scan(self, reason: str = 'invalid or stale scan') -> None:
+        """Clear stale map points and remove LiDAR from the freshness gate."""
+        with self._lock:
+            self._lidar = []
+            self._last_seen.pop('scan', None)
+            self._last_scan_rejection = reason
 
     def _on_odom(self, message: Odometry) -> None:
         twist = message.twist.twist
@@ -363,6 +564,7 @@ class DashboardGateway(Node):
             )
             payload = {
                 'mode': self._mode,
+                'drive_mode': self.drive_mode,
                 # Display validity depends on a usable map. Teleop readiness
                 # remains a separate, stricter command gate below.
                 'valid': map_valid,
@@ -418,9 +620,9 @@ class DashboardGateway(Node):
             try:
                 if i < last_stop and command['type'] in {
                     'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
-                    'set_drive_mode',
+                    'set_drive_mode', 'start_exploration',
                 } and (self._mode == 'robot' or command['type'] in {
-                    'teleop_heartbeat', 'set_drive_mode',
+                    'teleop_heartbeat', 'set_drive_mode', 'start_exploration',
                 }):
                     response = {'error': 'command superseded by Stop'}
                 else:
@@ -430,6 +632,11 @@ class DashboardGateway(Node):
                 response = {'error': str(exc)}
             if response is not None and not future.done():
                 future.set_result(response)
+
+        self._supervise_exploration(time.monotonic())
+        self._supervise_auto_return_home(time.monotonic())
+        if getattr(self, '_map_load_pending', None) is not None:
+            self._supervise_map_load(time.monotonic())
 
         with self._lock:
             freshness = dict(self._last_seen)
@@ -447,10 +654,76 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        if (
+            getattr(self, '_map_load_pending', None) is not None
+            and kind in {
+                'drive_arm', 'return_home', 'navigate_goal', 'start_exploration',
+                'teleop_heartbeat', 'set_home',
+            }
+        ):
+            return {'error': 'map loading is in progress'}
         if kind == 'teleop_heartbeat' and self.drive_mode == 'auto':
             return {'error': 'teleop is disabled in Auto mode'}
         if kind == 'navigate_goal' and self.drive_mode == 'manual':
             return {'error': 'navigation goals need Auto mode'}
+        if kind == 'start_exploration':
+            if not self._explore_enabled:
+                return {'error': 'autonomous mapping is disabled'}
+            now = time.monotonic()
+            readiness_error = self._exploration_readiness_error(now)
+            if readiness_error is not None:
+                return {'error': readiness_error}
+            self._exploration_session_counter += 1
+            if not self._exploration.start(
+                session_id=self._exploration_session_counter,
+                now=now,
+                map_receipt=self._map_receipt,
+            ):
+                return {'error': 'an exploration session is already active'}
+            self._exploration_remaining_frontiers = None
+            self._exploration_map_save_status = 'not_requested'
+            self._exploration_map_save_message = None
+            self._exploration_map_save_session_id = self._exploration.session_id
+            self._exploration_return_home_status = 'not_requested'
+            self._exploration_return_home_message = None
+            self._exploration_return_home_session_id = self._exploration.session_id
+            self._exploration_return_home_canceled = False
+            return {}
+        if kind == 'cancel_exploration':
+            if not self._explore_enabled:
+                return {'error': 'autonomous mapping is disabled'}
+            self._cancel_auto_return_home('operator canceled exploration')
+            self._invalidate_exploration('operator canceled exploration')
+            return {}
+        if kind == 'pause_exploration':
+            if not self._explore_enabled:
+                return {'error': 'autonomous mapping is disabled'}
+            if self._exploration.state == 'paused':
+                return {}
+            if not self._exploration.pause():
+                return {'error': 'exploration is not running'}
+            self._request_exploration_goal_cancel()
+            return {}
+        if kind == 'resume_exploration':
+            if not self._explore_enabled:
+                return {'error': 'autonomous mapping is disabled'}
+            if self._exploration.state != 'paused':
+                return {'error': 'exploration is not paused'}
+            readiness_error = self._exploration_readiness_error(
+                time.monotonic(), for_start=True,
+            )
+            if readiness_error is not None:
+                return {'error': readiness_error}
+            if not self._exploration.resume(
+                now=time.monotonic(), map_receipt=self._map_receipt,
+            ):
+                return {'error': self._exploration.reason or 'exploration cannot resume'}
+            return {}
+        exploration = getattr(self, '_exploration', None)
+        if kind == 'navigate_goal' and exploration is not None and exploration.state in {
+            'running', 'stopping', 'paused',
+        }:
+            return {'error': 'navigation is owned by autonomous mapping'}
         if kind == 'set_drive_mode':
             if command['mode'] == 'auto':
                 if self._stop_needed:
@@ -461,12 +734,17 @@ class DashboardGateway(Node):
                     if (sample is None or not sample['linked'] or not sample['armed']
                             or sample['stop_reason'] == 'session_replaced'):
                         return {'error': 'Auto mode needs a linked and armed drive'}
+                    with self._lock:
+                        freshness = dict(self._last_seen)
+                    if not self._teleop.gate.is_fresh('scan', now, freshness):
+                        return {'error': 'Auto mode needs fresh LiDAR data'}
                     if self._return_start is not None or self._drive_state.returning_home(now):
                         return {'error': 'return home is in progress'}
             self._change_drive_mode(command['mode'])
             return {}
         if self._stop_needed and kind in {
             'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
+            'start_exploration',
         }:
             return {'error': 'waiting for navigation to stop'}
         if kind == 'teleop_heartbeat':
@@ -493,6 +771,10 @@ class DashboardGateway(Node):
             return None
         if kind == 'save_map':
             return self._save_map(completion)
+        if kind == 'load_map':
+            return self._load_saved_map(command['name'], completion)
+        if kind == 'set_initial_pose':
+            return self._set_initial_pose(command)
         if kind in {'drive_arm', 'drive_disarm'}:
             if self._mode != 'robot':
                 return {'error': 'drive control is available on the real robot'}
@@ -507,15 +789,52 @@ class DashboardGateway(Node):
         if kind in {'return_home', 'cancel_return_home', 'set_home'}:
             if self._mode != 'robot':
                 return {'error': 'return home is available on the real robot'}
+            if kind == 'return_home' and getattr(
+                self, '_home_requires_revalidation', False,
+            ):
+                return {'error': 'set Home again after loading a different map'}
+            if kind == 'set_home' and getattr(
+                self, '_home_requires_revalidation', False,
+            ):
+                now = time.monotonic()
+                operation_error = self._map_operation_error(now)
+                if operation_error is not None:
+                    return {'error': operation_error}
+                if self._loaded_map_name is None:
+                    return {
+                        'error': 'confirm the loaded map update before setting Home',
+                    }
+                initial_pose_at = self._initial_pose_after_map_at
+                with self._lock:
+                    freshness = dict(self._last_seen)
+                localized_at = freshness.get('map_to_base', -math.inf)
+                if initial_pose_at is None or localized_at < initial_pose_at:
+                    return {
+                        'error': 'set an initial pose and wait for fresh localization before setting Home',
+                    }
+                if not self._teleop.gate.is_fresh('map_to_base', now, freshness):
+                    return {'error': 'localization transform is stale; wait before setting Home'}
+                if now - freshness.get('map', -math.inf) >= EXPLORATION_MAP_MAX_AGE:
+                    return {'error': 'map is stale; wait before setting Home'}
+            self._cancel_auto_return_home(
+                f'operator requested {kind.replace("_", " ")}',
+            )
+            if kind == 'return_home':
+                self._invalidate_exploration('return home requested')
             if self._return_start is not None:
                 if kind == 'return_home':
                     return {'error': 'a return home request is already in progress'}
                 if kind == 'cancel_return_home':
                     self._stop_robot_motion()
-            return self._request_service(
+            response = self._request_service(
                 self._home_services[kind], Trigger.Request(), completion, kind == 'return_home',
             )
+            if response is None and kind == 'set_home':
+                completion.add_done_callback(self._on_set_home_completed)
+            return response
         if kind in {'soft_stop', '_disconnect_stop'}:
+            self._cancel_auto_return_home('operator stopped navigation')
+            self._invalidate_exploration('operator stopped navigation')
             if kind == 'soft_stop' and self.drive_mode == 'auto':
                 self._change_drive_mode('manual')
             elif kind == 'soft_stop' and self._mode == 'robot':
@@ -526,6 +845,11 @@ class DashboardGateway(Node):
         if kind == 'navigate_goal':
             return self._send_navigation_goal(command, completion)
         if kind == 'cancel_navigation':
+            if exploration is not None and exploration.state in {
+                'running', 'stopping', 'paused',
+            }:
+                self._invalidate_exploration('operator canceled exploration')
+                return {}
             with self._lock:
                 error = self._navigation.begin_cancel(command['requestId'])
                 goal_handle = self._goal_handle
@@ -542,6 +866,574 @@ class DashboardGateway(Node):
             )
             return None
         return {'error': 'unsupported command'}
+
+    def _exploration_grid(self) -> GridSnapshot | None:
+        grid = self._map
+        try:
+            origin = grid['origin']
+            return GridSnapshot(
+                width=grid['width'],
+                height=grid['height'],
+                resolution=grid['resolution'],
+                origin_x=origin['x'],
+                origin_y=origin['y'],
+                origin_yaw=origin['yaw'],
+                cells=tuple(grid['data']),
+            )
+        except (KeyError, TypeError):
+            return None
+
+    def _exploration_readiness_error(
+        self,
+        now: float,
+        *,
+        for_start: bool = False,
+    ) -> str | None:
+        if not self._explore_enabled:
+            return 'autonomous mapping is disabled'
+        if self.drive_mode != 'auto':
+            return 'Auto mode is required'
+        if not self._web.has_clients:
+            return 'an operator dashboard must remain connected'
+        if self._stop_needed:
+            return 'waiting for navigation to stop'
+        if self._return_start is not None:
+            return 'return home is in progress'
+        if not self._navigate.server_is_ready():
+            return 'Nav2 navigate_to_pose action is unavailable'
+        if for_start and self._navigation.state in {'pending', 'active', 'canceling'}:
+            return 'another navigation goal is in progress'
+        inactive_nav2_servers = self._nav2_lifecycle_unready(now)
+        if inactive_nav2_servers:
+            return (
+                'Nav2 lifecycle servers are not active: '
+                + ', '.join(inactive_nav2_servers)
+            )
+
+        with self._lock:
+            freshness = dict(self._last_seen)
+            map_snapshot = dict(self._map)
+            map_stamp_ns = self._map_ros_stamp_ns
+        if not self._teleop.gate.is_fresh('odom', now, freshness):
+            return 'odometry is stale'
+        if not self._teleop.gate.is_fresh('map_to_base', now, freshness):
+            return 'map to base transform is stale'
+        if now - freshness.get('scan', -math.inf) > EXPLORATION_SCAN_MAX_AGE:
+            rejection = getattr(self, '_last_scan_rejection', None)
+            if rejection:
+                return f'LiDAR scan is stale ({rejection})'
+            return 'LiDAR scan is stale'
+        if now - freshness.get('map', -math.inf) > EXPLORATION_MAP_MAX_AGE:
+            return 'map is stale'
+        if map_stamp_ns is None:
+            return 'map has no valid ROS timestamp'
+        map_age_ns = self.get_clock().now().nanoseconds - map_stamp_ns
+        if (
+            map_age_ns < -EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS
+            or map_age_ns > EXPLORATION_MAP_MAX_AGE * 1_000_000_000
+        ):
+            return 'map has a stale ROS timestamp'
+        width = map_snapshot['width']
+        height = map_snapshot['height']
+        cells = map_snapshot['data']
+        if (
+            width <= 0 or height <= 0 or len(cells) != width * height
+            or not any(cell == 0 for cell in cells)
+        ):
+            return 'map does not contain usable known free space'
+
+        if self._mode == 'simulation':
+            if not self._teleop.gate.is_fresh('controller', now, freshness):
+                return 'drive controller is not active'
+        else:
+            drive = self._drive_state.message(now)['payload']
+            if (
+                drive is None or not drive['linked'] or not drive['armed']
+                or not drive['auto_locked'] or drive['stop_reason'] != 'none'
+            ):
+                return 'real robot drive is not linked, armed and Auto locked'
+            if drive['returning_home']:
+                return 'return home is in progress'
+        return None
+
+    def _nav2_lifecycle_unready(self, now: float) -> list[str]:
+        if not self._nav2_lifecycle_clients:
+            return list(EXPLORATION_NAV2_LIFECYCLE_NODES)
+        return [
+            name for name in EXPLORATION_NAV2_LIFECYCLE_NODES
+            if self._nav2_lifecycle_states.get(name) is not True
+            or now - self._nav2_lifecycle_updated_at.get(name, -math.inf) > 1.0
+        ]
+
+    def _nav2_lifecycle_ready(self, now: float) -> bool:
+        return not self._nav2_lifecycle_unready(now)
+
+    def _invalidate_exploration(
+        self,
+        reason: str,
+        *,
+        terminal_state: str = 'stopped',
+    ) -> None:
+        exploration = getattr(self, '_exploration', None)
+        if exploration is not None and exploration.stop(
+            reason, terminal_state=terminal_state,
+        ):
+            self._request_exploration_goal_cancel()
+
+    def _request_exploration_goal_cancel(self) -> None:
+        request_id = self._exploration.current_goal_id
+        if (
+            request_id is None
+            or self._exploration.state != 'stopping'
+            or self._exploration.goal_pending
+            or self._goal_handle is None
+            or self._navigation.goal_request_id != request_id
+            or self._exploration_cancel_future is not None
+            or time.monotonic() < self._exploration_cancel_retry_at
+        ):
+            return
+        session_id = self._exploration.session_id
+        if self._navigation.state == 'active':
+            error = self._navigation.begin_cancel(f'exploration-stop-{session_id}')
+            if error is not None:
+                return
+        elif self._navigation.state != 'canceling':
+            return
+        try:
+            future = self._goal_handle.cancel_goal_async()
+        except Exception as exc:
+            self._navigation.cancel_response(False)
+            self._exploration_cancel_retry_at = time.monotonic() + 0.25
+            self.get_logger().warning(f'Exploration goal cancellation failed: {exc}')
+            return
+        self._exploration_cancel_future = future
+        future.add_done_callback(
+            lambda response: self._on_exploration_cancel_response(
+                response, session_id, request_id,
+            )
+        )
+
+    def _on_exploration_cancel_response(
+        self,
+        future: Any,
+        session_id: int,
+        request_id: str,
+    ) -> None:
+        if future is not self._exploration_cancel_future:
+            return
+        self._exploration_cancel_future = None
+        try:
+            accepted = bool(future.result().goals_canceling)
+        except Exception:
+            accepted = False
+        if (
+            self._exploration.session_id != session_id
+            or self._exploration.current_goal_id != request_id
+        ):
+            return
+        self._navigation.cancel_response(accepted)
+        if accepted:
+            self._exploration_cancel_retry_at = math.inf
+        else:
+            self._exploration_cancel_retry_at = time.monotonic() + 0.25
+
+    def _supervise_exploration(self, now: float) -> None:
+        run = getattr(self, '_exploration', None)
+        if run is None or not getattr(self, '_explore_enabled', False) or not run.active:
+            return
+        readiness_error = self._exploration_readiness_error(now)
+        if readiness_error is not None:
+            self._invalidate_exploration(readiness_error)
+        if run.tick(now=now):
+            self._request_exploration_goal_cancel()
+        if run.state == 'stopping':
+            self._request_exploration_goal_cancel()
+            return
+        if run.state != 'running':
+            return
+
+        request_id = run.current_goal_id
+        viewpoint = run.current_viewpoint
+        if request_id is not None:
+            if (
+                viewpoint is not None
+                and self._map_revision != self._exploration_target_revision
+            ):
+                grid = self._exploration_grid()
+                if grid is None or not is_valid_viewpoint(
+                    grid, (viewpoint.x, viewpoint.y), self._explore_clearance_m,
+                ):
+                    self._invalidate_exploration(
+                        'selected viewpoint became unsafe', terminal_state='blocked',
+                    )
+                    self._request_exploration_goal_cancel()
+                else:
+                    self._exploration_target_revision = self._map_revision
+            return
+        if not run.selection_due:
+            return
+
+        grid = self._exploration_grid()
+        if grid is None:
+            run.block('map is invalid')
+            return
+        selection = select_viewpoint(
+            grid,
+            (self._pose['x'], self._pose['y']),
+            self._explore_clearance_m,
+            run.attempted_xy,
+            robot_yaw=self._pose['yaw'],
+            start_footprint=getattr(self, '_explore_start_footprint', None),
+        )
+        if selection.outcome == 'no_frontier':
+            self._exploration_remaining_frontiers = 0
+            self._complete_exploration()
+            return
+        self._exploration_remaining_frontiers = getattr(
+            selection, 'remaining_frontiers', None,
+        )
+        if selection.viewpoint is None:
+            reason = {
+                'unsafe_start': 'robot pose has insufficient map clearance',
+                'blocked': 'no reachable safe frontier viewpoint remains',
+                'invalid_map': 'map is invalid for frontier selection',
+            }.get(selection.outcome, 'frontier selection failed')
+            run.block(reason)
+            return
+
+        goal = selection.viewpoint
+        goal_id = f'explore-{run.session_id}-{run.attempts + 1}'
+        if not run.begin_goal(goal, goal_id, now):
+            return
+        self._exploration_target_revision = self._map_revision
+        result = self._send_navigation_goal(
+            {'type': 'navigate_goal', 'requestId': goal_id,
+             'x': goal.x, 'y': goal.y, 'yaw': goal.yaw},
+            Future(),
+            behavior_tree=self._explore_behavior_tree,
+            exploration_session_id=run.session_id,
+        )
+        if result is not None:
+            run.goal_response(
+                goal_id,
+                accepted=False,
+                now=time.monotonic(),
+                map_receipt=self._map_receipt,
+            )
+
+    def _complete_exploration(self) -> None:
+        """Complete in place and optionally save the map/pose graph once."""
+        run = getattr(self, '_exploration', None)
+        if run is None:
+            return
+        run.complete('No reachable unexplored area')
+        if run.state != 'completed':
+            return
+        session_id = run.session_id
+        self._exploration_return_home_status = 'not_requested'
+        self._exploration_return_home_message = None
+        self._exploration_return_home_session_id = session_id
+        self._exploration_return_home_canceled = False
+        if not getattr(self, '_explore_auto_save_on_complete', False):
+            self._begin_auto_return_home(session_id)
+            return
+        completion: Future[dict[str, Any]] = Future()
+        self._exploration_map_save_status = 'saving'
+        self._exploration_map_save_message = None
+        self._exploration_map_save_session_id = session_id
+        result = self._save_map(completion)
+        if result is not None:
+            self._on_exploration_map_saved_result(result, session_id)
+            return
+        completion.add_done_callback(
+            lambda future: self._on_exploration_map_saved(future, session_id)
+        )
+
+    def _on_exploration_map_saved(
+        self, future: Future[dict[str, Any]], session_id: int,
+    ) -> None:
+        try:
+            result = future.result()
+        except Exception as exc:
+            result = {'error': f'automatic map save failed: {exc}'}
+        self._on_exploration_map_saved_result(result, session_id)
+
+    def _on_exploration_map_saved_result(
+        self, result: dict[str, Any], session_id: int,
+    ) -> None:
+        if (
+            session_id != getattr(self, '_exploration_map_save_session_id', None)
+            or session_id != self._exploration.session_id
+        ):
+            return
+        error = result.get('error')
+        self._exploration_map_save_status = 'failed' if error else 'saved'
+        self._exploration_map_save_message = (
+            str(error) if error else 'Map and pose graph saved'
+        )
+        self._begin_auto_return_home(session_id)
+
+    def _begin_auto_return_home(self, session_id: int) -> None:
+        if not getattr(self, '_explore_return_home_on_complete', False):
+            return
+        error, home = self._auto_return_home_preflight(session_id)
+        if error is not None or home is None:
+            self._set_auto_return_home_status(
+                'skipped', error or 'no valid Home pose is available', session_id,
+            )
+            return
+        client = getattr(self, '_compute_path_to_pose', None)
+        if client is None or not client.server_is_ready():
+            self._set_auto_return_home_status(
+                'skipped', 'Nav2 path planner is unavailable', session_id,
+            )
+            return
+        goal = ComputePathToPose.Goal()
+        goal.goal = PoseStamped()
+        goal.goal.header.frame_id = 'map'
+        goal.goal.header.stamp = self.get_clock().now().to_msg()
+        goal.goal.pose.position.x = home['x']
+        goal.goal.pose.position.y = home['y']
+        half_yaw = home['yaw'] * 0.5
+        goal.goal.pose.orientation.z = math.sin(half_yaw)
+        goal.goal.pose.orientation.w = math.cos(half_yaw)
+        goal.use_start = False
+        self._exploration_return_home_target = dict(home)
+        self._exploration_return_home_map_revision = self._map_revision
+        self._exploration_return_home_started_at = time.monotonic()
+        self._exploration_return_home_plan_handle = None
+        self._exploration_return_home_result_future = None
+        self._set_auto_return_home_status(
+            'planning', 'checking a known-free path to Home', session_id,
+        )
+        try:
+            future = client.send_goal_async(goal)
+        except Exception as exc:
+            self._set_auto_return_home_status(
+                'failed', f'could not request a path to Home: {exc}', session_id,
+            )
+            return
+        self._exploration_return_home_plan_future = future
+        future.add_done_callback(
+            lambda response: self._on_auto_return_home_plan_response(
+                response, session_id,
+            )
+        )
+
+    def _auto_return_home_preflight(
+        self, session_id: int,
+    ) -> tuple[str | None, dict[str, float] | None]:
+        if getattr(self, '_home_requires_revalidation', False):
+            return 'set Home again after loading a different map', None
+        if (
+            self._exploration.session_id != session_id
+            or self._exploration.state != 'completed'
+            or self._exploration_return_home_canceled
+        ):
+            return 'exploration or Return Home was canceled', None
+        if self._mode != 'robot' or not self._web.has_clients:
+            return 'a connected real-robot operator is required', None
+        now = time.monotonic()
+        readiness_error = self._exploration_readiness_error(now, for_start=True)
+        if readiness_error is not None:
+            return readiness_error, None
+        drive = self._drive_state.message(now)['payload']
+        if (
+            drive is None or not drive['linked'] or not drive['armed']
+            or not drive['auto_locked'] or drive['stop_reason'] != 'none'
+            or drive['returning_home']
+        ):
+            return 'robot drive is not linked, armed and Auto locked', None
+        home = drive['home']
+        if (
+            not isinstance(home, dict) or set(home) != {'x', 'y', 'yaw'}
+            or not all(
+                isinstance(home[name], (int, float))
+                and math.isfinite(home[name]) for name in ('x', 'y', 'yaw')
+            )
+        ):
+            return 'no fresh Home pose is available', None
+        if not self._home_services['return_home'].service_is_ready():
+            return 'Return Home service is unavailable', None
+        grid = self._exploration_grid()
+        if grid is None or not is_valid_viewpoint(
+            grid, (home['x'], home['y']), self._explore_clearance_m,
+        ):
+            return 'Home is not in known free map with footprint clearance', None
+        return None, {name: float(home[name]) for name in ('x', 'y', 'yaw')}
+
+    def _on_auto_return_home_plan_response(
+        self, future: Any, session_id: int,
+    ) -> None:
+        if future is not self._exploration_return_home_plan_future:
+            return
+        self._exploration_return_home_plan_future = None
+        try:
+            handle = future.result()
+        except Exception as exc:
+            if self._exploration_return_home_canceled:
+                return
+            self._set_auto_return_home_status(
+                'failed', f'Nav2 path planning failed: {exc}', session_id,
+            )
+            return
+        if self._exploration_return_home_canceled:
+            if handle.accepted:
+                try:
+                    handle.cancel_goal_async()
+                except Exception:
+                    pass
+            return
+        if not handle.accepted:
+            self._set_auto_return_home_status(
+                'failed', 'Nav2 rejected the Home path request', session_id,
+            )
+            return
+        self._exploration_return_home_plan_handle = handle
+        result_future = handle.get_result_async()
+        self._exploration_return_home_result_future = result_future
+        result_future.add_done_callback(
+            lambda response: self._on_auto_return_home_plan_result(
+                response, session_id,
+            )
+        )
+
+    def _on_auto_return_home_plan_result(
+        self, future: Any, session_id: int,
+    ) -> None:
+        if future is not self._exploration_return_home_result_future:
+            return
+        self._exploration_return_home_result_future = None
+        self._exploration_return_home_plan_handle = None
+        if self._exploration_return_home_canceled:
+            return
+        if time.monotonic() - self._exploration_return_home_started_at > 5.0:
+            self._set_auto_return_home_status(
+                'skipped', 'Home path check timed out', session_id,
+            )
+            return
+        try:
+            result = future.result().result
+        except Exception as exc:
+            self._set_auto_return_home_status(
+                'failed', f'Nav2 path planning failed: {exc}', session_id,
+            )
+            return
+        if result.error_code != ComputePathToPose.Result.NONE:
+            message = result.error_msg or f'Nav2 could not plan the Home path ({result.error_code})'
+            self._set_auto_return_home_status('skipped', message, session_id)
+            return
+        home = self._exploration_return_home_target
+        error, current_home = self._auto_return_home_preflight(session_id)
+        if error is not None or current_home is None:
+            self._set_auto_return_home_status(
+                'skipped', error or 'Home pose became unavailable', session_id,
+            )
+            return
+        if (
+            self._map_revision != self._exploration_return_home_map_revision
+            or home is None
+            or any(abs(current_home[name] - home[name]) > 1e-6 for name in home)
+        ):
+            self._set_auto_return_home_status(
+                'skipped', 'map or Home pose changed during the path check', session_id,
+            )
+            return
+        grid = self._exploration_grid()
+        path_xy = tuple(
+            (pose.pose.position.x, pose.pose.position.y)
+            for pose in result.path.poses
+        )
+        if grid is None or not is_path_clear(
+            grid, path_xy, self._explore_clearance_m,
+        ):
+            self._set_auto_return_home_status(
+                'skipped', 'planned Home path leaves known free space or clearance',
+                session_id,
+            )
+            return
+        completion: Future[dict[str, Any]] = Future()
+        self._set_auto_return_home_status(
+            'requesting', 'safe Home path found; requesting Return Home', session_id,
+        )
+        response = self._request_service(
+            self._home_services['return_home'], Trigger.Request(), completion,
+            starts_return=True,
+        )
+        if response is not None:
+            self._set_auto_return_home_status('failed', response['error'], session_id)
+            return
+        completion.add_done_callback(
+            lambda result: self._on_auto_return_home_requested(result, session_id)
+        )
+
+    def _on_auto_return_home_requested(
+        self, future: Future[dict[str, Any]], session_id: int,
+    ) -> None:
+        try:
+            result = future.result()
+        except Exception as exc:
+            result = {'error': f'Return Home request failed: {exc}'}
+        if result.get('error'):
+            self._set_auto_return_home_status('failed', result['error'], session_id)
+        else:
+            self._set_auto_return_home_status(
+                'requested', 'Return Home was admitted by the robot supervisor',
+                session_id,
+            )
+
+    def _set_auto_return_home_status(
+        self, status: str, message: str, session_id: int,
+    ) -> None:
+        if session_id != self._exploration_return_home_session_id:
+            return
+        self._exploration_return_home_status = status
+        self._exploration_return_home_message = message
+
+    def _supervise_auto_return_home(self, now: float) -> None:
+        """Cancel a pending path check promptly when readiness is lost."""
+        if getattr(self, '_exploration_return_home_status', None) != 'planning':
+            return
+        if now - self._exploration_return_home_started_at > 5.0:
+            self._cancel_auto_return_home('Home path check timed out')
+            return
+        session_id = self._exploration_return_home_session_id
+        error = self._exploration_readiness_error(now, for_start=True)
+        if error is not None:
+            self._cancel_auto_return_home(error)
+            return
+        if self._map_revision != self._exploration_return_home_map_revision:
+            self._cancel_auto_return_home('map changed during the Home path check')
+            return
+        drive = self._drive_state.message(now)['payload']
+        home = drive['home'] if drive is not None else None
+        target = self._exploration_return_home_target
+        if (
+            target is None or not isinstance(home, dict)
+            or set(home) != {'x', 'y', 'yaw'}
+            or not all(
+                isinstance(home[name], (int, float)) and math.isfinite(home[name])
+                for name in ('x', 'y', 'yaw')
+            )
+            or any(abs(float(home[name]) - target[name]) > 1e-6 for name in target)
+        ):
+            self._cancel_auto_return_home('Home pose changed during the path check')
+
+    def _cancel_auto_return_home(self, reason: str) -> None:
+        if not getattr(self, '_explore_return_home_on_complete', False):
+            return
+        if self._exploration_return_home_status not in {'checking', 'planning', 'requesting'}:
+            return
+        self._exploration_return_home_canceled = True
+        handle = self._exploration_return_home_plan_handle
+        if handle is not None:
+            try:
+                handle.cancel_goal_async()
+            except Exception:
+                pass
+        self._set_auto_return_home_status(
+            'skipped', reason, self._exploration_return_home_session_id,
+        )
 
     def _request_service(
         self, client: Any, request: Any, completion: Future[dict[str, Any]],
@@ -571,7 +1463,18 @@ class DashboardGateway(Node):
             response = {'error': 'command superseded by Stop'}
         completion.set_result(response)
 
+    def _on_set_home_completed(self, completion: Future[dict[str, Any]]) -> None:
+        try:
+            result = completion.result()
+        except Exception:
+            return
+        if not result.get('error'):
+            self._home_requires_revalidation = False
+            self._map_catalog_cache_at = -math.inf
+
     def _stop_robot_motion(self) -> None:
+        self._cancel_auto_return_home('robot navigation stopped')
+        self._invalidate_exploration('robot navigation stopped')
         self._teleop.watchdog.stop(force=True)
         self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
         now = time.monotonic()
@@ -584,8 +1487,9 @@ class DashboardGateway(Node):
     def _request_navigation_stop(self, *, force: bool = False) -> None:
         now = time.monotonic()
         pending = self._stop_response
-        if pending is not None and (force or (not pending.done()
-                                               and now - self._stop_sent_at >= 2.0)):
+        if pending is not None and (
+            force or (not pending.done() and now - self._stop_sent_at >= 2.0)
+        ):
             self._stop_response = None
             if not pending.done():
                 pending.cancel()
@@ -625,9 +1529,161 @@ class DashboardGateway(Node):
             self._request_navigation_stop(force=True)
         return superseded
 
+    def _load_saved_map(
+        self, name: str, completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        now = time.monotonic()
+        error = self._map_operation_error(now)
+        if error is not None:
+            return {'error': error}
+        map_path = resolve_saved_map(self._maps_directory, name)
+        if map_path is None:
+            return {'error': 'selected map is not a regular YAML file in the saved maps folder'}
+        client = self._map_load_client
+        if client is None or not client.service_is_ready():
+            return {'error': 'map_server/load_map is unavailable; start Localization mode'}
+        if not completion.set_running_or_notify_cancel():
+            return {'error': 'map load request was canceled'}
+        pending = {
+            'name': map_path.name,
+            'started_at': now,
+            'start_receipt': self._map_receipt,
+            'expected': None,
+            'completion': completion,
+            'future': None,
+        }
+        self._map_load_pending = pending
+        self._map_load_status = 'loading'
+        self._map_load_message = f'Loading {map_path.name}; waiting for the matching /map update'
+        self._map_catalog_cache_at = -math.inf
+        request = LoadMap.Request()
+        request.map_url = str(map_path)
+        try:
+            future = client.call_async(request)
+        except Exception as exc:
+            self._finish_map_load(pending, f'failed to request map load: {exc}')
+            return None
+        pending['future'] = future
+        future.add_done_callback(
+            lambda response: self._on_map_load_service_result(response, pending)
+        )
+        return None
+
+    def _on_map_load_service_result(self, future: Any, pending: dict[str, Any]) -> None:
+        if pending is not self._map_load_pending:
+            return
+        try:
+            response = future.result()
+        except Exception as exc:
+            self._finish_map_load(pending, f'map_server/load_map failed: {exc}')
+            return
+        if response.result != LoadMap.Response.RESULT_SUCCESS:
+            self._finish_map_load(
+                pending, f'map_server/load_map rejected the file ({response.result})',
+            )
+            return
+        # A successful service response may have changed the active map even if
+        # the matching transient-local /map update is delayed or lost. Keep the
+        # previous Home invalid in either case.
+        self._home_requires_revalidation = True
+        self._map_load_completed_at = time.monotonic()
+        self._initial_pose_after_map_at = None
+        self._loaded_map_name = None
+        try:
+            expected = occupancy_grid_payload(response.map)
+        except (AttributeError, TypeError, ValueError) as exc:
+            self._finish_map_load(pending, f'map_server returned invalid map metadata: {exc}')
+            return
+        expected['data'] = tuple(expected['data'])
+        pending['expected'] = expected
+        with self._lock:
+            current_map = dict(self._map)
+            receipt = self._map_receipt
+        self._maybe_finish_map_load(current_map, receipt)
+
+    def _maybe_finish_map_load(self, payload: dict[str, Any], receipt: int) -> None:
+        pending = self._map_load_pending
+        if (
+            pending is None or pending['expected'] is None
+            or receipt <= pending['start_receipt']
+            or payload != pending['expected']
+        ):
+            return
+        self._loaded_map_name = pending['name']
+        self._finish_map_load(pending, None)
+
+    def _finish_map_load(
+        self, pending: dict[str, Any], error: str | None,
+    ) -> None:
+        if pending is not self._map_load_pending:
+            return
+        self._map_load_pending = None
+        self._map_load_status = 'failed' if error else 'loaded'
+        self._map_load_message = error or f'Loaded {pending["name"]}; set an initial pose before navigation'
+        self._map_catalog_cache_at = -math.inf
+        completion = pending['completion']
+        if not completion.done():
+            completion.set_result({'error': error} if error else {})
+
+    def _supervise_map_load(self, now: float) -> None:
+        pending = self._map_load_pending
+        if pending is None or now - pending['started_at'] <= MAP_LOAD_TIMEOUT_S:
+            return
+        self._finish_map_load(
+            pending,
+            'map load timed out waiting for map_server or a matching /map update',
+        )
+        future = pending['future']
+        if future is not None and not future.done():
+            try:
+                future.cancel()
+            except Exception:
+                pass
+
+    def _set_initial_pose(self, command: dict[str, Any]) -> dict[str, Any]:
+        now = time.monotonic()
+        error = self._map_operation_error(now)
+        if error is not None:
+            return {'error': error}
+        if self._home_requires_revalidation and self._loaded_map_name is None:
+            return {
+                'error': 'confirm the loaded map update before setting the initial pose',
+            }
+        with self._lock:
+            freshness = dict(self._last_seen)
+            map_stamp_ns = self._map_ros_stamp_ns
+        if now - freshness.get('map', -math.inf) >= EXPLORATION_MAP_MAX_AGE:
+            return {'error': 'map is stale; wait for a fresh map before setting the initial pose'}
+        if map_stamp_ns is None:
+            return {'error': 'map has no valid ROS timestamp'}
+        grid = self._exploration_grid()
+        if grid is None or not is_valid_viewpoint(
+            grid, (command['x'], command['y']), self._explore_clearance_m,
+        ):
+            return {'error': 'initial pose must lie in known free map with footprint clearance'}
+        publisher = self._initial_pose_publisher
+        if publisher is None:
+            return {'error': 'initial pose publisher is unavailable'}
+        message = PoseWithCovarianceStamped()
+        message.header.frame_id = 'map'
+        message.header.stamp = self.get_clock().now().to_msg()
+        message.pose.pose.position.x = command['x']
+        message.pose.pose.position.y = command['y']
+        half_yaw = command['yaw'] * 0.5
+        message.pose.pose.orientation.z = math.sin(half_yaw)
+        message.pose.pose.orientation.w = math.cos(half_yaw)
+        covariance = [0.0] * 36
+        covariance[0] = command['sigma_x'] ** 2
+        covariance[7] = command['sigma_y'] ** 2
+        covariance[35] = command['sigma_yaw'] ** 2
+        message.pose.covariance = covariance
+        publisher.publish(message)
+        if self._home_requires_revalidation:
+            self._initial_pose_after_map_at = now
+        self._map_catalog_cache_at = -math.inf
+        return {}
+
     def _save_map(self, completion: Future[dict[str, Any]]) -> dict[str, Any] | None:
-        if self._mode != 'robot':
-            return {'error': 'map saving is available on the real robot'}
         now = time.monotonic()
         if self._map_save_pending is not None:
             started, pending = self._map_save_pending
@@ -700,6 +1756,9 @@ class DashboardGateway(Node):
         self,
         command: dict[str, Any],
         completion: Future[dict[str, Any]],
+        *,
+        behavior_tree: str = '',
+        exploration_session_id: int | None = None,
     ) -> dict[str, Any] | None:
         if not self._navigate.server_is_ready():
             return {'error': 'Nav2 navigate_to_pose action is unavailable'}
@@ -716,6 +1775,7 @@ class DashboardGateway(Node):
         half_yaw = command['yaw'] * 0.5
         goal.pose.pose.orientation.z = math.sin(half_yaw)
         goal.pose.pose.orientation.w = math.cos(half_yaw)
+        goal.behavior_tree = behavior_tree
         try:
             future = self._navigate.send_goal_async(
                 goal,
@@ -725,6 +1785,10 @@ class DashboardGateway(Node):
             with self._lock:
                 return self._navigation.goal_response(False, str(exc))
         self._motion_pending.add(future)
+        if exploration_session_id is not None:
+            self._exploration_goal_futures[future] = (
+                exploration_session_id, command['requestId'],
+            )
         future.add_done_callback(
             lambda response: self._on_goal_response(response, completion)
         )
@@ -735,6 +1799,9 @@ class DashboardGateway(Node):
         future: Any,
         completion: Future[dict[str, Any]],
     ) -> None:
+        exploration_owner = getattr(self, '_exploration_goal_futures', {}).pop(
+            future, None,
+        )
         canceled_for_mode = future in self._mode_canceled_goals
         self._mode_canceled_goals.discard(future)
         superseded = self._motion_response(future)
@@ -744,29 +1811,60 @@ class DashboardGateway(Node):
             self.get_logger().error(f'Nav2 rejected dashboard goal: {exc}')
             with self._lock:
                 response = self._navigation.goal_response(False, str(exc))
+            if (
+                exploration_owner is not None
+                and self._exploration.session_id == exploration_owner[0]
+            ):
+                self._exploration.goal_response(
+                    exploration_owner[1],
+                    accepted=False,
+                    now=time.monotonic(),
+                    map_receipt=self._map_receipt,
+                )
             if not completion.done():
                 completion.set_result(response)
             return
         if not handle.accepted:
             with self._lock:
                 response = self._navigation.goal_response(False)
+            if (
+                exploration_owner is not None
+                and self._exploration.session_id == exploration_owner[0]
+            ):
+                self._exploration.goal_response(
+                    exploration_owner[1],
+                    accepted=False,
+                    now=time.monotonic(),
+                    map_receipt=self._map_receipt,
+                )
             if not completion.done():
                 completion.set_result(response)
             return
         with self._lock:
             self._goal_handle = handle
             response = self._navigation.goal_response(True)
+        cancel_for_exploration = False
+        if exploration_owner is not None:
+            session_id, request_id = exploration_owner
+            if self._exploration.session_id == session_id:
+                cancel_for_exploration = self._exploration.goal_response(
+                    request_id, accepted=True,
+                )
         if not completion.done():
             completion.set_result(
                 {'error': 'command superseded by Stop'} if superseded else
                 {'error': 'command superseded by Manual mode'} if canceled_for_mode else response
             )
-        if canceled_for_mode:
+        if cancel_for_exploration:
+            self._request_exploration_goal_cancel()
+        elif canceled_for_mode and exploration_owner is None:
             self._handle_command({
                 'type': 'cancel_navigation', 'requestId': 'drive-mode',
             }, Future())
         result = handle.get_result_async()
-        result.add_done_callback(self._on_nav_result)
+        result.add_done_callback(
+            lambda response: self._on_nav_result(response, exploration_owner)
+        )
 
     def _on_cancel_response(
         self,
@@ -790,7 +1888,11 @@ class DashboardGateway(Node):
             except ValueError:
                 return
 
-    def _on_nav_result(self, future: Any) -> None:
+    def _on_nav_result(
+        self,
+        future: Any,
+        exploration_owner: tuple[int, str] | None = None,
+    ) -> None:
         try:
             status = future.result().status
         except Exception:
@@ -802,6 +1904,17 @@ class DashboardGateway(Node):
         with self._lock:
             self._navigation.finish(state)
             self._goal_handle = None
+        if exploration_owner is not None:
+            session_id, request_id = exploration_owner
+            if self._exploration.session_id == session_id:
+                self._exploration.goal_result(
+                    request_id,
+                    outcome=state,
+                    now=time.monotonic(),
+                    map_receipt=self._map_receipt,
+                )
+            self._exploration_cancel_future = None
+            self._exploration_cancel_retry_at = -math.inf
 
     def _health_tick(self) -> None:
         if self._controllers.service_is_ready() and (
@@ -814,6 +1927,40 @@ class DashboardGateway(Node):
         ):
             self._amcl_request = self._amcl_state.call_async(GetState.Request())
             self._amcl_request.add_done_callback(self._on_amcl_state)
+        if not self._explore_enabled:
+            return
+        now = time.monotonic()
+        for name, client in self._nav2_lifecycle_clients.items():
+            pending = self._nav2_lifecycle_pending.get(name)
+            if pending is not None and pending.done():
+                try:
+                    active = pending.result().current_state.id == 3
+                except Exception:
+                    active = False
+                self._nav2_lifecycle_states[name] = active
+                self._nav2_lifecycle_updated_at[name] = now
+                self._nav2_lifecycle_pending.pop(name, None)
+                self._nav2_lifecycle_requested_at.pop(name, None)
+                pending = None
+            if pending is not None:
+                if now - self._nav2_lifecycle_requested_at[name] > 1.0:
+                    pending.cancel()
+                    self._nav2_lifecycle_pending.pop(name, None)
+                    self._nav2_lifecycle_requested_at.pop(name, None)
+                    self._nav2_lifecycle_states[name] = False
+                    self._nav2_lifecycle_updated_at[name] = now
+                continue
+            if not client.service_is_ready():
+                self._nav2_lifecycle_states[name] = False
+                self._nav2_lifecycle_updated_at[name] = now
+                continue
+            try:
+                self._nav2_lifecycle_pending[name] = client.call_async(GetState.Request())
+                self._nav2_lifecycle_requested_at[name] = now
+            except Exception as exc:
+                self._nav2_lifecycle_states[name] = False
+                self._nav2_lifecycle_updated_at[name] = now
+                self.get_logger().warning(f'Cannot query Nav2 lifecycle state for {name}: {exc}')
 
     def _on_controllers(self, future: Any) -> None:
         try:
@@ -838,6 +1985,107 @@ class DashboardGateway(Node):
             active = False
         with self._lock:
             self._localization_active = active
+            self._localization_active_at = time.monotonic()
+
+    def _map_mode_name(self) -> str:
+        if self._mode != 'robot':
+            return 'simulation'
+        now = time.monotonic()
+        with self._lock:
+            amcl_active = (
+                self._localization_active
+                and now - self._localization_active_at <= 1.0
+            )
+        map_server_active = (
+            self._map_load_client is not None
+            and self._map_load_client.service_is_ready()
+        )
+        slam_active = self._save_map_client.service_is_ready()
+        if amcl_active and map_server_active and not slam_active:
+            return 'localization'
+        if slam_active and not amcl_active and not map_server_active:
+            return 'mapping'
+        return 'unknown'
+
+    def _map_operation_error(self, now: float) -> str | None:
+        if self._mode != 'robot':
+            return 'Map loading and initial pose are available on the real robot'
+        if self._map_mode_name() != 'localization':
+            return 'Load a map and set its initial pose in Localization mode'
+        if self.drive_mode != 'manual':
+            return 'Switch to Manual mode before changing map or initial pose'
+        if self._stop_needed:
+            return 'Waiting for the navigation stop to complete'
+        if self._map_load_pending is not None:
+            return 'A map load is already in progress'
+        if (
+            self._navigation.state in {'pending', 'active', 'canceling'}
+            or self._goal_handle is not None
+            or self._motion_pending
+            or self._return_start is not None
+        ):
+            return 'Cancel and settle navigation or Return Home first'
+        if self._exploration.active:
+            return 'Stop Auto Mapping before changing map or initial pose'
+        sample = self._drive_state.message(now)['payload']
+        if sample is None or not sample['linked']:
+            return 'A fresh robot drive link is required'
+        if sample['armed']:
+            return 'Disarm the robot before changing map or initial pose'
+        if sample['returning_home']:
+            return 'Wait for Return Home to finish before changing map or initial pose'
+        return None
+
+    def _map_manager_message(self) -> dict[str, Any]:
+        now = time.monotonic()
+        if now - self._map_catalog_cache_at >= 2.0:
+            try:
+                self._map_catalog_cache = list_saved_maps(self._maps_directory)
+                self._map_catalog_error = None
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._map_catalog_cache = []
+                self._map_catalog_error = f'cannot list saved maps: {exc}'
+            self._map_catalog_cache_at = now
+        mode = self._map_mode_name()
+        operation_error = self._map_operation_error(now)
+        load_error = operation_error
+        if load_error is None and not self._map_load_client.service_is_ready():
+            load_error = 'map_server/load_map is unavailable; start Localization mode'
+        if load_error is None and not self._map_catalog_cache:
+            load_error = self._map_catalog_error or 'No saved maps are available'
+        initial_pose_error = operation_error
+        if (
+            initial_pose_error is None
+            and self._home_requires_revalidation
+            and self._loaded_map_name is None
+        ):
+            initial_pose_error = 'Confirm the loaded map update before setting the initial pose'
+        if initial_pose_error is None:
+            with self._lock:
+                freshness = dict(self._last_seen)
+                map_stamp_ns = self._map_ros_stamp_ns
+            if now - freshness.get('map', -math.inf) >= EXPLORATION_MAP_MAX_AGE:
+                initial_pose_error = 'Wait for a fresh map before setting the initial pose'
+            elif map_stamp_ns is None:
+                initial_pose_error = 'The current map has no valid timestamp'
+        return {
+            'version': 1,
+            'type': 'map_manager',
+            'payload': {
+                'mode': mode,
+                'maps': list(self._map_catalog_cache),
+                'catalogError': self._map_catalog_error,
+                'canLoad': load_error is None,
+                'loadReason': load_error,
+                'canSetInitialPose': initial_pose_error is None,
+                'initialPoseReason': initial_pose_error,
+                'loadStatus': self._map_load_status,
+                'loadMessage': self._map_load_message,
+                'loadedMap': self._loaded_map_name,
+                'homeRequiresRevalidation': self._home_requires_revalidation,
+                'initialPoseApplied': self._initial_pose_after_map_at is not None,
+            },
+        }
 
     def _extra_messages(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -851,7 +2099,56 @@ class DashboardGateway(Node):
                 if drive_state['payload'] is not None:
                     drive_state['payload']['drive_mode'] = self.drive_mode
                 messages.append(drive_state)
-            return messages
+        if self._mode == 'robot' and getattr(self, '_map_load_client', None) is not None:
+            index = max(0, len(messages) - 1)
+            messages.insert(index, self._map_manager_message())
+        if getattr(self, '_explore_enabled', False):
+            now = time.monotonic()
+            ready_error = self._exploration_readiness_error(now, for_start=True)
+            current_goal = self._exploration.current_viewpoint
+            grid = self._exploration_grid()
+            free_area = (
+                sum(value == 0 for value in grid.cells) * grid.resolution**2
+                if grid is not None else None
+            )
+            payload = self._exploration.snapshot(
+                can_start=(self._exploration.can_start and ready_error is None),
+            )
+            payload.update({
+                'readinessReason': ready_error,
+                'canPause': self._exploration.state == 'running',
+                'canResume': (
+                    self._exploration.state == 'paused' and ready_error is None
+                ),
+                'currentGoal': (
+                    {'x': current_goal.x, 'y': current_goal.y, 'yaw': current_goal.yaw}
+                    if current_goal is not None else None
+                ),
+                'discoveredAreaM2': round(free_area, 3) if free_area is not None else None,
+                'elapsedSeconds': (
+                    max(0.0, now - self._exploration.started_at)
+                    if self._exploration.started_at is not None else 0.0
+                ),
+                'remainingReachableFrontiers': getattr(
+                    self, '_exploration_remaining_frontiers', None,
+                ),
+                'mapSaveStatus': getattr(
+                    self, '_exploration_map_save_status', 'not_requested',
+                ),
+                'mapSaveMessage': getattr(self, '_exploration_map_save_message', None),
+                'returnHomeStatus': getattr(
+                    self, '_exploration_return_home_status', 'not_requested',
+                ),
+                'returnHomeMessage': getattr(
+                    self, '_exploration_return_home_message', None,
+                ),
+            })
+            messages.append({
+                'version': 1,
+                'type': 'exploration_state',
+                'payload': payload,
+            })
+        return messages
 
     def _should_poll_lidar(self) -> bool:
         if self._web.has_clients:

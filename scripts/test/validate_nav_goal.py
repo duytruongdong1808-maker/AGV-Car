@@ -154,6 +154,7 @@ class NavigationAcceptance(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self, spin_thread=False)
         self.truth_received = False
         self.collision = False
+        self.collision_samples = 0
         self.collision_pose: tuple[float, float] | None = None
 
         # A moving obstacle cannot be described by the static SDF box list: the
@@ -226,6 +227,8 @@ class NavigationAcceptance(Node):
 
         if hit and not self.collision:
             self.collision_pose = (x, y)
+        if hit:
+            self.collision_samples += 1
         self.collision = self.collision or hit
 
     def _wait_for_future(self, future, deadline: float):
@@ -297,7 +300,8 @@ class NavigationAcceptance(Node):
         if self.collision:
             x, y = self.collision_pose or (float('nan'), float('nan'))
             print(
-                f'[FAIL] collision envelope entered at x={x:.3f}, y={y:.3f}',
+                f'[FAIL] collision envelope entered at x={x:.3f}, y={y:.3f}; '
+                f'collision samples={self.collision_samples}',
                 file=sys.stderr,
             )
             return 1
@@ -310,7 +314,7 @@ class NavigationAcceptance(Node):
         print(
             f'[PASS] goal ({self.goal_x:.2f}, {self.goal_y:.2f}) SUCCEEDED; '
             f'final ({final_x:.3f}, {final_y:.3f}), error={error:.3f} m; '
-            'ground-truth collision envelope clear'
+            f'ground-truth collision samples={self.collision_samples}'
         )
         if self.dynamic_obstacle_seen:
             print(

@@ -17,10 +17,14 @@ async def run_commands(
     async def reply(request_id, error=None, *, completion=None, kind=None):
         if completion is not None:
             try:
-                result = await asyncio.wait_for(completion, 15.0 if kind == 'save_map' else 2.0)
+                timeout = 15.0 if kind in {'save_map', 'load_map'} else 2.0
+                result = await asyncio.wait_for(completion, timeout)
                 error = result.get('error')
             except asyncio.TimeoutError:
-                error = 'map save timed out' if kind == 'save_map' else 'command timed out'
+                error = (
+                    f'{kind.replace("_", " ")} timed out'
+                    if kind in {'save_map', 'load_map'} else 'command timed out'
+                )
         try:
             await send(ack(request_id, error=error))
         except ConnectionError:

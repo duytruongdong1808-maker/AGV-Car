@@ -10,7 +10,7 @@ others are active. Constants live in
 | Gyro yaw-rate loop (body level, `lib/pid`) | off | `YawRateLoopConfig`, same file |
 | Standstill gyro bias + yaw hold | on | `lib/odometry/odometry.h` |
 | Battery guard, 2S pack | on | `lib/control_loop/battery_guard.h` |
-| LiDAR proximity stop for remote motion | on | `lib/lidar/proximity_guard.h` |
+| LiDAR directional guard for remote and PS4 Manual motion with fresh scans | on | `lib/lidar/proximity_guard.h`, `lib/control_loop/runtime_controller.h` |
 | Odometry required during return home | on | CMD flag bit 1, `lib/teleop/remote_lease.h` |
 
 ## Why
@@ -25,31 +25,74 @@ others are active. Constants live in
 
 ## 1. Motor feedforward
 
-Wheels off the floor, PS4 disconnected, LiDAR stopped.
+Chassis lifted and secured, PS4 disconnected, LiDAR stopped, and an operator
+beside the power cutoff. Use the isolated `s3_wheel_test` image; the diagnostic
+console never drives motors. Each pulse is one wheel only and ends by timeout,
+any serial input, or a driver error. If the console reports `STOP not confirmed`,
+use the power cutoff before continuing; do not try another pulse until `STOP`
+is acknowledged.
 
-1. For each wheel, step duty 0.05, 0.10, ... 1.0 with the diagnostic console
-   and record wheel speed: E1/E2 from encoder ticks; front wheels by counting
-   revolutions over 10 s (tape mark).
-2. Deadband = the largest duty at which the wheel does not turn, per wheel.
-3. Fit speed = k * (duty - deadband) above the deadband. Gain for wheel i =
-   k_min / k_i, so every wheel reaches the slowest wheel's speed.
-4. Enter `kMotorFeedforwardDeadband` and `kMotorFeedforwardGain`, set
-   `kMotorFeedforwardEnabled = true`, rebuild, and repeat step 1 at duties
-   0.2 / 0.5: wheel speeds should agree within ~5 %.
-5. On the floor, drive straight 2 m at 0.10 m/s three times with and without
-   feedforward; record the lateral drift at 2 m.
+1. Fill `tools/calibration/wheel_sweep_template.csv`. For each wheel, test 1%
+   and then sweep 5% through 100% in 5% steps. For each sample, type `ARM` then
+   `PULSE <wheel 1-4> <duty 1-100> 10000` (example: `ARM`, then
+   `PULSE 1 15 10000`). The image accepts one bounded pulse after `ARM`; each
+   pulse ends on timeout, serial input or driver error, then requires an
+   acknowledged STOP before another ARM. If it reports `STOP not confirmed`,
+   remove motor power before continuing. Do not use this image to drive on the
+   floor.
+2. Record `started=true` only when rotation is observed; otherwise record
+   `started=false` and zero ticks/revolutions. For `motor_direction`, record
+   the observed shaft direction (`clockwise` or `counterclockwise`, viewed from
+   outside the wheel hub). PULSE applies each wheel's configured positive
+   direction; this sweep does not measure reverse response. If the wheel starts
+   at 1%, the available command range does not resolve a no-start threshold;
+   leave feedforward disabled until that case is reviewed.
+3. E1/E2 rows use signed encoder tick deltas and measured
+   `ticks_per_revolution`; M1/M2 have no encoders and use visually counted
+   `wheel_revolutions`. Never invent encoder resolution. Record battery voltage
+   when a meter is available; leave it blank otherwise. Keep `notes` for missed
+   pulses, vibration, wheel contact or other observations.
+4. Run the calculator against a completed copy of the CSV (keep the blank
+   template):
+
+   ```bash
+   python3 tools/calibration/calculate_motor_feedforward.py /path/to/measured-wheel-sweep.csv
+   ```
+
+   It rejects missing wheel curves, missing no-start points, contradictory
+   start observations, incomplete encoder metadata and ambiguous revolution
+   sources. It reports `b_i` as the highest measured no-start duty, fits
+   `rev/s = k_i * (duty - b_i)` above deadband, and computes
+   `s_i = k_i * (1 - b_i)` and `gain_i = min_j(s_j) / s_i`. Keep the JSON with
+   the raw CSV and review all four curves and the voltage range before entering
+   values. This candidate uses the measured positive pulse direction; the
+   firmware applies symmetric magnitude compensation, so verify reverse
+   motion separately before enabling it.
+5. Review the measured sweep before entering
+   `kMotorFeedforwardDeadband` and `kMotorFeedforwardGain` or enabling
+   `kMotorFeedforwardEnabled`. Rebuild `s3_serial` and verify compensation with
+   the production control path on the stand using the same repeatable command;
+   compare all four marked wheel speeds and E1/E2 tick deltas. The isolated
+   `s3_wheel_test` image sends raw duty and cannot verify controller feedforward.
+6. After feedforward is measured and enabled, drive forward 2 m at 0.10 m/s
+   three times on the floor. Record surface, load, cross-track error and yaw
+   change for every run, first with feedforward off and then on. The initial
+   reference limits are 10 cm cross-track error and 2 degrees yaw; revise only
+   from measured results. Lifted-wheel data does not establish floor accuracy.
 
 ## 2. Gyro yaw-rate loop
 
-After feedforward. On the floor, clear space, PS4 in hand.
-
-1. Start with `kYawRateKp = 0.5`, `Ki = Kd = 0`, `kYawRateLoopEnabled = true`.
-2. Command wz = 0.30 rad/s for 5 s; compare the gyro yaw rate (telemetry
-   `gyro_z_radps`) with the command. Raise Kp in steps of 0.25 until the
-   steady error is under 10 % without oscillation; then back off 30 %.
-3. Add Ki = Kp / 2 if a steady error remains. Keep Kd = 0 unless a step
-   overshoots.
-4. Drive straight 2 m: heading change should be under 2 degrees.
+After feedforward and gyro bias/sign have been measured. Keep
+`kYawRateLoopEnabled=false` until the operator has selected gains from recorded
+response data. With the robot secured in a supervised test area, record the
+commanded `wz`, gyro `gyro_z_radps`, sample validity, battery voltage and time
+for stationary, positive-rate and negative-rate runs. Estimate steady-state
+error and response delay from those logs, then choose conservative gains for a
+short, low-speed test. Do not copy fixed Kp/Ki/Kd values from this document or
+enable the loop on the basis of simulation alone. Stop and keep it disabled if
+the gyro is invalid, the output saturates or motion oscillates. Only after the
+measured-rate checks pass, compare three supervised 2 m straight runs and
+record cross-track and yaw errors.
 
 The correction is clamped to `kYawRateMaxCorrectionRadps` (0.3 rad/s) and
 pauses on an invalid gyro sample or a zero command.
@@ -70,15 +113,25 @@ Recovery needs +0.1 V. Brief sag under motor load is ignored.
 
 ## 5. LiDAR proximity stop
 
-While the LiDAR is spinning, remote motion (dashboard, Auto, return home) is
-held with `proximity_stop` when a yaw-corrected return lies within the stop
-distance ahead of the footprint in the commanded direction, or inside the
-corner circle when turning in place. The distance is 0.25 m through 0.25 m/s
-and increases to 0.29 m at 0.35 m/s. The lease stays armed and motion in
-another direction continues at once. The guard applies only to remote motion
-with a fresh scan (no more than 0.5 s old). Nav2's collision monitor stops
-on stale scans.
+The ESP32 holds nonzero Dashboard/Auto commands with `proximity_stop` when the
+scan is absent or older than 0.5 s. With a fresh scan, it checks the commanded
+translation through the footprint and checks the full corner sweep while
+turning. This guard also checks PS4 Manual commands while scans are fresh. A
+PS4 Manual command remains available as the recovery override while LiDAR is
+stale; switch explicitly to Manual first. Auto ignores PS4 movement while its
+command lease is fresh, and Cross remains the software emergency stop.
 
-At the bench, command 0.35 m/s towards a box and record the gap from the
-nose when the robot stops. The onboard guard triggers at approximately
-0.29 m at that speed. In Auto, Nav2 may stop the robot sooner.
+After a proximity hold, the same direction stays stopped until two distinct
+fresh scan sequences are clear. A materially changed direction (over about 2.6°)
+that the current scan judges safe is available immediately, including reverse
+or strafe escape. At
+the configured 5 Hz scan rate, two clear sequences add up to about 0.4 s before
+same-direction resumption. The remote lease remains armed during a proximity
+hold. A 200 ms Auto command lease expiry still stops motion and returns control
+to PS4; the lease disarms at 1 s.
+
+The software threshold is 0.25 m through 0.25 m/s and increases to 0.29 m at
+0.35 m/s. This is clearance from the configured footprint, not a measured
+physical stopping distance. On the bench, command toward a box and record both
+the software hold point and the physical stopping gap. In Auto, Nav2's
+Collision Monitor may stop the robot sooner.

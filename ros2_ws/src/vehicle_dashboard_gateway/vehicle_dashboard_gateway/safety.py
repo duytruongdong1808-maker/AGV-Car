@@ -20,6 +20,7 @@ ROBOT_ROS_MAX_AGE = {
     'odom': REQUIRED_ROS_MAX_AGE['odom'],
     'map_to_base': REQUIRED_ROS_MAX_AGE['map_to_base'],
     'drive_state': DRIVE_STATE_MAX_AGE,
+    'scan': 1.5,
 }
 
 

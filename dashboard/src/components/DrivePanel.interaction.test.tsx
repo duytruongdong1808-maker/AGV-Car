@@ -4,6 +4,7 @@ import { DrivePanel } from "./DrivePanel";
 import { MapLocationCard } from "./cards/MapLocationCard";
 import type { DriveCommand, DriveState } from "../lib/robotDrive";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
+import type { ExplorationState } from "../lib/exploration";
 
 vi.mock("react", async (original) => {
   const actual = await original<typeof React>();
@@ -49,6 +50,11 @@ function mount(
   send = vi.fn<(command: DriveCommand) => Promise<string | null>>(() =>
     Promise.resolve(null),
   ),
+  options: {
+    sessionMode?: "robot" | "simulation";
+    driveMode?: "manual" | "auto";
+    explorationState?: ExplorationState | null;
+  } = {},
 ) {
   let cursor = 0;
   const slots: unknown[] = [];
@@ -92,6 +98,9 @@ function mount(
     const tree = DrivePanel({
       driveState: current,
       onCommand: send,
+      sessionMode: options.sessionMode ?? "robot",
+      driveMode: options.driveMode,
+      explorationState: options.explorationState,
       mapProps: {
         source: "ros2",
         telemetry,

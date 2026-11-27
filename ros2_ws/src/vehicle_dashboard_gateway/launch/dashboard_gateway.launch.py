@@ -1,17 +1,131 @@
+import math
+import os
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from vehicle_lidar.footprint_filter import footprint_parameters
+import yaml
+
+
+def _profile_clearance(robot_params_path: str, nav2_params_path: str) -> float:
+    with Path(robot_params_path).expanduser().open(encoding='utf-8') as stream:
+        robot = yaml.safe_load(stream)
+    with Path(nav2_params_path).expanduser().open(encoding='utf-8') as stream:
+        nav2 = yaml.safe_load(stream)
+    try:
+        local = nav2['local_costmap']['local_costmap']['ros__parameters']
+        global_ = nav2['global_costmap']['global_costmap']['ros__parameters']
+        padding = max(float(local['footprint_padding']), float(global_['footprint_padding']))
+        tolerance = float(
+            nav2['controller_server']['ros__parameters']
+            ['general_goal_checker']['xy_goal_tolerance']
+        )
+        half_length = float(robot['footprint_half_length'])
+        half_width = float(robot['footprint_half_width'])
+    except (KeyError, TypeError, ValueError) as error:
+        message = f'cannot calculate exploration clearance from profiles: {error}'
+        raise ValueError(message) from error
+    values = (padding, tolerance, half_length, half_width)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError('exploration clearance profile values must be finite')
+    if padding < 0.0 or tolerance < 0.0 or half_length <= 0.0 or half_width <= 0.0:
+        raise ValueError('exploration clearance profile values are outside their valid range')
+    return math.hypot(half_length, half_width) + math.sqrt(2.0) * padding + tolerance
+
+
+def _profile_start_footprint(robot_params_path: str) -> tuple[float, float]:
+    """Return the active LiDAR self-return filter box dimensions."""
+    box = footprint_parameters(
+        str(Path(robot_params_path).expanduser()),
+    )
+    half_length, half_width = box['half_length'], box['half_width']
+    if (
+        not math.isfinite(half_length)
+        or not math.isfinite(half_width)
+        or half_length <= 0.0
+        or half_width <= 0.0
+    ):
+        raise ValueError(
+            'start footprint dimensions must be finite and positive'
+        )
+    return half_length, half_width
+
+
+def _dashboard_gateway(context):
+    def value(name):
+        return LaunchConfiguration(name).perform(context)
+
+    explore_value = value('explore_enabled').strip().lower()
+    if explore_value not in {'true', 'false'}:
+        raise ValueError("explore_enabled must be 'true' or 'false'")
+    explore_enabled = explore_value == 'true'
+    auto_save_value = value('explore_auto_save_on_complete').strip().lower()
+    if auto_save_value not in {'true', 'false'}:
+        raise ValueError("explore_auto_save_on_complete must be 'true' or 'false'")
+    auto_save_on_complete = auto_save_value == 'true'
+    return_home_value = value('explore_return_home_on_complete').strip().lower()
+    if return_home_value not in {'true', 'false'}:
+        raise ValueError("explore_return_home_on_complete must be 'true' or 'false'")
+    return_home_on_complete = return_home_value == 'true'
+    if return_home_on_complete and (not explore_enabled or value('robot_mode') != 'robot'):
+        raise ValueError(
+            'automatic Return Home on completion requires exploration and robot mode'
+        )
+    navigation_share = Path(get_package_share_directory('vehicle_navigation'))
+    start_footprint = _profile_start_footprint(value('robot_params_file'))
+    behavior_tree = value('explore_behavior_tree').strip() or str(
+        navigation_share / 'config' / 'exploration_nav.xml'
+    )
+    clearance_value = value('explore_clearance_m').strip()
+    clearance = (
+        float(clearance_value)
+        if clearance_value else _profile_clearance(
+            value('robot_params_file'), value('nav2_params_file'),
+        )
+    )
+    if not math.isfinite(clearance) or clearance < 0.0:
+        raise ValueError('explore_clearance_m must be finite and nonnegative')
+    if explore_enabled and (clearance <= 0.0 or not Path(behavior_tree).is_file()):
+        raise ValueError(
+            'exploration requires positive clearance and an installed behavior tree'
+        )
+
+    node = Node(
+        package='vehicle_dashboard_gateway',
+        executable='dashboard_gateway',
+        name='vehicle_dashboard_gateway',
+        output='screen',
+        parameters=[{
+            'static_directory': LaunchConfiguration('static_directory'),
+            'robot_mode': LaunchConfiguration('robot_mode'),
+            'use_sim_time': ParameterValue(
+                LaunchConfiguration('use_sim_time'), value_type=bool,
+            ),
+            'lidar_radar_url': LaunchConfiguration('lidar_radar_url'),
+            'lidar_radar_token': LaunchConfiguration('lidar_radar_token'),
+            'maps_directory': ParameterValue(
+                LaunchConfiguration('maps_directory'), value_type=str,
+            ),
+            'explore_enabled': explore_enabled,
+            'explore_auto_save_on_complete': auto_save_on_complete,
+            'explore_return_home_on_complete': return_home_on_complete,
+            'explore_behavior_tree': behavior_tree,
+            'explore_clearance_m': clearance,
+            'explore_start_footprint_half_length_m': start_footprint[0],
+            'explore_start_footprint_half_width_m': start_footprint[1],
+        }],
+    )
+    return [node]
 
 
 def generate_launch_description():
-    static_directory = LaunchConfiguration('static_directory')
-    robot_mode = LaunchConfiguration('robot_mode')
-    use_sim_time = LaunchConfiguration('use_sim_time')
-    lidar_radar_url = LaunchConfiguration('lidar_radar_url')
-    lidar_radar_token = LaunchConfiguration('lidar_radar_token')
-    maps_directory = LaunchConfiguration('maps_directory')
+    navigation_share = get_package_share_directory('vehicle_navigation')
+    description_share = get_package_share_directory('vehicle_description')
     return LaunchDescription([
         DeclareLaunchArgument(
             'static_directory',
@@ -24,18 +138,29 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_radar_url', default_value=''),
         DeclareLaunchArgument('lidar_radar_token', default_value=''),
         DeclareLaunchArgument('maps_directory', default_value='~/maps'),
-        Node(
-            package='vehicle_dashboard_gateway',
-            executable='dashboard_gateway',
-            name='vehicle_dashboard_gateway',
-            output='screen',
-            parameters=[{
-                'static_directory': static_directory,
-                'robot_mode': robot_mode,
-                'use_sim_time': use_sim_time,
-                'lidar_radar_url': lidar_radar_url,
-                'lidar_radar_token': lidar_radar_token,
-                'maps_directory': ParameterValue(maps_directory, value_type=str),
-            }],
+        DeclareLaunchArgument('explore_enabled', default_value='false'),
+        DeclareLaunchArgument(
+            'explore_auto_save_on_complete', default_value='false',
+            description='Save the occupancy map and SLAM pose graph after exploration completes.',
         ),
+        DeclareLaunchArgument(
+            'explore_return_home_on_complete', default_value='false',
+            description='Request real-robot Return Home after a safe planned route check.',
+        ),
+        DeclareLaunchArgument(
+            'explore_behavior_tree',
+            default_value=os.path.join(navigation_share, 'config', 'exploration_nav.xml'),
+        ),
+        DeclareLaunchArgument('explore_clearance_m', default_value=''),
+        DeclareLaunchArgument(
+            'robot_params_file',
+            default_value=os.path.join(
+                description_share, 'config', 'robot', 'robot_params.yaml',
+            ),
+        ),
+        DeclareLaunchArgument(
+            'nav2_params_file',
+            default_value=os.path.join(navigation_share, 'config', 'nav2_mecanum.yaml'),
+        ),
+        OpaqueFunction(function=_dashboard_gateway),
     ])

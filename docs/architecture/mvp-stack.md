@@ -28,6 +28,7 @@ Real robot (`robot_mapping.launch.py drive:=true nav2:=true`, wall time):
 ESP32 ──TCP 8770──▶ radar ─▶ scan_node ─▶ footprint_filter ─▶ /scan ─▶ slam_toolbox (map -> odom)
 ESP32 ──HTTP /status──▶ odom_node ─▶ /robot/hardware_status (health only)
 ESP32 ◀─UDP 8771, HMAC─▶ drive_bridge ─▶ /odom, odom -> base_footprint, /robot/drive_state
+Dashboard/RViz goals -> return_home action proxy -> Nav2
 Nav2 -> velocity_smoother -> return_home gate -> collision_monitor -> /cmd_vel_navigation
 gateway (dashboard) -> /cmd_vel_dashboard
 teleop -> /cmd_vel_teleop
@@ -45,6 +46,17 @@ pose before accepting `map -> odom`.
 Only one of SLAM or AMCL is launched in a run. This avoids two authorities for
 `map -> odom`. Gazebo ground truth is bridged solely for tests and never feeds
 Nav2.
+
+The real-robot Map page lists saved YAML maps from the configured map folder.
+Loading is a Localization-only operation that requires Manual mode, a fresh
+linked and disarmed drive, and settled navigation. The gateway checks the
+MapServer response and waits for a matching fresh `/map` receipt before
+reporting success. It invalidates the old Home pose after any successful load,
+including a load whose map topic fails to confirm. An operator supplies the
+initial pose and uncertainty; the software does not guess them. After fresh
+localization, the operator sets Home again. Mapping and Localization are
+separate launch topologies and require stopping and relaunching the bringup to
+switch, so two `map -> odom` authorities never overlap.
 
 ## Scope boundary
 

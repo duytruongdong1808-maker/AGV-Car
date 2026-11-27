@@ -112,9 +112,15 @@ REAL_MAX_YAW_RADPS = 1.20
 class _RealNav2Params(RewrittenYaml):
     """Preserve array types when configuring the real robot."""
 
+    def __init__(self, *, explore_enabled: bool = False, **kwargs):
+        super().__init__(**kwargs)
+        self._explore_enabled = explore_enabled
+
     def substitute_params(self, params, rewrites):
         """Apply scalar rewrites and set real-robot array parameters."""
         super().substitute_params(params, rewrites)
+        if self._explore_enabled:
+            _enable_exploration_planner(params)
         params['velocity_smoother']['ros__parameters'].update({
             'max_velocity': [REAL_MAX_LINEAR_MPS, REAL_MAX_LINEAR_MPS, REAL_MAX_YAW_RADPS],
             'min_velocity': [-REAL_MAX_LINEAR_MPS, -REAL_MAX_LINEAR_MPS, -REAL_MAX_YAW_RADPS],
@@ -127,19 +133,37 @@ class _RealNav2Params(RewrittenYaml):
 class _SimNav2Params(RewrittenYaml):
     """Apply the selected simulation kinematics to both velocity nodes."""
 
-    def __init__(self, motion_model, **kwargs):
+    def __init__(self, motion_model, *, explore_enabled: bool = False, **kwargs):
         super().__init__(**kwargs)
         self._motion_model = motion_model
+        self._explore_enabled = explore_enabled
 
     def substitute_params(self, params, rewrites):
         """Keep velocity lists typed as ROS double arrays."""
         super().substitute_params(params, rewrites)
+        if self._explore_enabled:
+            _enable_exploration_planner(params)
         lateral_limit = 0.25 if self._motion_model == 'Omni' else 0.0
         controller = params['controller_server']['ros__parameters']['FollowPath']
         controller.update(motion_model=self._motion_model, vy_max=lateral_limit)
         smoother = params['velocity_smoother']['ros__parameters']
         smoother['max_velocity'][1] = lateral_limit
         smoother['min_velocity'][1] = -lateral_limit
+
+
+class _ExplorationNav2Params(RewrittenYaml):
+    """Preserve the planner plugin ID array in an exploration launch."""
+
+    def substitute_params(self, params, rewrites):
+        super().substitute_params(params, rewrites)
+        _enable_exploration_planner(params)
+
+
+def _enable_exploration_planner(params):
+    planner_parameters = params['planner_server']['ros__parameters']
+    planner_plugins = planner_parameters['planner_plugins']
+    if 'ExploreGridBased' not in planner_plugins:
+        planner_plugins.append('ExploreGridBased')
 
 
 def _real_robot_rewrites() -> dict:
@@ -181,6 +205,12 @@ def _navigation_actions(context):
     params = _load_robot_params(robot_params_path)
     footprint = _format_footprint(params)
     slam = context.launch_configurations.get('slam', 'true').strip().lower() != 'false'
+    explore_value = context.launch_configurations.get('explore', 'false').strip().lower()
+    if explore_value not in {'true', 'false'}:
+        raise ValueError("explore must be 'true' or 'false'")
+    explore_enabled = explore_value == 'true'
+    if explore_enabled and not slam:
+        raise ValueError('explore:=true requires slam:=true mapping mode')
     rewrites = _nav2_param_rewrites(use_sim_time, footprint, params, slam)
     if real_robot:
         rewrites.update(_real_robot_rewrites())
@@ -194,11 +224,21 @@ def _navigation_actions(context):
     }
     motion_model = context.launch_configurations.get('nav_motion_model', 'default')
     if real_robot:
-        configured_params = _RealNav2Params(**rewrite_options)
+        configured_params = _RealNav2Params(
+            explore_enabled=explore_enabled,
+            **rewrite_options,
+        )
     elif motion_model == 'default':
-        configured_params = RewrittenYaml(**rewrite_options)
+        configured_params = (
+            _ExplorationNav2Params(**rewrite_options)
+            if explore_enabled else RewrittenYaml(**rewrite_options)
+        )
     else:
-        configured_params = _SimNav2Params(motion_model, **rewrite_options)
+        configured_params = _SimNav2Params(
+            motion_model,
+            explore_enabled=explore_enabled,
+            **rewrite_options,
+        )
 
     # navigation_launch.py, not bringup_launch.py: the latter also starts
     # map_server and amcl, and amcl would fight slam_toolbox for map -> odom.
@@ -237,6 +277,11 @@ def generate_launch_description():
             default_value=os.path.join(pkg_share, 'config', 'nav2_mecanum.yaml'),
         ),
         DeclareLaunchArgument('autostart', default_value='true'),
+        DeclareLaunchArgument(
+            'explore',
+            default_value='false',
+            description='Load the known-space frontier planner for supervised exploration.',
+        ),
         DeclareLaunchArgument('real_robot', default_value='false'),
         DeclareLaunchArgument(
             'nav_motion_model',

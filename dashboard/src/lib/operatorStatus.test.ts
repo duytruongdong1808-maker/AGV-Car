@@ -47,6 +47,7 @@ function makeTelemetry(
       amcl: null,
     },
     navigationState: null,
+    driveMode: null,
     ...overrides,
   };
 }

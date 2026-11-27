@@ -172,6 +172,9 @@ private:
     void select_command(const ControlCycleInput& input, uint32_t now_us) {
         const auto& sample = input.sample;
         const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
+        // Track new scan sequences even while stopped, so an old retained scan
+        // cannot look fresh again after the 32-bit micros() clock wraps.
+        static_cast<void>(proximity_scan_fresh(input.proximity, now_us, now_ms));
         latest_.ps4_active = health_.ps4_connected && sample.gamepad.active();
         const bool cross_live = health_.ps4_connected && sample.gamepad_connected;
         const bool cross_edge = cross_live && sample.gamepad.cross && cross_released_;
@@ -183,11 +186,24 @@ private:
                        cross_edge, health_.imu_ready && sample.gyro_sample_valid &&
                            !health_.odometry_degraded,
                        battery_.autonomous_ok(), battery_.remote_ok());
-        guard_proximity(input.proximity, now_us);
+        guard_proximity(input.proximity, now_us, now_ms);
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
             remote_.status().reason == RemoteReason::OdomFault;
-        const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected && !force_stop;
+        const bool ps4_stop_event = input.remote.stop || input.remote.invalid ||
+            input.remote.replaced || remote_.status().reason == RemoteReason::OdomFault ||
+            (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop);
+        if (ps4_stop_event) {
+            ps4_recovery_pending_ = true;
+            ps4_stop_packet_us_ = sample.gamepad_packet_us;
+        } else if (ps4_recovery_pending_ && health_.ps4_connected &&
+                   sample.gamepad_packet_us != ps4_stop_packet_us_ &&
+                   !sample.gamepad.cross) {
+            ps4_recovery_pending_ = false;
+        }
+        const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected &&
+                              !force_stop && !ps4_recovery_pending_ &&
+                              !remote_.status().auto_locked;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
             latest_.teleop.twist = remote_.output();
@@ -197,20 +213,95 @@ private:
         } else if (ps4_live) {
             latest_.teleop = mapper_.map_with_details(
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
+            if (proximity_scan_fresh(input.proximity, now_us, now_ms) &&
+                proximity_guard_holds(input.proximity, now_us, now_ms,
+                                      latest_.teleop.twist)) {
+                latest_.teleop = {};
+            }
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
         }
-        suppress_conveyor_ = force_stop || remote_.status().auto_locked;
+        suppress_conveyor_ = force_stop || ps4_recovery_pending_ ||
+                             remote_.status().auto_locked;
     }
 
-    // Hold remote motion that would enter an obstacle within the stop
-    // distance. Acts only on a fresh scan: with the LiDAR stopped or stale,
-    // Nav2's collision monitor (source_timeout) already stops autonomous motion.
-    void guard_proximity(const proximity::Scan* scan, uint32_t now_us) {
-        if (!remote_.status().motion_enabled || scan == nullptr || scan->seq == 0 ||
-            now_us - scan->at_us > kProximityFreshUs) {
-            return;
+    bool proximity_scan_fresh(const proximity::Scan* scan, uint32_t now_us,
+                              uint64_t now_ms) {
+        if (scan == nullptr || scan->seq == 0) return false;
+        if (!have_proximity_scan_sequence_ || scan->seq != last_proximity_scan_sequence_) {
+            have_proximity_scan_sequence_ = true;
+            last_proximity_scan_sequence_ = scan->seq;
+            last_proximity_scan_seen_ms_ = now_ms;
         }
-        if (proximity::blocks(*scan, remote_.target(), proximity_geometry_)) {
+        return now_us - scan->at_us <= kProximityFreshUs &&
+               now_ms - last_proximity_scan_seen_ms_ <= kProximityFreshMs;
+    }
+
+    bool proximity_command_moving(const TwistCmd& command) const {
+        return command.vx != 0.0f || command.vy != 0.0f || command.wz != 0.0f;
+    }
+
+    bool changed_direction(const TwistCmd& previous, const TwistCmd& current) const {
+        const float previous_speed = std::hypot(previous.vx, previous.vy);
+        const float current_speed = std::hypot(current.vx, current.vy);
+        const bool previous_translates = previous_speed > kProximityTranslationThresholdMps;
+        const bool current_translates = current_speed > kProximityTranslationThresholdMps;
+        const bool previous_w = std::fabs(previous.wz) > kProximityRotationThresholdRadps;
+        const bool current_w = std::fabs(current.wz) > kProximityRotationThresholdRadps;
+        if (previous_translates && current_translates) {
+            const float alignment = (previous.vx * current.vx + previous.vy * current.vy) /
+                                    (previous_speed * current_speed);
+            return alignment < kProximitySameHeadingCosine;
+        }
+        if (previous_translates != current_translates || previous_w != current_w) return true;
+        return previous_w && current_w &&
+               std::signbit(previous.wz) != std::signbit(current.wz);
+    }
+
+    void reset_proximity_hold() {
+        proximity_hold_active_ = false;
+        proximity_hold_scan_seq_ = 0;
+        proximity_clear_scans_ = 0;
+        proximity_hold_target_ = {};
+    }
+
+    bool proximity_guard_holds(const proximity::Scan* scan, uint32_t now_us,
+                               uint64_t now_ms, const TwistCmd& command) {
+        if (!proximity_command_moving(command)) return false;
+        if (!proximity_scan_fresh(scan, now_us, now_ms)) {
+            if (!proximity_hold_active_) {
+                proximity_hold_active_ = true;
+                proximity_hold_target_ = command;
+                proximity_hold_scan_seq_ = scan != nullptr ? scan->seq : 0;
+            }
+            proximity_clear_scans_ = 0;
+            return true;
+        }
+        if (proximity::blocks(*scan, command, proximity_geometry_)) {
+            proximity_hold_active_ = true;
+            proximity_hold_target_ = command;
+            proximity_hold_scan_seq_ = scan->seq;
+            proximity_clear_scans_ = 0;
+            return true;
+        }
+        if (!proximity_hold_active_) return false;
+        if (changed_direction(proximity_hold_target_, command)) {
+            reset_proximity_hold();
+            return false;
+        }
+        if (scan->seq != proximity_hold_scan_seq_) {
+            proximity_hold_scan_seq_ = scan->seq;
+            if (proximity_clear_scans_ < 2) ++proximity_clear_scans_;
+        }
+        if (proximity_clear_scans_ < 2) return true;
+        reset_proximity_hold();
+        return false;
+    }
+
+    // Remote motion needs fresh LiDAR. PS4 remains the Manual recovery path
+    // when LiDAR is stale; fresh commands use the same directional guard.
+    void guard_proximity(const proximity::Scan* scan, uint32_t now_us, uint64_t now_ms) {
+        if (remote_.status().motion_enabled &&
+            proximity_guard_holds(scan, now_us, now_ms, remote_.target())) {
             remote_.hold(RemoteReason::ProximityStop);
         }
     }
@@ -313,10 +404,23 @@ private:
     BatteryGuard battery_{orc_profile::kBatteryLowV, orc_profile::kBatteryCriticalV};
     // Two missed revolutions at the 5 Hz scan rate.
     static constexpr uint32_t kProximityFreshUs = 500000;
+    static constexpr uint64_t kProximityFreshMs = 500;
+    static constexpr float kProximityTranslationThresholdMps = 0.005f;
+    static constexpr float kProximityRotationThresholdRadps = 0.02f;
+    static constexpr float kProximitySameHeadingCosine = 0.999f;
     const proximity::Geometry proximity_geometry_{
         orc_robot_config::lidar_offset_x, orc_robot_config::lidar_offset_y,
         orc_robot_config::footprint_half_length, orc_robot_config::footprint_half_width,
         orc_robot_config::lidar_offset_yaw};
+    bool proximity_hold_active_ = false;
+    uint32_t proximity_hold_scan_seq_ = 0;
+    uint8_t proximity_clear_scans_ = 0;
+    TwistCmd proximity_hold_target_{};
+    bool have_proximity_scan_sequence_ = false;
+    uint32_t last_proximity_scan_sequence_ = 0;
+    uint64_t last_proximity_scan_seen_ms_ = 0;
+    bool ps4_recovery_pending_ = false;
+    uint32_t ps4_stop_packet_us_ = 0;
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;
     const bool calibration_ready_;

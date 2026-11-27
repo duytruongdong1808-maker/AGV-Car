@@ -62,7 +62,7 @@ public:
     // Stop this cycle's remote motion but keep the lease armed, so the sender
     // may command a different direction next cycle.
     void hold(RemoteReason why) {
-        status_.motion_enabled = status_.auto_locked = false;
+        status_.motion_enabled = false;
         status_.reason = why;
         output_ = {};
     }

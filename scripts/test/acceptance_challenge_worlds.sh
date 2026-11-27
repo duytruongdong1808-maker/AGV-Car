@@ -27,11 +27,18 @@ prepare_environment
 install_cleanup_traps
 WORLD_DIR="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds"
 
-validate_map() {
-  local label="$1" min_height="$2"
+validate_map_extent() {
+  local label="$1" min_width_m="$2" min_height_m="$3" quality="${4:-false}"
+  local arguments=(
+    --min-width 0 --min-height 0 \
+    --min-width-m "${min_width_m}" --min-height-m "${min_height_m}" \
+    --timeout 45
+  )
+  if [[ "${quality}" == true ]]; then
+    arguments+=(--require-map-quality)
+  fi
   python3 "${SCRIPT_DIR}/validate_map_tf.py" \
-    --min-width 60 --min-height "${min_height}" --timeout 45 \
-    2>&1 | tee "${LOG_DIR}/${label}.log"
+    "${arguments[@]}" 2>&1 | tee "${LOG_DIR}/${label}.log"
 }
 
 validate_goal() {
@@ -53,13 +60,13 @@ run_course() {
     world:="${world}" slam:=true nav2:=true nav_motion_model:=Omni \
     headless:=true rviz:=false readiness_timeout:=120.0 || return
   wait_for_action /navigate_to_pose 150 || return
-  validate_map "${name}-map-tf" 30 || return
+  validate_map_extent "${name}-map-tf" 1.80 0.90 || return
   case "${name}" in
     slalom) validate_goal "${world}" slalom-goal 4.95 0.00 0.35 ;;
     corner)
       validate_goal "${world}" corner-turn 3.20 0.00 0.35 || return
       # Wait for the turn to reveal the north aisle on the live map.
-      validate_map corner-expanded-map-tf 117 || return
+      validate_map_extent corner-expanded-map-tf 1.80 3.51 true || return
       validate_goal "${world}" corner-goal 3.20 2.50 0.35
       ;;
     docking) validate_goal "${world}" docking-goal 3.70 0.62 0.22 ;;

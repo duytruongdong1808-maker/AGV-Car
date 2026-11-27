@@ -1,5 +1,6 @@
 import { DrivePanel } from "../components/DrivePanel";
 import { LidarMotorControl } from "../components/LidarMotorControl";
+import { MapManagerPanel } from "../components/MapManagerPanel";
 import { SaveMapButton } from "../components/SaveMapButton";
 import { MapLocationCard } from "../components/cards/MapLocationCard";
 import type { PageProps } from "./types";
@@ -15,25 +16,41 @@ export function MapPage({
   lidarMotor,
   onLidarMotor,
   onSaveMap,
+  explorationState,
+  mapManager,
+  onLoadMap,
+  onSetInitialPose,
 }: PageProps) {
   const mapProps = { source, telemetry, connection, theme };
 
   return (
     <div className="page map-page">
-      {source === "ros2" && mode === "robot" && onDriveCommand ? (
+      {source === "ros2" && onDriveCommand ? (
         <DrivePanel
           driveState={driveState ?? null}
           onCommand={onDriveCommand}
           mapProps={mapProps}
+          sessionMode={mode}
+          driveMode={telemetry?.driveMode ?? "manual"}
+          explorationState={explorationState}
           tools={
             <>
-              {lidarMotor && onLidarMotor && (
+              {mode === "robot" && lidarMotor && onLidarMotor && (
                 <LidarMotorControl
                   state={lidarMotor}
                   onCommand={onLidarMotor}
                 />
               )}
-              {onSaveMap && <SaveMapButton onSaveMap={onSaveMap} />}
+              {onSaveMap && (
+                <SaveMapButton onSaveMap={onSaveMap} />
+              )}
+              {mode === "robot" && onLoadMap && onSetInitialPose && (
+                <MapManagerPanel
+                  state={mapManager ?? null}
+                  onLoadMap={onLoadMap}
+                  onSetInitialPose={onSetInitialPose}
+                />
+              )}
             </>
           }
         />

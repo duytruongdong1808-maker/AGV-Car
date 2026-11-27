@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import importlib.util
+import math
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,6 +42,9 @@ def _context(**overrides):
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
         'mirror_scan': 'false',
+        'slam': 'true', 'explore': 'false', 'map': '', 'readiness_timeout': '60.0',
+        'explore_auto_save_on_complete': 'false',
+        'explore_return_home_on_complete': 'false',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
@@ -59,7 +63,11 @@ def _actions(module, context, real_profile=False):
     root = Path(__file__).resolve().parents[4]
 
     def share(name):
-        return str(root) if real_profile and name == 'vehicle_lidar' else '/share'
+        if name == 'vehicle_lidar':
+            return str(root)
+        if name == 'vehicle_navigation':
+            return str(root / 'ros2_ws/src/vehicle_navigation')
+        return '/share'
 
     def mock_footprint(_path):
         return dict(FOOTPRINT)
@@ -68,6 +76,11 @@ def _actions(module, context, real_profile=False):
     with patch.object(module, 'Node', side_effect=lambda **kw: ('node', kw)), \
             patch.object(module, 'ExecuteProcess', side_effect=lambda **kw: ('process', kw)), \
             patch.object(module, 'IncludeLaunchDescription', side_effect=include), \
+            patch.object(module, 'OnProcessExit', side_effect=lambda **kw: kw), \
+            patch.object(
+                module, 'RegisterEventHandler',
+                side_effect=lambda event: ('handler', event),
+            ), \
             patch.object(module, 'get_package_share_directory', side_effect=share), \
             patch.object(module, 'footprint_parameters', side_effect=footprint):
         return module._mapping_actions(context)
@@ -115,7 +128,9 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     assert nodes['drive_bridge']['parameters'] == [{
         'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
     }]
-    assert nodes['return_home']['parameters'] == [{'use_sim_time': False, 'nav2': False}]
+    assert nodes['return_home']['parameters'] == [{
+        'use_sim_time': False, 'nav2': False, 'localization_mode': 'slam',
+    }]
     mux = nodes['twist_mux']
     assert Path(mux['parameters'][0]) == Path('/share/config/twist_mux.yaml')
     assert mux['parameters'][1] == {'use_sim_time': False}
@@ -127,15 +142,99 @@ def test_nav2_requires_drive(mapping_module):
         _actions(mapping_module, _context(nav2='true'))
 
 
+@pytest.mark.parametrize(
+    ('overrides', 'message'),
+    [
+        ({'drive': 'true', 'nav2': 'false'}, 'explore:=true requires nav2:=true'),
+        ({'drive': 'true', 'nav2': 'true', 'gateway': 'false'},
+         'explore:=true requires gateway:=true'),
+        ({'drive': 'true', 'nav2': 'true', 'slam': 'false'},
+         'explore:=true requires slam:=true'),
+    ],
+)
+def test_exploration_requires_real_drive_nav2_and_gateway(mapping_module, overrides, message):
+    with pytest.raises(ValueError, match=message):
+        _actions(mapping_module, _context(explore='true', **overrides))
+
+
+def test_exploration_forwards_real_profile_clearance_and_tree(mapping_module):
+    import yaml
+
+    actions = _actions(mapping_module, _context(
+        drive='true', nav2='true', explore='true',
+    ))
+    includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
+    gateway = includes[1]
+    assert gateway['explore_enabled'] == 'true'
+    root = Path(__file__).resolve().parents[4]
+    navigation = root / 'ros2_ws/src/vehicle_navigation'
+    assert gateway['explore_behavior_tree'] == str(
+        navigation / 'config/exploration_nav.xml'
+    )
+    profile_path = root / 'config/robot/robot_params_real.yaml'
+    assert gateway['robot_params_file'] == str(profile_path)
+    nav_yaml = yaml.safe_load(
+        (navigation / 'config/nav2_mecanum.yaml')
+        .read_text(encoding='utf-8')
+    )
+    padding = nav_yaml['global_costmap']['global_costmap']['ros__parameters']['footprint_padding']
+    profile = yaml.safe_load(profile_path.read_text(encoding='utf-8'))
+    expected = math.hypot(profile['footprint_half_length'], profile['footprint_half_width'])
+    expected += math.sqrt(2) * padding + 0.15
+    assert float(gateway['explore_clearance_m']) == pytest.approx(expected)
+    handler = next(args for kind, args in actions if kind == 'handler')
+    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    assert dict(navigation[1]['launch_arguments'])['explore'] == 'true'
+
+
 def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     actions = _actions(mapping_module, _context(drive='true', nav2='true'))
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
-    assert includes[-1] == {
+    assert includes[-1]['robot_mode'] == 'robot'
+    handler = next(args for kind, args in actions if kind == 'handler')
+    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    assert dict(navigation[1]['launch_arguments']) == {
         'use_sim_time': 'false', 'real_robot': 'true',
-        'robot_params_file': str(Path('/share/config/robot/robot_params_real.yaml')),
+        'robot_params_file': str(
+            Path(__file__).resolve().parents[4] / 'config/robot/robot_params_real.yaml'
+        ),
+        'slam': 'true', 'explore': 'false',
     }
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
-    assert nodes['return_home']['parameters'] == [{'use_sim_time': False, 'nav2': True}]
+    assert nodes['return_home']['parameters'] == [{
+        'use_sim_time': False, 'nav2': True, 'localization_mode': 'slam',
+    }]
+
+
+def test_saved_map_localization_loads_amcl_without_starting_slam(tmp_path, mapping_module):
+    image = tmp_path / 'saved.pgm'
+    image.write_bytes(b'P5\n1 1\n255\n\\x00')
+    map_yaml = tmp_path / 'saved.yaml'
+    map_yaml.write_text('image: saved.pgm\nresolution: 0.05\norigin: [0, 0, 0]\n')
+
+    actions = _actions(mapping_module, _context(
+        drive='true', nav2='true', slam='false', map=str(map_yaml),
+    ))
+    includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
+    assert any(args.get('map') == str(map_yaml) for args in includes)
+    assert not any('slam_params_file' in args for args in includes)
+    gate = next(args for kind, args in actions if kind == 'node'
+                and args['executable'] == 'readiness_gate.py')
+    assert '--mode' in gate['arguments']
+    assert gate['arguments'][gate['arguments'].index('--mode') + 1] == 'real_localization'
+    assert '--wait-for-initial-pose' in gate['arguments']
+    handler = next(args for kind, args in actions if kind == 'handler')
+    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    assert dict(navigation[1]['launch_arguments'])['slam'] == 'false'
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    assert nodes['return_home']['parameters'][0]['localization_mode'] == 'amcl'
+
+
+def test_localization_requires_existing_map_and_image(tmp_path, mapping_module):
+    map_yaml = tmp_path / 'saved.yaml'
+    map_yaml.write_text('image: missing.pgm\nresolution: 0.05\n')
+    with pytest.raises(ValueError, match='map image does not exist'):
+        _actions(mapping_module, _context(slam='false', map=str(map_yaml)))
 
 
 def test_robot_mapping_filters_footprint_before_slam(mapping_module):
@@ -196,6 +295,22 @@ def test_robot_mapping_forwards_maps_directory(mapping_module):
     actions = _actions(mapping_module, _context(maps_directory='/data/maps'))
     gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
     assert gateway['maps_directory'] == '/data/maps'
+
+
+def test_robot_mapping_forwards_auto_save_policy(mapping_module):
+    actions = _actions(
+        mapping_module, _context(explore_auto_save_on_complete='true'),
+    )
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    assert gateway['explore_auto_save_on_complete'] == 'true'
+
+
+def test_robot_mapping_forwards_optional_return_home_policy(mapping_module):
+    actions = _actions(
+        mapping_module, _context(explore_return_home_on_complete='true'),
+    )
+    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    assert gateway['explore_return_home_on_complete'] == 'true'
 
 
 def test_robot_mapping_shares_one_radar_token_with_the_gateway(mapping_module):

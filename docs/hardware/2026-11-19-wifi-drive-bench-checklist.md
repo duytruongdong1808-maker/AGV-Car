@@ -8,25 +8,28 @@ the floor until every lifted-wheel step passes.
 
 - One person stands at the robot's power switch whenever the wheels can turn.
 - Wheels lifted (chassis on a stand) for sections 3–5. Floor only from section 6,
-  in a clear area, at the bench speed envelope (0.10 m/s, 0.30 rad/s).
+  in a clear area, starting with Dashboard commands at 0.10 m/s and 0.30 rad/s.
+  Firmware allows up to 0.35 m/s and 1.20 rad/s; verify those full-stick PS4
+  caps with the wheels lifted before any floor use.
 - Keep the PS4 paired and in hand. In **Manual**, PS4 activity takes over.
-  In **Auto**, sticks/buttons/triggers/Circle are ignored except **Cross (✕)**:
+  While the Auto command lease is live, sticks/buttons/triggers/Circle are ignored
+  except **Cross (✕)**:
   a fresh release-then-press stops and disarms (`ps4_estop`). PS4 can drive again
   immediately afterward; Cross is not a latched E-stop
   (`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`,
   `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`,
   `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
-- Collision Monitor protects only the Nav2 lane. Dashboard teleop and PS4 are
-  not obstacle-protected (`ros2_ws/src/vehicle_bringup/config/twist_mux.yaml`,
-  `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`).
+- Collision Monitor protects the Nav2 lane. The ESP32 directional guard checks
+  Dashboard/Auto commands and PS4 Manual commands while LiDAR scans are fresh.
+  With absent/stale scans, Dashboard/Auto motion is held; PS4 recovery is
+  available after switching to Manual. PS4 Manual is intentionally an override
+  while the scan is stale, so keep the chassis lifted and an operator at power.
 - A physical E-stop is not part of this session's scope yet; P4 (onboard retrace)
   stays disabled until one exists.
 
-The PS4 bench caps, Auto `odom_fault` stop, and Auto-close → L1 steps below are
-intended acceptance behavior for the parallel fixes requested on 2026-11-19.
-Verify them on the integrated firmware/ROS build before floor testing; this
-checklist does not claim those fixes have passed on hardware. Source locations
-for those changes are cited beside the steps.
+The code changes described by this checklist have host-side tests, but every
+check below still requires evidence from the robot. Do not use a successful
+build as hardware acceptance.
 
 ## 1. Prepare (laptop)
 
@@ -100,12 +103,11 @@ for those changes are cited beside the steps.
 - [ ] Measure last-command-to-zero when releasing (target ≤ 250 ms): ______ ms.
 - [ ] In Manual, hold W and touch a PS4 stick → remote disarms at once, PS4 drives
       (`firmware/esp32_mecanum_controller/lib/teleop/remote_lease.h`).
-- [ ] At full PS4 translation stick (including diagonal) and full yaw stick,
-      verify the bench caps: translation ≤ 0.10 m/s and |yaw| ≤ 0.30 rad/s.
+- [ ] With wheels lifted, at full PS4 translation stick (including diagonal)
+      and full yaw stick, verify firmware caps: translation ≤ 0.35 m/s and
+      |yaw| ≤ 1.20 rad/s.
       Record observed maxima: ______ m/s, ______ rad/s
-      (`firmware/esp32_mecanum_controller/include/hardware_map.h`,
-      `firmware/esp32_mecanum_controller/lib/control_loop/runtime_controller.h`;
-      intended parallel cap fix).
+      (`firmware/esp32_mecanum_controller/include/hardware_map.h`).
 - [ ] Re-arm with PS4 released; select Auto and a goal. Verify `auto_locked`;
       sticks, Circle and L2/R2 cannot take over or toggle LiDAR, and the conveyor
       is stopped, including if it was running before Auto
@@ -138,6 +140,20 @@ for those changes are cited beside the steps.
       **disarmed** → LiDAR motor stops within ~5 s; reopen the URL. This checks
       the LiDAR lease separately from the armed L1 return below
       (`firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
+- [ ] With fresh LiDAR and wheels lifted, command toward a box until the guard
+      stops motion. Command reverse and then a clear strafe; each safe direction
+      should be available without clearing the guard manually. Record the
+      direction, command, scan sequence and observed gap: ______
+      (`firmware/esp32_mecanum_controller/lib/lidar/proximity_guard.h`).
+- [ ] After that stop, keep the same direction commanded while removing the
+      obstacle from view. Verify the first distinct clear scan keeps the hold
+      and the second distinct clear scan permits motion. Record elapsed time:
+      ______ ms (about 400 ms at the 5 Hz target).
+- [ ] Stop LiDAR or wait until its scan is stale. Dashboard/Auto motion must
+      remain stopped. In Auto, PS4 sticks remain ignored; switch to Manual, then
+      confirm PS4 recovery works as the stale-scan override. With fresh scans,
+      verify PS4 motion toward an obstacle is blocked and reverse/strafe away is
+      allowed.
 - [ ] In Manual, armed and holding W with PS4 released, induce a controlled short command interruption
       (200–999 ms, measured at the lease): stop, stay armed, resume on fresh
       commands. Record gap: ______ ms. Do not use an unmeasured Wi-Fi toggle

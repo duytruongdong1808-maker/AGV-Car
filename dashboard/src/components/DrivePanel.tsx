@@ -7,6 +7,8 @@ import {
 } from "react";
 import { formatValue } from "../lib/format";
 import { buildMotionStrip } from "../lib/motionStrip";
+import { AutoMappingPanel } from "./AutoMappingPanel";
+import type { ExplorationState } from "../lib/exploration";
 import {
   attachHoldToDrive,
   drivePad,
@@ -15,7 +17,7 @@ import {
   type DriveCommand,
   type DriveState,
 } from "../lib/robotDrive";
-import type { Pose } from "../types/telemetry";
+import type { Pose, RosSessionMode } from "../types/telemetry";
 import { MapLocationCard } from "./cards/MapLocationCard";
 
 export function DrivePanel({
@@ -23,11 +25,17 @@ export function DrivePanel({
   onCommand,
   mapProps,
   tools,
+  sessionMode,
+  driveMode,
+  explorationState,
 }: {
   driveState: DriveState | null;
   onCommand: (command: DriveCommand) => Promise<string | null>;
   mapProps: ComponentProps<typeof MapLocationCard>;
   tools?: ReactNode;
+  sessionMode?: RosSessionMode;
+  driveMode?: DriveState["drive_mode"];
+  explorationState?: ExplorationState | null;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [pendingMode, setPendingMode] = useState<
@@ -37,13 +45,19 @@ export function DrivePanel({
   const [stopping, setStopping] = useState(false);
   const [goal, setGoal] = useState<Pose | null>(null);
   const hold = useRef<ReturnType<typeof attachHoldToDrive> | null>(null);
-  const linked = driveState?.linked === true;
-  const armed = linked && driveState.armed;
-  const returning = driveState?.returning_home === true;
-  const mode = driveState?.drive_mode ?? "manual";
+  const simulation = sessionMode === "simulation";
+  const linked = simulation
+    ? mapProps.connection === "connected"
+    : driveState?.linked === true;
+  const armed = simulation ? linked : linked && driveState?.armed === true;
+  const returning = !simulation && driveState?.returning_home === true;
+  const mode = simulation
+    ? driveMode ?? mapProps.telemetry?.driveMode ?? "manual"
+    : driveState?.drive_mode ?? "manual";
   const canDrive = armed && !stopping && !returning && !pendingMode;
   const canHold = canDrive && mode === "manual";
-  const autoUnlocked = mode === "auto" && !driveState?.auto_locked;
+  const autoUnlocked =
+    !simulation && mode === "auto" && !driveState?.auto_locked;
   const stopReason = driveState?.stop_reason;
   const { speedMps } = buildMotionStrip(mapProps.telemetry, mapProps.source);
 
@@ -58,7 +72,10 @@ export function DrivePanel({
     mode === "auto" &&
     mapProps.connection === "connected" &&
     !!mapProps.telemetry?.occupancyGrid &&
-    !!mapProps.telemetry.pose;
+    !!mapProps.telemetry.pose &&
+    !["running", "stopping", "paused"].includes(
+      explorationState?.state ?? "idle",
+    );
 
   useLayoutEffect(() => {
     if (!canPickGoal) setGoal(null);
@@ -82,7 +99,9 @@ export function DrivePanel({
 
   const run = async (...commands: DriveCommand[]) => {
     setError(null);
-    const results = await Promise.all(commands.map(onCommand));
+    const results = await Promise.all(
+      commands.map((command) => onCommand(command)),
+    );
     setError(
       results.find(
         (result, index) =>
@@ -106,6 +125,7 @@ export function DrivePanel({
     hold.current?.release();
     setGoal(null);
     setPendingMode(nextMode);
+    setStopping(false);
     try {
       await run({ type: "set_drive_mode", mode: nextMode });
     } finally {
@@ -124,36 +144,44 @@ export function DrivePanel({
           type="button"
           className="button drive-stop"
           disabled={!linked}
-          onClick={() => stop(...stopCommands)}
+          onClick={() =>
+            stop(
+              ...(simulation ? [{ type: "soft_stop" } as const] : stopCommands),
+            )
+          }
         >
           Stop
         </button>
-        <button
-          type="button"
-          className="button"
-          disabled={!linked || armed || returning}
-          onClick={() => {
-            setStopping(false);
-            void run({ type: "drive_arm" });
-          }}
-        >
-          Arm
-        </button>
-        <button
-          type="button"
-          className="button"
-          disabled={!armed}
-          onClick={() => stop({ type: "drive_disarm" })}
-        >
-          Disarm
-        </button>
+        {!simulation && (
+          <>
+            <button
+              type="button"
+              className="button"
+              disabled={!linked || armed || returning}
+              onClick={() => {
+                setStopping(false);
+                void run({ type: "drive_arm" });
+              }}
+            >
+              Arm
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={!armed}
+              onClick={() => stop({ type: "drive_disarm" })}
+            >
+              Disarm
+            </button>
+          </>
+        )}
       </div>
       <div className="map-workspace-body">
         <div className="map-workspace-map">
           <MapLocationCard
             {...mapProps}
             home={driveState?.home}
-            goal={canPickGoal ? goal : null}
+            goal={canPickGoal ? goal : explorationState?.currentGoal ?? null}
             onPickGoal={canPickGoal ? setGoal : undefined}
           />
         </div>
@@ -179,7 +207,7 @@ export function DrivePanel({
               {driveState?.lease_age_ms != null &&
                 ` · Lease age ${driveState.lease_age_ms} ms`}
             </p>
-            {stopReason && stopReason !== "none" && (
+            {!simulation && stopReason && stopReason !== "none" && (
               <p>{driveStopMessage(stopReason) ?? stopReason}</p>
             )}
             <div
@@ -206,11 +234,13 @@ export function DrivePanel({
                 </button>
               ))}
             </div>
-            <p role="status">
-              {driveState?.auto_locked
-                ? "PS4 locked - press X to stop"
-                : "PS4 overrides dashboard driving"}
-            </p>
+            {!simulation && (
+              <p role="status">
+                {driveState?.auto_locked
+                  ? "PS4 locked - press X to stop"
+                  : "PS4 overrides dashboard driving"}
+              </p>
+            )}
             {mode === "manual" ? (
               <>
                 <p>
@@ -283,7 +313,7 @@ export function DrivePanel({
             )}
             {(mode === "auto" || returning) && (
               <div className="drive-actions">
-                {mode === "auto" && (
+                {!simulation && mode === "auto" && (
                   <button
                     type="button"
                     className="button"
@@ -302,7 +332,7 @@ export function DrivePanel({
                   >
                     Cancel return home
                   </button>
-                ) : mode === "auto" ? (
+                ) : !simulation && mode === "auto" ? (
                   <button
                     type="button"
                     className="button"
@@ -340,6 +370,9 @@ export function DrivePanel({
             )}
           </div>
           {tools}
+          {explorationState && (
+            <AutoMappingPanel state={explorationState} onCommand={onCommand} />
+          )}
         </aside>
       </div>
     </div>

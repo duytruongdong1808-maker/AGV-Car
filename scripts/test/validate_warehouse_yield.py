@@ -20,14 +20,31 @@ from sensor_msgs.msg import LaserScan
 from tf2_ros import TransformException
 
 from validate_nav_goal import NavigationAcceptance, _load_world_geometry, quaternion_yaw
-from warehouse_yield import CartReleaseGate, cart_gate_returns
+from warehouse_yield import (
+    CART_SCAN_MAX_SKEW_S,
+    CART_SCAN_REFERENCE_FRAME,
+    SIMULATED_LIDAR_RANGE_NOISE_STDDEV_M,
+    CartReleaseGate,
+    cart_gate_returns,
+    cart_position_tolerance,
+)
 
 
 CART_TOPIC = '/warehouse_cart/odom'
 STAGING_GOAL = (2.90, -0.80)
 # Keep the rectangular footprint south of the rack until its east end clears.
 AISLE_EXIT_GOAL = (3.94, -0.68)
+# The direct diagonal to delivery crosses the cart's swept circle at its north
+# edge. Route north of that circle before moving east to the delivery marker.
+DELIVERY_APPROACH_GOAL = (3.94, 0.40)
 DELIVERY_GOAL = (4.60, 0.65)
+# The 65 s trial ended with the robot still moving, 0.435 m from staging.
+STAGING_GOAL_TIMEOUT_S = 120.0
+# One 31.4 s simulated cart orbit took about 127 s wall time on the CI runner.
+CART_GATE_TIMEOUT_S = 180.0
+NAVIGATION_LEG_TIMEOUT_S = 180.0
+# Covers stage + one orbit/gate + two navigation legs with a small margin.
+MISSION_TIMEOUT_S = 720.0
 
 
 def stamp(message):
@@ -40,17 +57,23 @@ def yaw(orientation):
 
 class WarehouseAcceptance(NavigationAcceptance):
     def __init__(self, geometry, trace):
-        super().__init__(*STAGING_GOAL, 180.0, 0.35, geometry, CART_TOPIC, (0.48, 0.48))
+        super().__init__(
+            *STAGING_GOAL, MISSION_TIMEOUT_S, 0.35, geometry, CART_TOPIC, (0.48, 0.48),
+        )
         self.set_parameters([Parameter('use_sim_time', value=True)])
         self.trace = trace
         self.phase = 'staging'
         self.cart_stamp = None
+        self.cart_speed = 0.0
+        self.cart_radius = max(self.dynamic_obstacle_size) / 2.0
         self.truth_pose = None
         self.last_pair_time = None
         self.longest_pair_gap = 0.0
         self.pairs = 0
         self.scan = None
         self.odom = None
+        self.max_cart_gate_returns = 0
+        self.last_cart_gate_observation = 'no synchronized scan/cart observation'
         self.create_subscription(LaserScan, '/scan', self._scan_callback, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._odom_callback, qos_profile_sensor_data)
 
@@ -62,6 +85,8 @@ class WarehouseAcceptance(NavigationAcceptance):
 
     def _dynamic_callback(self, message):
         self.cart_stamp = stamp(message)
+        twist = message.twist.twist
+        self.cart_speed = math.hypot(twist.linear.x, twist.linear.y)
         super()._dynamic_callback(message)
 
     def _truth_callback(self, message):
@@ -97,11 +122,14 @@ class WarehouseAcceptance(NavigationAcceptance):
         if result.status != GoalStatus.STATUS_SUCCEEDED:
             raise RuntimeError(f'{self.phase} goal {goal} returned action status {result.status}')
 
-    def _wait_for_crossing(self):
+    def _wait_for_crossing(self, mission_deadline):
         gate = CartReleaseGate()
         started = self.get_clock().now().nanoseconds / 1e9
         last_scan = started
-        deadline = time.monotonic() + 60.0
+        # The cart's 31.4 s simulated orbit took about 127 s wall time at the
+        # measured CI simulation rate (~0.25x). Keep the wall bound above one
+        # full orbit while retaining a finite failure deadline.
+        deadline = min(mission_deadline, time.monotonic() + CART_GATE_TIMEOUT_S)
         while time.monotonic() < deadline:
             rclpy.spin_once(self, timeout_sec=0.05)
             if self.scan is None or self.odom is None:
@@ -111,43 +139,77 @@ class WarehouseAcceptance(NavigationAcceptance):
                 continue
             try:
                 transform = self.tf_buffer.lookup_transform(
-                    'odom', self.scan.header.frame_id, Time.from_msg(self.scan.header.stamp),
+                    CART_SCAN_REFERENCE_FRAME, self.scan.header.frame_id,
+                    Time.from_msg(self.scan.header.stamp),
                 ).transform
             except TransformException:
                 continue
             last_scan = scanned_at
             twist = self.odom.twist.twist
             if math.hypot(twist.linear.x, twist.linear.y) > 0.025 or abs(twist.angular.z) > 0.08:
-                gate.observe(scanned_at, None)
+                gate.reset()
                 continue
-            returns = cart_gate_returns(
-                self.scan.ranges, self.scan.angle_min, self.scan.angle_increment,
-                self.scan.range_min, self.scan.range_max,
-                (transform.translation.x, transform.translation.y, yaw(transform.rotation)),
+            skew = (float('inf') if self.cart_stamp is None
+                    else abs(scanned_at - self.cart_stamp))
+            tolerance = (
+                None if self.dynamic_obstacle_xy is None or self.cart_stamp is None
+                else cart_position_tolerance(
+                    scanned_at, self.cart_stamp, self.cart_speed,
+                    SIMULATED_LIDAR_RANGE_NOISE_STDDEV_M,
+                )
             )
+            if tolerance is None:
+                returns = None
+                self.last_cart_gate_observation = (
+                    f'cart pose missing/stale (scan/cart skew {skew:.3f} s)'
+                )
+            else:
+                returns = cart_gate_returns(
+                    self.scan.ranges, self.scan.angle_min, self.scan.angle_increment,
+                    self.scan.range_min, self.scan.range_max,
+                    (transform.translation.x, transform.translation.y, yaw(transform.rotation)),
+                    self.dynamic_obstacle_xy, self.cart_radius, tolerance,
+                )
+                if returns is not None:
+                    self.max_cart_gate_returns = max(self.max_cart_gate_returns, returns)
+                    cart_x, cart_y = self.dynamic_obstacle_xy
+                    self.last_cart_gate_observation = (
+                        f'cart=({cart_x:.3f}, {cart_y:.3f}) m, '
+                        f'correlated LiDAR returns={returns}, skew={skew:.3f} s'
+                    )
             if gate.observe(scanned_at, returns):
                 print(f'[INFO] yielded for {scanned_at - started:.2f} sim s at staging. '
-                      f'Outbound cart detected at t={scanned_at:.2f} with {returns} LiDAR returns.')
+                      'The cart passage was observed and cleared by two fresh LiDAR scans; '
+                      f'max correlated returns={self.max_cart_gate_returns}.')
                 return
-        raise RuntimeError('no fresh outbound cart passage detected while stationary at staging')
+        raise RuntimeError(
+            'no fresh outbound cart passage detected while stationary at staging; '
+            f'max correlated LiDAR returns={self.max_cart_gate_returns}; '
+            f'last observation: {self.last_cart_gate_observation}'
+        )
 
     def run(self):
         if not self.action_client.wait_for_server(timeout_sec=15.0):
             raise RuntimeError('/navigate_to_pose action server unavailable')
-        deadline = time.monotonic() + self.timeout
+        deadline = time.monotonic() + MISSION_TIMEOUT_S
         # Start the evaluator before motion so the staging approach is scored too.
         warmup_deadline = time.monotonic() + 5.0
         while self.pairs < 5 and time.monotonic() < warmup_deadline:
             rclpy.spin_once(self, timeout_sec=0.1)
         if self.pairs < 5:
             raise RuntimeError('ground-truth evaluator could not pair robot and cart odometry')
-        self._navigate(STAGING_GOAL, min(deadline, time.monotonic() + 65.0))
+        self._navigate(STAGING_GOAL, min(deadline, time.monotonic() + STAGING_GOAL_TIMEOUT_S))
         self.phase = 'waiting'
-        self._wait_for_crossing()
+        self._wait_for_crossing(deadline)
         self.phase = 'crossing'
-        self._navigate(AISLE_EXIT_GOAL, deadline)
+        self._navigate(AISLE_EXIT_GOAL, min(deadline, time.monotonic() + NAVIGATION_LEG_TIMEOUT_S))
+        self.phase = 'delivery_approach'
+        self._navigate(
+            DELIVERY_APPROACH_GOAL,
+            min(deadline, time.monotonic() + NAVIGATION_LEG_TIMEOUT_S),
+        )
         self.phase = 'delivering'
-        self._navigate(DELIVERY_GOAL, deadline)
+        self._navigate(DELIVERY_GOAL, min(deadline, time.monotonic() + NAVIGATION_LEG_TIMEOUT_S))
 
         if self.collision:
             x, y = self.collision_pose

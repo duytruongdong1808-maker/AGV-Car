@@ -51,6 +51,7 @@ def test_return_waits_for_old_goal_to_finish_and_never_resumes_it(cancel_while_w
         _goal=None,
         _velocity=SimpleNamespace(publish=lambda _: None),
         _downstream=SimpleNamespace(server_is_ready=lambda: True, send_goal_async=send),
+        _navigation_missing=lambda require_auto_locked: (),
         _publish=lambda: speeds.append(policy.speed_limit),
         get_clock=lambda: SimpleNamespace(now=Time),
     )
@@ -105,6 +106,9 @@ def test_action_proxy_cancels_old_goal_before_sending_home():
     executor = SingleThreadedExecutor()
     test_node = Node('return_home_test')
     supervisor = ReturnHomeNode()
+    # This test isolates action proxy ordering; readiness is covered by the
+    # policy tests and the end-to-end admission tests below.
+    supervisor._navigation_missing = lambda require_auto_locked: ()
     executor.add_node(test_node)
     executor.add_node(supervisor)
     seen = []
@@ -125,8 +129,9 @@ def test_action_proxy_cancels_old_goal_before_sending_home():
     )
     navigate = ActionClient(test_node, NavigateToPose, '/navigate_to_pose')
     start = test_node.create_client(Trigger, '/robot/return_home/start')
-    drive = String(data='{"version":2,"armed":true,"stop_reason":"none",'
-                        '"loss":0,"rtt_ms_p95":null}')
+    drive = String(data='{"version":2,"linked":true,"armed":true,'
+                        '"auto_locked":true,"lease_age_ms":10,"stop_reason":"none",'
+                        '"loss":0,"rtt_ms_p95":null,"state_age_s":0.05,"boot_id":1}')
 
     def inputs():
         supervisor._on_operator(Bool(data=True))
@@ -167,8 +172,63 @@ def test_action_proxy_cancels_old_goal_before_sending_home():
         rclpy.shutdown()
 
 
+@pytest.mark.parametrize('missing, expected', [
+    ((), 'accept'),
+    (('fresh usable LiDAR scan',), 'reject'),
+])
+def test_dashboard_goal_admission_requires_full_readiness_and_auto_lock(missing, expected):
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from rclpy.action import GoalResponse
+    from vehicle_robot_link.return_home_node import ReturnHomeNode
+
+    seen = []
+    node = SimpleNamespace(
+        _policy=SimpleNamespace(armed=True, returning=False),
+        _goal=None,
+        _downstream=SimpleNamespace(server_is_ready=lambda: True),
+        _navigation_missing=lambda require_auto_locked: (
+            seen.append(require_auto_locked) or missing
+        ),
+        get_logger=lambda: SimpleNamespace(warning=lambda *_args, **_kwargs: None),
+    )
+
+    response = ReturnHomeNode._admit_goal(node, None)
+
+    assert seen == [True]
+    assert response == (GoalResponse.ACCEPT if expected == 'accept' else GoalResponse.REJECT)
+
+
+def test_nav2_velocity_is_zeroed_and_goal_canceled_when_readiness_is_lost():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from geometry_msgs.msg import Twist
+    from vehicle_robot_link.return_home_node import _Goal, ReturnHomeNode
+
+    output, canceled = [], []
+    goal = _Goal(dashboard=object(), handle=object())
+    node = SimpleNamespace(
+        _policy=SimpleNamespace(armed=True, returning=False, speed_limit=100.0),
+        _goal=goal,
+        _velocity=SimpleNamespace(publish=output.append),
+        _navigation_missing=lambda require_auto_locked: ('fresh usable LiDAR scan',),
+        _cancel_upstream=lambda _: canceled.append(True),
+    )
+    node._stop_goal = ReturnHomeNode._stop_goal.__get__(node)
+    node._on_velocity = ReturnHomeNode._on_velocity.__get__(node)
+
+    command = Twist()
+    command.linear.x = 0.2
+    node._on_velocity(command)
+
+    assert goal.cancel
+    assert canceled == [True]
+    assert len(output) == 2
+    assert all(message.linear.x == 0.0 and message.angular.z == 0.0 for message in output)
+
+
 @pytest.mark.parametrize('version, reason, accepted, canceled', [
-    (1, 'none', False, False), (2, 'none', True, False),
+    (1, 'none', False, True), (2, 'none', True, False),
     (2, 'ps4_takeover', True, True), (2, 'ps4_estop', True, True),
 ])
 def test_drive_feedback_version_and_ps4_stop(version, reason, accepted, canceled):
@@ -182,13 +242,15 @@ def test_drive_feedback_version_and_ps4_stop(version, reason, accepted, canceled
     stopped = []
     node = SimpleNamespace(
         _policy=policy, _drive={}, _drive_at=float('-inf'), _present_until=float('inf'),
+        _goal=None, _downstream=None,
         _stop_goal=lambda: stopped.append(True), _publish=lambda: None,
     )
     node._evaluate = ReturnHomeNode._evaluate.__get__(node)
     import json
     ReturnHomeNode._on_drive(node, SimpleNamespace(data=json.dumps({
-        'version': version, 'armed': True, 'stop_reason': reason,
-        'loss': 0, 'rtt_ms_p95': None,
+        'version': version, 'linked': True, 'armed': True, 'auto_locked': False,
+        'lease_age_ms': 10, 'stop_reason': reason, 'loss': 0, 'rtt_ms_p95': None,
+        'state_age_s': 0.05, 'boot_id': 1,
     })))
     assert bool(node._drive) is accepted
     assert bool(stopped) is canceled

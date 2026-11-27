@@ -58,7 +58,7 @@ PY
   echo "=== warehouse cart spawn phase ${phase} degrees ==="
   start_stack "${label}" vehicle_bringup bringup.launch.py \
     world:="${phase_world}" slam:=false map:="${MAP_DIR}/warehouse.yaml" \
-    nav2:=true nav_motion_model:=DiffDrive \
+    nav2:=true nav_motion_model:=Omni \
     headless:=true rviz:=false readiness_timeout:=120.0
   if wait_for_action /navigate_to_pose 150 && \
       python3 "${SCRIPT_DIR}/validate_map_tf.py" --timeout 45 && \

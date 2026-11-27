@@ -8,10 +8,13 @@ an on-robot safety lease. The ROS workspace owns the Gazebo Harmonic simulation,
 SLAM, localization, Nav2, acceptance tests, the real-robot link and the single
 operator dashboard gateway.
 
-The real robot needs only power: the laptop (ROS 2 in WSL 2) maps, drives and
-navigates it over Wi-Fi, and one dashboard (the gateway page on port 8765)
-shows its health, map and LiDAR. The PS4 controller can take over at any time.
-See [Real robot over Wi-Fi](#real-robot-over-wi-fi).
+The laptop (ROS 2 in WSL 2) hosts mapping, localization, navigation and the
+Dashboard gateway; the ESP32-S3 remains the final motor authority over Wi-Fi.
+The software is awaiting supervised ORC K2 validation, so the documented
+commands are not evidence of accepted physical operation. Dashboard STOP and
+PS4 Cross are software controls; the robot has no independent physical E-stop.
+See [Real robot over Wi-Fi](#real-robot-over-wi-fi) and the
+[hardware validation checklist](docs/hardware/2026-11-26-agv-validation-checklist.md).
 
 ## Repository layout
 
@@ -81,6 +84,10 @@ Hardware wiring and calibration safety steps are documented in
 [`docs/hardware/orc-k2-bringup-checklist.md`](docs/hardware/orc-k2-bringup-checklist.md)
 and the active board profile is in
 [`firmware/esp32_mecanum_controller/docs/hardware/orc-platformio-profile.md`](firmware/esp32_mecanum_controller/docs/hardware/orc-platformio-profile.md).
+Use the supervised end-to-end acceptance procedure in
+[`docs/hardware/2026-11-26-agv-validation-checklist.md`](docs/hardware/2026-11-26-agv-validation-checklist.md);
+future Android integration constraints are recorded in
+[`docs/android-handoff.md`](docs/android-handoff.md).
 
 ## Build
 
@@ -99,7 +106,15 @@ The React dashboard in `dashboard/` is the only operator dashboard and is
 served by `vehicle_dashboard_gateway`. In robot sessions it shows hardware
 health, the SLAM map and LiDAR, starts/stops the LiDAR motor, saves maps,
 arms/disarms and drives the robot, sends Nav2 goals and manages the
-return-home point.
+return-home point. Auto Mapping provides Start/Pause/Resume/Stop, state,
+current goal, reachable frontier count, elapsed time and failure reason; it
+does not estimate total-room completion. The Map page lists saved maps, loads
+a selected map in Localization mode, and accepts an operator-supplied initial
+pose with uncertainty. Map loading requires Manual mode, a fresh linked and
+disarmed drive, and settled navigation; verify the chassis is physically
+stationary before map operations. After loading, relocalize and set Home again.
+Mapping and Localization are separate ROS launch modes, so stop and relaunch
+the bringup to switch between them.
 
 1. Build the static files (Windows PowerShell or WSL):
 
@@ -152,15 +167,21 @@ ESP32 ──HTTP /status──▶ odom_node → /robot/hardware_status (health o
    ros2 launch vehicle_bringup robot_mapping.launch.py \
      robot_host:=<robot IP> lidar_xyz:="<x y z>" lidar_rpy:="<r p y>" \
      static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
-     drive:=true nav2:=true rviz:=false
+     drive:=true nav2:=true explore:=true rviz:=false
    ```
 
    Use the robot's IP on networks without mDNS. `nav2:=true` requires
    `drive:=true`. Stop the USB radar or any other host using the LiDAR first:
    the firmware streams scans to one host only.
-3. Open the printed gateway URL and select **Map**. Start LiDAR, wait for the
-   map, and arm. Drive with W/A/S/D/Q/E or the on-screen pad in Manual, or
-   pick and confirm a goal in Auto.
+3. Open the printed gateway URL. In Mapping mode, select **Map**, start LiDAR,
+   and wait for valid sensor/map status. Manual driving uses W/A/S/D/Q/E or the
+   on-screen pad. Auto Navigation accepts a click-to-goal only after the real
+   robot readiness checks pass. Auto Mapping starts from the Dashboard without
+   a manually selected goal and supports Pause, Resume, Stop, and Save Map.
+   The real-robot launch defaults exploration off; `explore:=true` enables the
+   Dashboard controls but does not start a mission. Run these functions only
+   under the supervised hardware checklist; simulation acceptance is still
+   pending.
 
 Safety is enforced on the ESP32: it boots disarmed, arms only after a fresh
 zero command with no PS4 activity, stops after 200 ms and disarms after 1 s
@@ -297,14 +318,23 @@ localization from the demo map (≥ 250 × 250 cells), and checks the goal
 
 ## CI and scope roadmap
 
-`.github/workflows/ci.yml` runs the dashboard checks and both firmware
-projects' native tests and board builds on pushes and pull requests. ROS
-`colcon build`/`colcon test` and the headless Gazebo/Nav2 acceptance are not in
-the workflow; run them locally in WSL. No workflow pushes to a remote.
+`.github/workflows/ci.yml` runs dashboard checks and firmware native tests and
+board builds. `.github/workflows/ros2-jazzy.yml` runs a clean Jazzy workspace
+build, package tests and result reporting when `ros2_ws/` changes, with a
+two-worker, 30-minute job limit and seven-day log artifacts. It deliberately
+does not cache compiled ROS outputs; each run starts clean and avoids stale
+ABI-sensitive build state and Actions cache usage. The separate, manually
+dispatched `.github/workflows/gazebo-harmonic-acceptance.yml` provisions
+Gazebo Harmonic and runs headless, dynamic-obstacle, warehouse, mecanum-challenge
+and frontier acceptance suites. Latest full runs `45889676750` and
+`45891125226` passed the first three groups and failed Corner map readiness and
+Frontier acceptance; current fixes await focused simulation reruns. No workflow
+pushes to a remote.
 
-The real-robot drive link, Nav2 on the real robot and return home on dashboard
-or link loss are implemented and host-tested; their on-robot qualification and
-the onboard retrace (P4) are the next steps.
+The real-robot drive link, Nav2 readiness gate and Return Home policy are
+implemented and host-tested. Their on-robot qualification, Auto Mapping
+simulation acceptance, and the onboard retrace (P4) remain pending. Do not treat
+CI as physical safety or stability validation.
 
 See [`docs/simulation/mvp-acceptance.md`](docs/simulation/mvp-acceptance.md)
 for the acceptance matrix and [`docs/architecture/mvp-stack.md`](docs/architecture/mvp-stack.md)
