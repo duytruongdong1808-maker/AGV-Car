@@ -584,10 +584,10 @@ def test_scan_endpoint_is_transformed_to_base_frame_at_scan_stamp():
     transform_point = getattr(MODULE, 'laser_endpoint_in_base', None)
     assert callable(transform_point)
     half_sqrt = math.sqrt(0.5)
-    transform = SimpleNamespace(
+    transform = SimpleNamespace(transform=SimpleNamespace(
         translation=SimpleNamespace(x=1.0, y=0.0, z=0.1),
         rotation=SimpleNamespace(x=0.0, y=0.0, z=half_sqrt, w=half_sqrt),
-    )
+    ))
 
     point = transform_point(transform, distance_m=1.0, angle_rad=0.0)
 
@@ -595,6 +595,21 @@ def test_scan_endpoint_is_transformed_to_base_frame_at_scan_stamp():
         math.isclose(actual, expected, abs_tol=1e-9)
         for actual, expected in zip(point, (1.0, 1.0, 0.1))
     )
+
+
+def test_scan_endpoint_accepts_tf_lookup_transform_stamped():
+    """A real TF lookup result can be used to record scan endpoints."""
+    import pytest
+    geometry_msgs = pytest.importorskip('geometry_msgs.msg')
+    stamped = geometry_msgs.TransformStamped()
+    stamped.transform.translation.x = 1.0
+    stamped.transform.translation.z = 0.1
+    stamped.transform.rotation.z = math.sqrt(0.5)
+    stamped.transform.rotation.w = math.sqrt(0.5)
+
+    point = MODULE.laser_endpoint_in_base(stamped, distance_m=1.0, angle_rad=0.0)
+
+    assert point == pytest.approx((1.0, 1.0, 0.1))
 
 
 def test_stopped_exploration_fails_acceptance_immediately_with_reason():

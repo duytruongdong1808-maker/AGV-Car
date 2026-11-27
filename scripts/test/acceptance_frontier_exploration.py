@@ -693,6 +693,7 @@ def free_map_coverage_increased(baseline, observations) -> bool:
 
 def laser_endpoint_in_base(transform, *, distance_m: float, angle_rad: float):
     """Transform one planar LiDAR endpoint into base coordinates."""
+    transform = transform.transform
     x = distance_m * math.cos(angle_rad)
     y = distance_m * math.sin(angle_rad)
     q = transform.rotation
