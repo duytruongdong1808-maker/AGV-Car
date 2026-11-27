@@ -132,7 +132,7 @@ void apply_wheel_command(const openbot_drive::WheelCommand& wheels) {
 }
 
 void set_mode_led() {
-    // The variant maps RGB_BUILTIN to its NeoPixel on GPIO48. Keep the
+    // Keep the configured hub NeoPixel pin aligned with the board variant.
     // physical pin assertion here so a changed board definition fails loudly.
     static_assert(openbot_config::kHubRgbLedPin == PIN_NEOPIXEL,
                   "ORC hub RGB pin differs from the board variant");

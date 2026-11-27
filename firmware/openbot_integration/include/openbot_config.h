@@ -11,6 +11,7 @@ constexpr int kI2cSclPin = 12;
 constexpr uint32_t kI2cFrequencyHz = 100000;
 constexpr uint8_t kMotorDriverAddress = 0x54;
 constexpr uint8_t kPs4ReceiverAddress = 0x55;
+constexpr uint8_t kHubRgbLedPin = 45;
 constexpr uint8_t kModeLedBrightness = 64;
 
 constexpr uint8_t kFrontLeftPort = 0x01;   // M1
