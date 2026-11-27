@@ -38,6 +38,8 @@ from validate_nav_goal import (  # noqa: E402
 
 import yaml  # noqa: E402
 
+MAX_ALIGNMENT_AGE_NS = 1_000_000_000
+
 
 def summarize_grid(width: int, height: int, resolution: float, cells) -> dict[str, Any]:
     """Return measurable map coverage values without estimating room area."""
@@ -803,28 +805,31 @@ class FrontierProbe(NavigationAcceptance):
         })
 
     def update_map_world_alignment(self) -> None:
-        """Pair exact-stamp TF robot pose with the latest Gazebo truth sample."""
-        if (
-            self.latest_truth_stamp_ns is None
-            or self.latest_truth_pose is None
-            or (
-                self.map_world_alignment is not None
-                and self.map_world_alignment['stamp_ns'] == self.latest_truth_stamp_ns
-            )
-        ):
+        """Pair TF with the newest recent Gazebo sample available at its exact stamp."""
+        if self.latest_truth_stamp_ns is None:
             return
         from rclpy.time import Time
 
-        try:
-            stamp = Time(
-                nanoseconds=self.latest_truth_stamp_ns,
-                clock_type=self.get_clock().clock_type,
-            )
-            transform = self.tf_buffer.lookup_transform(
-                'map', 'base_footprint', stamp,
-            )
-        except Exception as error:
-            self.map_world_alignment_error = str(error)
+        for sample in reversed(self.truth_history):
+            if self.latest_truth_stamp_ns - sample['stamp_ns'] > MAX_ALIGNMENT_AGE_NS:
+                break
+            if (self.map_world_alignment is not None
+                    and sample['stamp_ns'] <= self.map_world_alignment['stamp_ns']):
+                return
+            try:
+                stamp = Time(
+                    nanoseconds=sample['stamp_ns'],
+                    clock_type=self.get_clock().clock_type,
+                )
+                transform = self.tf_buffer.lookup_transform(
+                    'map', 'base_footprint', stamp,
+                )
+                break
+            except Exception as error:
+                self.map_world_alignment_error = str(error)
+        else:
+            return
+        if self.latest_truth_stamp_ns - sample['stamp_ns'] > MAX_ALIGNMENT_AGE_NS:
             return
         value = transform.transform
         map_pose = (
@@ -840,11 +845,11 @@ class FrontierProbe(NavigationAcceptance):
             + transform.header.stamp.nanosec
         )
         self.map_world_alignment = {
-            'stamp_ns': self.latest_truth_stamp_ns,
+            'stamp_ns': sample['stamp_ns'],
             'tf_stamp_ns': transform_stamp_ns,
-            'frame_id': self.latest_truth_frame_id,
+            'frame_id': sample['frame_id'],
             'map_pose': map_pose,
-            'world_pose': self.latest_truth_pose,
+            'world_pose': sample['pose'],
         }
         self.map_world_alignment_error = None
 
@@ -863,7 +868,10 @@ class FrontierProbe(NavigationAcceptance):
 
     def freeze_map_world_transform(self) -> bool:
         """Freeze the stationary pre-motion frame anchor for goal accuracy."""
-        if self.map_world_alignment is None:
+        if (self.map_world_alignment is None or self.latest_truth_stamp_ns is None
+                or self.sim_clock_ns is None
+                or max(self.latest_truth_stamp_ns, self.sim_clock_ns)
+                - self.map_world_alignment['stamp_ns'] > MAX_ALIGNMENT_AGE_NS):
             return False
         alignment = dict(self.map_world_alignment)
         self.map_world_transform = map_world_transform_from_pose_pair(

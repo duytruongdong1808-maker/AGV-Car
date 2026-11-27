@@ -612,6 +612,62 @@ def test_scan_endpoint_accepts_tf_lookup_transform_stamped():
     assert point == pytest.approx((1.0, 1.0, 0.1))
 
 
+def test_alignment_uses_recent_truth_when_latest_tf_is_delayed():
+    """Use an exact older pair when TF lags the latest ground-truth message."""
+    import pytest
+    geometry_msgs = pytest.importorskip('geometry_msgs.msg')
+    clock = pytest.importorskip('rclpy.clock').Clock()
+    tf = geometry_msgs.TransformStamped()
+    tf.header.stamp.sec = 10
+    tf.transform.rotation.w = 1.0
+    tf.transform.translation.x = 2.0
+
+    class DelayedBuffer:
+        def lookup_transform(self, target, source, stamp):
+            if stamp.nanoseconds != 10_000_000_000:
+                raise ValueError('transform not available at this timestamp')
+            return tf
+
+    probe = SimpleNamespace(
+        latest_truth_stamp_ns=10_500_000_000,
+        latest_truth_pose=(9.0, 9.0, 0.0),
+        latest_truth_frame_id='world',
+        truth_history=[
+            {'stamp_ns': 10_000_000_000, 'frame_id': 'world', 'pose': (1.0, 3.0, 0.0)},
+            {'stamp_ns': 10_500_000_000, 'frame_id': 'world', 'pose': (9.0, 9.0, 0.0)},
+        ],
+        map_world_alignment=None,
+        map_world_alignment_error=None,
+        tf_buffer=DelayedBuffer(),
+        get_clock=lambda: clock,
+    )
+
+    MODULE.FrontierProbe.update_map_world_alignment(probe)
+
+    assert probe.map_world_alignment['stamp_ns'] == 10_000_000_000
+    assert probe.map_world_alignment['tf_stamp_ns'] == 10_000_000_000
+    assert probe.map_world_alignment['world_pose'] == (1.0, 3.0, 0.0)
+    assert probe.map_world_alignment['map_pose'] == (2.0, 0.0, 0.0)
+
+
+def test_map_world_anchor_rejects_alignment_older_than_latest_truth():
+    """Do not freeze an old anchor when no recent exact TF pair exists."""
+    probe = SimpleNamespace(
+        latest_truth_stamp_ns=12_000_000_000,
+        sim_clock_ns=12_000_000_000,
+        map_world_alignment={
+            'stamp_ns': 10_000_000_000,
+            'map_pose': (0.0, 0.0, 0.0),
+            'world_pose': (0.0, 0.0, 0.0),
+        },
+        map_world_transform=None,
+        initial_map_world_alignment=None,
+    )
+
+    assert not MODULE.FrontierProbe.freeze_map_world_transform(probe)
+    assert probe.map_world_transform is None
+
+
 def test_stopped_exploration_fails_acceptance_immediately_with_reason():
     """An unexpected safety stop must not be mistaken for a 20-minute timeout."""
     assert MODULE.unexpected_terminal_state('stopped', 0) == (
