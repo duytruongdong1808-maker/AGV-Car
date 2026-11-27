@@ -35,6 +35,7 @@ def _mapping_actions(context):
 
     drive = IfCondition(LaunchConfiguration('drive')).evaluate(context)
     nav2 = IfCondition(LaunchConfiguration('nav2')).evaluate(context)
+    mirror_scan = IfCondition(LaunchConfiguration('mirror_scan')).evaluate(context)
     if nav2 and not drive:
         raise ValueError('nav2:=true requires drive:=true')
 
@@ -79,10 +80,11 @@ def _mapping_actions(context):
         ),
         Node(package='vehicle_lidar', executable='scan_node', output='screen',
              parameters=[{'host': '127.0.0.1', 'port': 8769,
-                          'frame_id': 'lidar_link', 'use_sim_time': False}],
+                          'frame_id': 'lidar_link', 'mirror_scan': mirror_scan,
+                          'use_sim_time': False}],
              remappings=[('/scan', '/scan_raw')]),
         Node(package='vehicle_lidar', executable='footprint_filter', output='screen',
-             parameters=[dict(box, use_sim_time=False)]),
+             parameters=[dict(box, use_sim_time=False, mirror_scan=mirror_scan)]),
         Node(package='vehicle_lidar', executable='odom_node', output='screen',
              parameters=[odom_parameters]),
         Node(package='tf2_ros', executable='static_transform_publisher',
@@ -136,6 +138,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
+        DeclareLaunchArgument('mirror_scan', default_value='false',
+                              description='Flip scan and footprint mask across the LiDAR Y axis'),
         DeclareLaunchArgument('drive', default_value='false'),
         DeclareLaunchArgument('nav2', default_value='false'),
         DeclareLaunchArgument('secret_file', default_value='~/.config/orc_k2/drive_link_secret'),

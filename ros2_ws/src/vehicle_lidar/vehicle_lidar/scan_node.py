@@ -37,6 +37,7 @@ def main(args=None) -> int:
             self.declare_parameter("host", "127.0.0.1")
             self.declare_parameter("port", 8769)
             self.declare_parameter("frame_id", "lidar_link")
+            self.declare_parameter("mirror_scan", False)
             self.declare_parameter("range_min_m", 0.0)
             self.declare_parameter("range_max_m", 16.383)
             self.declare_parameter("latency_compensation_s", 0.0)
@@ -48,6 +49,7 @@ def main(args=None) -> int:
             self.host = str(self.get_parameter("host").value)
             self.port = int(self.get_parameter("port").value)
             self.frame_id = str(self.get_parameter("frame_id").value)
+            self.mirror_scan = self.get_parameter("mirror_scan").value
             self.range_min = float(self.get_parameter("range_min_m").value)
             self.range_max = float(self.get_parameter("range_max_m").value)
             self.latency = float(self.get_parameter("latency_compensation_s").value)
@@ -75,6 +77,7 @@ def main(args=None) -> int:
             self.published = 0
             self.get_logger().info(
                 f"/scan from TCP {self.host}:{self.port}; frame_id={self.frame_id}; "
+                f"mirror_scan={self.mirror_scan}; "
                 "TCP client only, no Android USB access"
             )
 
@@ -183,6 +186,12 @@ def main(args=None) -> int:
             self.last_seq = seq
 
             ranges = ranges_to_meters(scan["ranges_mm"], self.range_min, self.range_max)
+            intensities = [float(value) for value in scan["quality"]]
+            if self.mirror_scan:
+                # Reflect across lidar_link's Y axis: theta becomes pi - theta.
+                indices = [(180 - index) % 360 for index in range(360)]
+                ranges = [ranges[index] for index in indices]
+                intensities = [intensities[index] for index in indices]
             now = self.get_clock().now().to_msg()
             stamp_sec, stamp_nanosec = estimate_acquisition_stamp(
                 now.sec, now.nanosec,
@@ -201,7 +210,7 @@ def main(args=None) -> int:
             message.range_min = self.range_min
             message.range_max = self.range_max
             message.ranges = ranges
-            message.intensities = [float(value) for value in scan["quality"]]
+            message.intensities = intensities
             self.publisher.publish(message)
             self.published += 1
             if self.published % self.log_every == 0:

@@ -16,13 +16,17 @@ import math
 def mask_footprint(
     ranges, angle_min: float, angle_increment: float,
     lidar_x: float, lidar_y: float, lidar_yaw: float,
-    half_length: float, half_width: float,
+    half_length: float, half_width: float, mirror_scan: bool = False,
 ) -> list[float]:
     """Return ranges with every finite return inside the base_link box set to NaN."""
     output = []
     for index, distance in enumerate(ranges):
         if math.isfinite(distance):
-            angle = angle_min + index * angle_increment + lidar_yaw
+            angle = angle_min + index * angle_increment
+            if mirror_scan:
+                # Recover the input ray angle so the mask follows the mirrored scan.
+                angle = math.pi - angle
+            angle += lidar_yaw
             x = lidar_x + distance * math.cos(angle)
             y = lidar_y + distance * math.sin(angle)
             if abs(x) <= half_length and abs(y) <= half_width:
@@ -58,17 +62,21 @@ def main(args=None) -> int:
             names = ("lidar_x", "lidar_y", "lidar_yaw", "half_length", "half_width")
             for name in names:
                 self.declare_parameter(name, 0.0)
+            self.declare_parameter("mirror_scan", False)
+            self.mirror_scan = self.get_parameter("mirror_scan").value
             self.box = {name: float(self.get_parameter(name).value) for name in names}
             if self.box["half_length"] <= 0 or self.box["half_width"] <= 0:
                 raise ValueError("half_length and half_width must be positive")
             self.publisher = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
             self.create_subscription(
                 LaserScan, "/scan_raw", self._on_scan, qos_profile_sensor_data)
-            self.get_logger().info(f"/scan_raw -> /scan, footprint box {self.box}")
+            self.get_logger().info(
+                f"/scan_raw -> /scan, footprint box {self.box}; mirror_scan={self.mirror_scan}")
 
         def _on_scan(self, message: LaserScan) -> None:
             message.ranges = mask_footprint(
-                message.ranges, message.angle_min, message.angle_increment, **self.box)
+                message.ranges, message.angle_min, message.angle_increment,
+                **self.box, mirror_scan=self.mirror_scan)
             self.publisher.publish(message)
 
     rclpy.init(args=args)

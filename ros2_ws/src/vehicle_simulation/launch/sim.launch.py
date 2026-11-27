@@ -13,9 +13,10 @@
 # limitations under the License.
 
 import os
+import shlex
 
 from ament_index_python.packages import get_package_share_directory
-from launch import LaunchDescription
+from launch import LaunchDescription, Substitution
 from launch.actions import (
     AppendEnvironmentVariable,
     DeclareLaunchArgument,
@@ -30,6 +31,17 @@ from launch_ros.parameter_descriptions import ParameterValue
 from vehicle_lidar.footprint_filter import footprint_parameters
 
 MODEL_NAME = 'mecanum_vehicle'
+
+
+class _QuotedPath(Substitution):
+    """Keep a resolved path as one argument in a POSIX command string."""
+
+    def __init__(self, path):
+        super().__init__()
+        self._path = path
+
+    def perform(self, context):
+        return shlex.quote(context.perform_substitution(self._path))
 
 
 def generate_launch_description():
@@ -66,9 +78,9 @@ def generate_launch_description():
     robot_description = ParameterValue(
         Command([
             'xacro ',
-            PathJoinSubstitution([desc_share, 'urdf', 'vehicle.urdf.xacro']),
+            _QuotedPath(PathJoinSubstitution([desc_share, 'urdf', 'vehicle.urdf.xacro'])),
             ' robot_params_file:=',
-            robot_params_file,
+            _QuotedPath(robot_params_file),
         ]),
         value_type=str,
     )
@@ -76,12 +88,12 @@ def generate_launch_description():
     gz_launch = os.path.join(ros_gz_sim_share, 'launch', 'gz_sim.launch.py')
     gz_gui = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(gz_launch),
-        launch_arguments={'gz_args': ['-r ', world]}.items(),
+        launch_arguments={'gz_args': ['-r ', _QuotedPath(world)]}.items(),
         condition=UnlessCondition(headless),
     )
     gz_headless = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(gz_launch),
-        launch_arguments={'gz_args': ['-r -s ', world]}.items(),
+        launch_arguments={'gz_args': ['-r -s ', _QuotedPath(world)]}.items(),
         condition=IfCondition(headless),
     )
 

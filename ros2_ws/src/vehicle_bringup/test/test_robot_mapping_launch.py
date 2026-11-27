@@ -40,6 +40,7 @@ def _context(**overrides):
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
+        'mirror_scan': 'false',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
@@ -95,6 +96,14 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     assert 'return_home' not in nodes
     scan = nodes['scan_node']['parameters'][0]
     assert (scan['host'], scan['port'], scan['frame_id']) == ('127.0.0.1', 8769, 'lidar_link')
+    assert scan['mirror_scan'] is False
+
+
+def test_robot_mapping_enables_scan_mirroring(mapping_module):
+    actions = _actions(mapping_module, _context(mirror_scan='true'))
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    assert nodes['scan_node']['parameters'][0]['mirror_scan'] is True
+    assert nodes['footprint_filter']['parameters'][0]['mirror_scan'] is True
 
 
 def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
