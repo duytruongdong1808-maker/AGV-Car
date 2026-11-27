@@ -1,5 +1,7 @@
 # ORC-K2 autonomous mapping design
 
+> **2026-11-27 status note:** This is the original subsystem design/plan. The [final completion design](../specs/2026-11-27-agv-final-completion-design.md) and [Master Plan](../plans/2026-11-26-agv-software-completion.md) govern remaining execution and acceptance. Gateway exploration, Pause/Resume/Stop, optional auto-save and guarded optional Return Home are implemented; Start/Resume/retry wait for a fresh map reception. The original checkbox list and MVP exclusions are historical, not a claim of current completion. Latest reviewed full Gazebo runs 45889676750 and 45891125226 failed Frontier and Corner; no hardware acceptance. Do not relax known-space or clearance policies. Update implementation/design details only after evidence-based review.
+
 Date 2026-11-25. Proposed design for review.
 
 ## Operator workflow

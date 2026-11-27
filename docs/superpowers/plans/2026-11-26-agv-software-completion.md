@@ -1,5 +1,89 @@
 # AGV Mecanum Software Completion Plan
 
+## Current execution checklist — 2026-11-27
+
+> **Authoritative current snapshot; older status tables and progress logs below are historical evidence.** Design: [AGV Phase 1 final completion](../specs/2026-11-27-agv-final-completion-design.md). Reviewed HEAD `596d43b`; refresh remote state and CI before each work session. No hardware motion or calibration data.
+
+### Current verification (GitHub logs reviewed)
+
+- ROS CI [45891125356](https://github.com/duytruongdong1808-maker/mecanum-autonomous-robot/actions/runs/45891125356) at ce7f53c: 10 packages, 742 tests, 738 passed, 0 failures/errors, 4 cppcheck skips only. Dashboard/firmware CI [45889676798](https://github.com/duytruongdong1808-maker/mecanum-autonomous-robot/actions/runs/45889676798) at 184a707: 209 Dashboard tests/lint/typecheck/build, 351 firmware native, board builds and OpenBot PASS.
+- Both full Gazebo runs [45889676750](https://github.com/duytruongdong1808-maker/mecanum-autonomous-robot/actions/runs/45889676750) (184a707) and [45891125226](https://github.com/duytruongdong1808-maker/mecanum-autonomous-robot/actions/runs/45891125226) (ce7f53c) have **completed with failure**, not pending. Setup/build/ROS regression succeeded; both passed 3/5 groups: headless, dynamic obstacle and warehouse. Mecanum challenges and Frontier failed. Earlier 4/5 at c6577c4 is historical only.
+- Latest run headless errors 0.145/0.016 m, dynamic obstacle error 0.107 m (closest approach 0.698 m), Warehouse goal errors 0.170/0.180/0.178 m (minimum cart clearances 0.121/0.098/0.153 m). Corner first goal 0.039 m error, then map height gate 85 vs 117 failed. Slalom 0.138 m and docking 0.025 m succeeded; these do not make the challenge group PASS.
+- Frontier 184a707 blocked before two distinct goals; ce7f53c accepted Start but timed out after 1200 s without Stop acceptance. The newer log alone does not establish whether any goal/motion occurred. Retrieve artifacts; do not claim 0 collisions or map growth for Frontier.
+- Full artifacts have not been independently examined in this review. Previous Cloud free storage ~918–919 MiB is reported, not remeasured. No hardware or simulator test was run by this documentation update.
+
+| Workstream | Current status | Remaining gate |
+| --- | --- | --- |
+| WIFI-01 Motor control | Calculator/worksheet and controller code exist; compensation disabled | Supervised measurements, calibration, bench/floor verification |
+| WIFI-02 Safety | Firmware/gateway guards implemented; earlier CI passed | Regression review and hardware STOP/watchdog/proximity verification |
+| WIFI-03 Wireless ROS & SLAM | Wi-Fi, SLAM, AMCL, map manager implemented | Perception diagnosis, map quality and real link/localization |
+| WIFI-04 Navigation/Auto Mapping | Nav2 readiness and exploration lifecycle implemented | Corner and Frontier acceptance failures |
+| WIFI-05 Testing/release | ROS/firmware/UI CI passed on prior code; handoff/checklist exist | Same-SHA full CI + Gazebo 5/5, physical acceptance, stable baseline |
+
+### Task F0 — Evidence capture and reproducibility (P0, prerequisite to F1–F3)
+
+- [ ] Read AGENTS.md, final spec, existing Auto Mapping docs and current git status; fetch remote without overwriting local work. Check latest workflow runs and artifact permissions.
+- [ ] Preserve both failing run logs/maps/trajectories in an untracked evidence directory, with source SHAs and manifest. If downloads denied, document exact error and available log evidence.
+- [ ] Inspect `scripts/test/acceptance_frontier_exploration.py`, `scripts/test/acceptance_challenge_worlds.sh`, `scripts/test/validate_map_tf.py`, relevant launch configs and gateway. Reproduce failure from captured map and event inputs; do not assume the two Frontier failures have one cause.
+- [ ] Record baseline metrics, safety invariants, current environment storage and CI resource limits before changes. Use narrow tests, TDD and artifact-driven review.
+
+### Task F1 — LiDAR/SLAM root cause (P0, WIFI-03)
+
+**Files to inspect:** `ros2_ws/src/vehicle_lidar/vehicle_lidar/footprint_filter.py`, package test/test_footprint_filter.py, `config/robot/robot_params*.yaml`, `ros2_ws/src/vehicle_localization/config/slam.yaml`, simulation/real bringup launch and robot description.
+
+- [ ] Capture synchronized /scan_raw, /scan, TF, mask/geometry and occupancy snapshots. Quantify per-sector finite/NaN/inf before/after, masked endpoints and timestamps. Confirm which points correspond to the rear parallel bars and whether external returns are incorrectly masked.
+- [ ] Verify physical collision footprint separately from scan-plane self-return mask; compare sim geometry and real measurements (missing real data remains hardware-blocked).
+- [ ] Replay scan/map samples and add failing regression for each identified defect. Compare 0.03/0.05 m resolution, scan angular spacing, actual range vs SLAM max range, map update/time/TF behavior under identical inputs.
+- [ ] Implement only justified corrections; preserve NaN for occluded rays, do not interpolate unseen free space or shrink safety thresholds. If a safe observation maneuver is proven, test its bounded policy and cancellation; otherwise keep supervised manual seed fallback.
+- [ ] Run focused LiDAR/SLAM/launch tests and inspect maps; attach evidence comparing before/after. Record exact remaining uncertainty.
+
+### Task F2 — Frontier selector, lifecycle and harness (P0, WIFI-04)
+
+**Files to inspect:** `ros2_ws/src/vehicle_dashboard_gateway/vehicle_dashboard_gateway/{frontier,exploration,gateway,command_session}.py`, gateway tests/test_frontier.py, test_exploration.py, test_gateway_exploration.py; `scripts/test/acceptance_frontier_exploration.py`, `scripts/test/test_frontier_acceptance.py`, exploration BT, readiness/proxy and Dashboard AutoMappingPanel.
+
+- [ ] Replay the failing occupancy grid and selector inputs; verify origin/yaw, bounds, reachable known-free cells, clearance, LOS, attempt blacklist and temporary start-seed scope. Preserve 0.467 m observed configured simulation viewpoint clearance unless an independently justified geometry correction is reviewed; never reduce it just to pass.
+- [ ] Trace Start/Resume/retry/post-goal map reception, source stamps and sim/wall clocks. Trace accepted/pending action IDs, readiness, feedback, result/cancel and deadlines to explain latest timeout. Check acceptance WebSocket predicates and ground-truth capture; separate product defect from harness defect.
+- [ ] Add regression tests reproducing actual failure; verify bounded waits, fresh-but-identical map, map stale/invalid, failed/canceled goal, late acceptance, STOP/Manual/disarm/reconnect/Return Home preemption, paused and blocked states.
+- [ ] Correct only proven defects through existing goal proxy, mux and collision monitor. No new command lane, no unknown-space route, no synthetic occupancy clearing.
+- [ ] Run focused gateway/bringup/UI and acceptance-helper tests. Run targeted frontier_exploration on the Gazebo runner (or sourced local compatible Gazebo). Confirm distinct goals >=2, measured successful goal, actual movement, existing map-growth/clearance/collision checks, Pause/Resume/Stop, zero settled controller reference/no new attempts after Stop, map save.
+- [ ] Repeat previously failing case to assess reproducibility. If safely blocked, record actual reason; do not mark success. Update spec only for verified design changes.
+
+### Task F3 — Corner map readiness (P0, WIFI-04/05; parallel with F1/F2 when files do not overlap)
+
+- [ ] Inspect original challenge map requirements and world geometry; compare validator width >=60 and expanded height >=117 cells with current 0.05 m map and old 0.03 m resolution. Confirm intended physical bounds and actual known-free north aisle coverage.
+- [ ] Add regression tests for equivalent metre-based coverage across resolutions, insufficient coverage and invalid resolution. Correct only verified resolution-dependent thresholds; preserve physical intent, goal tolerances and collision criteria.
+- [ ] Run `bash scripts/test/acceptance_challenge_worlds.sh corner` in a compatible sourced simulation environment. On current Actions workflow use mecanum_challenges dispatch (no corner-only input); add a focused dispatch only if needed and independently review. Verify both Corner goals and map/TF readiness. Run remaining Slalom/Docking regressions.
+
+### Task F4 — Independent software/safety review (P1, WIFI-01/02/03/04)
+
+- [ ] Audit existing calibration calculator and blank worksheet; ensure invalid/missing measurements reject, ARM/PULSE/STOP confirmation preserved, feedforward/yaw PID disabled until user data. Do not implement four-encoder PID or fabricate gains.
+- [ ] Verify command authority, PS4 freshness, Dashboard STOP, stale scan, watchdog, low battery, reconnect, Manual takeover and RTH. Test failure paths, not just normal motion.
+- [ ] Verify real Mapping vs Localization launch, map load/initial pose guards, one TF authority, Home invalidation and revalidation. Verify Navigation readiness cancels on loss of prerequisites.
+- [ ] Verify existing Dashboard controls and diagnostics explain readiness, waiting map, unsafe frontier, stop reasons and unavailable measurements. Keep current UI design and avoid duplicate feature work.
+- [ ] Independent review of diffs and safety regressions; record review findings and fix confirmed defects.
+
+### Task F5 — Full software/simulation release gate (P0, after F1–F4)
+
+- [ ] Source /opt/ros/jazzy/setup.bash; in ros2_ws run colcon build --symlink-install --parallel-workers 2; source install/setup.bash; colcon test --parallel-workers 2 --event-handlers console_direct+; colcon test-result --verbose. Record counts and every skip/deselection; four historical cppcheck skips are not permission to skip functional tests.
+- [ ] In firmware/esp32_mecanum_controller run pio test -e native and existing CI board build matrix; run existing OpenBot tests/build. In dashboard run npm ci, lint, typecheck, test and production build per package scripts/CI. Check git diff --check.
+- [ ] At one candidate source SHA run full Gazebo suite: acceptance_headless.sh, acceptance_dynamic_obstacle.sh, acceptance_warehouse.sh, acceptance_challenge_worlds.sh, acceptance_frontier_exploration.sh. All 5 groups PASS; keep exact safety and meaningful physical thresholds. Repeat prior flaky scenarios and report metrics (goal errors, minimum clearance, collisions, map growth, goals, stop settling). Upload real artifacts and record run IDs/source SHA.
+- [ ] Check cloud resources before install; reuse dedicated runner; don't repeatedly trigger full runs for speculative changes or prune active data. Use focused suites first; if blocked by quota/storage/permissions, provide exact commands and retain open status.
+- [ ] Reconcile README, architecture, launch/config docs and hardware/Android guides; preserve earlier progress history. Commit focused changes and publish normally without force/merge. Mark Software Release Candidate — Hardware Validation Required only when Gates A–D in the spec pass.
+
+### Task F6 — Physical acceptance and stable baseline (owner-operated; HARDWARE VALIDATION REQUIRED)
+
+- [ ] Owner measures wheel/encoder geometry, LiDAR mount and scan-plane occlusion, gyro bias, wheel sweep curves, direction and battery behavior using existing `tools/calibration/wheel_sweep_template.csv` and `calculate_motor_feedforward.py`. No guessed calibration.
+- [ ] Confirm firmware identity; secure lifted wheels and supervised power cutoff. Verify motor directions, STOP/disarm, command loss, stale scan and PS4 freshness. No independent physical E-stop; do not claim unattended safety.
+- [ ] Only after bench safety passes, run supervised low-speed floor tests, three 2 m trials before/after calibration, all Mecanum directions, proximity escape, scan quality/Wi-Fi timing/odometry, real RViz/SLAM and saved-map localization. Record measured errors and review controller gains before enabling.
+- [ ] After prior checks and simulation pass, supervise Auto Navigation, Auto Mapping, STOP/cancel/RTH and continuous-run tests. Record actual logs, failures and limitations.
+- [ ] With owner approval, mark hardware gate PASS and select stable commit only after all gates. Complete Android handoff without merging or implementing android-integration here.
+
+**Execution rule:** Use installed Superpowers systematic-debugging, TDD, executing-plans, code review and verification-before-completion if available. Work through open tasks; no checkbox may be ticked without evidence. Update this section and progress log after each verified step. Keep five workstreams, no competing master plan.
+
+---
+
+## Historical audit snapshot and progress history (preserved)
+
 > Audit baseline: `feat/dashboard-glass-redesign` at `3e1b179fedf9f3ec58ac0b9e24a0cdee270cf04b`.
 > Latest full acceptance run: `45871020879` at `c6577c4`. Headless mapping and saved-map localization passed at 0.021 m and 0.010 m final error; dynamic obstacle passed at 0.144 m with 1.286 m nearest approach; Warehouse phases passed at 0.196/0.199/0.168 m goal error and 0.129/0.146/0.099 m cart clearance; Mecanum Slalom/Corner/Docking passed at 0.134/0.032/0.017/0.031 m. All recorded collision counts were zero. Frontier reached Gateway exploration but selected no goal: `blocked: no reachable safe frontier viewpoint remains`; its map start window remained unknown beneath the robot.
 > Branch `feat/dashboard-glass-redesign` is published through `ce7f53c` (0 ahead / 0 behind). Start, retryable failed/canceled results and Resume wait for a new valid map reception before selecting; the Dashboard exposes that wait. The full Gazebo run `45889676750` at `184a707` is still running. Earlier targeted run `45886851803` at `3fb4fbc` passed Gazebo install, the 10-package ROS build and 739-test regression (0 failures/errors, 4 skips), then Frontier blocked before its first goal. After fixing the diagnostic subscription QoS and changing SLAM resolution to 0.05 m, the run received 2 scans; the 2.05 m square map window around the Gateway pose contained 785 free / 896 unknown / 0 occupied cells. The selector still found no viewpoint at its configured 0.467 m clearance. It recorded 0.065 m conservative start-cell clearance. No safety threshold or unknown-space policy was lowered.
