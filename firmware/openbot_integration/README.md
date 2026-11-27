@@ -32,6 +32,8 @@ the phone. On startup the firmware selects receiver mode and lights the hub RGB
 LED **green**. The controller's **B button** (decoded as `circle` by the
 OhStem receiver) toggles to OpenBot mode; the LED turns **red**. Press B again
 to return to receiver mode. The firmware stops all wheels at every handoff.
+The RGB NeoPixel is refreshed every second so its mode colour appears after
+the hub's power rail settles.
 
 | Mode | Active motion source | Steering |
 |---|---|---|
@@ -55,13 +57,15 @@ wheel outputs as the receiver's turn-in-place motion.
   valid heartbeat arrives and stop after it expires.
 - `f` returns `fDIY:v:wb:` so the app recognizes a DIY OpenBot with battery
   voltage and rear-wheel RPM telemetry.
-- `v<interval_ms>` and `w<interval_ms>` configure telemetry.
+- `v<interval_ms>` and `w<interval_ms>` configure telemetry. Voltage starts at
+  1000 ms (the OpenBot default); `v250` sends its first reading immediately.
 - Unsupported light, indicator, sonar, bumper, and notification commands are
   accepted and ignored.
-- Every second the firmware emits the compact `#OBSTAT` line and a
-  multi-line ORC K2/OpenBot report with mode, hardware/link state, battery,
-  logical and physical wheel duty, raw encoder counts, one-second deltas and
-  RPM. All diagnostic lines begin with `#`, which the OpenBot app ignores.
+- `?` prints the compact `#OBSTAT` line and a multi-line ORC K2/OpenBot
+  diagnostic report on demand. This keeps diagnostic traffic off the app's
+  continuous USB stream, which processes every received line. The report
+  includes mode, hardware/link state, battery, logical and physical wheel
+  duty, raw encoder counts, deltas since the preceding report, and RPM.
 
 The stock OpenBot protocol has only left/right commands, so this compatibility
 mode supports forward, reverse, and turning but **not lateral Mecanum motion**.
@@ -96,11 +100,12 @@ Expected reply:
 fDIY:v:wb:
 ```
 
-The monitor prints a boot line and both status formats every second:
+The monitor prints a boot line. Send `?` followed by LF to request both status
+formats:
 
 ```text
-#OBBOOT version=orc-openbot-1.2.0 driver=ok receiver=ok
-#OBSTAT version=orc-openbot-1.2.0 uptime_ms=1500 driver=ok mode=receiver receiver=ok controller=connected heartbeat=inactive gate=open hb_age_ms=na timeout_ms=750 cmd=0,0 rx_ok=1 rx_bad=0
+#OBBOOT version=orc-openbot-1.2.1 driver=ok receiver=ok
+#OBSTAT version=orc-openbot-1.2.1 uptime_ms=1500 driver=ok mode=receiver receiver=ok controller=connected heartbeat=inactive gate=open hb_age_ms=na timeout_ms=750 cmd=0,0 rx_ok=1 rx_bad=0
 #
 #========== ORC K2 / OPENBOT STATUS ==========
 #STATE     : ready | MODE: RECEIVER | STOP: zero command

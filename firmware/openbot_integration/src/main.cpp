@@ -39,11 +39,11 @@ uint32_t last_driver_attempt_ms = 0;
 uint32_t last_receiver_attempt_ms = 0;
 uint32_t last_receiver_poll_ms = 0;
 uint32_t last_receiver_packet_ms = 0;
-uint32_t voltage_interval_ms = 0;
+uint32_t voltage_interval_ms = openbot_config::kDefaultVoltageIntervalMs;
 uint32_t wheel_interval_ms = 0;
 uint32_t last_voltage_report_ms = 0;
 uint32_t last_wheel_report_ms = 0;
-uint32_t last_status_report_ms = 0;
+uint32_t last_mode_led_ms = 0;
 uint32_t valid_command_count = 0;
 uint32_t invalid_command_count = 0;
 int last_left_command = 0;
@@ -56,6 +56,7 @@ int32_t last_e2_raw = 0;
 bool have_encoder_baseline = false;
 
 float pulses_per_second_to_rpm(int16_t pulses_per_second, int8_t direction);
+void send_diagnostics(uint32_t now);
 
 int clamp_value(int value, int minimum, int maximum) {
     return std::max(minimum, std::min(value, maximum));
@@ -131,12 +132,26 @@ void apply_wheel_command(const openbot_drive::WheelCommand& wheels) {
 }
 
 void set_mode_led() {
+    // Keep the configured hub NeoPixel pin aligned with the board variant.
+    // physical pin assertion here so a changed board definition fails loudly.
+    static_assert(openbot_config::kHubRgbLedPin == PIN_NEOPIXEL,
+                  "ORC hub RGB pin differs from the board variant");
     if (drive_mode == DriveMode::kOpenBot) {
         neopixelWrite(PIN_NEOPIXEL,
                       openbot_config::kModeLedBrightness, 0, 0);
     } else {
         neopixelWrite(PIN_NEOPIXEL, 0,
                       openbot_config::kModeLedBrightness, 0);
+    }
+    last_mode_led_ms = millis();
+}
+
+void service_mode_led(uint32_t now) {
+    // Retry after power-up in case the NeoPixel was not yet powered when the
+    // first colour was sent.
+    if (static_cast<uint32_t>(now - last_mode_led_ms) >=
+        openbot_config::kModeLedRefreshIntervalMs) {
+        set_mode_led();
     }
 }
 
@@ -264,7 +279,11 @@ void handle_command(const openbot_protocol::Command& command) {
         case CommandType::kVoltageRate:
             ++valid_command_count;
             configure_voltage_reporting(command.first);
-            last_voltage_report_ms = now;
+            // The app requests v250 after f. Send its first sample in this
+            // loop instead of waiting for another reporting interval.
+            last_voltage_report_ms = voltage_interval_ms > 0
+                                         ? now - voltage_interval_ms
+                                         : now;
             break;
         case CommandType::kWheelRate:
             ++valid_command_count;
@@ -272,6 +291,10 @@ void handle_command(const openbot_protocol::Command& command) {
                 command.first, openbot_config::kMinimumTelemetryIntervalMs,
                 60000);
             last_wheel_report_ms = now;
+            break;
+        case CommandType::kDiagnostics:
+            ++valid_command_count;
+            send_diagnostics(now);
             break;
         case CommandType::kInvalid:
             ++invalid_command_count;
@@ -326,13 +349,7 @@ void send_status(uint32_t now) {
     Serial.println(invalid_command_count);
 }
 
-void service_status(uint32_t now) {
-    if (static_cast<uint32_t>(now - last_status_report_ms) <
-        openbot_config::kStatusReportIntervalMs) {
-        return;
-    }
-    last_status_report_ms = now;
-
+void send_diagnostics(uint32_t now) {
     OpenBotTelemetrySnapshot snapshot;
     snapshot.uptime_ms = now;
     snapshot.mode = drive_mode == DriveMode::kOpenBot
@@ -500,6 +517,7 @@ void service_telemetry(uint32_t now) {
 
 void setup() {
     Serial.begin(115200);
+    set_mode_led();
     // Same power-up settling time as esp32_mecanum_controller/src/main.cpp.
     // The separate PS4 receiver can otherwise be probed during startup.
     delay(500);
@@ -513,7 +531,6 @@ void setup() {
     receiver_ready = controller_receiver.begin();
     controller_gamepad.attachReceiver(receiver_ready ? &controller_receiver
                                                      : nullptr);
-    set_mode_led();
     Serial.print("#OBBOOT version=");
     Serial.print(openbot_config::kFirmwareVersion);
     Serial.print(" driver=");
@@ -528,7 +545,7 @@ void loop() {
     service_heartbeat(now);
     service_driver_reconnect(now);
     service_receiver(now);
+    service_mode_led(now);
     service_telemetry(now);
-    service_status(now);
     delay(1);
 }

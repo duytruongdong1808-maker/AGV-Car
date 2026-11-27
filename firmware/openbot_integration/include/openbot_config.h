@@ -11,7 +11,8 @@ constexpr int kI2cSclPin = 12;
 constexpr uint32_t kI2cFrequencyHz = 100000;
 constexpr uint8_t kMotorDriverAddress = 0x54;
 constexpr uint8_t kPs4ReceiverAddress = 0x55;
-constexpr uint8_t kModeLedBrightness = 16;
+constexpr uint8_t kHubRgbLedPin = 45;
+constexpr uint8_t kModeLedBrightness = 64;
 
 constexpr uint8_t kFrontLeftPort = 0x01;   // M1
 constexpr uint8_t kFrontRightPort = 0x02;  // M2
@@ -40,8 +41,9 @@ constexpr int kReceiverTurnDeadzonePercent = 12;
 // image centre. A smaller phone steering deadzone keeps it responsive.
 constexpr int kPhoneTurnDeadzonePercent = 5;
 constexpr uint32_t kMinimumTelemetryIntervalMs = 100;
-constexpr uint32_t kStatusReportIntervalMs = 1000;
-constexpr char kFirmwareVersion[] = "orc-openbot-1.2.0";
+constexpr uint32_t kModeLedRefreshIntervalMs = 1000;
+constexpr uint32_t kDefaultVoltageIntervalMs = 1000;
+constexpr char kFirmwareVersion[] = "orc-openbot-1.2.1";
 
 // OpenBot-compatible metadata. The Motor Driver V2 measures pack voltage.
 constexpr char kRobotType[] = "DIY";
