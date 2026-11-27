@@ -21,6 +21,7 @@ from nav2_msgs.srv import LoadMap
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.clock import Clock as SteadyClock, ClockType
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -289,7 +290,9 @@ class DashboardGateway(Node):
 
         self.create_timer(0.05, self._control_tick)
         self.create_timer(0.1, self._transform_tick)
-        self.create_timer(0.25, self._health_tick)
+        self.create_timer(
+            0.25, self._health_tick, clock=SteadyClock(clock_type=ClockType.STEADY_TIME),
+        )
 
         # LiDAR motor control is a real-robot feature only; Gazebo has none.
         radar_url = str(self.get_parameter('lidar_radar_url').value)
