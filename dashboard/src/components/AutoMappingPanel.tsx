@@ -38,7 +38,7 @@ export function AutoMappingPanel({
         ? "Saving occupancy map and SLAM pose graph…"
         : state.mapSaveStatus === "failed"
           ? `Automatic map save failed: ${state.mapSaveMessage ?? "unknown error"}`
-          : state.mapSaveMessage ?? "Map and pose graph saved";
+          : (state.mapSaveMessage ?? "Map and pose graph saved");
   const returnHomeDetail =
     state.returnHomeStatus === "not_requested"
       ? null
@@ -46,9 +46,13 @@ export function AutoMappingPanel({
         ? "Checking a known-safe path to Home…"
         : state.returnHomeStatus === "requesting"
           ? "Requesting Return Home…"
-          : state.returnHomeStatus === "requested"
-            ? state.returnHomeMessage ?? "Return Home requested"
-            : `Return Home ${state.returnHomeStatus}: ${state.returnHomeMessage ?? "not available"}`;
+          : state.returnHomeStatus === "running"
+            ? (state.returnHomeMessage ?? "Return Home mission running")
+            : state.returnHomeStatus === "completed"
+              ? (state.returnHomeMessage ?? "Return Home completed")
+              : state.returnHomeStatus === "requested"
+                ? (state.returnHomeMessage ?? "Return Home requested")
+                : `Return Home ${state.returnHomeStatus}: ${state.returnHomeMessage ?? "not available"}`;
   const run = async (type: DriveCommand["type"]) => {
     setError(null);
     const result = await onCommand({ type } as DriveCommand);
@@ -71,7 +75,11 @@ export function AutoMappingPanel({
           {statusLabel}
         </span>
       </div>
-      <div className="auto-mapping-actions" role="group" aria-label="Mapping session">
+      <div
+        className="auto-mapping-actions"
+        role="group"
+        aria-label="Mapping session"
+      >
         <button
           type="button"
           className="button"
@@ -136,7 +144,7 @@ export function AutoMappingPanel({
       </dl>
       {state.currentGoal && (
         <p className="auto-mapping-detail" role="status">
-          Current exploration goal: {state.currentGoal.x.toFixed(2)}, {" "}
+          Current exploration goal: {state.currentGoal.x.toFixed(2)},{" "}
           {state.currentGoal.y.toFixed(2)} m
         </p>
       )}

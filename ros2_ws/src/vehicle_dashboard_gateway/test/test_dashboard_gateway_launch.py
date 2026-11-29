@@ -19,6 +19,9 @@ def _module():
 
 
 def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree():
+    pytest.importorskip('launch')
+    pytest.importorskip('launch_ros')
+    pytest.importorskip('ament_index_python.packages')
     from launch import LaunchContext
 
     module = _module()
@@ -93,9 +96,13 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert params['runtime_topology_nav_motion_model'] == 'Omni'
 
 
-def test_auto_return_home_requires_robot_exploration_mode():
+def test_auto_return_home_can_be_enabled_in_simulation_mode():
+    pytest.importorskip('launch')
+    pytest.importorskip('launch_ros')
+    pytest.importorskip('ament_index_python.packages')
     from launch import LaunchContext
 
+    module = _module()
     context = LaunchContext()
     context.launch_configurations.update({
         'static_directory': '',
@@ -119,6 +126,17 @@ def test_auto_return_home_requires_robot_exploration_mode():
             REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
         ),
     })
+    node = SimpleNamespace()
+    navigation_share = REPO_ROOT / 'ros2_ws/src/vehicle_navigation'
+    with patch.object(
+        module, 'Node', create=True,
+        side_effect=lambda **kwargs: setattr(node, 'kwargs', kwargs),
+    ), patch.object(
+        module, 'get_package_share_directory', create=True,
+        return_value=str(navigation_share),
+    ):
+        module._dashboard_gateway(context)
 
-    with pytest.raises(ValueError, match='robot mode'):
-        _module()._dashboard_gateway(context)
+    params = node.kwargs['parameters'][0]
+    assert params['explore_enabled'] is True
+    assert params['explore_return_home_on_complete'] is True

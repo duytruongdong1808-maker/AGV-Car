@@ -66,6 +66,7 @@ class _Goal:
     result: Future | None = None
     handle: Any = None
     cancel: bool = False
+    managed_return_home: bool = False
 
 
 class ReturnHomeNode(Node):
@@ -99,6 +100,7 @@ class ReturnHomeNode(Node):
         self._lifecycle_states: dict[str, tuple[bool, float]] = {}
         self._present_until = -math.inf
         self._goal: _Goal | None = None
+        self._managed_home: dict[str, float] | None = None
         self._tf = Buffer()
         self._listener = TransformListener(self._tf, self)
         self._state = self.create_publisher(String, '/robot/return_home_state', 1)
@@ -144,6 +146,9 @@ class ReturnHomeNode(Node):
         self.create_subscription(String, '/robot/drive_state', self._on_drive, 1)
         self.create_subscription(Bool, '/robot/operator_present', self._on_operator, 1)
         self.create_service(Trigger, '/robot/return_home/start', self._start)
+        self.create_service(
+            Trigger, '/robot/return_home/prepare_managed', self._start_managed,
+        )
         self.create_service(Trigger, '/robot/return_home/cancel', self._cancel)
         self.create_service(Trigger, '/robot/return_home/set_home', self._set_home)
         self.create_service(Trigger, '/robot/navigation/stop', self._stop)
@@ -360,6 +365,7 @@ class ReturnHomeNode(Node):
             )
         if not self._policy.armed:
             self._stop_goal()
+            self._managed_home = None
             if was_returning:
                 self._publish()
         goal = getattr(self, '_goal', None)
@@ -371,6 +377,10 @@ class ReturnHomeNode(Node):
                     'Navigation readiness lost; stopping active goal: ' + ', '.join(missing),
                     throttle_duration_sec=2.0,
                 )
+                if getattr(goal, 'managed_return_home', False):
+                    self._policy.finish('failed')
+                    self._managed_home = None
+                    self._publish()
                 self._stop_goal()
         if reason is not None:
             error = self._begin_return(reason)
@@ -388,23 +398,39 @@ class ReturnHomeNode(Node):
         message.header.stamp = self.get_clock().now().to_msg()
         self._speed.publish(message)
 
-    def _begin_return(self, reason: str) -> str | None:
+    def _begin_return(self, reason: str, *, managed: bool = False) -> str | None:
         if self._downstream is None or not self._downstream.server_is_ready():
             return 'Nav2 navigate_to_pose action is unavailable'
+        if managed and (self._goal is not None or self._policy.returning):
+            return 'another navigation or Return Home goal is active'
         missing = self._navigation_missing(require_auto_locked=False)
         if missing:
             return 'Navigation readiness failed: ' + ', '.join(missing)
         error = self._policy.start(reason)
         if error is None:
+            if managed:
+                self._managed_home = self._policy.take_goal()
+                if self._managed_home is None:
+                    self._policy.finish('failed')
+                    return 'Home pose is unavailable'
+            else:
+                self._managed_home = None
             self._publish()
             self._stop_goal()
-            self._send_home_if_idle()
+            if not managed:
+                self._send_home_if_idle()
         return error
 
     def _start(self, _, response):
         error = self._begin_return('manual')
         response.success = error is None
         response.message = error or 'Return home requested'
+        return response
+
+    def _start_managed(self, _, response):
+        error = self._begin_return('managed', managed=True)
+        response.success = error is None
+        response.message = error or 'Managed Return Home is ready'
         return response
 
     def _cancel(self, request, response):
@@ -416,6 +442,7 @@ class ReturnHomeNode(Node):
 
     def _stop(self, _, response):
         self._policy.finish('cancel')
+        self._managed_home = None
         self._stop_goal()
         self._publish()
         response.success = True
@@ -431,10 +458,14 @@ class ReturnHomeNode(Node):
         response.message = 'Home set' if response.success else 'No fresh map pose is available'
         return response
 
-    def _admit_goal(self, _) -> GoalResponse:
-        missing = self._navigation_missing(require_auto_locked=True)
-        if (self._policy.armed and not self._policy.returning and self._goal is None
-                and not missing):
+    def _admit_goal(self, request) -> GoalResponse:
+        managed_home = getattr(self, '_managed_home', None)
+        managed = managed_home is not None and self._policy.returning
+        missing = self._navigation_missing(require_auto_locked=not self._policy.returning)
+        if (
+            self._policy.armed and self._goal is None and not missing
+            and (not self._policy.returning or (managed and self._managed_goal_matches(request)))
+        ):
             return GoalResponse.ACCEPT
         if missing:
             self.get_logger().warning(
@@ -443,8 +474,43 @@ class ReturnHomeNode(Node):
             )
         return GoalResponse.REJECT
 
+    def _managed_goal_matches(self, request) -> bool:
+        target = self._managed_home
+        pose = getattr(getattr(request, 'pose', None), 'pose', None)
+        position = getattr(pose, 'position', None)
+        orientation = getattr(pose, 'orientation', None)
+        frame = getattr(getattr(request, 'pose', None), 'header', None)
+        if target is None or getattr(frame, 'frame_id', '') != 'map':
+            return False
+        values = (
+            getattr(position, 'x', math.nan), getattr(position, 'y', math.nan),
+            getattr(orientation, 'x', math.nan), getattr(orientation, 'y', math.nan),
+            getattr(orientation, 'z', math.nan), getattr(orientation, 'w', math.nan),
+        )
+        if not all(math.isfinite(value) for value in values):
+            return False
+        x, y, qx, qy, qz, qw = values
+        norm = qx * qx + qy * qy + qz * qz + qw * qw
+        if (
+            norm <= 1e-12 or abs(norm - 1.0) > 1e-3
+            or abs(qx) > 1e-3 or abs(qy) > 1e-3
+        ):
+            return False
+        yaw = math.atan2(2.0 * qw * qz, 1.0 - 2.0 * qz * qz)
+        yaw_error = math.atan2(
+            math.sin(yaw - target['yaw']), math.cos(yaw - target['yaw']),
+        )
+        return (
+            abs(x - target['x']) <= 1e-4
+            and abs(y - target['y']) <= 1e-4
+            and abs(yaw_error) <= 1e-4
+        )
+
     def _accept_goal(self, handle) -> None:
-        goal = _Goal(dashboard=handle, result=Future())
+        goal = _Goal(
+            dashboard=handle, result=Future(),
+            managed_return_home=self._managed_home is not None,
+        )
 
         async def execute(_):
             return await goal.result
@@ -459,7 +525,10 @@ class ReturnHomeNode(Node):
         return CancelResponse.ACCEPT
 
     def _send_home_if_idle(self) -> None:
-        if self._goal is not None or not self._policy.returning:
+        if (
+            self._goal is not None or not self._policy.returning
+            or getattr(self, '_managed_home', None) is not None
+        ):
             return
         missing = self._navigation_missing(require_auto_locked=False)
         if missing:
@@ -536,6 +605,11 @@ class ReturnHomeNode(Node):
             else:
                 goal.dashboard.abort()
             goal.result.set_result(result)
+            if getattr(goal, 'managed_return_home', False) and not goal.cancel:
+                reason = 'succeeded' if status == GoalStatus.STATUS_SUCCEEDED else 'failed'
+                self._policy.finish(reason)
+                self._managed_home = None
+                self._publish()
         elif self._policy.returning:
             reason = 'succeeded' if status == GoalStatus.STATUS_SUCCEEDED else 'failed'
             self._policy.finish(reason)
@@ -545,6 +619,7 @@ class ReturnHomeNode(Node):
     def _fail_return(self, reason: str) -> None:
         self.get_logger().warning(f'Return home stopped: {reason}')
         self._policy.finish('failed')
+        self._managed_home = None
         self._stop_goal()
         if self._disarm.service_is_ready():
             self._disarm.call_async(Trigger.Request())

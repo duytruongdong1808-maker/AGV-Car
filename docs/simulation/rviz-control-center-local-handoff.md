@@ -3,20 +3,16 @@
 ## Scope and status
 
 This handoff covers the shared operator lease, Dashboard adapter, RViz control
-panel, the Mapping and Navigation profiles, and Extend Existing Map through
-SLAM Toolbox. The implementation branch is
-`codex/phase1-rviz-autonomy-plan`; use its latest pushed commit from the project
-update. Earlier milestones include the panel (`7f527ea`), verified artifact
-metadata (`fe9a6bd`), and the Jazzy compile/test fixes (`2ee2bc7`, `6397898`).
+panel, Mapping and Navigation profiles, saved SLAM graph restoration, runtime
+mode switching, and mission Stop-Wait-Auto-Resume. The review worktree is
+`codex/phase1-stop-wait`; its changes are delivered on PR branch
+`codex/phase1-mode-manager`. Use the exact candidate SHA reported with the
+code handoff.
 
-At `6c6c7b6`, ROS 2 Jazzy CI passed all 12 packages and reported 797 test
-results, 0 errors, 0 failures, and 4 skipped. This verifies the workspace
-build and package checks; it does not verify the local Gazebo/RViz scenarios
-below.
-
-Cloud code-level tests do not establish Gazebo/RViz runtime or physical
-acceptance. Runtime Mapping/Localization mode switching and mission
-Stop-Wait-Auto-Resume remain open work.
+ROS 2 Jazzy CI for the current candidate is the code/build gate. Local Gazebo
+and RViz execution is still required to accept the scenarios below. The owner
+has not yet run this candidate locally, so simulation acceptance remains
+pending.
 
 ## Build on Ubuntu 24.04 / Jazzy
 
@@ -24,13 +20,10 @@ From the repository root:
 
 ```bash
 git fetch origin
-git switch codex/phase1-rviz-autonomy-plan
-git pull --ff-only origin codex/phase1-rviz-autonomy-plan
+git switch codex/phase1-mode-manager
+git pull --ff-only origin codex/phase1-mode-manager
 
-cd dashboard
-npm ci
-npm run build
-cd ../ros2_ws
+cd ros2_ws
 source /opt/ros/jazzy/setup.bash
 rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
 colcon build --symlink-install
@@ -39,54 +32,37 @@ colcon test
 colcon test-result --verbose
 ```
 
-The generated RViz plugin must be available before starting RViz. Keep the
-Dashboard closed for the RViz-only check below.
+The generated RViz plugin must be available before starting RViz. The
+Dashboard can remain closed for the RViz-only check.
 
 ## RViz-only simulation check
 
-Open three terminals from the repository root.
-
-Terminal 1 starts Gazebo, SLAM, and Nav2 without a second RViz instance:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source ros2_ws/install/setup.bash
-ros2 launch vehicle_bringup bringup.launch.py \
-  sim:=true slam:=true nav2:=true headless:=false rviz:=false
-```
-
-Terminal 2 starts the shared gateway in simulation mode. It serves the
-Dashboard build but the Dashboard page does not need to be opened:
+The single launch starts the Gazebo Digital Twin, shared gateway, runtime mode
+manager, and RViz Control Center. From the repository root:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
 source ros2_ws/install/setup.bash
-ros2 launch vehicle_dashboard_gateway dashboard_gateway.launch.py \
-  robot_mode:=simulation use_sim_time:=true \
-  static_directory:="$(git rev-parse --show-toplevel)/dashboard/dist" \
-  maps_directory:="$HOME/maps"
+ros2 launch vehicle_bringup runtime_control_center.launch.py \
+  use_sim_time:=true headless:=false \
+  world:="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/test_world.sdf"
 ```
 
-Terminal 3 opens the Navigation profile with the custom panel:
-
-```bash
-source /opt/ros/jazzy/setup.bash
-source ros2_ws/install/setup.bash
-ros2 run rviz2 rviz2 -d \
-  "$(ros2 pkg prefix vehicle_navigation)/share/vehicle_navigation/rviz/navigation.rviz"
-```
-
-To inspect the Mapping profile instead, close the Navigation RViz process and
-use the installed mapping configuration:
+The operator panel starts with Mapping active. Use its runtime mode controls to
+switch to Localization, select a saved map, and set the initial pose in RViz.
+The Mapping RViz configuration can also be opened directly:
 
 ```bash
 ros2 run rviz2 rviz2 -d \
   "$(ros2 pkg prefix vehicle_bringup)/share/vehicle_bringup/rviz/robot_mapping.rviz"
 ```
 
-The launch commands above use existing package names and arguments. The
-Navigation profile removes RViz's direct Nav2 goal and initial-pose tools so
-commands pass through the gateway.
+The Navigation profile removes RViz's direct Nav2 goal and initial-pose tools
+so commands pass through the gateway and shared ROS operator lease. The
+simulation launch enables auto-save and a known-free Home path check after
+natural Auto Mapping completion. A safe Home route uses the same mission
+manager and obstacle wait as other Nav2 goals; an unsafe or unknown route is
+reported and does not move the robot.
 
 ## Operator-control checks
 
@@ -109,6 +85,38 @@ commands pass through the gateway.
    read-only client's disconnect must not stop the active owner. Disconnecting
    the owner must start the gateway's stop/cancel handoff and block a new
    claim until it settles.
+
+## Stop-Wait-Auto-Resume check
+
+Use the dynamic-obstacle world and the Navigation profile:
+
+```bash
+ros2 launch vehicle_bringup runtime_control_center.launch.py \
+  use_sim_time:=true headless:=false \
+  world:="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/test_world_dynamic.sdf"
+```
+
+1. Claim the operator lease, enter Auto, and submit a map-frame Nav2 goal whose
+   planned route crosses the moving obstacle. For exploration, start Auto
+   Mapping and observe a frontier goal that crosses the obstacle.
+2. When Collision Monitor reports `PolygonStop`, expect the gateway to cancel
+   and settle the current action. The RViz panel should report
+   `waiting_for_obstacle` with the stop reason. Confirm velocity remains zero
+   and the mission ID and goal pose remain unchanged. Nav2 must not run recovery
+   Spin/Backup actions or periodically plan a detour while that goal is active.
+3. After the obstacle leaves the route, expect resume only after at least 1.0 s
+   of fresh scans while Collision Monitor reports `DO_NOTHING`, with fresh
+   odometry/TF/localization, active Nav2, Auto mode, and the operator lease
+   still present. The resumed action may have a new Nav2 action UUID, but its
+   gateway mission ID and goal pose must match the held mission.
+4. Repeat and press STOP or Cancel while waiting. The old goal must not resume;
+   a fresh mission is required after the safety state is cleared. During Auto
+   Mapping, also test Pause: it must wait for clearance and require explicit
+   Resume. Do not treat missing scans as clearance.
+
+Save the gateway and Gazebo logs for each run. The owner must report the tested
+commit SHA and observed state transitions; ROS CI does not establish this
+simulation acceptance.
 
 ## Extend Existing Map check
 

@@ -70,6 +70,7 @@ def generate_launch_description():
             'maps_directory': maps_directory,
             'explore_enabled': 'true',
             'explore_auto_save_on_complete': 'true',
+            'explore_return_home_on_complete': 'true',
             'runtime_mode_manager_enabled': 'true',
             'runtime_topology_sim': 'true',
             'runtime_topology_use_sim_time': use_sim_time,

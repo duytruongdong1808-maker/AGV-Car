@@ -585,7 +585,8 @@ def test_exploration_behavior_tree_is_installed_and_has_no_recovery_motion():
     assert root.tag == 'root'
     assert 'planner_id="ExploreGridBased"' in tree
     assert 'controller_id="FollowPath"' in tree
-    assert 'RateController hz="1.0"' in tree
+    assert 'RateController' not in tree
+    assert 'PipelineSequence' not in tree
     assert not any(tag in tree for tag in ('<Spin', '<BackUp', 'ClearEntireCostmap'))
 
 

@@ -79,6 +79,8 @@ def test_control_center_keeps_one_gateway_preview_server_and_rviz(control_center
     assert gateway_args['runtime_mode_manager_enabled'] == 'true'
     assert gateway_args['runtime_topology_sim'] == 'true'
     assert gateway_args['explore_enabled'] == 'true'
+    assert gateway_args['explore_auto_save_on_complete'] == 'true'
+    assert gateway_args['explore_return_home_on_complete'] == 'true'
     rviz = next(action['node'] for action in actions
                 if isinstance(action, dict) and action.get('node', {}).get('package') == 'rviz2')
     assert rviz['arguments'][1].endswith('vehicle_navigation/rviz/navigation.rviz')

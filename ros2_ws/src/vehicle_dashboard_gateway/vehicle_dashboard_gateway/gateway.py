@@ -154,12 +154,8 @@ class DashboardGateway(Node):
         )
         if self._explore_auto_save_on_complete and not self._explore_enabled:
             raise ValueError('automatic map save on completion needs exploration enabled')
-        if self._explore_return_home_on_complete and (
-            not self._explore_enabled or mode != 'robot'
-        ):
-            raise ValueError(
-                'automatic Return Home on completion requires enabled exploration and robot mode'
-            )
+        if self._explore_return_home_on_complete and not self._explore_enabled:
+            raise ValueError('automatic Return Home on completion needs exploration enabled')
         self._explore_behavior_tree = str(
             self.get_parameter('explore_behavior_tree').value
         )
@@ -243,6 +239,7 @@ class DashboardGateway(Node):
         self._exploration_return_home_message: str | None = None
         self._exploration_return_home_session_id = 0
         self._exploration_return_home_canceled = False
+        self._exploration_return_home_preparing = False
         self._exploration_return_home_plan_future: Any = None
         self._exploration_return_home_result_future: Any = None
         self._exploration_return_home_plan_handle: Any = None
@@ -363,6 +360,9 @@ class DashboardGateway(Node):
             self._drive_control = self.create_client(SetBool, '/robot/drive/set_armed')
             self._home_services = {
                 'return_home': self.create_client(Trigger, '/robot/return_home/start'),
+                'prepare_managed_return_home': self.create_client(
+                    Trigger, '/robot/return_home/prepare_managed',
+                ),
                 'cancel_return_home': self.create_client(Trigger, '/robot/return_home/cancel'),
                 'set_home': self.create_client(Trigger, '/robot/return_home/set_home'),
             }
@@ -384,6 +384,8 @@ class DashboardGateway(Node):
         self._loaded_map_name: str | None = None
         self._home_requires_revalidation = False
         self._exploration_home_pose: dict[str, float] | None = None
+        self._exploration_home_pending = False
+        self._exploration_home_completion: Future[dict[str, Any]] | None = None
         self._map_load_completed_at: float | None = None
         self._initial_pose_after_map_at: float | None = None
         self._map_extend_pending: dict[str, Any] | None = None
@@ -816,10 +818,21 @@ class DashboardGateway(Node):
         if started:
             auto_return_pending = (
                 getattr(self, '_exploration_return_home_status', None) == 'requesting'
-                and getattr(self, '_return_start', None) is not None
+                and (
+                    getattr(self, '_return_start', None) is not None
+                    or getattr(self, '_exploration_return_home_preparing', False)
+                )
                 and not getattr(self, '_exploration_return_home_canceled', False)
             )
-            if not auto_return_pending:
+            mission = getattr(self, '_mission', None)
+            managed_return_active = (
+                mission is not None and mission.source == 'return_home'
+                and mission.state in {
+                    'planning', 'navigating', 'waiting_for_obstacle',
+                    'verifying_clearance', 'resuming', 'paused',
+                }
+            )
+            if not auto_return_pending and not managed_return_active:
                 self._cancel_auto_return_home('another Return Home started')
             self._invalidate_exploration('return home started')
 
@@ -1313,26 +1326,36 @@ class DashboardGateway(Node):
         if kind == 'start_exploration':
             if not self._explore_enabled:
                 return {'error': 'autonomous mapping is disabled'}
+            if not self._exploration.can_start or getattr(
+                self, '_exploration_home_pending', False,
+            ):
+                return {'error': 'an exploration session is already active or starting'}
             now = time.monotonic()
             readiness_error = self._exploration_readiness_error(now, for_start=True)
             if readiness_error is not None:
                 return {'error': readiness_error}
-            self._exploration_session_counter += 1
-            if not self._exploration.start(
-                session_id=self._exploration_session_counter,
-                now=now,
-                map_receipt=self._map_receipt,
-            ):
-                return {'error': 'an exploration session is already active'}
-            self._exploration_remaining_frontiers = None
-            self._exploration_map_save_status = 'not_requested'
-            self._exploration_map_save_message = None
-            self._exploration_map_save_session_id = self._exploration.session_id
-            self._exploration_return_home_status = 'not_requested'
-            self._exploration_return_home_message = None
-            self._exploration_return_home_session_id = self._exploration.session_id
-            self._exploration_return_home_canceled = False
-            return {}
+            start_pose = dict(self._pose)
+            if self._mode == 'robot':
+                client = getattr(self, '_home_services', {}).get('set_home')
+                if client is None or not client.service_is_ready():
+                    return {
+                        'error': 'Return Home supervisor is unavailable to record this mission Home',
+                    }
+                self._exploration_home_pending = True
+                self._exploration_home_completion = completion
+                try:
+                    future = client.call_async(Trigger.Request())
+                except Exception as exc:
+                    self._exploration_home_pending = False
+                    self._exploration_home_completion = None
+                    return {'error': f'could not record the Auto Mapping Home pose: {exc}'}
+                future.add_done_callback(
+                    lambda response: self._on_exploration_home_set(
+                        response, completion, start_pose,
+                    )
+                )
+                return None
+            return self._start_exploration_session(start_pose)
         if kind == 'cancel_exploration':
             if not self._explore_enabled:
                 return {'error': 'autonomous mapping is disabled'}
@@ -1486,6 +1509,22 @@ class DashboardGateway(Node):
         if kind in {'return_home', 'cancel_return_home', 'set_home'}:
             if self._mode != 'robot':
                 return {'error': 'return home is available on the real robot'}
+            mission = getattr(self, '_mission', None)
+            if kind == 'return_home':
+                if (
+                    mission is not None and mission.source == 'return_home'
+                    and mission.state in {
+                        'planning', 'navigating', 'waiting_for_obstacle',
+                        'verifying_clearance', 'resuming', 'paused',
+                    }
+                ):
+                    return {'error': 'Return Home is already in progress'}
+                self._invalidate_mission('cancel', terminal_state='canceled')
+            elif (
+                kind == 'cancel_return_home' and mission is not None
+                and mission.source == 'return_home'
+            ):
+                self._invalidate_mission('cancel', terminal_state='canceled')
             if kind == 'return_home' and getattr(
                 self, '_home_requires_revalidation', False,
             ):
@@ -1573,6 +1612,51 @@ class DashboardGateway(Node):
             )
             return None
         return {'error': 'unsupported command'}
+
+    def _on_exploration_home_set(
+        self, future: Any, completion: Future[dict[str, Any]],
+        start_pose: dict[str, float],
+    ) -> None:
+        if getattr(self, '_exploration_home_completion', None) is not completion:
+            return
+        self._exploration_home_pending = False
+        self._exploration_home_completion = None
+        try:
+            response = future.result()
+        except Exception as exc:
+            result = {'error': f'could not record the Auto Mapping Home pose: {exc}'}
+        else:
+            result = (
+                {'error': response.message or 'could not record the Auto Mapping Home pose'}
+                if not response.success else self._start_exploration_session(start_pose)
+            )
+        if not completion.done():
+            completion.set_result(result)
+
+    def _start_exploration_session(
+        self, start_pose: dict[str, float],
+    ) -> dict[str, Any]:
+        now = time.monotonic()
+        readiness_error = self._exploration_readiness_error(now, for_start=True)
+        if readiness_error is not None:
+            return {'error': readiness_error}
+        self._exploration_session_counter += 1
+        if not self._exploration.start(
+            session_id=self._exploration_session_counter,
+            now=now,
+            map_receipt=self._map_receipt,
+        ):
+            return {'error': 'an exploration session is already active'}
+        self._exploration_home_pose = dict(start_pose)
+        self._exploration_remaining_frontiers = None
+        self._exploration_map_save_status = 'not_requested'
+        self._exploration_map_save_message = None
+        self._exploration_map_save_session_id = self._exploration.session_id
+        self._exploration_return_home_status = 'not_requested'
+        self._exploration_return_home_message = None
+        self._exploration_return_home_session_id = self._exploration.session_id
+        self._exploration_return_home_canceled = False
+        return {}
 
     def _runtime_mode_command_error(self, kind: str) -> str | None:
         if not getattr(self, '_runtime_mode_enabled', False):
@@ -2177,6 +2261,7 @@ class DashboardGateway(Node):
         *,
         terminal_state: str = 'stopped',
     ) -> None:
+        self._cancel_pending_exploration_start(reason)
         exploration = getattr(self, '_exploration', None)
         mission = getattr(self, '_mission', None)
         if mission is not None and mission.source == 'exploration':
@@ -2200,6 +2285,17 @@ class DashboardGateway(Node):
             reason, terminal_state=terminal_state,
         ):
             self._request_exploration_goal_cancel()
+
+    def _cancel_pending_exploration_start(self, reason: str) -> None:
+        if not getattr(self, '_exploration_home_pending', False):
+            return
+        self._exploration_home_pending = False
+        completion = getattr(self, '_exploration_home_completion', None)
+        self._exploration_home_completion = None
+        if completion is not None and not completion.done():
+            completion.set_result({
+                'error': f'Auto Mapping start was canceled: {reason}',
+            })
 
     def _request_exploration_goal_cancel(self) -> None:
         request_id = self._exploration.current_goal_id
@@ -2453,19 +2549,27 @@ class DashboardGateway(Node):
         ):
             return 'exploration or Return Home was canceled', None
         now = time.monotonic()
-        if self._mode != 'robot' or not self._operator_present(now):
-            return 'a connected real-robot operator is required', None
+        if self._mode not in {'robot', 'simulation'} or not self._operator_present(now):
+            return 'an active operator session is required', None
         readiness_error = self._exploration_readiness_error(now, for_start=True)
         if readiness_error is not None:
             return readiness_error, None
-        drive = self._drive_state.message(now)['payload']
-        if (
-            drive is None or not drive['linked'] or not drive['armed']
-            or not drive['auto_locked'] or drive['stop_reason'] != 'none'
-            or drive['returning_home']
-        ):
-            return 'robot drive is not linked, armed and Auto locked', None
-        home = drive['home']
+        if self._mode == 'robot':
+            drive = self._drive_state.message(now)['payload']
+            if (
+                drive is None or not drive['linked'] or not drive['armed']
+                or not drive['auto_locked'] or drive['stop_reason'] != 'none'
+                or drive['returning_home']
+            ):
+                return 'robot drive is not linked, armed and Auto locked', None
+            home = drive['home']
+            client = getattr(self, '_home_services', {}).get(
+                'prepare_managed_return_home',
+            )
+            if client is None or not client.service_is_ready():
+                return 'managed Return Home service is unavailable', None
+        else:
+            home = getattr(self, '_exploration_home_pose', None)
         if (
             not isinstance(home, dict) or set(home) != {'x', 'y', 'yaw'}
             or not all(
@@ -2474,8 +2578,6 @@ class DashboardGateway(Node):
             )
         ):
             return 'no fresh Home pose is available', None
-        if not self._home_services['return_home'].service_is_ready():
-            return 'Return Home service is unavailable', None
         grid = self._exploration_grid()
         if grid is None or not is_valid_viewpoint(
             grid, (home['x'], home['y']), self._explore_clearance_m,
@@ -2575,22 +2677,35 @@ class DashboardGateway(Node):
             return
         completion: Future[dict[str, Any]] = Future()
         self._set_auto_return_home_status(
-            'requesting', 'safe Home path found; requesting Return Home', session_id,
+            'requesting', 'safe Home path found; starting managed Return Home', session_id,
         )
-        response = self._request_service(
-            self._home_services['return_home'], Trigger.Request(), completion,
-            starts_return=True,
-        )
-        if response is not None:
-            self._set_auto_return_home_status('failed', response['error'], session_id)
-            return
-        completion.add_done_callback(
-            lambda result: self._on_auto_return_home_requested(result, session_id)
-        )
+        if self._mode == 'robot':
+            client = self._home_services['prepare_managed_return_home']
+            self._exploration_return_home_preparing = True
+            response = self._request_service(
+                client, Trigger.Request(), completion, starts_return=True,
+            )
+            if response is not None:
+                self._exploration_return_home_preparing = False
+                self._set_auto_return_home_status('failed', response['error'], session_id)
+                return
+            completion.add_done_callback(
+                lambda result: self._on_auto_return_home_requested(result, session_id)
+            )
+        else:
+            completion.set_result({})
+            self._on_auto_return_home_requested(completion, session_id)
 
     def _on_auto_return_home_requested(
         self, future: Future[dict[str, Any]], session_id: int,
     ) -> None:
+        self._exploration_return_home_preparing = False
+        if (
+            session_id != self._exploration_return_home_session_id
+            or self._exploration_return_home_canceled
+        ):
+            self._cancel_managed_return_home()
+            return
         try:
             result = future.result()
         except Exception as exc:
@@ -2598,9 +2713,30 @@ class DashboardGateway(Node):
         if result.get('error'):
             self._set_auto_return_home_status('failed', result['error'], session_id)
         else:
+            home = self._exploration_return_home_target
+            if home is None:
+                self._set_auto_return_home_status(
+                    'failed', 'validated Home target is unavailable', session_id,
+                )
+                return
+            response = self._send_navigation_goal(
+                {
+                    'type': 'navigate_goal',
+                    'requestId': f'auto-return-home-{session_id}',
+                    **home,
+                },
+                Future(),
+                mission_source='return_home',
+            )
+            if response is not None:
+                self._cancel_managed_return_home()
+                self._set_auto_return_home_status(
+                    'failed', response.get('error', 'Return Home goal was rejected'),
+                    session_id,
+                )
+                return
             self._set_auto_return_home_status(
-                'requested', 'Return Home was admitted by the robot supervisor',
-                session_id,
+                'running', 'managed Return Home mission is running', session_id,
             )
 
     def _set_auto_return_home_status(
@@ -2626,24 +2762,23 @@ class DashboardGateway(Node):
         if self._map_revision != self._exploration_return_home_map_revision:
             self._cancel_auto_return_home('map changed during the Home path check')
             return
-        drive = self._drive_state.message(now)['payload']
-        home = drive['home'] if drive is not None else None
+        error, home = self._auto_return_home_preflight(session_id)
+        if error is not None:
+            self._cancel_auto_return_home(error)
+            return
         target = self._exploration_return_home_target
         if (
-            target is None or not isinstance(home, dict)
-            or set(home) != {'x', 'y', 'yaw'}
-            or not all(
-                isinstance(home[name], (int, float)) and math.isfinite(home[name])
-                for name in ('x', 'y', 'yaw')
-            )
-            or any(abs(float(home[name]) - target[name]) > 1e-6 for name in target)
+            target is None
+            or any(abs(home[name] - target[name]) > 1e-6 for name in target)
         ):
             self._cancel_auto_return_home('Home pose changed during the path check')
 
     def _cancel_auto_return_home(self, reason: str) -> None:
         if not getattr(self, '_explore_return_home_on_complete', False):
             return
-        if self._exploration_return_home_status not in {'checking', 'planning', 'requesting'}:
+        if self._exploration_return_home_status not in {
+            'checking', 'planning', 'requesting', 'running',
+        }:
             return
         self._exploration_return_home_canceled = True
         handle = self._exploration_return_home_plan_handle
@@ -2652,9 +2787,27 @@ class DashboardGateway(Node):
                 handle.cancel_goal_async()
             except Exception:
                 pass
+        mission = getattr(self, '_mission', None)
+        if mission is not None and mission.source == 'return_home' and mission.state in {
+            'planning', 'navigating', 'waiting_for_obstacle',
+            'verifying_clearance', 'resuming', 'paused',
+        }:
+            self._invalidate_mission('cancel', terminal_state='canceled')
+            self._request_mission_goal_cancel(force=True)
         self._set_auto_return_home_status(
             'skipped', reason, self._exploration_return_home_session_id,
         )
+
+    def _cancel_managed_return_home(self) -> None:
+        if self._mode != 'robot':
+            return
+        client = getattr(self, '_home_services', {}).get('cancel_return_home')
+        if client is None or not client.service_is_ready():
+            return
+        try:
+            client.call_async(Trigger.Request())
+        except Exception as exc:
+            self.get_logger().warning(f'Could not cancel managed Return Home: {exc}')
 
     def _request_service(
         self, client: Any, request: Any, completion: Future[dict[str, Any]],
@@ -3659,7 +3812,15 @@ class DashboardGateway(Node):
             'verifying_clearance', 'resuming', 'paused',
         }:
             return
+        managed_return_home = mission.source == 'return_home'
         mission.invalidate(cause, terminal_state=terminal_state)
+        if managed_return_home:
+            self._cancel_managed_return_home()
+            if getattr(self, '_exploration_return_home_status', None) == 'running':
+                self._set_auto_return_home_status(
+                    'skipped', mission.reason or 'Return Home mission was canceled',
+                    self._exploration_return_home_session_id,
+                )
 
     def _mission_safety_fault(self, cause: str, reason: str) -> None:
         mission = getattr(self, '_mission', None)
@@ -3672,6 +3833,10 @@ class DashboardGateway(Node):
         if mission.source == 'exploration':
             self._invalidate_exploration(reason, terminal_state='blocked')
         else:
+            if mission.source == 'return_home':
+                self._set_auto_return_home_status(
+                    'failed', reason, self._exploration_return_home_session_id,
+                )
             self._request_mission_goal_cancel(force=True)
 
     def _request_mission_goal_cancel(self, *, force: bool = False) -> None:
@@ -3736,6 +3901,7 @@ class DashboardGateway(Node):
                 self._explore_behavior_tree if source == 'exploration' else ''
             ),
             exploration_session_id=exploration_session_id,
+            mission_source=source,
         )
         if result is not None:
             reason = result.get('error', 'Nav2 rejected the resumed goal')
@@ -3807,12 +3973,15 @@ class DashboardGateway(Node):
         *,
         behavior_tree: str = '',
         exploration_session_id: int | None = None,
+        mission_source: str | None = None,
     ) -> dict[str, Any] | None:
         if not self._navigate.server_is_ready():
             return {'error': 'Nav2 navigate_to_pose action is unavailable'}
         mission = getattr(self, '_mission', None)
         resuming = mission is not None and mission.state == 'resuming'
-        source = 'exploration' if exploration_session_id is not None else 'navigation'
+        source = mission_source or (
+            'exploration' if exploration_session_id is not None else 'navigation'
+        )
         if mission is not None:
             readiness = self._mission_readiness_error(source, time.monotonic())
             if readiness is not None:
@@ -3914,6 +4083,12 @@ class DashboardGateway(Node):
                         )
                     elif interrupted:
                         self._exploration.block(str(exc))
+            if mission_source == 'return_home':
+                self._cancel_managed_return_home()
+                self._set_auto_return_home_status(
+                    'failed', f'Nav2 rejected the Home goal: {exc}',
+                    self._exploration_return_home_session_id,
+                )
             if not completion.done():
                 completion.set_result(response)
             return
@@ -3943,6 +4118,11 @@ class DashboardGateway(Node):
                         )
                     elif interrupted:
                         self._exploration.block(rejection)
+            if mission_source == 'return_home':
+                self._cancel_managed_return_home()
+                self._set_auto_return_home_status(
+                    'failed', rejection, self._exploration_return_home_session_id,
+                )
             if not completion.done():
                 completion.set_result(response)
             return
@@ -4057,6 +4237,21 @@ class DashboardGateway(Node):
                 )
             self._exploration_cancel_future = None
             self._exploration_cancel_retry_at = -math.inf
+        if (
+            mission is not None and mission.source == 'return_home' and not held
+            and self._exploration_return_home_status == 'running'
+        ):
+            if state == 'succeeded':
+                self._set_auto_return_home_status(
+                    'completed', 'Return Home mission completed',
+                    self._exploration_return_home_session_id,
+                )
+            else:
+                self._set_auto_return_home_status(
+                    'failed', 'Return Home mission stopped before reaching Home',
+                    self._exploration_return_home_session_id,
+                )
+                self._cancel_managed_return_home()
 
     def _health_tick(self) -> None:
         if self._controllers.service_is_ready() and (

@@ -15,9 +15,18 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+import pytest
 
-def test_navigation_goal_does_not_replan_or_run_recovery_motion():
-    path = Path(__file__).resolve().parents[1] / 'config' / 'navigation_no_recovery.xml'
+
+@pytest.mark.parametrize(
+    ('filename', 'planner_id'),
+    [
+        ('navigation_no_recovery.xml', 'GridBased'),
+        ('exploration_nav.xml', 'ExploreGridBased'),
+    ],
+)
+def test_active_goal_does_not_replan_or_run_recovery_motion(filename, planner_id):
+    path = Path(__file__).resolve().parents[1] / 'config' / filename
     root = ET.parse(path).getroot()
 
     assert root.tag == 'root'
@@ -28,5 +37,5 @@ def test_navigation_goal_does_not_replan_or_run_recovery_motion():
     assert [child.tag for child in sequence] == [
         'ComputePathToPose', 'FollowPath',
     ]
-    assert sequence[0].attrib['planner_id'] == 'GridBased'
+    assert sequence[0].attrib['planner_id'] == planner_id
     assert sequence[1].attrib['controller_id'] == 'FollowPath'

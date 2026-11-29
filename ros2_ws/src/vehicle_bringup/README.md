@@ -106,7 +106,7 @@ local Ubuntu 24.04 / Jazzy run.
 | `static_directory` | empty | Built dashboard served by the gateway (503 without it) |
 | `maps_directory` | `~/maps` | Where the dashboard's Save map writes |
 | `explore_auto_save_on_complete` | `false` | Save the map and SLAM pose graph after Auto Mapping finds no reachable frontiers |
-| `explore_return_home_on_complete` | `false` | Optional real-robot return after gateway checks Home, connectivity and a known-free Nav2 path |
+| `explore_return_home_on_complete` | `false` | Optional real-robot or simulation return through the mission manager after Home and a known-free Nav2 path are checked |
 | `runtime_mode_manager` | `false` | On `robot_mapping.launch.py`, keep the base/gateway alive and enable RViz Mapping/Localization switching; requires `drive:=true`, `gateway:=true`, `nav2:=false` |
 | `gateway`, `rviz` | `true` | Start the dashboard gateway / RViz |
 

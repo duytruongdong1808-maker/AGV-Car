@@ -106,6 +106,20 @@ def gateway():
         _explore_enabled=True, _explore_behavior_tree='/trusted/exploration_nav.xml',
         _explore_clearance_m=0.3, _explore_start_footprint=(0.293, 0.181),
         _exploration=ExplorationRun(),
+        _exploration_home_pose=None,
+        _exploration_home_pending=False,
+        _exploration_home_completion=None,
+        _exploration_return_home_status='not_requested',
+        _exploration_return_home_message=None,
+        _exploration_return_home_session_id=0,
+        _exploration_return_home_canceled=False,
+        _exploration_return_home_preparing=False,
+        _exploration_return_home_plan_handle=None,
+        _exploration_return_home_plan_future=None,
+        _exploration_return_home_result_future=None,
+        _exploration_return_home_started_at=-math.inf,
+        _exploration_return_home_map_revision=-1,
+        _exploration_return_home_target=None,
         _mission=MissionManager(clearance_dwell_s=1.0),
         _mission_exploration_session_id=None,
         _mission_wait_started_at=-math.inf,
@@ -158,6 +172,7 @@ def gateway():
     )
     for method in (
         '_handle_command', '_control_tick', '_send_navigation_goal',
+        '_on_exploration_home_set', '_start_exploration_session',
         '_on_goal_response', '_on_nav_result', '_motion_response', '_on_map',
         '_change_drive_mode', '_extra_messages', '_supervise_exploration',
         '_exploration_grid', '_exploration_readiness_error',
@@ -170,7 +185,8 @@ def gateway():
         '_supervise_auto_return_home',
         '_on_auto_return_home_plan_response', '_on_auto_return_home_plan_result',
         '_on_auto_return_home_requested', '_set_auto_return_home_status',
-        '_cancel_auto_return_home',
+        '_cancel_auto_return_home', '_cancel_managed_return_home',
+        '_cancel_pending_exploration_start',
         '_on_collision_monitor_state', '_mission_readiness_error',
         '_mission_safety_fault', '_invalidate_mission',
         '_request_mission_goal_cancel', '_on_mission_cancel_response',
@@ -229,6 +245,68 @@ def test_exploration_start_requires_every_nav2_lifecycle_server_active(gateway):
     assert 'lifecycle' in result['error'].lower()
     assert gateway._exploration.state == 'idle'
     assert gateway.sent == []
+
+
+def test_exploration_records_home_at_the_validated_start_pose(gateway):
+    start_pose = dict(gateway._pose)
+
+    assert command(gateway, 'start_exploration') == {}
+
+    assert gateway._exploration_home_pose == start_pose
+    assert gateway._exploration.waiting_for_map
+    assert gateway.sent == []
+
+
+def test_cancel_while_recording_home_prevents_auto_mapping_start(gateway):
+    gateway._mode = 'robot'
+    gateway._home_services = {
+        'set_home': SimpleNamespace(
+            service_is_ready=lambda: True,
+            call_async=lambda _: gateway.home_future,
+        ),
+    }
+    gateway.home_future = Future()
+    completion = Future()
+    gateway._exploration_home_pending = True
+    gateway._exploration_home_completion = completion
+
+    assert command(gateway, 'cancel_exploration') == {}
+    gateway.home_future.set_result(SimpleNamespace(success=True, message='Home set'))
+    gateway._on_exploration_home_set(
+        gateway.home_future, completion, dict(gateway._pose),
+    )
+
+    assert gateway._exploration.state == 'idle'
+    assert completion.result()['error'] == (
+        'Auto Mapping start was canceled: operator canceled exploration'
+    )
+
+
+def test_robot_exploration_waits_for_supervisor_to_record_validated_home(gateway):
+    gateway._mode = 'robot'
+    gateway._exploration_readiness_error = lambda *_, **__: None
+    start_pose = dict(gateway._pose)
+    home_response = Future()
+    gateway._home_services = {
+        'set_home': SimpleNamespace(
+            service_is_ready=lambda: True,
+            call_async=lambda _: home_response,
+        ),
+    }
+    completion = Future()
+
+    assert gateway._handle_command(
+        {'type': 'start_exploration', 'requestId': 'start'}, completion,
+    ) is None
+    assert gateway._exploration.state == 'idle'
+    assert gateway._exploration_home_pending
+
+    home_response.set_result(SimpleNamespace(success=True, message='Home set'))
+
+    assert completion.result() == {}
+    assert not gateway._exploration_home_pending
+    assert gateway._exploration_home_pose == start_pose
+    assert gateway._exploration.waiting_for_map
 
 
 def test_exploration_owns_single_internal_nav_goal_and_blocks_click_goals(gateway):
@@ -719,9 +797,11 @@ def _prepare_auto_home(gateway):
     }
     gateway._drive_state = SimpleNamespace(message=lambda _: {'payload': drive})
     gateway._home_services = {
-        'return_home': SimpleNamespace(service_is_ready=lambda: True),
+        'prepare_managed_return_home': SimpleNamespace(service_is_ready=lambda: True),
+        'cancel_return_home': SimpleNamespace(service_is_ready=lambda: True),
     }
     gateway._exploration_readiness_error = lambda *_, **__: None
+    gateway._mission_readiness_error = lambda *_, **__: None
     gateway.plan_future = Future()
     gateway._compute_path_to_pose = SimpleNamespace(
         server_is_ready=lambda: True,
@@ -758,8 +838,87 @@ def test_auto_return_home_requires_safe_planned_known_path(gateway):
     )
     assert len(gateway.return_requests) == 1
     assert gateway._exploration_return_home_status == 'requesting'
+    home = gateway._exploration_return_home_target
     gateway.return_requests[0].set_result({})
-    assert gateway._exploration_return_home_status == 'requested'
+    assert gateway._exploration_return_home_status == 'running', (
+        gateway._exploration_return_home_status,
+        gateway._exploration_return_home_message,
+    )
+    assert gateway._mission.source == 'return_home'
+    assert gateway._mission.goal == home
+    assert gateway.sent[-1].pose.pose.position.x == home['x']
+    assert gateway.sent[-1].pose.pose.position.y == home['y']
+
+
+def test_simulation_auto_return_home_uses_the_mission_goal_lane(gateway):
+    gateway._exploration.start(session_id=5, now=100.0, map_receipt=1)
+    gateway._exploration.complete()
+    gateway._exploration_return_home_session_id = 5
+    gateway._explore_return_home_on_complete = True
+    gateway._exploration_home_pose = {'x': 0.55, 'y': 0.55, 'yaw': 0.4}
+    gateway._exploration_readiness_error = lambda *_, **__: None
+    gateway._mission_readiness_error = lambda *_, **__: None
+    gateway.plan_future = Future()
+    gateway._compute_path_to_pose = SimpleNamespace(
+        server_is_ready=lambda: True,
+        send_goal_async=lambda goal: gateway.plan_future,
+    )
+    gateway._begin_auto_return_home(5)
+    gateway.plan_result = Future()
+    gateway.plan_future.set_result(SimpleNamespace(
+        accepted=True, get_result_async=lambda: gateway.plan_result,
+    ))
+    gateway.plan_result.set_result(SimpleNamespace(result=SimpleNamespace(
+        error_code=0, error_msg='',
+        path=SimpleNamespace(poses=[_path_pose(0.45, 0.55), _path_pose(0.55, 0.55)]),
+    )))
+
+    assert gateway._mission.source == 'return_home'
+    assert gateway._mission.goal == gateway._exploration_home_pose
+    assert gateway.sent[-1].pose.pose.position.x == 0.55
+    assert gateway.sent[-1].pose.pose.position.y == 0.55
+    assert gateway._exploration_return_home_status == 'running'
+
+
+def test_return_home_wait_resumes_the_same_mission_and_home_goal(gateway):
+    home = {'x': 0.55, 'y': 0.55, 'yaw': 0.4}
+    mission = gateway._mission
+    assert mission.start('home-5', home, source='return_home')
+    assert mission.goal_accepted()
+    assert mission.obstacle_detected(now=100.0)
+    assert mission.cancellation_settled()
+    assert not mission.observe_clearance(
+        valid=True, clear=True, now=100.1, observation_id=1,
+    )
+    assert mission.observe_clearance(
+        valid=True, clear=True, now=101.2, observation_id=2,
+    )
+    assert mission.begin_resume(readiness_ok=True)
+
+    assert gateway._resume_held_mission_goal() is None
+
+    assert gateway._mission.mission_id == 'home-5'
+    assert gateway._mission.goal == home
+    assert gateway._mission.source == 'return_home'
+    assert gateway.sent[-1].pose.pose.position.x == home['x']
+    assert gateway.sent[-1].pose.pose.position.y == home['y']
+
+
+@pytest.mark.parametrize(('status', 'expected'), [(4, 'completed'), (6, 'failed')])
+def test_managed_return_home_terminal_result_is_reported(gateway, status, expected):
+    home = {'x': 0.55, 'y': 0.55, 'yaw': 0.0}
+    assert gateway._mission.start('auto-home-5', home, source='return_home')
+    assert gateway._mission.goal_accepted()
+    gateway._exploration_return_home_status = 'running'
+    gateway._navigation.begin_goal('auto-home-5')
+    gateway._navigation.goal_response(True)
+    result = Future()
+    result.set_result(SimpleNamespace(status=status))
+
+    gateway._on_nav_result(result)
+
+    assert gateway._exploration_return_home_status == expected
+    assert gateway._exploration_return_home_message
 
 
 def test_auto_return_home_rejects_path_outside_known_map(gateway):
@@ -790,6 +949,31 @@ def test_stop_during_auto_return_path_check_prevents_return_request(gateway):
     assert gateway._exploration_return_home_status == 'skipped'
     assert gateway._exploration_return_home_message == 'operator stopped navigation'
     assert gateway.return_requests == []
+
+
+def test_cancel_during_managed_return_home_preparation_clears_supervisor(gateway):
+    _prepare_auto_home(gateway)
+    canceled = []
+    gateway._home_services['cancel_return_home'] = SimpleNamespace(
+        service_is_ready=lambda: True,
+        call_async=lambda _: canceled.append(True) or Future(),
+    )
+    gateway._begin_auto_return_home(4)
+    gateway.plan_result = Future()
+    gateway.plan_future.set_result(SimpleNamespace(
+        accepted=True, get_result_async=lambda: gateway.plan_result,
+    ))
+    gateway.plan_result.set_result(SimpleNamespace(result=SimpleNamespace(
+        error_code=0, error_msg='',
+        path=SimpleNamespace(poses=[_path_pose(0.45, 0.55), _path_pose(0.55, 0.55)]),
+    )))
+
+    assert gateway._exploration_return_home_status == 'requesting'
+    gateway._cancel_auto_return_home('operator stopped navigation')
+    gateway.return_requests[0].set_result({})
+
+    assert gateway._exploration_return_home_status == 'skipped'
+    assert canceled == [True]
 
 
 def test_auto_return_home_path_check_cancels_when_readiness_is_lost(gateway):

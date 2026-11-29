@@ -72,9 +72,9 @@ def _dashboard_gateway(context):
     if return_home_value not in {'true', 'false'}:
         raise ValueError("explore_return_home_on_complete must be 'true' or 'false'")
     return_home_on_complete = return_home_value == 'true'
-    if return_home_on_complete and (not explore_enabled or value('robot_mode') != 'robot'):
+    if return_home_on_complete and not explore_enabled:
         raise ValueError(
-            'automatic Return Home on completion requires exploration and robot mode'
+            'automatic Return Home on completion requires exploration enabled'
         )
     navigation_share = Path(get_package_share_directory('vehicle_navigation'))
     start_footprint = _profile_start_footprint(value('robot_params_file'))

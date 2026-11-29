@@ -1,18 +1,16 @@
-<!-- Replan only through known space; do not issue recovery motion on this tree. -->
+<!-- Plan once through known space; do not replan or issue recovery motion. -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <PipelineSequence name="ExploreWithKnownSpaceReplanning">
-      <RateController hz="1.0">
-        <ComputePathToPose
-          goal="{goal}"
-          path="{path}"
-          planner_id="ExploreGridBased"
-          error_code_id="{compute_path_error_code}"/>
-      </RateController>
+    <Sequence name="ExplorePlanOnceAndFollow">
+      <ComputePathToPose
+        goal="{goal}"
+        path="{path}"
+        planner_id="ExploreGridBased"
+        error_code_id="{compute_path_error_code}"/>
       <FollowPath
         path="{path}"
         controller_id="FollowPath"
         error_code_id="{follow_path_error_code}"/>
-    </PipelineSequence>
+    </Sequence>
   </BehaviorTree>
 </root>

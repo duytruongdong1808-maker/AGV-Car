@@ -44,6 +44,9 @@ def gateway():
         'time': SimpleNamespace(monotonic=lambda: now[0]), 'Bool': SimpleNamespace,
         'Trigger': SimpleNamespace(Request=SimpleNamespace),
         'SetBool': SimpleNamespace(Request=SimpleNamespace),
+        'GoalStatus': SimpleNamespace(
+            STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6,
+        ),
     }
     exec(compile(ast.fix_missing_locations(tree), str(SOURCE), 'exec'), scope)
     node = scope['DashboardGateway'].__new__(scope['DashboardGateway'])
