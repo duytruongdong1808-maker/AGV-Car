@@ -2,9 +2,27 @@
 
 Gazebo Harmonic assets and startup for the mecanum simulation. `sim.launch.py`
 starts the selected world, renders the robot Xacro through
-`vehicle_description`, spawns it, bridges `/clock`, `/scan`, and
-`/ground_truth/odom`, and activates the simulated joint-state and mecanum
-controllers.
+`vehicle_description`, spawns it, bridges `/clock`, `/scan`, `/imu/data`, and
+`/ground_truth/odom`, and activates the simulated joint-state and four-wheel
+mecanum command controllers. The controller's own four-wheel odometry is
+isolated under `/simulation/four_wheel_controller/`; autonomy uses `/odom` and
+`odom -> base_footprint` from `simulated_odometry` only.
+
+`simulated_odometry` reads only `rear_left_wheel_joint` and
+`rear_right_wheel_joint` positions from `/joint_states`, plus gyro Z from a
+fresh `/imu/data` sample in `imu_link`. It uses the same two-encoder/gyro
+kinematics and midpoint integration as the ESP32 firmware. Missing or stale
+IMU data withholds odometry and resets the encoder baseline. Gazebo
+`/ground_truth/odom` remains an acceptance reference and is not subscribed to
+by the odometry node.
+
+The simulation models wheel angles as ideal encoder positions because the
+repository has no verified encoder ticks-per-revolution value; it does not
+fabricate tick quantization. IMU bias/noise are not modeled because no measured
+values are available. The IMU frame is provisionally placed at the chassis
+origin, aligned with `base_link`. The 0.05 s IMU freshness and 0.1 s joint
+sample-gap limits are simulation software timing guards, not physical sensor
+calibration values.
 
 The package owns simulation only. It does not start SLAM, AMCL, Nav2, teleop
 arbitration, or a physical ROS-to-ESP32 bridge.
