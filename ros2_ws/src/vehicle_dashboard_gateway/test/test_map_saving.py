@@ -1,7 +1,7 @@
 from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, RLock
 from types import SimpleNamespace
 
 import pytest
@@ -50,13 +50,18 @@ def gateway(tmp_path):
         _mode='robot',
         _maps_directory=str(tmp_path / 'maps'),
         _stop_needed=False,
+        _lock=RLock(),
         _map_save_pending=None,
+        _slam_graph_node_count=None,
+        _slam_graph_nodes=None,
+        _slam_graph_updated_at=float('-inf'),
         _save_map_client=_Client(),
         _serialize_map_client=_Client(),
     )
     for method in (
         '_handle_command', '_save_map', '_start_map_save', '_on_map_saved',
         '_on_map_serialized', '_write_saved_map_metadata',
+        '_metadata_graph_node_anchors',
     ):
         setattr(node, method, getattr(DashboardGateway, method).__get__(node))
     return node

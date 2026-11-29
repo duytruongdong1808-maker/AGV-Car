@@ -129,6 +129,7 @@ class MapBundleMetadataTests(unittest.TestCase):
         metadata = self._writer()(str(self.directory), self.map_name, 3)
         metadata['version'] = 1
         metadata.pop('graph_node_count')
+        metadata.pop('graph_node_anchors')
         (self.directory / 'office.metadata.json').write_text(
             json.dumps(metadata), encoding='utf-8',
         )
@@ -136,6 +137,50 @@ class MapBundleMetadataTests(unittest.TestCase):
         resolved = self._resolver()(str(self.directory), self.map_name)
 
         self.assertEqual(resolved, metadata)
+
+    def test_version_two_bundle_remains_previewable_without_graph_anchors(self):
+        metadata = self._writer()(str(self.directory), self.map_name, 3)
+        metadata['version'] = 2
+        metadata.pop('graph_node_anchors')
+        (self.directory / 'office.metadata.json').write_text(
+            json.dumps(metadata), encoding='utf-8',
+        )
+
+        self.assertEqual(
+            self._resolver()(str(self.directory), self.map_name), metadata,
+        )
+
+    def test_new_bundle_records_graph_node_identity_anchors(self):
+        anchors = [
+            {'id': 2, 'x': 1.0, 'y': -2.0},
+            {'id': 5, 'x': 2.0, 'y': -1.0},
+        ]
+
+        metadata = self._writer()(
+            str(self.directory), self.map_name, 8,
+            graph_node_anchors=anchors,
+        )
+
+        self.assertEqual(metadata['version'], 3)
+        self.assertEqual(metadata['graph_node_anchors'], [
+            {'id': 2, 'x': 1.0, 'y': -2.0},
+            {'id': 5, 'x': 2.0, 'y': -1.0},
+        ])
+        self.assertEqual(
+            self._resolver()(str(self.directory), self.map_name), metadata,
+        )
+
+    def test_new_bundle_rejects_duplicate_or_nonfinite_graph_anchors(self):
+        anchors = [
+            {'id': 2, 'x': 1.0, 'y': -2.0},
+            {'id': 2, 'x': float('nan'), 'y': -1.0},
+        ]
+
+        with self.assertRaisesRegex(ValueError, 'unique finite node poses'):
+            self._writer()(
+                str(self.directory), self.map_name, 8,
+                graph_node_anchors=anchors,
+            )
 
     def test_metadata_writer_rejects_an_image_outside_the_map_directory(self):
         (self.directory / 'office.pgm').unlink()
@@ -168,6 +213,7 @@ class MapBundleMetadataTests(unittest.TestCase):
             if isinstance(item, ast.FunctionDef)
             and item.name in {
                 '_on_map_saved', '_on_map_serialized', '_write_saved_map_metadata',
+                '_metadata_graph_node_anchors',
             }
         ]
         callback_module = ast.Module(
@@ -210,12 +256,20 @@ class MapBundleMetadataTests(unittest.TestCase):
             _serialize_map_client=client,
             _lock=threading.RLock(),
             _slam_graph_node_count=3,
+            _slam_graph_nodes=[
+                {'id': 0, 'x': 0.1, 'y': 0.2},
+                {'id': 1, 'x': 1.0, 'y': 0.2},
+                {'id': 2, 'x': 1.5, 'y': 0.2},
+            ],
             _slam_graph_updated_at=100.0,
         )
         gateway._on_map_saved = MethodType(scope['_on_map_saved'], gateway)
         gateway._on_map_serialized = MethodType(scope['_on_map_serialized'], gateway)
         gateway._write_saved_map_metadata = MethodType(
             scope['_write_saved_map_metadata'], gateway,
+        )
+        gateway._metadata_graph_node_anchors = MethodType(
+            scope['_metadata_graph_node_anchors'], gateway,
         )
         completion = Future()
         saved_response = Future()

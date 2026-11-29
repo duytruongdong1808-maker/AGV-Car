@@ -76,6 +76,16 @@ Visualization Manager:
       Alpha: 0.7
       Color Scheme: map
     - Class: rviz_default_plugins/Map
+      Name: Saved Map Preview
+      Enabled: true
+      Topic:
+        Value: /operator/saved_map
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Alpha: 0.5
+      Color Scheme: map
+    - Class: rviz_default_plugins/Map
       Name: Global Costmap
       Enabled: true
       Topic:
@@ -143,6 +153,11 @@ Visualization Manager:
   Tools:
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/SetInitialPose
+      Covariance x: 0.25
+      Covariance y: 0.25
+      Covariance yaw: 0.0685
+      Topic: /operator/map_alignment_pose
   Views:
     Current:
       Angle: 0

@@ -113,10 +113,10 @@ commands pass through the gateway.
 ## Extend Existing Map check
 
 Use the Mapping RViz profile and a saved map bundle created with the current
-version-two metadata. The bundle must include YAML, image, `.posegraph`, `.data`,
-matching hashes, and a fresh graph visualization count of at least two nodes.
-Older version-one bundles can be previewed, but the panel disables Extend until
-the map is saved again with graph-count evidence.
+version-three metadata. The bundle must include YAML, image, `.posegraph`,
+`.data`, matching hashes, and a fresh graph visualization with node anchors.
+Older version-one and version-two bundles can be previewed, but the panel
+disables Extend until the map is saved again with graph-identity evidence.
 
 1. Start the same Gazebo and gateway terminals above with the robot stopped.
    For a physical robot, keep it stationary and disarmed for the whole restore.
@@ -130,8 +130,9 @@ the map is saved again with graph-count evidence.
 4. Press **Extend Existing Map**. Keep the robot stopped and disarmed while the
    gateway validates the bundle, calls
    `/slam_toolbox/deserialize_map` with `START_AT_GIVEN_POSE`, and waits for the
-   fresh scan, same-stamp `/slam_toolbox/pose`, graph node count, map, odometry,
-   and `map -> base_footprint` transform checks.
+   saved graph's node anchors/count, fresh scan, same-stamp `/slam_toolbox/pose`
+   close to the selected position/yaw, odometry, and `map -> base_footprint`
+   transform checks.
 5. On success, expect the panel's extension status to become `extended`. On a
    real robot, expect Home to be recorded at the verified aligned pose before
    Auto Mapping becomes available. Confirm the saved map directory still

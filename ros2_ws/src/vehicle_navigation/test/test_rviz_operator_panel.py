@@ -31,11 +31,13 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
                 panels = content.split('Visualization Manager:', 1)[0]
                 self.assertIn('Class: vehicle_rviz_control/OperatorPanel', panels)
 
-    def test_navigation_profile_does_not_bypass_gateway_for_motion_commands(self):
+    def test_navigation_profile_keeps_motion_commands_on_gateway(self):
         content = PROFILES[0].read_text(encoding='utf-8')
         self.assertNotIn('nav2_rviz_plugins/Navigation 2', content)
         self.assertNotIn('nav2_rviz_plugins/GoalTool', content)
-        self.assertNotIn('rviz_default_plugins/SetInitialPose', content)
+        self.assertNotIn('Topic: /initialpose', content)
+        self.assertIn('Class: rviz_default_plugins/SetInitialPose', content)
+        self.assertIn('Topic: /operator/map_alignment_pose', content)
 
     def test_mapping_profile_uses_a_dedicated_graphical_alignment_pose_topic(self):
         content = PROFILES[1].read_text(encoding='utf-8')
@@ -43,6 +45,11 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertIn('Class: rviz_default_plugins/SetInitialPose', content)
         self.assertIn('Topic: /operator/map_alignment_pose', content)
         self.assertNotIn('Topic: /initialpose', content)
+
+    def test_navigation_profile_previews_saved_map_for_auto_mapping_extension(self):
+        content = PROFILES[0].read_text(encoding='utf-8')
+        self.assertIn('Name: Saved Map Preview', content)
+        self.assertIn('Value: /operator/saved_map', content)
 
 
 if __name__ == '__main__':

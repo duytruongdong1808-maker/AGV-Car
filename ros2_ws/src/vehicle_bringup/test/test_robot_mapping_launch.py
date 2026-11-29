@@ -86,6 +86,16 @@ def _actions(module, context, real_profile=False):
         return module._mapping_actions(context)
 
 
+def _gateway_arguments(actions):
+    for kind, args in actions:
+        if kind != 'include':
+            continue
+        launch_arguments = dict(args['launch_arguments'])
+        if 'static_directory' in launch_arguments:
+            return launch_arguments
+    raise AssertionError('dashboard gateway include was not launched')
+
+
 def test_robot_mapping_uses_wall_clock(mapping_module):
     actions = _actions(mapping_module, _context())
     nodes = [args for kind, args in actions if kind == 'node']
@@ -306,14 +316,14 @@ def test_robot_mapping_requires_both_mount_arguments(mapping_module, xyz, rpy):
 
 def test_robot_mapping_forwards_dashboard_build_to_gateway(mapping_module):
     actions = _actions(mapping_module, _context(static_directory='/repo/dashboard/dist'))
-    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    gateway = _gateway_arguments(actions)
     assert gateway['static_directory'] == '/repo/dashboard/dist'
     assert gateway['robot_mode'] == 'robot'
 
 
 def test_robot_mapping_forwards_maps_directory(mapping_module):
     actions = _actions(mapping_module, _context(maps_directory='/data/maps'))
-    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    gateway = _gateway_arguments(actions)
     assert gateway['maps_directory'] == '/data/maps'
 
 
@@ -321,7 +331,7 @@ def test_robot_mapping_forwards_auto_save_policy(mapping_module):
     actions = _actions(
         mapping_module, _context(explore_auto_save_on_complete='true'),
     )
-    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    gateway = _gateway_arguments(actions)
     assert gateway['explore_auto_save_on_complete'] == 'true'
 
 
@@ -329,14 +339,14 @@ def test_robot_mapping_forwards_optional_return_home_policy(mapping_module):
     actions = _actions(
         mapping_module, _context(explore_return_home_on_complete='true'),
     )
-    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    gateway = _gateway_arguments(actions)
     assert gateway['explore_return_home_on_complete'] == 'true'
 
 
 def test_robot_mapping_shares_one_radar_token_with_the_gateway(mapping_module):
     actions = _actions(mapping_module, _context())
     radar = next(args for kind, args in actions if kind == 'process')
-    gateway = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include'][1]
+    gateway = _gateway_arguments(actions)
     token = radar['additional_env']['LIDAR_RADAR_TOKEN']
     assert len(token) >= 24
     assert gateway['lidar_radar_token'] == token

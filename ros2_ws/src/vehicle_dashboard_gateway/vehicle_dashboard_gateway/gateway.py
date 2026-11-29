@@ -67,6 +67,10 @@ EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS = 100_000_000
 MAP_LOAD_TIMEOUT_S = 10.0
 MAP_EXTEND_TIMEOUT_S = 20.0
 SLAM_GRAPH_VISUALIZATION_MAX_AGE = 15.0
+# Keep the accepted scan correction inside slam.yaml's configured matcher window.
+SLAM_RESTORE_POSITION_TOLERANCE_M = 0.5
+SLAM_RESTORE_YAW_TOLERANCE_RAD = 0.349
+SLAM_GRAPH_ANCHOR_TOLERANCE_M = 0.5
 EXPLORATION_NAV2_LIFECYCLE_NODES = (
     'controller_server', 'smoother_server', 'planner_server', 'route_server',
     'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
@@ -342,6 +346,7 @@ class DashboardGateway(Node):
         self._map_preview_loaded_name: str | None = None
         self._map_preview_map_id: str | None = None
         self._map_preview_graph_node_count: int | None = None
+        self._map_preview_graph_anchors: list[dict[str, int | float]] | None = None
         self._map_preview_status = 'not_requested'
         self._map_preview_message: str | None = None
         self._scan_receipt = 0
@@ -350,6 +355,7 @@ class DashboardGateway(Node):
         self._slam_pose_stamp_ns = 0
         self._slam_graph_receipt = 0
         self._slam_graph_node_count: int | None = None
+        self._slam_graph_nodes: list[dict[str, int | float]] | None = None
         self._slam_graph_updated_at = -math.inf
         self._map_base_stamp_ns = 0
         self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
@@ -941,16 +947,69 @@ class DashboardGateway(Node):
             self._maybe_finish_map_extend(self._map_receipt)
 
     def _on_slam_graph(self, message: MarkerArray) -> None:
-        node_count = sum(
-            marker.ns == 'slam_toolbox' and marker.action == 0
-            for marker in message.markers
-        )
+        node_markers = [
+            marker for marker in message.markers
+            if marker.ns == 'slam_toolbox' and marker.action == 0
+        ]
+        node_count = len(node_markers)
+        nodes = []
+        for marker in node_markers:
+            pose = getattr(marker, 'pose', None)
+            position = getattr(pose, 'position', None)
+            x = getattr(position, 'x', math.nan)
+            y = getattr(position, 'y', math.nan)
+            node_id = getattr(marker, 'id', None)
+            if (
+                type(node_id) is not int
+                or not math.isfinite(x)
+                or not math.isfinite(y)
+            ):
+                nodes = None
+                break
+            nodes.append({'id': node_id, 'x': float(x), 'y': float(y)})
         with self._lock:
             self._slam_graph_node_count = node_count
+            self._slam_graph_nodes = nodes
             self._slam_graph_updated_at = time.monotonic()
             self._slam_graph_receipt += 1
         if getattr(self, '_map_extend_pending', None) is not None:
             self._maybe_finish_map_extend(self._map_receipt)
+
+    def _metadata_graph_node_anchors(
+        self,
+        graph_node_count: int | None,
+        nodes: list[dict[str, int | float]] | None,
+    ) -> list[dict[str, int | float]] | None:
+        if (
+            type(graph_node_count) is not int
+            or graph_node_count < 2
+            or nodes is None
+            or len(nodes) != graph_node_count
+        ):
+            return None
+        ordered = sorted(nodes, key=lambda node: node['id'])
+        if len(ordered) <= 5:
+            return ordered
+        indices = sorted({0, len(ordered) // 4, len(ordered) // 2,
+                          3 * len(ordered) // 4, len(ordered) - 1})
+        return [ordered[index] for index in indices]
+
+    def _slam_graph_anchors_match(
+        self,
+        expected: list[dict[str, int | float]] | None,
+        actual: list[dict[str, int | float]] | None,
+    ) -> bool:
+        if not isinstance(expected, list) or len(expected) < 2 or actual is None:
+            return False
+        actual_by_id = {node['id']: node for node in actual}
+        return all(
+            anchor['id'] in actual_by_id
+            and math.hypot(
+                actual_by_id[anchor['id']]['x'] - anchor['x'],
+                actual_by_id[anchor['id']]['y'] - anchor['y'],
+            ) <= SLAM_GRAPH_ANCHOR_TOLERANCE_M
+            for anchor in expected
+        )
 
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -2208,6 +2267,7 @@ class DashboardGateway(Node):
             'expected_map': None,
             'map_id': None,
             'graph_node_count': None,
+            'graph_node_anchors': None,
             'completion': completion,
             'future': None,
         }
@@ -2216,6 +2276,7 @@ class DashboardGateway(Node):
         self._map_preview_loaded_name = None
         self._map_preview_map_id = None
         self._map_preview_graph_node_count = None
+        self._map_preview_graph_anchors = None
         self._map_preview_status = 'verifying'
         self._map_preview_message = f'Verifying {command["name"]} map bundle'
         try:
@@ -2244,6 +2305,7 @@ class DashboardGateway(Node):
         request.map_url = str(path)
         pending['map_id'] = bundle['map_id']
         pending['graph_node_count'] = bundle.get('graph_node_count')
+        pending['graph_node_anchors'] = bundle.get('graph_node_anchors')
         try:
             with self._lock:
                 pending['start_receipt'] = self._map_preview_receipt
@@ -2325,6 +2387,7 @@ class DashboardGateway(Node):
             self._map_preview_loaded_name = pending['name']
             self._map_preview_map_id = pending['map_id']
             self._map_preview_graph_node_count = pending['graph_node_count']
+            self._map_preview_graph_anchors = pending['graph_node_anchors']
         completion = pending['completion']
         if not completion.done():
             completion.set_result({'error': error} if error else {})
@@ -2366,6 +2429,8 @@ class DashboardGateway(Node):
             'start_scan_receipt': None,
             'start_graph_receipt': None,
             'expected_graph_node_count': None,
+            'expected_graph_node_anchors': None,
+            'graph_identity_verified': False,
             'first_scan_stamp_ns': None,
             'alignment_verified': False,
             'service_succeeded': False,
@@ -2406,7 +2471,16 @@ class DashboardGateway(Node):
                 'save a fresh map after SLAM has added at least two graph nodes',
             )
             return
+        graph_node_anchors = bundle.get('graph_node_anchors')
+        if not isinstance(graph_node_anchors, list) or len(graph_node_anchors) < 2:
+            self._finish_map_extend(
+                pending,
+                'pose graph has no node identity anchors; save the map again from a '
+                'fresh graph visualization before extending',
+            )
+            return
         pending['expected_graph_node_count'] = graph_node_count
+        pending['expected_graph_node_anchors'] = graph_node_anchors
         error = self._map_extend_error(time.monotonic(), pending=pending)
         if error is not None:
             self._finish_map_extend(pending, error)
@@ -2491,7 +2565,20 @@ class DashboardGateway(Node):
             slam_pose = self._slam_pose
             graph_receipt = self._slam_graph_receipt
             graph_node_count = self._slam_graph_node_count
+            graph_nodes = self._slam_graph_nodes
             graph_updated_at = self._slam_graph_updated_at
+        if (
+            graph_receipt <= pending['start_graph_receipt']
+            or graph_node_count is None
+            or graph_node_count < pending['expected_graph_node_count']
+            or now - graph_updated_at > SLAM_GRAPH_VISUALIZATION_MAX_AGE
+        ):
+            return
+        if not self._slam_graph_anchors_match(
+            pending['expected_graph_node_anchors'], graph_nodes,
+        ):
+            return
+        pending['graph_identity_verified'] = True
         if (
             scan_receipt <= pending['start_scan_receipt']
             or first_scan_stamp_ns is None
@@ -2499,15 +2586,29 @@ class DashboardGateway(Node):
             or slam_pose_stamp_ns != first_scan_stamp_ns
             or slam_pose_stamp_ns <= pending['start_slam_pose_stamp_ns']
             or map_base_stamp_ns <= pending['start_map_base_stamp_ns']
-            or graph_receipt <= pending['start_graph_receipt']
-            or graph_node_count is None
-            or graph_node_count < pending['expected_graph_node_count']
-            or now - graph_updated_at > SLAM_GRAPH_VISUALIZATION_MAX_AGE
             or slam_pose is None
             or now - freshness.get('scan', -math.inf) > EXPLORATION_SCAN_MAX_AGE
             or not self._teleop.gate.is_fresh('map_to_base', now, freshness)
             or not self._teleop.gate.is_fresh('odom', now, freshness)
         ):
+            return
+        requested = pending['command']
+        position_error = math.hypot(
+            slam_pose['x'] - requested['x'], slam_pose['y'] - requested['y'],
+        )
+        yaw_error = abs(math.atan2(
+            math.sin(slam_pose['yaw'] - requested['yaw']),
+            math.cos(slam_pose['yaw'] - requested['yaw']),
+        ))
+        if (
+            position_error > SLAM_RESTORE_POSITION_TOLERANCE_M
+            or yaw_error > SLAM_RESTORE_YAW_TOLERANCE_RAD
+        ):
+            self._finish_map_extend(
+                pending,
+                'SLAM scan did not align with the selected pose; correct the '
+                'starting pose and retry',
+            )
             return
         grid = self._map_preview_grid()
         if grid is None or not is_valid_viewpoint(
@@ -2613,13 +2714,18 @@ class DashboardGateway(Node):
         self._finish_map_extend(
             pending,
             (
+                'SLAM did not confirm the selected saved pose graph; '
+                'keep the robot stopped and disarmed, then restart Mapping before retrying'
+                if verified_service and not pending['graph_identity_verified'] else
                 'SLAM did not confirm alignment from the first fresh scan; '
                 'keep the robot stopped and disarmed, correct the starting pose, and retry'
                 if verified_service else
                 'map extension timed out before the service outcome was known; '
                 'keep the robot stopped and disarmed, then restart Mapping'
             ),
-            uncertain=not verified_service,
+            uncertain=(
+                not verified_service or not pending['graph_identity_verified']
+            ),
         )
         if future is not None and not future.done():
             try:
@@ -2697,14 +2803,17 @@ class DashboardGateway(Node):
             return
         if result == SerializePoseGraph.Response.RESULT_SUCCESS:
             with self._lock:
-                graph_node_count = (
-                    self._slam_graph_node_count
-                    if time.monotonic() - self._slam_graph_updated_at
-                    <= SLAM_GRAPH_VISUALIZATION_MAX_AGE else None
+                graph_fresh = (
+                    time.monotonic() - self._slam_graph_updated_at
+                    <= SLAM_GRAPH_VISUALIZATION_MAX_AGE
                 )
+                graph_node_count = self._slam_graph_node_count if graph_fresh else None
+                graph_node_anchors = self._metadata_graph_node_anchors(
+                    graph_node_count, self._slam_graph_nodes,
+                ) if graph_fresh else None
             threading.Thread(
                 target=self._write_saved_map_metadata,
-                args=(base_path, completion, graph_node_count),
+                args=(base_path, completion, graph_node_count, graph_node_anchors),
                 daemon=True,
             ).start()
         else:
@@ -2715,11 +2824,13 @@ class DashboardGateway(Node):
         base_path: str,
         completion: Future[dict[str, Any]],
         graph_node_count: int | None,
+        graph_node_anchors: list[dict[str, int | float]] | None,
     ) -> None:
         base = Path(base_path)
         try:
             create_saved_map_metadata(
                 str(base.parent), f'{base.name}.yaml', graph_node_count,
+                graph_node_anchors=graph_node_anchors,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             completion.set_result({'error': f'failed to validate saved map bundle: {exc}'})
@@ -3134,6 +3245,8 @@ class DashboardGateway(Node):
         graph_extension_compatible = (
             type(self._map_preview_graph_node_count) is int
             and self._map_preview_graph_node_count >= 2
+            and isinstance(self._map_preview_graph_anchors, list)
+            and len(self._map_preview_graph_anchors) >= 2
         )
         can_extend = (
             extend_error is None and preview_selected and graph_extension_compatible
@@ -3178,7 +3291,7 @@ class DashboardGateway(Node):
                         if not preview_selected else None
                     )
                     or (
-                        'Re-save this map with a verified multi-node pose graph before extending'
+                        'Re-save this map with a multi-node pose graph identity before extending'
                         if preview_selected and not graph_extension_compatible else None
                     )
                     or (

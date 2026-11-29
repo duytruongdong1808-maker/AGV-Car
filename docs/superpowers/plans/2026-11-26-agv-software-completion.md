@@ -50,25 +50,26 @@ map preview topic. It validates the selected map UUID and all four map-bundle
 file hashes, rejects invalid/non-free starting poses, then requests Jazzy
 `DeserializePoseGraph` with `START_AT_GIVEN_POSE` and `Pose2D` coordinates.
 Restoration is not accepted from the service response: Jazzy returns an empty
-response. The gateway waits for a fresh accepted scan and same-stamp
-`/slam_toolbox/pose`, valid fresh `map -> base_footprint` TF/odometry, and a new
-graph visualization whose node count is at least the saved count. The map
-preview MapServer does not publish TF, preserving one SLAM `map -> odom`
-authority. A verified extension records Home at its aligned pose before Auto
+response. The gateway checks saved graph-node anchors and count, then waits for
+a fresh accepted scan and same-stamp `/slam_toolbox/pose`, a result within the
+configured scan-matcher position/yaw window, and valid fresh
+`map -> base_footprint` TF/odometry. The Mapping and Localization launch paths
+select one `map -> odom` publisher; the saved map preview MapServer publishes
+no TF. A verified extension records Home at its aligned pose before Auto
 Mapping is allowed; previous files remain untouched and later map saves use a
-new name. A known alignment failure can be retried with a corrected RViz pose;
-an unknown service timeout locks extension until a stopped Mapping restart.
+new name. Corrected-pose retry is allowed after graph identity is confirmed;
+graph identity failure or an unknown service timeout keeps motion locked until
+a stopped Mapping restart.
 
-New metadata version 2 stores the graph-node count. Version-one bundles remain
-previewable, but the gateway blocks extension without a verified multi-node
-count and gives a re-save instruction. This is a conservative limit imposed by
-the Jazzy service's empty response and the need to distinguish a restored graph
-from a fresh one-node mapping session.
+New metadata version 3 stores the graph-node count and up to five spatial node
+anchors. Version-one and version-two bundles remain previewable, but extension
+requires the new anchor evidence. The Nav2 RViz profile now also includes the
+saved-map preview and operator alignment-pose tool used by Auto Mapping.
 
 The official `slam_toolbox` `jazzy` branch reports package version 2.8.5; its
 `srv/DeserializePoseGraph.srv` confirms `match_type` plus
 `geometry_msgs/Pose2D initial_pose`, with an empty response. The ROS CI workflow
-now reports the installed `ros-jazzy-slam-toolbox` package version and runs a
+reports the installed `ros-jazzy-slam-toolbox` package version and runs a
 wire-contract regression against the installed Jazzy interfaces. Cloud has no
 `/opt/ros/jazzy` or `colcon`; this workflow must confirm the installed package
 contract on the candidate SHA. Local simulation acceptance is pending the

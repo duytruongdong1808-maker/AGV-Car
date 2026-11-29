@@ -108,6 +108,9 @@ def gateway(tmp_path):
         'MAP_LOAD_TIMEOUT_S': 10.0,
         'MAP_EXTEND_TIMEOUT_S': 20.0,
         'SLAM_GRAPH_VISUALIZATION_MAX_AGE': 15.0,
+        'SLAM_GRAPH_ANCHOR_TOLERANCE_M': 0.5,
+        'SLAM_RESTORE_POSITION_TOLERANCE_M': 0.5,
+        'SLAM_RESTORE_YAW_TOLERANCE_RAD': 0.349,
     }
     exec(compile(ast.fix_missing_locations(tree), str(SOURCE), 'exec'), scope)
     cls = scope['DashboardGateway']
@@ -122,12 +125,12 @@ def gateway(tmp_path):
         _map_extend_message=None, _map_extend_lockout=False, _map_save_pending=None,
         _map_preview_pending=None, _map_preview_receipt=0, _map_preview=None,
         _map_preview_loaded_name=None, _map_preview_map_id=None,
-        _map_preview_graph_node_count=None,
+        _map_preview_graph_node_count=None, _map_preview_graph_anchors=None,
         _map_preview_status='not_requested', _map_preview_message=None,
         _map_base_stamp_ns=100_000_000_000, _slam_pose_stamp_ns=0,
         _slam_pose=None, _scan_stamp_ns=100_000_000_000,
         _scan_receipt=0, _slam_graph_receipt=0, _slam_graph_node_count=None,
-        _slam_graph_updated_at=-math.inf,
+        _slam_graph_updated_at=-math.inf, _slam_graph_nodes=None,
         _loaded_map_name=None, _home_requires_revalidation=False,
         _exploration_home_pose=None,
         _map_load_completed_at=None, _initial_pose_after_map_at=None,
@@ -168,6 +171,7 @@ def gateway(tmp_path):
         '_preview_saved_map', '_map_preview_error', '_on_map_preview_loaded',
         '_on_saved_map_preview', '_maybe_finish_map_preview', '_finish_map_preview',
         '_on_slam_graph',
+        '_metadata_graph_node_anchors', '_slam_graph_anchors_match',
         '_supervise_map_preview', '_extend_saved_map', '_map_extend_error',
         '_map_extend_pose_error', '_on_map_extended',
         '_maybe_finish_map_extend', '_record_map_extend_home',
@@ -189,7 +193,14 @@ def _write_verified_bundle(directory, name='office.yaml'):
     (directory / 'office.pgm').write_bytes(b'P5\n1 1\n255\n\x00')
     (directory / 'office.posegraph').write_bytes(b'posegraph')
     (directory / 'office.data').write_bytes(b'data')
-    return create_saved_map_metadata(str(directory), name, 3)
+    return create_saved_map_metadata(
+        str(directory), name, 3,
+        graph_node_anchors=[
+            {'id': 0, 'x': 0.1, 'y': 0.2},
+            {'id': 1, 'x': 1.0, 'y': 0.2},
+            {'id': 2, 'x': 1.5, 'y': 0.2},
+        ],
+    )
 
 
 def _select_preview(gateway, directory, name='office.yaml'):
@@ -197,6 +208,7 @@ def _select_preview(gateway, directory, name='office.yaml'):
     gateway._map_preview_loaded_name = name
     gateway._map_preview_map_id = bundle['map_id']
     gateway._map_preview_graph_node_count = bundle['graph_node_count']
+    gateway._map_preview_graph_anchors = bundle['graph_node_anchors']
     gateway._map_preview_status = 'ready'
     gateway._map_preview = occupancy_grid_payload(FakeMap())
     gateway._map_preview['data'] = tuple(gateway._map_preview['data'])
@@ -297,6 +309,43 @@ def test_manager_disables_extend_without_pose_graph_node_count(gateway, tmp_path
     assert 'multi-node pose graph' in payload['extendReason']
 
 
+def test_manager_rejects_graph_count_without_identity_anchors(gateway, tmp_path):
+    _write_verified_bundle(tmp_path)
+    create_saved_map_metadata(str(tmp_path), 'office.yaml', 3)
+    _select_preview(gateway, tmp_path)
+    gateway._map_mode_name = lambda: 'mapping'
+    gateway._map_preview_client = SimpleNamespace(service_is_ready=lambda: True)
+    gateway._deserialize_map_client = SimpleNamespace(service_is_ready=lambda: True)
+
+    payload = gateway._map_manager_message()['payload']
+
+    assert not payload['canExtend']
+    assert 'graph identity' in payload['extendReason']
+
+
+def test_extend_rejects_graph_count_without_anchors_before_service_call(
+    gateway, tmp_path,
+):
+    _write_verified_bundle(tmp_path)
+    create_saved_map_metadata(str(tmp_path), 'office.yaml', 3)
+    _select_preview(gateway, tmp_path)
+    gateway._map_mode_name = lambda: 'mapping'
+    calls = []
+    gateway._deserialize_map_client = SimpleNamespace(
+        service_is_ready=lambda: True,
+        call_async=lambda request: calls.append(request),
+    )
+    completion = Future()
+
+    gateway._extend_saved_map({
+        'name': 'office.yaml', 'map_id': gateway._map_preview_map_id,
+        'x': 0.45, 'y': 0.45, 'yaw': 0.0,
+    }, completion)
+
+    assert 'no node identity anchors' in completion.result()['error']
+    assert not calls
+
+
 def test_graph_visualization_counts_pose_graph_nodes_only(gateway):
     gateway._on_slam_graph(SimpleNamespace(markers=[
         SimpleNamespace(ns='slam_toolbox', action=0),
@@ -374,6 +423,11 @@ def test_extend_map_deserializes_verified_graph_at_operator_pose(gateway, tmp_pa
     gateway._slam_graph_receipt = 1
     gateway._slam_graph_node_count = 3
     gateway._slam_graph_updated_at = NOW
+    gateway._slam_graph_nodes = [
+        {'id': 0, 'x': 0.1, 'y': 0.2},
+        {'id': 1, 'x': 1.0, 'y': 0.2},
+        {'id': 2, 'x': 1.5, 'y': 0.2},
+    ]
     gateway._maybe_finish_map_extend(5)
     assert not completion.done()
     assert len(home_requests) == 1
@@ -386,6 +440,91 @@ def test_extend_map_deserializes_verified_graph_at_operator_pose(gateway, tmp_pa
     assert gateway._exploration_home_pose == {
         'x': 0.45, 'y': 0.45, 'yaw': 0.5,
     }
+
+
+def test_extend_rejects_a_fresh_scan_far_from_the_selected_pose(gateway, tmp_path):
+    _write_verified_bundle(tmp_path)
+    _select_preview(gateway, tmp_path)
+    gateway._mode = 'simulation'
+    gateway._map_mode_name = lambda: 'mapping'
+    service_future = Future()
+    gateway._deserialize_map_client = SimpleNamespace(
+        service_is_ready=lambda: True,
+        call_async=lambda _request: service_future,
+    )
+    completion = Future()
+    gateway._extend_saved_map({
+        'name': 'office.yaml', 'map_id': gateway._map_preview_map_id,
+        'x': 0.45, 'y': 0.45, 'yaw': 0.5,
+    }, completion)
+    service_future.set_result(SimpleNamespace())
+    pending = gateway._map_extend_pending
+    gateway._last_seen['scan'] = NOW
+    gateway._last_seen['map_to_base'] = NOW
+    gateway._scan_receipt = 1
+    gateway._scan_stamp_ns = 100_000_000_001
+    pending['first_scan_stamp_ns'] = 100_000_000_001
+    gateway._slam_pose = {'x': 1.2, 'y': 1.2, 'yaw': -1.0}
+    gateway._slam_pose_stamp_ns = 100_000_000_001
+    gateway._map_base_stamp_ns = 100_000_000_001
+    gateway._slam_graph_receipt = 1
+    gateway._slam_graph_node_count = 3
+    gateway._slam_graph_nodes = [
+        {'id': 0, 'x': 0.1, 'y': 0.2},
+        {'id': 1, 'x': 1.0, 'y': 0.2},
+        {'id': 2, 'x': 1.5, 'y': 0.2},
+    ]
+    gateway._slam_graph_updated_at = NOW
+
+    gateway._maybe_finish_map_extend(5)
+
+    assert completion.done()
+    assert 'did not align with the selected pose' in completion.result()['error']
+    assert not gateway._map_extend_lockout
+
+
+def test_existing_graph_with_same_node_count_cannot_confirm_selected_bundle(
+    gateway, tmp_path,
+):
+    _write_verified_bundle(tmp_path)
+    _select_preview(gateway, tmp_path)
+    gateway._mode = 'simulation'
+    gateway._map_mode_name = lambda: 'mapping'
+    service_future = Future()
+    gateway._deserialize_map_client = SimpleNamespace(
+        service_is_ready=lambda: True,
+        call_async=lambda _request: service_future,
+    )
+    completion = Future()
+    gateway._extend_saved_map({
+        'name': 'office.yaml', 'map_id': gateway._map_preview_map_id,
+        'x': 0.45, 'y': 0.45, 'yaw': 0.5,
+    }, completion)
+    service_future.set_result(SimpleNamespace())
+    pending = gateway._map_extend_pending
+    gateway._last_seen['scan'] = NOW
+    gateway._last_seen['map_to_base'] = NOW
+    gateway._scan_receipt = 1
+    gateway._scan_stamp_ns = 100_000_000_001
+    pending['first_scan_stamp_ns'] = 100_000_000_001
+    gateway._slam_pose = {'x': 0.45, 'y': 0.45, 'yaw': 0.5}
+    gateway._slam_pose_stamp_ns = 100_000_000_001
+    gateway._map_base_stamp_ns = 100_000_000_001
+    gateway._slam_graph_receipt = 1
+    gateway._slam_graph_node_count = 3
+    gateway._slam_graph_nodes = [
+        {'id': 0, 'x': 0.1, 'y': 0.2},
+        {'id': 1, 'x': 1.0, 'y': 1.2},
+        {'id': 2, 'x': 1.5, 'y': 1.2},
+    ]
+    gateway._slam_graph_updated_at = NOW
+
+    gateway._maybe_finish_map_extend(5)
+    gateway._supervise_map_extend(NOW + 21.0)
+
+    assert 'did not confirm the selected saved pose graph' in completion.result()['error']
+    assert gateway._map_extend_lockout
+    assert gateway._exploration_home_pose is None
 
 
 def test_extend_map_rejects_legacy_or_tampered_bundle(gateway, tmp_path):
@@ -472,6 +611,15 @@ def test_failed_first_scan_alignment_allows_corrected_pose_retry(gateway, tmp_pa
         'x': 0.45, 'y': 0.45, 'yaw': 0.0,
     }, completion)
     service_future.set_result(SimpleNamespace())
+    gateway._slam_graph_receipt = 1
+    gateway._slam_graph_node_count = 3
+    gateway._slam_graph_nodes = [
+        {'id': 0, 'x': 0.1, 'y': 0.2},
+        {'id': 1, 'x': 1.0, 'y': 0.2},
+        {'id': 2, 'x': 1.5, 'y': 0.2},
+    ]
+    gateway._slam_graph_updated_at = NOW
+    gateway._maybe_finish_map_extend(5)
     gateway._supervise_map_extend(NOW + 21.0)
 
     assert 'correct the starting pose, and retry' in completion.result()['error']
@@ -508,14 +656,17 @@ def test_first_scan_cannot_confirm_restoration_without_saved_graph_nodes(
     gateway._map_base_stamp_ns = 100_000_000_001
     gateway._slam_graph_receipt = 1
     gateway._slam_graph_node_count = 1
+    gateway._slam_graph_nodes = [
+        {'id': 0, 'x': 0.1, 'y': 0.2},
+    ]
     gateway._slam_graph_updated_at = NOW
 
     gateway._maybe_finish_map_extend(5)
 
     assert not completion.done()
     gateway._supervise_map_extend(NOW + 21.0)
-    assert 'correct the starting pose, and retry' in completion.result()['error']
-    assert not gateway._map_extend_lockout
+    assert 'did not confirm the selected saved pose graph' in completion.result()['error']
+    assert gateway._map_extend_lockout
 
 
 def test_missing_pose_graph_is_rejected_before_service_call(gateway, tmp_path):
