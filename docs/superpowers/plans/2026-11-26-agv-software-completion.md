@@ -1,5 +1,153 @@
 # AGV Mecanum Software Completion Plan
 
+## Authoritative execution plan — 2026-11-29
+
+This section supersedes older status snapshots below. Their dated evidence is
+retained as history. Current design: [ORC K2 Autonomous AGV, Digital Twin &
+RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
+
+### Repository and execution strategy
+
+- Refreshed `origin/feat/dashboard-glass-redesign` with `git fetch origin
+  --prune`; current remote HEAD is `df3d8da2ba1a15c229c1572c56d9919dcca9d44c`.
+- Development is isolated in worktree `/workspace/work/phase1-audit` on
+  `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. The
+  primary `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
+  `d8ab4eb`; `android-integration` is untouched. No other uncommitted source
+  work was found in the isolated worktree before implementation.
+- Requirements remain unchanged. Codex Cloud owns software, available builds,
+  tests, debugging, review, and local-validation preparation. The owner runs
+  full Gazebo GUI/RViz scenarios on Ubuntu 24.04 / Jazzy. Do not block coding
+  on Cloud GPU/EGL/GUI restrictions or unrelated package-install limits.
+- Run supported ROS, firmware, Dashboard, static, unit, and integration checks
+  on the candidate SHA. Report exact results and any environment-blocked test;
+  never infer a pass. Do not run physical robot operations from Cloud.
+- Make focused reviewable commits at the milestones below. Do not force-push
+  or merge to `main` or `android-integration`. Prepare the verified local
+  runbook and exact commit/commands for each owner-validation handoff.
+
+### Current status
+
+| Workstream | Status | Current evidence / next gate |
+| --- | --- | --- |
+| Baseline audit | IMPLEMENTED | Code, plans, CI runs/artifacts, and confirmed gaps reconciled at `df3d8da`; latest focused Gazebo failures remain open with causes unproven. |
+| Digital Twin | NOT STARTED | Sensor-equivalent odometry, IMU, geometry provenance, and motion/scan acceptance gaps are documented. |
+| Shared operator API | IN PROGRESS | Owner approved exclusive lease and stop/cancel/disarm handoff; implementation is under way in an isolated worktree. |
+| RViz Control Center | IN PROGRESS | Confirmed real launch config-path defect is being fixed; no custom panel/session exists yet. |
+| Mode and map manager | NOT STARTED | Existing stop/relaunch flow is not the required in-app switch; serialized pose-graph extension needs validation. |
+| Autonomous navigation | NOT STARTED | Guarded proxy exists; latest Corner/Frontier failures and missing Stop-Wait state are documented. |
+| Autonomous mapping | NOT STARTED | Existing frontier selector/session exists; no unknown-start plus obstacle-wait acceptance. |
+| Auto Save and Return Home | NOT STARTED | Guarded optional paths exist; natural-completion integrated flow is not accepted. |
+| Simulation readiness | NOT STARTED | GitHub Actions remains enabled; complete local runbook and owner GUI evidence are pending. |
+| Physical readiness | BLOCKED | Manual/Wi-Fi/LiDAR/SLAM baseline is owner-reported; no Cloud physical operation or hardware acceptance. |
+| Release and Android handoff | NOT STARTED | Phase 1 only; Android implementation and branch merge are excluded. |
+
+Status vocabulary: NOT STARTED, IN PROGRESS, IMPLEMENTED, CLOUD TESTED,
+READY FOR LOCAL SIMULATION, LOCAL SIMULATION VERIFIED, HARDWARE VERIFIED,
+BLOCKED. Multiple evidence states may be recorded as prose, but do not promote
+a workstream to local or hardware verification without evidence from that
+environment.
+
+The builder-readiness review found that concurrent-client handoff behavior
+needed an owner decision. The owner approved one exclusive owner lease,
+read-only access for the non-owner, and an explicit handoff that stops motion,
+cancels the active mission, disarms, and requires the new owner to claim,
+arm, and issue a new command. Session loss or replacement also invalidates a
+mission; it must never auto-resume.
+
+### Implementation milestones
+
+1. **Shared operator API and authority.** Map current gateway command/service
+   boundaries; add a small ROS owner/command/state API and make Dashboard's
+   WebSocket and the new RViz panel adapters call the same gateway policy.
+   Preserve ESP32 final authority, existing drive leases, STOP/Arm/Disarm,
+   PS4 takeover, Collision Monitor, and guarded Nav2 proxy. A simultaneous
+   non-owner is read-only; explicit handoff stops, cancels, and disarms before
+   the new owner can explicitly arm and issue a fresh command. Add regression
+   coverage for Dashboard-only, RViz-only, handoff, replaced/lost owner,
+   reconnect, and manual-input focus loss. Commit once both adapters use the
+   shared authority and focused ROS checks pass.
+2. **RViz operator panel and profiles.** Implement the requested status,
+   diagnostics, Arm/Disarm/STOP, Manual/Auto, LiDAR, mapping/navigation/map,
+   mission, Home, and hold-to-drive controls using milestone 1's API. Keep
+   Mapping and Navigation configs map-fixed and top-down; correct the current
+   `navigation.rviz` package lookup. Add panel/API and launch tests. Commit a
+   runnable RViz-only operator slice and document its exact local launch.
+3. **Runtime mode and map manager.** Add serialized Create New/Extend Existing
+   map artifact validation, in-process Mapping <-> Localization/Navigation
+   transition, stop/cancel/disarm/rollback/readiness checks, Initial Pose,
+   AMCL gating, and exactly one map-to-odom publisher. Add failure/rollback,
+   stale goal/Home invalidation, pose-graph compatibility, and ownership tests.
+   Commit after supported builds and focused tests pass.
+4. **Mission-manager Stop-Wait-Auto-Resume.** Add observable wait/clearance/
+   resume states. Stop and settle the active Nav2 action before recovery can
+   move; retain the logical mission ID and original goal; prohibit Spin,
+   Backup, alternate frontiers, and detours while blocked. Resume only after
+   validated fresh clearance and all owner, drive, LiDAR, odometry, localization,
+   TF, Nav2, pause/STOP/fault checks pass. Preserve genuine progress failure
+   behavior outside the intentional wait. Add unit/integration regressions for
+   both successful same-goal resume and every non-resume cause. No threshold
+   is weakened to make a test pass.
+5. **Unknown-start exploration and natural completion.** Start without manual
+   seed; validate stationary observations, pose, and TF; record Home; choose
+   safe reachable frontiers; keep blocked/canceled/paused/fault outcomes
+   distinct. On natural completion only, validate and save occupancy plus pose
+   graph/metadata, validate Home and a known-free route, then Return Home under
+   the same wait policy. Add tests proving other terminal states never
+   auto-save-and-return. Commit after the Cloud-supported ROS/integration
+   checks pass.
+6. **Production-equivalent Digital Twin sensors.** Preserve four Mecanum
+   wheels. Add simulated outputs for the two production encoder channels and
+   IMU interface; have autonomy consume only those sensors and keep ground
+   truth evaluation-only. Reconcile LiDAR frame/scan/occlusion and collision
+   geometry using available evidence; mark unmeasured dimensions, mass,
+   extrinsics, bias, and noise provisional. Do not invent calibration. Add
+   unit/static checks and acceptance instrumentation for forward/reverse,
+   strafe, rotation, diagonal, odometry error, scan alignment, and occlusion.
+7. **Simulation scenarios and runbook.** Reuse existing worlds/scripts; add
+   the dynamic-obstacle Stop-Wait, unknown-space exploration, saved-map
+   localization, Extend Existing, mode-switch, and auto-save/Return Home
+   scenarios. Keep the existing GitHub Actions gates. Run supported headless
+   checks in Cloud only when dependencies are available; full GUI/interactive
+   execution is owner-local. Verify every pull/build/launch/test/recording
+   command against implemented files before publishing the runbook.
+8. **Review and release preparation.** Run focused checks after each change,
+   then the supported subsystem regressions at each candidate. Review the
+   combined diff for ownership/safety bypasses and stale status text. Deliver
+   exact branch/SHA, commit, file/dependency list, commands, scenario steps,
+   expected behavior, thresholds, bag/log collection, Cloud results, local
+   pending checks, and blockers. Do not declare simulation acceptance until
+   local evidence arrives; hardware remains a separate supervised gate.
+
+### Acceptance evidence at the refreshed baseline
+
+- ROS CI run `45973997659` at `df3d8da`: PASS, 10 packages, 747 tests,
+  0 errors/failures, 4 cppcheck skips.
+- Focused Gazebo run `45973997742` at `df3d8da`: FAIL. Corner goal 1 passed;
+  goal 2 was rejected with no reason captured. Frontier timed out before an
+  action/goal/motion was recorded and logged Nav2 lifecycle service timeouts.
+  Root causes remain undetermined.
+- Dashboard/Firmware run `45959308268` at older SHA `678a493`: PASS; not a
+  candidate-SHA gate. Current same-revision full Gazebo and end-to-end
+  simulation acceptance are not established.
+- Owner reports Manual Control, Wi-Fi, LiDAR, and SLAM map generation working,
+  with previous straight-line drift no longer observed. Auto Navigation,
+  Auto Mapping, calibration, and complete physical safety acceptance remain
+  unverified. No physical action was taken in this audit.
+
+### Local simulation handoff checklist
+
+For each milestone marked READY FOR LOCAL SIMULATION, attach the exact branch
+and SHA; changed files/dependencies; verified `git pull` and build commands;
+implemented Gazebo GUI/RViz commands and parameters; ordered test steps;
+expected state/pose/map behavior and acceptance criteria; `ros2 bag` and log
+collection commands; tests actually run in Cloud; local-only tests; and known
+limitations. The owner should return the tested SHA plus logs, screenshots,
+bags, and observed behavior. Do not invent launch names or claim a scenario
+passed until its evidence is reviewed.
+
+---
+
 ## Current execution checklist — 2026-11-27
 
 ### Local observations — 2026-11-27
