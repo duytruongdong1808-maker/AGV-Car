@@ -94,6 +94,23 @@ def _dashboard_gateway(context):
         raise ValueError(
             'exploration requires positive clearance and an installed behavior tree'
         )
+    runtime_mode_manager_value = value('runtime_mode_manager_enabled').strip().lower()
+    if runtime_mode_manager_value not in {'true', 'false'}:
+        raise ValueError("runtime_mode_manager_enabled must be 'true' or 'false'")
+    runtime_topology_sim_value = value('runtime_topology_sim').strip().lower()
+    runtime_topology_use_sim_time_value = value(
+        'runtime_topology_use_sim_time',
+    ).strip().lower()
+    if runtime_topology_sim_value not in {'true', 'false'}:
+        raise ValueError("runtime_topology_sim must be 'true' or 'false'")
+    if runtime_topology_use_sim_time_value not in {'true', 'false'}:
+        raise ValueError("runtime_topology_use_sim_time must be 'true' or 'false'")
+    runtime_timeout = float(value('runtime_topology_readiness_timeout'))
+    if not math.isfinite(runtime_timeout) or runtime_timeout <= 0.0:
+        raise ValueError('runtime_topology_readiness_timeout must be positive and finite')
+    motion_model = value('runtime_topology_nav_motion_model').strip()
+    if motion_model not in {'default', 'Omni', 'DiffDrive'}:
+        raise ValueError('runtime_topology_nav_motion_model is unsupported')
 
     node = Node(
         package='vehicle_dashboard_gateway',
@@ -118,6 +135,11 @@ def _dashboard_gateway(context):
             'explore_clearance_m': clearance,
             'explore_start_footprint_half_length_m': start_footprint[0],
             'explore_start_footprint_half_width_m': start_footprint[1],
+            'runtime_mode_manager_enabled': runtime_mode_manager_value == 'true',
+            'runtime_topology_sim': runtime_topology_sim_value == 'true',
+            'runtime_topology_use_sim_time': runtime_topology_use_sim_time_value == 'true',
+            'runtime_topology_readiness_timeout': runtime_timeout,
+            'runtime_topology_nav_motion_model': motion_model,
         }],
     )
     return [node]
@@ -152,6 +174,11 @@ def generate_launch_description():
             default_value=os.path.join(navigation_share, 'config', 'exploration_nav.xml'),
         ),
         DeclareLaunchArgument('explore_clearance_m', default_value=''),
+        DeclareLaunchArgument('runtime_mode_manager_enabled', default_value='false'),
+        DeclareLaunchArgument('runtime_topology_sim', default_value='true'),
+        DeclareLaunchArgument('runtime_topology_use_sim_time', default_value='true'),
+        DeclareLaunchArgument('runtime_topology_readiness_timeout', default_value='60.0'),
+        DeclareLaunchArgument('runtime_topology_nav_motion_model', default_value='default'),
         DeclareLaunchArgument(
             'robot_params_file',
             default_value=os.path.join(

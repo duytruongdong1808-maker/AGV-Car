@@ -93,6 +93,9 @@ private:
   QString current_mode_;
   QString current_drive_mode_;
   QString map_manager_mode_;
+  QString runtime_mode_;
+  QString runtime_mode_status_;
+  QString runtime_mode_reason_;
   QString preview_map_name_;
   QString preview_map_id_;
   QString preview_status_;
@@ -105,6 +108,8 @@ private:
   bool map_can_extend_{false};
   bool map_can_load_{false};
   bool map_can_set_initial_pose_{false};
+  bool runtime_mode_enabled_{false};
+  bool runtime_mode_requires_mapping_restart_{false};
   bool read_only_{true};
   bool alignment_pose_valid_{false};
   double alignment_x_{0.0};
@@ -137,6 +142,8 @@ private:
   QPushButton * extend_map_button_{};
   QPushButton * preview_map_button_{};
   QLabel * map_preview_label_{};
+  QLabel * runtime_mode_label_{};
+  QPushButton * switch_map_mode_button_{};
   QComboBox * saved_map_combo_{};
   QPushButton * set_initial_pose_button_{};
   QDoubleSpinBox * pose_x_{};

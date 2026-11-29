@@ -35,6 +35,11 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
         'explore_clearance_m': '',
         'explore_auto_save_on_complete': 'true',
         'explore_return_home_on_complete': 'false',
+        'runtime_mode_manager_enabled': 'true',
+        'runtime_topology_sim': 'true',
+        'runtime_topology_use_sim_time': 'true',
+        'runtime_topology_readiness_timeout': '75.0',
+        'runtime_topology_nav_motion_model': 'Omni',
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
         'nav2_params_file': str(
             REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
@@ -81,6 +86,11 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert params['explore_start_footprint_half_width_m'] == pytest.approx(
         start_footprint['half_width'],
     )
+    assert params['runtime_mode_manager_enabled'] is True
+    assert params['runtime_topology_sim'] is True
+    assert params['runtime_topology_use_sim_time'] is True
+    assert params['runtime_topology_readiness_timeout'] == pytest.approx(75.0)
+    assert params['runtime_topology_nav_motion_model'] == 'Omni'
 
 
 def test_auto_return_home_requires_robot_exploration_mode():
@@ -99,6 +109,11 @@ def test_auto_return_home_requires_robot_exploration_mode():
         'explore_clearance_m': '',
         'explore_auto_save_on_complete': 'false',
         'explore_return_home_on_complete': 'true',
+        'runtime_mode_manager_enabled': 'false',
+        'runtime_topology_sim': 'true',
+        'runtime_topology_use_sim_time': 'true',
+        'runtime_topology_readiness_timeout': '60.0',
+        'runtime_topology_nav_motion_model': 'default',
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
         'nav2_params_file': str(
             REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'

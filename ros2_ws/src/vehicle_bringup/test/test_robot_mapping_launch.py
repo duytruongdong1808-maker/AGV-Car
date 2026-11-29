@@ -45,6 +45,9 @@ def _context(**overrides):
         'slam': 'true', 'explore': 'false', 'map': '', 'readiness_timeout': '60.0',
         'explore_auto_save_on_complete': 'false',
         'explore_return_home_on_complete': 'false',
+        'runtime_mode_manager': 'false',
+        'runtime_topology_readiness_timeout': '60.0',
+        'runtime_topology_nav_motion_model': 'default',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
     return context
@@ -136,7 +139,7 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     }]
     assert 'twist_mux' not in nodes
     assert 'drive_bridge' not in nodes
-    assert 'return_home' not in nodes
+    assert isinstance(nodes['return_home']['condition'], mapping_module.UnlessCondition)
     scan = nodes['scan_node']['parameters'][0]
     assert (scan['host'], scan['port'], scan['frame_id']) == ('127.0.0.1', 8769, 'lidar_link')
     assert scan['mirror_scan'] is False
@@ -258,6 +261,27 @@ def test_saved_map_localization_loads_amcl_without_starting_slam(tmp_path, mappi
     assert dict(navigation[1]['launch_arguments'])['slam'] == 'false'
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     assert nodes['return_home']['parameters'][0]['localization_mode'] == 'amcl'
+
+
+def test_runtime_mode_manager_leaves_mode_authority_to_child_topology(mapping_module):
+    actions = _actions(mapping_module, _context(
+        runtime_mode_manager='true', drive='true', nav2='false',
+        slam='true', rviz='true', explore='true',
+    ))
+    includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
+    gateway = _gateway_arguments(actions)
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+
+    assert not any('slam_params_file' in args or 'map' in args for args in includes)
+    assert any(args.get('use_sim_time') == 'false' for args in includes)
+    assert gateway['runtime_mode_manager_enabled'] == 'true'
+    assert gateway['runtime_topology_sim'] == 'false'
+    assert gateway['runtime_topology_use_sim_time'] == 'false'
+    assert gateway['runtime_topology_readiness_timeout'] == '60.0'
+    assert gateway['runtime_topology_nav_motion_model'] == 'default'
+    assert 'return_home' not in nodes
+    rviz = next(args for kind, args in actions if kind == 'node' and args['package'] == 'rviz2')
+    assert rviz['arguments'][1].endswith('vehicle_navigation/rviz/navigation.rviz')
 
 
 def test_localization_requires_existing_map_and_image(tmp_path, mapping_module):

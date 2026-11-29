@@ -65,6 +65,34 @@ Estimate** after the map appears; loading the map and setting the pose do not
 send a movement goal. Nav2 goals remain rejected until the live robot and
 navigation readiness checks also pass.
 
+### Runtime Mapping and Localization control
+
+The runtime Control Center keeps the simulation base, Dashboard gateway, saved
+map preview, and RViz alive while replacing the mutually exclusive SLAM or
+map-server/AMCL plus Nav2 topology. Mapping/Localization switching is opt-in;
+the default launch paths above still select one topology at startup.
+
+```bash
+ros2 launch vehicle_bringup runtime_control_center.launch.py
+```
+
+For the physical robot, enable the runtime manager on the persistent base. The
+operator panel starts in Mapping and can switch to Localization after choosing
+a saved map and setting the robot's current map-frame position and yaw in RViz.
+
+```bash
+ros2 launch vehicle_bringup robot_mapping.launch.py \
+  robot_host:=<robot IP> drive:=true nav2:=false runtime_mode_manager:=true
+```
+
+Every transition stops and cancels motion, selects Manual, and disarms the
+physical drive before replacing the topology. The gateway keeps motion
+interlocked until it confirms exactly one `map -> odom` authority, a fresh map,
+LiDAR, odometry and TF, active Nav2, and AMCL when entering Localization. A
+failed transition stays stopped and disarmed and requires an explicit restart
+or recovery action. RViz/Dashboard simulation acceptance is pending the owner's
+local Ubuntu 24.04 / Jazzy run.
+
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `robot_host` | `orc-k2.local` | Robot IP or name (use the IP without mDNS) |
@@ -79,6 +107,7 @@ navigation readiness checks also pass.
 | `maps_directory` | `~/maps` | Where the dashboard's Save map writes |
 | `explore_auto_save_on_complete` | `false` | Save the map and SLAM pose graph after Auto Mapping finds no reachable frontiers |
 | `explore_return_home_on_complete` | `false` | Optional real-robot return after gateway checks Home, connectivity and a known-free Nav2 path |
+| `runtime_mode_manager` | `false` | On `robot_mapping.launch.py`, keep the base/gateway alive and enable RViz Mapping/Localization switching; requires `drive:=true`, `gateway:=true`, `nav2:=false` |
 | `gateway`, `rviz` | `true` | Start the dashboard gateway / RViz |
 
 See `vehicle_robot_link/README.md` and the root README section "Real robot over

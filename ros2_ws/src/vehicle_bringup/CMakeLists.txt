@@ -39,6 +39,14 @@ if(BUILD_TESTING)
     test/test_robot_mapping_launch.py
   )
   ament_add_pytest_test(
+    test_runtime_topology_launch
+    test/test_runtime_topology_launch.py
+  )
+  ament_add_pytest_test(
+    test_runtime_control_center_launch
+    test/test_runtime_control_center_launch.py
+  )
+  ament_add_pytest_test(
     test_bringup_validation
     test/test_bringup_validation.py
   )

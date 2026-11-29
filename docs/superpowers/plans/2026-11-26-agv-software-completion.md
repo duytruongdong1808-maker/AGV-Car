@@ -35,7 +35,7 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 | Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6c6c7b6`. Gazebo and motion-fidelity acceptance remain pending. |
 | Shared operator API | IN PROGRESS | ROS lease services, server-held Dashboard lease, and RViz client are implemented in `474b708` and `7f527ea`; Dashboard checks and Jazzy CI pass. Owner handoff scenarios remain gates. |
 | RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6c6c7b6`. Local RViz runtime remains a gate. |
-| Mode and map manager | IN PROGRESS | This candidate implements operator-pose graph restoration, graph compatibility evidence, and saved-map preview; Mapping/Localization mode switching remains open. Awaiting same-SHA Jazzy CI and owner-run simulation. |
+| Mode and map manager | IN PROGRESS | Operator-pose graph restoration and opt-in runtime Mapping/Localization switching are implemented with identity checks and stopped/disarmed readiness gates. Same-SHA Jazzy CI and owner-run simulation remain gates. |
 | Autonomous navigation | IN PROGRESS | Guarded proxy exists; mission-held Stop-Wait-Auto-Resume and the historical Corner/Frontier causes remain open. |
 | Autonomous mapping | IN PROGRESS | Frontier selector/session and Auto Save/Return Home paths exist; unknown-start exploration and obstacle-wait acceptance remain open. |
 | Auto Save and Return Home | IN PROGRESS | Guarded optional flow exists; natural-completion integrated acceptance and Home recovery remain open. |
@@ -75,6 +75,21 @@ wire-contract regression against the installed Jazzy interfaces. Cloud has no
 `/opt/ros/jazzy` or `colcon`; this workflow must confirm the installed package
 contract on the candidate SHA. Local simulation acceptance is pending the
 owner's Ubuntu 24.04 / Jazzy run.
+
+### Current implementation update — runtime mode control
+
+The opt-in runtime Control Center now leaves the base, gateway, map preview,
+and RViz running while a supervisor stops the old child topology before
+starting either Mapping or saved-map Localization/Nav2. Physical mode is
+available through `robot_mapping.launch.py runtime_mode_manager:=true`; the
+simulation Control Center is `runtime_control_center.launch.py`. Mode changes
+first cancel navigation/Auto Mapping, stop velocity, select Manual, and
+disarm. The new topology stays motion-interlocked until it is the sole
+`map -> odom` publisher and fresh map, scan, odometry, TF, controller/drive,
+Nav2 lifecycle, and AMCL state (for Localization) pass the readiness checks.
+Unexpected child exit latches a fault; recovery requires an explicit Mapping
+restart. Same-SHA Jazzy build/test and owner-run simulation verification remain
+pending.
 
 Status vocabulary: NOT STARTED, IN PROGRESS, IMPLEMENTED, CLOUD TESTED,
 READY FOR LOCAL SIMULATION, LOCAL SIMULATION VERIFIED, HARDWARE VERIFIED,

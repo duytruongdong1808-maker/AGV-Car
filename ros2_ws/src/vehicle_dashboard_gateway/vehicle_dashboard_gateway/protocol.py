@@ -74,6 +74,48 @@ def validate_command(message: Any) -> dict[str, Any]:
             raise ProtocolError('name must be a map filename')
         return {'type': kind, 'requestId': request_id, 'name': name}
 
+    if kind == 'switch_map_mode':
+        mode = message.get('mode')
+        if mode == 'mapping':
+            _exact_keys(message, {'type', 'requestId', 'mode'})
+            return {'type': kind, 'requestId': request_id, 'mode': mode}
+        if mode != 'localization':
+            raise ProtocolError('mode must be mapping or localization')
+        _exact_keys(message, {
+            'type', 'requestId', 'mode', 'name', 'map_id', 'x', 'y', 'yaw',
+        })
+        name = message['name']
+        if (
+            not isinstance(name, str)
+            or not name
+            or len(name) > 255
+            or name != name.strip()
+            or '/' in name
+            or '\\' in name
+            or not name.lower().endswith('.yaml')
+        ):
+            raise ProtocolError('name must be a map YAML filename')
+        map_id = message['map_id']
+        try:
+            valid_map_id = map_id == '' or (
+                isinstance(map_id, str) and str(uuid.UUID(map_id)) == map_id
+            )
+        except (ValueError, AttributeError):
+            valid_map_id = False
+        if not valid_map_id:
+            raise ProtocolError('map_id must be empty or a canonical map UUID')
+        values = {name: _finite(message[name], name) for name in ('x', 'y', 'yaw')}
+        if not -math.pi <= values['yaw'] <= math.pi:
+            raise ProtocolError('yaw must be within [-pi, pi]')
+        return {
+            'type': kind,
+            'requestId': request_id,
+            'mode': mode,
+            'name': name,
+            'map_id': map_id,
+            **values,
+        }
+
     if kind == 'preview_map':
         _exact_keys(message, {'type', 'requestId', 'name'})
         name = message['name']

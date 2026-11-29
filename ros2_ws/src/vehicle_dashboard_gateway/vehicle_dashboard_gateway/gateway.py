@@ -58,6 +58,7 @@ from .safety import TransformStampTracker
 from .security import load_json_object
 from .transforms import try_laser_scan_to_points
 from .protocol import ProtocolError, validate_command
+from .runtime_mode import RuntimeModeSupervisor
 from .web_server import DashboardWebServer
 
 
@@ -71,6 +72,8 @@ SLAM_GRAPH_VISUALIZATION_MAX_AGE = 15.0
 SLAM_RESTORE_POSITION_TOLERANCE_M = 0.5
 SLAM_RESTORE_YAW_TOLERANCE_RAD = 0.349
 SLAM_GRAPH_ANCHOR_TOLERANCE_M = 0.5
+RUNTIME_MODE_STOP_TIMEOUT_S = 5.0
+RUNTIME_MODE_DISARM_TIMEOUT_S = 3.0
 EXPLORATION_NAV2_LIFECYCLE_NODES = (
     'controller_server', 'smoother_server', 'planner_server', 'route_server',
     'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
@@ -83,6 +86,11 @@ class DashboardGateway(Node):
         super().__init__('vehicle_dashboard_gateway')
         self.declare_parameter('static_directory', '')
         self.declare_parameter('robot_mode', 'simulation')
+        self.declare_parameter('runtime_mode_manager_enabled', False)
+        self.declare_parameter('runtime_topology_sim', True)
+        self.declare_parameter('runtime_topology_use_sim_time', True)
+        self.declare_parameter('runtime_topology_readiness_timeout', 60.0)
+        self.declare_parameter('runtime_topology_nav_motion_model', 'default')
         self.declare_parameter('max_lidar_points', 360)
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
@@ -100,6 +108,29 @@ class DashboardGateway(Node):
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._runtime_mode_enabled = bool(
+            self.get_parameter('runtime_mode_manager_enabled').value
+        )
+        self._runtime_mode_supervisor: RuntimeModeSupervisor | None = None
+        self._runtime_mode_status = 'starting' if self._runtime_mode_enabled else 'unavailable'
+        self._runtime_mode_reason: str | None = None
+        self._runtime_mode_transition: dict[str, Any] | None = None
+        self._runtime_mode_current: str | None = None
+        self._runtime_topology_sim = bool(self.get_parameter('runtime_topology_sim').value)
+        self._runtime_topology_use_sim_time = bool(
+            self.get_parameter('runtime_topology_use_sim_time').value
+        )
+        self._runtime_topology_readiness_timeout = float(
+            self.get_parameter('runtime_topology_readiness_timeout').value
+        )
+        if (
+            not math.isfinite(self._runtime_topology_readiness_timeout)
+            or self._runtime_topology_readiness_timeout <= 0.0
+        ):
+            raise ValueError('runtime topology readiness timeout must be positive and finite')
+        self._runtime_topology_nav_motion_model = str(
+            self.get_parameter('runtime_topology_nav_motion_model').value
+        )
         self._operator_sessions = OperatorSession(
             float(self.get_parameter('operator_lease_timeout').value)
         )
@@ -295,7 +326,7 @@ class DashboardGateway(Node):
         self._nav2_lifecycle_clients = {
             name: self.create_client(GetState, f'/{name}/get_state')
             for name in EXPLORATION_NAV2_LIFECYCLE_NODES
-        } if self._explore_enabled else {}
+        } if self._explore_enabled or self._runtime_mode_enabled else {}
         self._nav2_lifecycle_pending: dict[str, Any] = {}
         self._nav2_lifecycle_requested_at: dict[str, float] = {}
         self._nav2_lifecycle_states: dict[str, bool] = {}
@@ -405,6 +436,19 @@ class DashboardGateway(Node):
             session_dispatch=self._dispatch_dashboard,
         )
         self._web.start()
+        if self._runtime_mode_enabled:
+            self._runtime_mode_supervisor = RuntimeModeSupervisor(
+                sim=self._runtime_topology_sim,
+                use_sim_time=self._runtime_topology_use_sim_time,
+                real_robot=self._mode == 'robot',
+                explore=self._explore_enabled,
+                readiness_timeout=self._runtime_topology_readiness_timeout,
+                nav_motion_model=self._runtime_topology_nav_motion_model,
+            )
+            self._runtime_mode_reason = 'preparing the initial Mapping topology'
+            self._runtime_mode_transition = self._new_runtime_mode_transition(
+                'mapping', startup=True,
+            )
         if self._lidar_link is not None:
             threading.Thread(target=self._lidar_worker, daemon=True).start()
         self.get_logger().info('Dashboard gateway is listening on loopback only.')
@@ -576,6 +620,7 @@ class DashboardGateway(Node):
         ):
             self._queue_operator_release()
         self._advance_operator_release(now)
+        self._supervise_runtime_mode_transition(now)
 
         payload = self.snapshot()
         payload.pop('map', None)
@@ -1201,6 +1246,11 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        runtime_error = self._runtime_mode_command_error(kind)
+        if runtime_error is not None:
+            return {'error': runtime_error}
+        if kind == 'switch_map_mode':
+            return self._switch_runtime_mode(command, completion)
         if (
             getattr(self, '_map_load_pending', None) is not None
             and kind in {
@@ -1464,6 +1514,495 @@ class DashboardGateway(Node):
             return None
         return {'error': 'unsupported command'}
 
+    def _runtime_mode_command_error(self, kind: str) -> str | None:
+        if not getattr(self, '_runtime_mode_enabled', False):
+            return None
+        if getattr(self, '_runtime_mode_status', 'fault') == 'ready':
+            return None
+        if kind in {
+            'soft_stop', '_disconnect_stop', 'drive_disarm', 'switch_map_mode',
+            'cancel_navigation', 'cancel_exploration', 'cancel_return_home',
+            '_operator_release',
+        }:
+            return None
+        reason = getattr(self, '_runtime_mode_reason', None)
+        return 'runtime topology is not ready' + (f': {reason}' if reason else '')
+
+    def _new_runtime_mode_transition(
+        self,
+        mode: str,
+        *,
+        startup: bool = False,
+        completion: Future[dict[str, Any]] | None = None,
+        map_path: str = '',
+        initial_pose: tuple[float, float, float] | None = None,
+    ) -> dict[str, Any]:
+        now = time.monotonic()
+        return {
+            'mode': mode,
+            'startup': startup,
+            'completion': completion,
+            'map_path': map_path,
+            'initial_pose': initial_pose,
+            'stage': 'stopping',
+            'stage_started_at': now,
+            'stop_deadline': now + RUNTIME_MODE_STOP_TIMEOUT_S,
+            'stop_started': False,
+            'disarm_future': None,
+            'disarm_attempt_at': -math.inf,
+            'disarm_requested_at': None,
+            'disarm_deadline': now + RUNTIME_MODE_DISARM_TIMEOUT_S,
+            'disarm_completed': False,
+            'worker': None,
+            'readiness_started_at': None,
+            'baseline': None,
+            'failure': None,
+        }
+
+    def _switch_runtime_mode(
+        self,
+        command: dict[str, Any],
+        completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        if (
+            not getattr(self, '_runtime_mode_enabled', False)
+            or getattr(self, '_runtime_mode_supervisor', None) is None
+        ):
+            return {
+                'error': 'runtime mode switching is unavailable; '
+                'start the Control Center topology',
+            }
+        if getattr(self, '_runtime_mode_transition', None) is not None:
+            return {'error': 'a runtime mode transition is already in progress'}
+        status = getattr(self, '_runtime_mode_status', 'fault')
+        if status not in {'ready', 'fault'}:
+            return self._runtime_mode_command_error('switch_map_mode') or {
+                'error': 'runtime topology is not ready',
+            }
+        target = command.get('mode')
+        if target not in {'mapping', 'localization'}:
+            return {'error': 'mode must be mapping or localization'}
+        current = self._map_mode_name()
+        reset_extension = bool(
+            getattr(self, '_map_extend_lockout', False) and target == 'mapping'
+        )
+        if status == 'ready' and current == target and not reset_extension:
+            return {}
+        if (
+            status == 'ready'
+            and current not in {'mapping', 'localization'}
+            and not reset_extension
+        ):
+            return {'error': 'cannot switch while map-to-odom authority is unknown'}
+        if getattr(self, '_map_extend_lockout', False) and not reset_extension:
+            return {'error': 'restart Mapping to clear the uncertain extension state'}
+        if any((
+            getattr(self, '_map_load_pending', None) is not None,
+            getattr(self, '_map_preview_pending', None) is not None,
+            getattr(self, '_map_extend_pending', None) is not None,
+            getattr(self, '_operator_release_completion', None) is not None
+            and not self._operator_release_completion.done(),
+        )):
+            return {'error': 'finish map operations and operator handoff before switching modes'}
+        map_save = getattr(self, '_map_save_pending', None)
+        if map_save is not None and not map_save[1].done():
+            return {'error': 'wait for the map save to finish before switching modes'}
+
+        map_path = ''
+        initial_pose = None
+        if target == 'localization':
+            selected_name = command.get('name')
+            selected_id = command.get('map_id')
+            if (
+                self._map_preview_status != 'ready'
+                or selected_name != self._map_preview_loaded_name
+                or selected_id != (self._map_preview_map_id or '')
+            ):
+                return {'error': 'preview the selected map before switching to Localization'}
+            map_path = resolve_saved_map(self._maps_directory, selected_name)
+            bundle = resolve_saved_map_bundle(self._maps_directory, selected_name)
+            if map_path is None or bundle is None:
+                return {'error': 'selected map bundle is no longer valid; preview it again'}
+            if bundle['map_id'] != selected_id:
+                return {
+                    'error': 'saved map changed after preview; '
+                    'preview it again before switching',
+                }
+            pose_error = self._map_extend_pose_error(command)
+            if pose_error is not None:
+                return {'error': pose_error}
+            initial_pose = (float(command['x']), float(command['y']), float(command['yaw']))
+        if not completion.set_running_or_notify_cancel():
+            return {'error': 'mode switch request was canceled'}
+
+        self._runtime_mode_status = 'stopping'
+        self._runtime_mode_reason = 'stopping motion and disarming before topology change'
+        self._runtime_mode_transition = self._new_runtime_mode_transition(
+            target,
+            startup=False,
+            completion=completion,
+            map_path=str(map_path) if map_path else '',
+            initial_pose=initial_pose,
+        )
+        self._runtime_mode_transition['clear_extend_lockout_on_ready'] = reset_extension
+        return None
+
+    def _supervise_runtime_mode_transition(self, now: float) -> None:
+        supervisor = getattr(self, '_runtime_mode_supervisor', None)
+        if supervisor is None:
+            return
+        transition = getattr(self, '_runtime_mode_transition', None)
+        if transition is None:
+            state = supervisor.snapshot()
+            if state['state'] == 'fault' and self._runtime_mode_status == 'ready':
+                self._runtime_mode_status = 'fault'
+                self._runtime_mode_reason = state['reason'] or 'runtime topology failed'
+                self._trip_runtime_mode_fault(self._runtime_mode_reason)
+            return
+
+        stage = transition['stage']
+        if stage == 'stopping':
+            if not transition['stop_started']:
+                transition['stop_started'] = True
+                self._begin_runtime_mode_stop(transition)
+            if self._mode == 'robot':
+                disarm_error = self._runtime_mode_disarm_status(transition, now)
+                if disarm_error is not None:
+                    self._fail_runtime_mode_transition(transition, disarm_error)
+                    return
+                disarmed = transition['disarm_completed'] and self._robot_disarmed_fresh(
+                    transition, now,
+                )
+            else:
+                disarmed = True
+            if disarmed and self._runtime_mode_motion_settled(now):
+                transition['stage'] = 'launching'
+                transition['stage_started_at'] = now
+                self._runtime_mode_reason = f'starting {transition["mode"]} topology'
+                self._start_runtime_topology_worker(transition, 'launch')
+                return
+            if now >= transition['stop_deadline']:
+                self._fail_runtime_mode_transition(
+                    transition,
+                    'navigation stop, goal cancellation, or drive disarm did not settle',
+                )
+            return
+
+        worker = transition.get('worker')
+        if worker is None and stage == 'ready':
+            outcome = {}
+        elif worker is None or not worker.done():
+            if (
+                stage == 'ready'
+                and transition['readiness_started_at'] is not None
+                and now - transition['readiness_started_at']
+                > self._runtime_topology_readiness_timeout
+            ):
+                self._fail_runtime_mode_transition(
+                    transition, 'runtime topology readiness timed out', cleanup=True,
+                )
+            return
+        else:
+            try:
+                outcome = worker.result()
+            except Exception as exc:
+                outcome = {'error': str(exc)}
+        if stage == 'launching':
+            if outcome.get('error'):
+                message = 'failed to start {} topology: {}'.format(
+                    transition['mode'], outcome['error'],
+                )
+                self._fail_runtime_mode_transition(
+                    transition, message,
+                )
+                return
+            transition['baseline'] = self._runtime_mode_sensor_baseline()
+            transition['readiness_started_at'] = now
+            transition['stage'] = 'ready'
+            transition['worker'] = None
+            self._runtime_mode_status = 'starting'
+            self._runtime_mode_reason = f'verifying {transition["mode"]} topology readiness'
+            return
+        if stage == 'cleanup':
+            if outcome.get('error'):
+                transition['failure'] += f'; cleanup failed: {outcome["error"]}'
+            self._finish_runtime_mode_transition(transition, transition['failure'])
+            return
+        if stage == 'ready':
+            state = supervisor.snapshot()
+            if state['state'] != 'starting' or state['mode'] != transition['mode']:
+                reason = state['reason'] or 'runtime topology exited before readiness'
+                self._fail_runtime_mode_transition(
+                    transition, reason, cleanup=True,
+                )
+                return
+            if outcome.get('error'):
+                self._fail_runtime_mode_transition(
+                    transition, f'runtime topology exited: {outcome["error"]}', cleanup=True,
+                )
+                return
+            error = self._runtime_mode_readiness_error(transition, now)
+            if error is not None:
+                self._runtime_mode_reason = error
+                if (
+                    transition['readiness_started_at'] is not None
+                    and now - transition['readiness_started_at']
+                    > self._runtime_topology_readiness_timeout
+                ):
+                    self._fail_runtime_mode_transition(
+                        transition, f'runtime topology readiness timed out: {error}', cleanup=True,
+                    )
+                return
+            if not supervisor.mark_ready(transition['mode']):
+                self._fail_runtime_mode_transition(
+                    transition, 'runtime topology changed before readiness was confirmed',
+                    cleanup=True,
+                )
+                return
+            self._runtime_mode_current = transition['mode']
+            self._runtime_mode_status = 'ready'
+            self._runtime_mode_reason = None
+            if transition.get('clear_extend_lockout_on_ready'):
+                self._map_extend_lockout = False
+            self._finish_runtime_mode_transition(transition, None)
+
+    def _begin_runtime_mode_stop(self, transition: dict[str, Any]) -> None:
+        self._cancel_auto_return_home('runtime mode transition')
+        self._invalidate_exploration('runtime mode transition')
+        self._mode_canceled_goals.update(self._motion_pending)
+        self._teleop.watchdog.stop(force=True)
+        self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        self._drive_auto_publisher.publish(Bool(data=False))
+        if self.drive_mode != 'manual':
+            self._change_drive_mode('manual')
+        elif self._mode == 'robot':
+            self._stop_robot_motion()
+        if self._goal_handle is not None and self._navigation.state == 'active':
+            self._handle_command(
+                {'type': 'cancel_navigation', 'requestId': 'runtime-mode'}, Future(),
+            )
+        if self._mode == 'robot':
+            transition['disarm_attempt_at'] = -math.inf
+
+    def _runtime_mode_disarm_status(
+        self,
+        transition: dict[str, Any],
+        now: float,
+    ) -> str | None:
+        future = transition['disarm_future']
+        if future is not None and future.done():
+            try:
+                response = future.result()
+                if not response.success:
+                    return response.message or 'drive disarm request failed'
+                transition['disarm_completed'] = True
+            except Exception as exc:
+                return f'drive disarm request failed: {exc}'
+            transition['disarm_future'] = None
+        if transition['disarm_completed']:
+            return None
+        if now - transition['disarm_attempt_at'] < 0.5:
+            return None
+        if now >= transition['disarm_deadline']:
+            return 'drive disarm service did not become ready'
+        client = getattr(self, '_drive_control', None)
+        if client is None or not client.service_is_ready():
+            return None
+        try:
+            transition['disarm_attempt_at'] = now
+            transition['disarm_requested_at'] = now
+            transition['disarm_future'] = client.call_async(SetBool.Request(data=False))
+        except Exception as exc:
+            return f'drive disarm request failed: {exc}'
+        return None
+
+    def _robot_disarmed_fresh(self, transition: dict[str, Any], now: float) -> bool:
+        drive = self._drive_state.message(now)['payload']
+        with self._lock:
+            drive_seen = self._last_seen.get('drive_state', -math.inf)
+        requested_at = transition['disarm_requested_at']
+        return (
+            drive is not None
+            and drive['linked']
+            and not drive['armed']
+            and requested_at is not None
+            and drive_seen >= requested_at
+            and now - drive_seen <= ROBOT_ROS_MAX_AGE
+        )
+
+    def _runtime_mode_motion_settled(self, now: float) -> bool:
+        if self._stop_needed:
+            self._request_navigation_stop()
+            return False
+        if (
+            self._navigation.state in {'pending', 'active', 'canceling'}
+            or self._goal_handle is not None
+            or self._motion_pending
+            or self._return_start is not None
+        ):
+            if self._mode == 'robot':
+                self._request_navigation_stop()
+            return False
+        if self._mode == 'robot' and self._drive_state.returning_home(now):
+            return False
+        return True
+
+    def _runtime_mode_sensor_baseline(self) -> dict[str, Any]:
+        with self._lock:
+            freshness = dict(self._last_seen)
+            return {
+                'map_receipt': self._map_receipt,
+                'map_stamp_ns': self._map_ros_stamp_ns,
+                'scan_receipt': self._scan_receipt,
+                'map_base_stamp_ns': self._map_base_stamp_ns,
+                'odom_at': freshness.get('odom', -math.inf),
+            }
+
+    def _runtime_mode_readiness_error(
+        self,
+        transition: dict[str, Any],
+        now: float,
+    ) -> str | None:
+        mode = transition['mode']
+        if self._map_mode_name() != mode:
+            return f'{mode} is not the sole map-to-odom authority'
+        baseline = transition['baseline'] or {}
+        with self._lock:
+            freshness = dict(self._last_seen)
+            map_stamp_ns = self._map_ros_stamp_ns
+            map_base_stamp_ns = self._map_base_stamp_ns
+            map_receipt = self._map_receipt
+            scan_receipt = self._scan_receipt
+        if map_receipt <= baseline.get('map_receipt', -1) or map_stamp_ns is None:
+            return 'waiting for a fresh map from the new topology'
+        if (
+            baseline.get('map_stamp_ns') is not None
+            and map_stamp_ns <= baseline['map_stamp_ns']
+        ):
+            return 'waiting for the new topology map timestamp'
+        if now - freshness.get('map', -math.inf) > EXPLORATION_MAP_MAX_AGE:
+            return 'new topology map is stale'
+        ros_now_ns = self.get_clock().now().nanoseconds
+        if (
+            map_stamp_ns <= 0
+            or ros_now_ns - map_stamp_ns < -EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS
+            or ros_now_ns - map_stamp_ns > EXPLORATION_MAP_MAX_AGE * 1_000_000_000
+        ):
+            return 'new topology map timestamp is invalid or stale'
+        if scan_receipt <= baseline.get('scan_receipt', -1):
+            return 'waiting for a fresh LiDAR observation'
+        if now - freshness.get('scan', -math.inf) > EXPLORATION_SCAN_MAX_AGE:
+            return 'LiDAR observation is stale'
+        if freshness.get('odom', -math.inf) <= baseline.get('odom_at', -math.inf):
+            return 'waiting for fresh odometry'
+        if now - freshness.get('odom', -math.inf) > ROBOT_ROS_MAX_AGE:
+            return 'odometry is stale'
+        if (
+            map_base_stamp_ns <= baseline.get('map_base_stamp_ns', -1)
+            or now - freshness.get('map_to_base', -math.inf) > ROBOT_ROS_MAX_AGE
+        ):
+            return 'waiting for a fresh map-to-base transform'
+        if mode == 'localization' and not self._localization_active:
+            return 'AMCL is not active'
+        if mode == 'mapping' and not self._save_map_client.service_is_ready():
+            return 'SLAM Toolbox map services are unavailable'
+        if not self._navigate.server_is_ready():
+            return 'Nav2 navigate_to_pose action is unavailable'
+        inactive = self._nav2_lifecycle_unready(now)
+        if inactive:
+            return 'Nav2 lifecycle servers are not active: ' + ', '.join(inactive)
+        if self._mode == 'simulation':
+            if not self._controller_active or now - freshness.get('controller', -math.inf) > 1.0:
+                return 'drive controller is not active'
+        elif not self._robot_disarmed_fresh(transition, now):
+            return 'waiting for a fresh linked and disarmed robot drive state'
+        return None
+
+    def _trip_runtime_mode_fault(self, reason: str) -> None:
+        self._cancel_auto_return_home(reason)
+        self._invalidate_exploration(reason)
+        self._teleop.watchdog.stop(force=True)
+        self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        self._drive_auto_publisher.publish(Bool(data=False))
+        if self.drive_mode != 'manual':
+            self._change_drive_mode('manual')
+        elif self._mode == 'robot':
+            self._stop_robot_motion()
+        elif self._goal_handle is not None and self._navigation.state == 'active':
+            self._handle_command(
+                {'type': 'cancel_navigation', 'requestId': 'runtime-fault'}, Future(),
+            )
+        if self._mode == 'robot':
+            client = getattr(self, '_drive_control', None)
+            if client is not None and client.service_is_ready():
+                try:
+                    client.call_async(SetBool.Request(data=False))
+                except Exception as exc:
+                    self.get_logger().error(
+                        f'Could not disarm after runtime topology fault: {exc}'
+                    )
+
+    def _start_runtime_topology_worker(
+        self,
+        transition: dict[str, Any],
+        action: str,
+    ) -> None:
+        outcome: Future[dict[str, Any]] = Future()
+        transition['worker'] = outcome
+
+        def run() -> None:
+            try:
+                if action == 'cleanup':
+                    self._runtime_mode_supervisor.stop()
+                elif transition['startup']:
+                    self._runtime_mode_supervisor.start(transition['mode'])
+                else:
+                    self._runtime_mode_supervisor.switch(
+                        transition['mode'],
+                        map_path=transition['map_path'],
+                        initial_pose=transition['initial_pose'],
+                    )
+            except Exception as exc:
+                outcome.set_result({'error': str(exc)})
+            else:
+                outcome.set_result({})
+
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError as exc:
+            outcome.set_result({'error': str(exc)})
+
+    def _fail_runtime_mode_transition(
+        self,
+        transition: dict[str, Any],
+        error: str,
+        *,
+        cleanup: bool = False,
+    ) -> None:
+        if transition is not self._runtime_mode_transition:
+            return
+        self._runtime_mode_status = 'fault'
+        self._runtime_mode_reason = error
+        completion = transition.get('completion')
+        if cleanup and transition['stage'] != 'cleanup':
+            transition['failure'] = error
+            transition['stage'] = 'cleanup'
+            self._start_runtime_topology_worker(transition, 'cleanup')
+            return
+        self._finish_runtime_mode_transition(transition, error)
+
+    def _finish_runtime_mode_transition(
+        self,
+        transition: dict[str, Any],
+        error: str | None,
+    ) -> None:
+        if transition is not self._runtime_mode_transition:
+            return
+        self._runtime_mode_transition = None
+        completion = transition.get('completion')
+        if completion is not None and not completion.done():
+            completion.set_result({'error': error} if error else {})
+
     def _exploration_grid(self) -> GridSnapshot | None:
         grid = self._map
         try:
@@ -1488,6 +2027,11 @@ class DashboardGateway(Node):
     ) -> str | None:
         if not self._explore_enabled:
             return 'autonomous mapping is disabled'
+        if (
+            getattr(self, '_runtime_mode_enabled', False)
+            and getattr(self, '_runtime_mode_current', None) != 'mapping'
+        ):
+            return 'Auto Mapping is available only in Mapping mode'
         if self.drive_mode != 'auto':
             return 'Auto mode is required'
         if not self._operator_present(now):
@@ -3105,7 +3649,7 @@ class DashboardGateway(Node):
         ):
             self._amcl_request = self._amcl_state.call_async(GetState.Request())
             self._amcl_request.add_done_callback(self._on_amcl_state)
-        if not self._explore_enabled:
+        if not self._explore_enabled and not self._runtime_mode_enabled:
             return
         now = time.monotonic()
         for name, client in self._nav2_lifecycle_clients.items():
@@ -3367,6 +3911,14 @@ class DashboardGateway(Node):
             'type': 'map_manager',
             'payload': {
                 'mode': mode,
+                'runtimeMode': {
+                    'enabled': getattr(self, '_runtime_mode_enabled', False),
+                    'state': getattr(self, '_runtime_mode_status', 'unavailable'),
+                    'mode': getattr(self, '_runtime_mode_current', None),
+                    'reason': getattr(self, '_runtime_mode_reason', None),
+                    'transitioning': getattr(self, '_runtime_mode_transition', None) is not None,
+                    'requiresMappingRestart': getattr(self, '_map_extend_lockout', False),
+                },
                 'maps': list(self._map_catalog_cache),
                 'catalogError': self._map_catalog_error,
                 'canLoad': load_error is None,
@@ -3424,7 +3976,10 @@ class DashboardGateway(Node):
                 if drive_state['payload'] is not None:
                     drive_state['payload']['drive_mode'] = self.drive_mode
                 messages.append(drive_state)
-        if self._mode == 'robot' and getattr(self, '_map_load_client', None) is not None:
+        if (
+            getattr(self, '_map_load_client', None) is not None
+            and (self._mode == 'robot' or getattr(self, '_runtime_mode_enabled', False))
+        ):
             index = max(0, len(messages) - 1)
             messages.insert(index, self._map_manager_message())
         if getattr(self, '_explore_enabled', False):
@@ -3510,6 +4065,12 @@ class DashboardGateway(Node):
         self._lidar_wake.set()
         self._teleop.watchdog.stop(force=True)
         self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        supervisor = getattr(self, '_runtime_mode_supervisor', None)
+        if supervisor is not None:
+            try:
+                supervisor.stop()
+            except Exception as exc:
+                self.get_logger().error(f'Could not stop runtime topology: {exc}')
         self._web.stop()
         self._navigate.destroy()
         return super().destroy_node()
