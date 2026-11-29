@@ -77,6 +77,12 @@
     <collision><geometry><cylinder radius="0.035" length="0.026"/></geometry></collision>
   </link>
   <joint name="lidar_joint" type="fixed"><parent link="base_link"/><child link="lidar_link"/><origin xyz="${lidar_offset_x} ${lidar_offset_y} ${lidar_offset_z}" rpy="0 0 ${lidar_offset_yaw}"/></joint>
+  <!-- The exact physical IMU mount and sensor noise are not measured. The
+       simulated sensor is provisionally aligned at the chassis frame origin;
+       its gyro Z interface is used by the sensor-derived odometry node. -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed"><parent link="base_link"/><child link="imu_link"/><origin xyz="0 0 0" rpy="0 0 0"/></joint>
+  <gazebo reference="imu_link"><sensor name="imu_sensor" type="imu"><always_on>true</always_on><update_rate>100</update_rate><visualize>false</visualize><topic>/imu/data</topic><gz_frame_id>imu_link</gz_frame_id></sensor></gazebo>
   <ros2_control name="GazeboSimSystem" type="system"><hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware><joint name="front_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="front_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="rear_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="rear_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint></ros2_control>
   <!-- Cross-bars are about 0.11 m away and are reported by the real driver.
        A 0.05 m minimum retains them; the 0.035 m turret stays inside that

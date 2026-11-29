@@ -1,5 +1,236 @@
 # AGV Mecanum Software Completion Plan
 
+## Authoritative execution plan — 2026-11-29
+
+This section supersedes older status snapshots below. Their dated evidence is
+retained as history. Current design: [ORC K2 Autonomous AGV, Digital Twin &
+RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
+
+### Repository and execution strategy
+
+- Refreshed `origin/feat/dashboard-glass-redesign` with `git fetch origin
+  --prune`; current remote HEAD is `df3d8da2ba1a15c229c1572c56d9919dcca9d44c`.
+- Development is isolated in worktree `/workspace/work/phase1-audit` on
+  `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. Current
+  pushed code candidate is `6c6c7b6`. The primary
+  `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
+  `d8ab4eb`; `android-integration` is untouched. The audited Phase 1 source
+  base remains `df3d8da`.
+- Requirements remain unchanged. Codex Cloud owns software, available builds,
+  tests, debugging, review, and local-validation preparation. The owner runs
+  full Gazebo GUI/RViz scenarios on Ubuntu 24.04 / Jazzy. Do not block coding
+  on Cloud GPU/EGL/GUI restrictions or unrelated package-install limits.
+- Run supported ROS, firmware, Dashboard, static, unit, and integration checks
+  on the candidate SHA. Report exact results and any environment-blocked test;
+  never infer a pass. Do not run physical robot operations from Cloud.
+- Make focused reviewable commits at the milestones below. Do not force-push
+  or merge to `main` or `android-integration`. Prepare the verified local
+  runbook and exact commit/commands for each owner-validation handoff.
+
+### Current status
+
+| Workstream | Status | Current evidence / next gate |
+| --- | --- | --- |
+| Baseline audit | IMPLEMENTED | Code, plans, CI runs/artifacts, and confirmed gaps reconciled at `df3d8da`; latest focused Gazebo failures remain open with causes unproven. |
+| Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6c6c7b6`. Gazebo and motion-fidelity acceptance remain pending. |
+| Shared operator API | IN PROGRESS | ROS lease services, server-held Dashboard lease, and RViz client are implemented in `474b708` and `7f527ea`; Dashboard checks and Jazzy CI pass. Owner handoff scenarios remain gates. |
+| RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6c6c7b6`. Local RViz runtime remains a gate. |
+| Mode and map manager | IN PROGRESS | This candidate implements operator-pose graph restoration, graph compatibility evidence, and saved-map preview; Mapping/Localization mode switching remains open. Awaiting same-SHA Jazzy CI and owner-run simulation. |
+| Autonomous navigation | IN PROGRESS | Guarded proxy exists; mission-held Stop-Wait-Auto-Resume and the historical Corner/Frontier causes remain open. |
+| Autonomous mapping | IN PROGRESS | Frontier selector/session and Auto Save/Return Home paths exist; unknown-start exploration and obstacle-wait acceptance remain open. |
+| Auto Save and Return Home | IN PROGRESS | Guarded optional flow exists; natural-completion integrated acceptance and Home recovery remain open. |
+| Simulation readiness | IN PROGRESS | A control-panel local handoff is documented in `docs/simulation/rviz-control-center-local-handoff.md`; full GUI acceptance and owner evidence remain pending. |
+| Physical readiness | BLOCKED | Manual/Wi-Fi/LiDAR/SLAM baseline is owner-reported; no Cloud physical operation or hardware acceptance. |
+| Release and Android handoff | NOT STARTED | Phase 1 only; Android implementation and branch merge are excluded. |
+
+### Current implementation update — Extend Existing Map
+
+The current candidate adds a Mapping-profile RViz pose selector and a saved
+map preview topic. It validates the selected map UUID and all four map-bundle
+file hashes, rejects invalid/non-free starting poses, then requests Jazzy
+`DeserializePoseGraph` with `START_AT_GIVEN_POSE` and `Pose2D` coordinates.
+Restoration is not accepted from the service response: Jazzy returns an empty
+response. The gateway checks every saved graph-node position and edge segment,
+then waits for a fresh accepted scan and same-stamp `/slam_toolbox/pose`, a
+result within the configured scan-matcher position/yaw window, and valid fresh
+`map -> base_footprint` TF/odometry. The Mapping and Localization launch paths
+select one `map -> odom` publisher; the saved map preview MapServer publishes
+no TF. A verified extension records Home at its aligned pose before Auto
+Mapping is allowed; previous files remain untouched and later map saves use a
+new name. Corrected-pose retry is allowed after graph identity is confirmed;
+graph identity failure or an unknown service timeout keeps motion locked until
+a stopped Mapping restart.
+
+New metadata version 4 stores the graph-node count, every graph-node position,
+and all visualized edge segments. Version-one through version-three bundles
+remain previewable, but extension requires the complete node-and-edge
+signature. The Nav2 RViz profile now also includes the saved-map preview and
+operator alignment-pose tool used by Auto Mapping.
+
+The official `slam_toolbox` `jazzy` branch reports package version 2.8.5; its
+`srv/DeserializePoseGraph.srv` confirms `match_type` plus
+`geometry_msgs/Pose2D initial_pose`, with an empty response. The ROS CI workflow
+reports the installed `ros-jazzy-slam-toolbox` package version and runs a
+wire-contract regression against the installed Jazzy interfaces. Cloud has no
+`/opt/ros/jazzy` or `colcon`; this workflow must confirm the installed package
+contract on the candidate SHA. Local simulation acceptance is pending the
+owner's Ubuntu 24.04 / Jazzy run.
+
+Status vocabulary: NOT STARTED, IN PROGRESS, IMPLEMENTED, CLOUD TESTED,
+READY FOR LOCAL SIMULATION, LOCAL SIMULATION VERIFIED, HARDWARE VERIFIED,
+BLOCKED. Multiple evidence states may be recorded as prose, but do not promote
+a workstream to local or hardware verification without evidence from that
+environment.
+
+The builder-readiness review found that concurrent-client handoff behavior
+needed an owner decision. The owner approved one exclusive owner lease,
+read-only access for the non-owner, and an explicit handoff that stops motion,
+cancels the active mission, disarms, and requires the new owner to claim,
+arm, and issue a new command. Session loss or replacement also invalidates a
+mission; it must never auto-resume.
+
+### Implementation update — 2026-11-29
+
+- `1ffe85e` adds simulation odometry from the two rear encoder joints plus
+  fresh gyro Z, publishes separate `/imu/data`, and keeps four-wheel
+  controller odometry diagnostic-only. Built-in unit and sensor-contract
+  checks pass 7/7; values marked provisional have not been measured.
+- `474b708` adds the exclusive ROS operator lease/command/state API. `7f527ea`
+  adds the RViz panel and makes Dashboard ownership visible and actionable.
+  Dashboard ownership state now updates even when the map is invalid, and the
+  browser's local command gate expires stale ownership state.
+- Dashboard verification at `7f527ea`: lint, typecheck, 213 tests, and
+  production build passed. The build retains the existing large-chunk warning.
+  Four RViz profile tests and seven Digital Twin unit/sensor tests passed
+  under Python `unittest`; four lease assertions and the no-map WebSocket
+  state update passed direct Python harnesses.
+- Dashboard/firmware CI run `46278343961` passed at `7f527ea`, including
+  Dashboard checks, ESP32 native tests/board builds, and OpenBot checks.
+  Jazzy CI run `46278343887` failed at the plugin build because the focused
+  widget pointer was const when passed to `qobject_cast`. Commit `2ee2bc7`
+  fixed the compile error. Rerun `46278912442` built and tested the workspace,
+  but its report step found two outdated test-double errors and three new
+  simulation-package copyright/style failures. Commit `6397898` fixes those
+  findings; Jazzy rerun `46279683278` passed: 12 packages built, 790 test
+  results, 0 errors, 0 failures, and 4 skipped. This Cloud checkout has no
+  `/opt/ros/jazzy`, `colcon`, or `pytest`, so the plugin build and package
+  pytest suite require CI. Full Gazebo/RViz execution remains owner-run
+  locally.
+- Commit `fe9a6bd` writes a versioned metadata sidecar only after SLAM saves
+  the occupancy map and pose graph successfully. It binds a UUID to SHA-256
+  hashes for YAML, image, `.posegraph`, and `.data`; malformed YAML, missing
+  files, out-of-directory images, or changed content fail validation. Legacy
+  occupancy maps remain loadable for Localization. Commit `6c6c7b6` updates
+  the save-path test double for the background metadata worker. Jazzy CI run
+  `46282365569` passed at `6c6c7b6`: 12 packages, 797 tests, 0 errors,
+  0 failures, and 4 skipped. The focused metadata suite passes 7/7 locally.
+  This validates file identity/integrity, not runtime SLAM pose-graph
+  compatibility or a mode transition.
+
+### Implementation milestones
+
+1. **Shared operator API and authority.** Map current gateway command/service
+   boundaries; add a small ROS owner/command/state API and make Dashboard's
+   WebSocket and the new RViz panel adapters call the same gateway policy.
+   Preserve ESP32 final authority, existing drive leases, STOP/Arm/Disarm,
+   PS4 takeover, Collision Monitor, and guarded Nav2 proxy. A simultaneous
+   non-owner is read-only; explicit handoff stops, cancels, and disarms before
+   the new owner can explicitly arm and issue a fresh command. Add regression
+   coverage for Dashboard-only, RViz-only, handoff, replaced/lost owner,
+   reconnect, and manual-input focus loss. Commit once both adapters use the
+   shared authority and focused ROS checks pass.
+2. **RViz operator panel and profiles.** Implement the requested status,
+   diagnostics, Arm/Disarm/STOP, Manual/Auto, LiDAR, mapping/navigation/map,
+   mission, Home, and hold-to-drive controls using milestone 1's API. Keep
+   Mapping and Navigation configs map-fixed and top-down; correct the current
+   `navigation.rviz` package lookup. Add panel/API and launch tests. Commit a
+   runnable RViz-only operator slice and document its exact local launch.
+3. **Runtime mode and map manager.** Add serialized Create New/Extend Existing
+   map artifact validation, in-process Mapping <-> Localization/Navigation
+   transition, stop/cancel/disarm/rollback/readiness checks, Initial Pose,
+   AMCL gating, and exactly one map-to-odom publisher. Add failure/rollback,
+   stale goal/Home invalidation, pose-graph compatibility, and ownership tests.
+   Commit after supported builds and focused tests pass.
+4. **Mission-manager Stop-Wait-Auto-Resume.** Add observable wait/clearance/
+   resume states. Stop and settle the active Nav2 action before recovery can
+   move; retain the logical mission ID and original goal; prohibit Spin,
+   Backup, alternate frontiers, and detours while blocked. Resume only after
+   validated fresh clearance and all owner, drive, LiDAR, odometry, localization,
+   TF, Nav2, pause/STOP/fault checks pass. Preserve genuine progress failure
+   behavior outside the intentional wait. Add unit/integration regressions for
+   both successful same-goal resume and every non-resume cause. No threshold
+   is weakened to make a test pass. Pause preserves a settled mission for
+   explicit Resume only; STOP, Cancel, Disarm, owner/session loss, Wi-Fi loss,
+   stale sensing, localization loss, or hardware fault invalidates it and
+   requires a fresh mission after the safety state is cleared.
+5. **Unknown-start exploration and natural completion.** Start without manual
+   seed; validate stationary observations, pose, and TF; record Home; choose
+   safe reachable frontiers; keep blocked/canceled/paused/fault outcomes
+   distinct. On natural completion only, validate and save occupancy plus pose
+   graph/metadata, validate Home and a known-free route, then Return Home under
+   the same wait policy. Add tests proving other terminal states never
+   auto-save-and-return. Commit after the Cloud-supported ROS/integration
+   checks pass.
+6. **Production-equivalent Digital Twin sensors.** Preserve four Mecanum
+   wheels. Add simulated outputs for the two production encoder channels and
+   IMU interface; have autonomy consume only those sensors and keep ground
+   truth evaluation-only. Reconcile LiDAR frame/scan/occlusion and collision
+   geometry using available evidence; mark unmeasured dimensions, mass,
+   extrinsics, bias, and noise provisional. Do not invent calibration. Add
+   unit/static checks and acceptance instrumentation for forward/reverse,
+   strafe, rotation, diagonal, odometry error, scan alignment, and occlusion.
+7. **Simulation scenarios and runbook.** Reuse existing worlds/scripts; add
+   the dynamic-obstacle Stop-Wait, unknown-space exploration, saved-map
+   localization, Extend Existing, mode-switch, and auto-save/Return Home
+   scenarios. Keep the existing GitHub Actions gates. Run supported headless
+   checks in Cloud only when dependencies are available; full GUI/interactive
+   execution is owner-local. Verify every pull/build/launch/test/recording
+   command against implemented files before publishing the runbook.
+8. **Review and release preparation.** Run focused checks after each change,
+   then the supported subsystem regressions at each candidate. Review the
+   combined diff for ownership/safety bypasses and stale status text. Deliver
+   exact branch/SHA, commit, file/dependency list, commands, scenario steps,
+   expected behavior, thresholds, bag/log collection, Cloud results, local
+   pending checks, and blockers. Do not declare simulation acceptance until
+   local evidence arrives; hardware remains a separate supervised gate.
+
+### Acceptance evidence at the refreshed baseline
+
+- ROS CI run `45973997659` at `df3d8da`: PASS, 10 packages, 747 tests,
+  0 errors/failures, 4 cppcheck skips.
+- Focused Gazebo run `45973997742` at `df3d8da`: FAIL. Corner goal 1 passed;
+  goal 2 was rejected with no reason captured. Frontier timed out before an
+  action/goal/motion was recorded and logged Nav2 lifecycle service timeouts.
+  Root causes remain undetermined.
+- Dashboard/Firmware run `45959308268` at older SHA `678a493`: PASS; not a
+  candidate-SHA gate. Current same-revision full Gazebo and end-to-end
+  simulation acceptance are not established.
+- Candidate `3e28af2d8707ee9da781f8f30ec71fafe807bee5` on
+  `codex/phase1-rviz-autonomy-plan` fixes the real Navigation RViz config
+  lookup and adds Mapping/Navigation profile regression coverage. GitHub ROS 2
+  Jazzy run `46272678646`: PASS, 10 packages, 749 tests, 0 errors/failures,
+  4 cppcheck skips. The code is also pycompiled and the resolved profile path
+  exists in the source tree. The Cloud workspace itself lacks Jazzy and
+  pytest, so the package test ran in GitHub CI rather than locally. No Gazebo
+  scenario was run on this candidate; local GUI validation remains pending.
+- Owner reports Manual Control, Wi-Fi, LiDAR, and SLAM map generation working,
+  with previous straight-line drift no longer observed. Auto Navigation,
+  Auto Mapping, calibration, and complete physical safety acceptance remain
+  unverified. No physical action was taken in this audit.
+
+### Local simulation handoff checklist
+
+For each milestone marked READY FOR LOCAL SIMULATION, attach the exact branch
+and SHA; changed files/dependencies; verified `git pull` and build commands;
+implemented Gazebo GUI/RViz commands and parameters; ordered test steps;
+expected state/pose/map behavior and acceptance criteria; `ros2 bag` and log
+collection commands; tests actually run in Cloud; local-only tests; and known
+limitations. The owner should return the tested SHA plus logs, screenshots,
+bags, and observed behavior. Do not invent launch names or claim a scenario
+passed until its evidence is reviewed.
+
+---
+
 ## Current execution checklist — 2026-11-27
 
 ### Local observations — 2026-11-27
@@ -133,10 +364,11 @@
 
 ## Current implementation order
 
-1. **Saved-map manager:** implementation, UI, protocol validation, readiness guards and regression coverage are complete locally. Mode changes require stop/relaunch because SLAM Toolbox and AMCL/map_server are separate TF authorities.
-2. **Documentation and calibration collection:** checklist and Android handoff are drafted; collect wheel, geometry, gyro, LiDAR and Wi-Fi measurements on the actual vehicle before tuning or enabling control compensation.
-3. **Simulation acceptance:** full run `45871020879` passed headless, dynamic obstacle, Warehouse and Mecanum challenge groups; targeted Frontier run `45886851803` still blocked before its first goal. The latest run received scan data and used a 0.05 m grid but still had no viewpoint at the configured 0.467 m clearance. Current Start handling waits for a new map reception before selecting; rerun Frontier first. If it passes goal, map-growth and Pause/Stop criteria, rerun every mandatory scenario at the same SHA before recording full simulation acceptance.
-4. **Stable baseline:** only identify a stable commit after remote software CI, simulation acceptance and the supervised vehicle validation sequence pass.
+1. **Extend Existing Map:** implementation and focused regressions are in the current candidate; verify the installed Jazzy service contract in same-SHA ROS CI, then run the local Extend success/failure/retry scenario. Runtime Mapping/Localization switching still requires a separate safe topology-transition implementation.
+2. **Mission manager:** implement and test WAITING_FOR_OBSTACLE, same mission/goal retention, fresh-clearance auto-resume, and invalidation after Pause, STOP, Disarm, link/sensor/localization loss, or session replacement.
+3. **Autonomous Mapping and Return Home:** investigate the still-open Frontier no-viewpoint/action-readiness failures from captured evidence; then run unknown-start exploration, dynamic obstacle wait, natural completion, map save, Home validation and safe Return Home at one candidate SHA.
+4. **Local runbook and physical data:** use `docs/simulation/rviz-control-center-local-handoff.md` for exact launch and test steps. Collect measured wheel, geometry, gyro, LiDAR and Wi-Fi values on the vehicle before tuning or enabling control compensation.
+5. **Stable baseline:** only identify a stable commit after remote software CI, full local simulation acceptance and the supervised vehicle validation sequence pass.
 
 Motor feedforward, yaw PID and Heading Hold remain disabled until the owner supplies repeatable wheel, battery and gyro measurements. Do not invent encoder resolution, geometry or calibration values. No independent physical E-stop exists; Dashboard STOP and PS4 Cross are software paths and require an operator at the power cutoff during vehicle tests.
 

@@ -17,7 +17,9 @@ async def run_commands(
     async def reply(request_id, error=None, *, completion=None, kind=None):
         if completion is not None:
             try:
-                timeout = 15.0 if kind in {'save_map', 'load_map'} else 2.0
+                timeout = 15.0 if kind in {
+                    'save_map', 'load_map', 'release_operator',
+                } else 2.0
                 result = await asyncio.wait_for(completion, timeout)
                 error = result.get('error')
             except asyncio.TimeoutError:
@@ -48,7 +50,7 @@ async def run_commands(
                 # disconnect reaches ROS, and ROS observes frame order.
                 kind = command['type']
                 result = asyncio.wrap_future(dispatch(command))
-                if kind in {'soft_stop', 'drive_disarm'}:
+                if kind in {'soft_stop', 'drive_disarm', 'release_operator'}:
                     result = asyncio.shield(result)
                 task = asyncio.create_task(
                     reply(command['requestId'], completion=result, kind=kind)

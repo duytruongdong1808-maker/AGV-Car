@@ -110,7 +110,8 @@ def gateway():
         messages=messages,
     )
     for name in (
-        '_on_drive_state', '_on_return_home', '_publish_operator_presence', '_handle_command',
+        '_on_drive_state', '_on_return_home', '_operator_present',
+        '_publish_operator_presence', '_handle_command',
         '_on_set_home_completed',
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',

@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { DrivePanel } from "./DrivePanel";
 import { parseDriveState } from "../lib/robotDrive";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
+import type { OperatorSessionState } from "../types/telemetry";
 
 const state = {
   version: 2,
@@ -20,7 +21,17 @@ const state = {
   home: { x: 1, y: 2, yaw: 0.5 },
 };
 
-function render(payload: unknown, tools?: React.ReactNode) {
+function render(
+  payload: unknown,
+  tools?: React.ReactNode,
+  operatorSession: OperatorSessionState | null = {
+    clientId: "dashboard:current",
+    ownerClientId: "dashboard:current",
+    ownerPresent: true,
+    handoffPending: false,
+    ownsControl: true,
+  },
+) {
   const telemetry = normalizeRosSnapshot({
     valid: true,
     pose: { x: 0, y: 0, yaw: 0.5 },
@@ -38,6 +49,7 @@ function render(payload: unknown, tools?: React.ReactNode) {
       driveState={parseDriveState(payload)}
       onCommand={vi.fn()}
       tools={tools}
+      operatorSession={operatorSession}
       mapProps={{
         source: "ros2",
         telemetry,
@@ -47,6 +59,19 @@ function render(payload: unknown, tools?: React.ReactNode) {
     />,
   );
 }
+
+it("shows the dashboard as read-only while another client owns control", () => {
+  const html = render(state, undefined, {
+    clientId: "dashboard:current",
+    ownerClientId: "rviz:current",
+    ownerPresent: true,
+    handoffPending: false,
+    ownsControl: false,
+  });
+  expect(html).toContain("Read-only · another operator owns control");
+  expect(html).toContain("Claim control");
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Forward/);
+});
 
 it("puts Stop before mode selection and the tools after it", () => {
   const html = render(state, <span>Map tool</span>);

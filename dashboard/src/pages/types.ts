@@ -2,13 +2,18 @@ import type { EffectiveTheme } from "../app/useTheme";
 import type { HealthPanelModel } from "../lib/healthPanel";
 import type { DriveCommand, DriveState } from "../lib/robotDrive";
 import type { ExplorationState } from "../lib/exploration";
-import type { InitialPoseEstimate, MapManagerState } from "../lib/mapManager";
+import type {
+  InitialPoseEstimate,
+  MapAlignmentPose,
+  MapManagerState,
+} from "../lib/mapManager";
 import type { LidarMotorAction, LidarMotorState } from "../lib/lidarMotor";
 import type {
   ConnectionState,
   DataSource,
   RobotTelemetry,
   RosSessionMode,
+  OperatorSessionState,
   TrendSample,
 } from "../types/telemetry";
 
@@ -29,9 +34,16 @@ export interface PageProps {
   onSaveMap?: () => Promise<string | null>;
   mapManager?: MapManagerState | null;
   onLoadMap?: (name: string) => Promise<string | null>;
+  onPreviewMap?: (name: string) => Promise<string | null>;
+  onExtendMap?: (
+    name: string,
+    mapId: string,
+    pose: MapAlignmentPose,
+  ) => Promise<string | null>;
   onSetInitialPose?: (pose: InitialPoseEstimate) => Promise<string | null>;
   driveState?: DriveState | null;
   explorationState?: ExplorationState | null;
+  operatorSession?: OperatorSessionState | null;
   onOpenMap?: () => void;
   onDriveCommand?: (command: DriveCommand) => Promise<string | null>;
 }

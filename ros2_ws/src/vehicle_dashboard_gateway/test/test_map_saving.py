@@ -1,7 +1,7 @@
 from concurrent.futures import Future
 from datetime import datetime
 from pathlib import Path
-from threading import Event
+from threading import Event, RLock
 from types import SimpleNamespace
 
 import pytest
@@ -50,12 +50,19 @@ def gateway(tmp_path):
         _mode='robot',
         _maps_directory=str(tmp_path / 'maps'),
         _stop_needed=False,
+        _lock=RLock(),
         _map_save_pending=None,
+        _slam_graph_node_count=None,
+        _slam_graph_nodes=None,
+        _slam_graph_edges=None,
+        _slam_graph_updated_at=float('-inf'),
         _save_map_client=_Client(),
         _serialize_map_client=_Client(),
     )
     for method in (
-        '_handle_command', '_save_map', '_start_map_save', '_on_map_saved', '_on_map_serialized'
+        '_handle_command', '_save_map', '_start_map_save', '_on_map_saved',
+        '_on_map_serialized', '_write_saved_map_metadata',
+        '_metadata_graph_node_anchors', '_metadata_graph_edge_anchors',
     ):
         setattr(node, method, getattr(DashboardGateway, method).__get__(node))
     return node
@@ -95,6 +102,20 @@ def test_save_map_waits_for_both_services(gateway, serialize_result):
     gateway._save_map_client.response.set_result(SimpleNamespace(result=0))
     assert gateway._serialize_map_client.request.filename == str(base)
     assert not completion.done()
+    if serialize_result == 0:
+        base.with_suffix('.yaml').write_text(
+            f'image: {base.name}.pgm\n'
+            'mode: trinary\n'
+            'resolution: 0.05\n'
+            'origin: [0.0, 0.0, 0.0]\n'
+            'negate: 0\n'
+            'occupied_thresh: 0.65\n'
+            'free_thresh: 0.25\n',
+            encoding='utf-8',
+        )
+        base.with_suffix('.pgm').write_bytes(b'P5\n1 1\n255\n\x7f')
+        Path(f'{base}.posegraph').write_bytes(b'serialized pose graph')
+        Path(f'{base}.data').write_bytes(b'serialized scan data')
     gateway._serialize_map_client.response.set_result(SimpleNamespace(result=serialize_result))
     response = completion.result(timeout=2)
     if serialize_result == 0:

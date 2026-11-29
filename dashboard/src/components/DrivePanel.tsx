@@ -18,6 +18,7 @@ import {
   type DriveState,
 } from "../lib/robotDrive";
 import type { Pose, RosSessionMode } from "../types/telemetry";
+import type { OperatorSessionState } from "../types/telemetry";
 import { MapLocationCard } from "./cards/MapLocationCard";
 
 export function DrivePanel({
@@ -28,6 +29,7 @@ export function DrivePanel({
   sessionMode,
   driveMode,
   explorationState,
+  operatorSession,
 }: {
   driveState: DriveState | null;
   onCommand: (command: DriveCommand) => Promise<string | null>;
@@ -36,6 +38,7 @@ export function DrivePanel({
   sessionMode?: RosSessionMode;
   driveMode?: DriveState["drive_mode"];
   explorationState?: ExplorationState | null;
+  operatorSession: OperatorSessionState | null;
 }) {
   const [error, setError] = useState<string | null>(null);
   const [pendingMode, setPendingMode] = useState<
@@ -46,6 +49,7 @@ export function DrivePanel({
   const [goal, setGoal] = useState<Pose | null>(null);
   const hold = useRef<ReturnType<typeof attachHoldToDrive> | null>(null);
   const simulation = sessionMode === "simulation";
+  const ownsControl = operatorSession?.ownsControl === true;
   const linked = simulation
     ? mapProps.connection === "connected"
     : driveState?.linked === true;
@@ -54,7 +58,8 @@ export function DrivePanel({
   const mode = simulation
     ? driveMode ?? mapProps.telemetry?.driveMode ?? "manual"
     : driveState?.drive_mode ?? "manual";
-  const canDrive = armed && !stopping && !returning && !pendingMode;
+  const canDrive =
+    armed && ownsControl && !stopping && !returning && !pendingMode;
   const canHold = canDrive && mode === "manual";
   const autoUnlocked =
     !simulation && mode === "auto" && !driveState?.auto_locked;
@@ -143,7 +148,7 @@ export function DrivePanel({
         <button
           type="button"
           className="button drive-stop"
-          disabled={!linked}
+          disabled={!linked || !ownsControl}
           onClick={() =>
             stop(
               ...(simulation ? [{ type: "soft_stop" } as const] : stopCommands),
@@ -152,12 +157,42 @@ export function DrivePanel({
         >
           Stop
         </button>
+        {operatorSession ? (
+          <>
+            <span role="status">
+              {operatorSession.handoffPending
+                ? "Safety handoff stopping robot"
+                : ownsControl
+                  ? "Dashboard owns operator control"
+                  : operatorSession.ownerPresent
+                    ? "Read-only · another operator owns control"
+                    : "Read-only · claim control to operate"}
+            </span>
+            <button
+              type="button"
+              className="button"
+              disabled={
+                operatorSession.handoffPending ||
+                (!ownsControl && (!linked || operatorSession.ownerPresent))
+              }
+              onClick={() =>
+                void run({
+                  type: ownsControl ? "release_operator" : "claim_operator",
+                })
+              }
+            >
+              {ownsControl ? "Release control" : "Claim control"}
+            </button>
+          </>
+        ) : (
+          <span role="status">Waiting for operator ownership state</span>
+        )}
         {!simulation && (
           <>
             <button
               type="button"
               className="button"
-              disabled={!linked || armed || returning}
+              disabled={!linked || !ownsControl || armed || returning}
               onClick={() => {
                 setStopping(false);
                 void run({ type: "drive_arm" });
@@ -168,7 +203,7 @@ export function DrivePanel({
             <button
               type="button"
               className="button"
-              disabled={!armed}
+              disabled={!armed || !ownsControl}
               onClick={() => stop({ type: "drive_disarm" })}
             >
               Disarm
@@ -224,6 +259,7 @@ export function DrivePanel({
                   aria-pressed={mode === value}
                   disabled={
                     !linked ||
+                    !ownsControl ||
                     !!pendingMode ||
                     mode === value ||
                     (value === "auto" && (!armed || returning))
@@ -304,7 +340,7 @@ export function DrivePanel({
                 <button
                   type="button"
                   className="button"
-                  disabled={!linked}
+                  disabled={!linked || !ownsControl}
                   onClick={() => void run({ type: "cancel_navigation" })}
                 >
                   Cancel navigation
@@ -327,7 +363,7 @@ export function DrivePanel({
                   <button
                     type="button"
                     className="button"
-                    disabled={!linked}
+                    disabled={!linked || !ownsControl}
                     onClick={() => void run({ type: "cancel_return_home" })}
                   >
                     Cancel return home
@@ -369,10 +405,16 @@ export function DrivePanel({
               </p>
             )}
           </div>
-          {tools}
-          {explorationState && (
-            <AutoMappingPanel state={explorationState} onCommand={onCommand} />
-          )}
+          <fieldset
+            className="dashboard-operator-tools"
+            disabled={!ownsControl}
+            aria-label="Operator tools"
+          >
+            {tools}
+            {explorationState && (
+              <AutoMappingPanel state={explorationState} onCommand={onCommand} />
+            )}
+          </fieldset>
         </aside>
       </div>
     </div>

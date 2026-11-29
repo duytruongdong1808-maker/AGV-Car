@@ -97,6 +97,23 @@ def test_map_load_accepts_a_filename_only():
         validate_command({**command, 'path': '/tmp/office.yaml'})
 
 
+def test_extend_map_requires_a_filename_and_finite_map_pose():
+    command = {
+        'type': 'extend_map', 'requestId': 'extend-1', 'name': 'office.yaml',
+        'map_id': '00000000-0000-0000-0000-000000000001',
+        'x': 1.25, 'y': -2.0, 'yaw': 0.5,
+    }
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='finite'):
+        validate_command({**command, 'yaw': math.inf})
+    with pytest.raises(ProtocolError, match='name'):
+        validate_command({**command, 'name': '../office.yaml'})
+    with pytest.raises(ProtocolError, match='map_id'):
+        validate_command({**command, 'map_id': 'not-a-uuid'})
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'path': '/tmp/office.yaml'})
+
+
 def test_initial_pose_requires_finite_pose_and_positive_finite_uncertainty():
     command = {
         'type': 'set_initial_pose', 'requestId': 'pose-1',
@@ -130,6 +147,14 @@ def test_drive_controls_are_allowlisted(kind):
     assert validate_command(command) == command
     with pytest.raises(ProtocolError, match='unknown field'):
         validate_command({**command, 'vx': 0})
+
+
+@pytest.mark.parametrize('kind', ['claim_operator', 'release_operator'])
+def test_operator_session_commands_accept_only_request_envelope(kind):
+    command = {'type': kind, 'requestId': 'operator-1'}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'lease_id': 'client-supplied'})
 
 
 @pytest.mark.parametrize('mode', ['manual', 'auto'])

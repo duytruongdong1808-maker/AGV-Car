@@ -6,8 +6,10 @@ from collections import deque
 from concurrent.futures import Future
 import copy
 from datetime import datetime
+import json
 import math
 from pathlib import Path
+import secrets
 import threading
 import time
 from typing import Any
@@ -29,10 +31,13 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
-from slam_toolbox.srv import SaveMap, SerializePoseGraph
+from slam_toolbox.srv import DeserializePoseGraph, SaveMap, SerializePoseGraph
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
+from vehicle_operator_interfaces.srv import ClaimOperator, OperatorCommand
+from vehicle_operator_interfaces.srv import ReleaseOperator, RenewOperator
+from visualization_msgs.msg import MarkerArray
 
 from .drive_state import DriveStateCache
 from .exploration import ExplorationRun
@@ -40,13 +45,19 @@ from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
 from .frontier import GridSnapshot, is_path_clear, is_valid_viewpoint, select_viewpoint
 from .hardware_status import HardwareStatusCache, map_base_path
-from .map_catalog import list_saved_maps, resolve_saved_map
+from .map_catalog import (
+    create_saved_map_metadata, list_saved_maps, resolve_saved_map,
+    resolve_saved_map_bundle,
+)
 from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
+from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
 from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
+from .security import load_json_object
 from .transforms import try_laser_scan_to_points
+from .protocol import ProtocolError, validate_command
 from .web_server import DashboardWebServer
 
 
@@ -54,6 +65,12 @@ EXPLORATION_MAP_MAX_AGE = 3.0
 EXPLORATION_SCAN_MAX_AGE = 1.5
 EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS = 100_000_000
 MAP_LOAD_TIMEOUT_S = 10.0
+MAP_EXTEND_TIMEOUT_S = 20.0
+SLAM_GRAPH_VISUALIZATION_MAX_AGE = 15.0
+# Keep the accepted scan correction inside slam.yaml's configured matcher window.
+SLAM_RESTORE_POSITION_TOLERANCE_M = 0.5
+SLAM_RESTORE_YAW_TOLERANCE_RAD = 0.349
+SLAM_GRAPH_ANCHOR_TOLERANCE_M = 0.5
 EXPLORATION_NAV2_LIFECYCLE_NODES = (
     'controller_server', 'smoother_server', 'planner_server', 'route_server',
     'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
@@ -77,11 +94,23 @@ class DashboardGateway(Node):
         self.declare_parameter('explore_start_footprint_half_width_m', 0.0)
         self.declare_parameter('explore_auto_save_on_complete', False)
         self.declare_parameter('explore_return_home_on_complete', False)
+        self.declare_parameter('operator_lease_timeout', 1.0)
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._operator_sessions = OperatorSession(
+            float(self.get_parameter('operator_lease_timeout').value)
+        )
+        self._operator_release_queued = False
+        self._operator_release_completion: Future[dict[str, Any]] | None = None
+        self._operator_release_command_started = False
+        self._operator_release_disarm: Any = None
+        self._drive_control_pending = False
+        self._operator_release_disarm_ok: bool | None = None
+        self._operator_release_started_at = -math.inf
+        self._operator_release_retry_at = -math.inf
         self._explore_enabled = bool(self.get_parameter('explore_enabled').value)
         self._explore_auto_save_on_complete = bool(
             self.get_parameter('explore_auto_save_on_complete').value
@@ -196,6 +225,28 @@ class DashboardGateway(Node):
         )
         self._drive_auto_publisher = self.create_publisher(Bool, '/robot/drive/auto', map_qos)
         self._drive_auto_publisher.publish(Bool(data=False))
+        self._operator_state_publisher = self.create_publisher(
+            String, '/robot/operator/state', map_qos,
+        )
+        self._operator_map_manager_publisher = self.create_publisher(
+            String, '/robot/operator/map_manager', map_qos,
+        )
+        self._operator_reply_publisher = self.create_publisher(
+            String, '/robot/operator/replies', 10,
+        )
+        self.create_service(
+            ClaimOperator, '/robot/operator/claim', self._on_operator_claim,
+        )
+        self.create_service(
+            RenewOperator, '/robot/operator/renew', self._on_operator_renew,
+        )
+        self.create_service(
+            ReleaseOperator, '/robot/operator/release', self._on_operator_release,
+        )
+        self.create_service(
+            OperatorCommand, '/robot/operator/command', self._on_operator_command,
+        )
+        self.create_timer(0.2, self._operator_api_tick)
         tf_static_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -203,6 +254,15 @@ class DashboardGateway(Node):
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
+        self.create_subscription(
+            OccupancyGrid, '/operator/saved_map', self._on_saved_map_preview, map_qos,
+        )
+        self.create_subscription(
+            PoseWithCovarianceStamped, '/slam_toolbox/pose', self._on_slam_pose, 10,
+        )
+        self.create_subscription(
+            MarkerArray, '/slam_toolbox/graph_visualization', self._on_slam_graph, 10,
+        )
         self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
         self.create_subscription(Odometry, '/odom', self._on_odom, qos_profile_sensor_data)
         self.create_subscription(
@@ -273,19 +333,46 @@ class DashboardGateway(Node):
         self._map_load_message: str | None = None
         self._loaded_map_name: str | None = None
         self._home_requires_revalidation = False
+        self._exploration_home_pose: dict[str, float] | None = None
         self._map_load_completed_at: float | None = None
         self._initial_pose_after_map_at: float | None = None
+        self._map_extend_pending: dict[str, Any] | None = None
+        self._map_extend_status = 'not_requested'
+        self._map_extend_message: str | None = None
+        self._map_extend_lockout = False
+        self._map_preview_pending: dict[str, Any] | None = None
+        self._map_preview_receipt = 0
+        self._map_preview: dict[str, object] | None = None
+        self._map_preview_loaded_name: str | None = None
+        self._map_preview_map_id: str | None = None
+        self._map_preview_graph_node_count: int | None = None
+        self._map_preview_graph_anchors: list[dict[str, int | float]] | None = None
+        self._map_preview_graph_edges: list[dict[str, float]] | None = None
+        self._map_preview_status = 'not_requested'
+        self._map_preview_message: str | None = None
+        self._scan_receipt = 0
+        self._scan_stamp_ns = 0
+        self._slam_pose: dict[str, float] | None = None
+        self._slam_pose_stamp_ns = 0
+        self._slam_graph_receipt = 0
+        self._slam_graph_node_count: int | None = None
+        self._slam_graph_nodes: list[dict[str, int | float]] | None = None
+        self._slam_graph_edges: list[dict[str, float]] | None = None
+        self._slam_graph_updated_at = -math.inf
+        self._map_base_stamp_ns = 0
         self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
         self._serialize_map_client = self.create_client(
             SerializePoseGraph, '/slam_toolbox/serialize_map'
         )
-        self._map_load_client = (
-            self.create_client(LoadMap, '/map_server/load_map')
-            if self._mode == 'robot' else None
+        self._deserialize_map_client = self.create_client(
+            DeserializePoseGraph, '/slam_toolbox/deserialize_map'
         )
-        self._initial_pose_publisher = (
-            self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
-            if self._mode == 'robot' else None
+        self._map_preview_client = self.create_client(
+            LoadMap, '/saved_map_server/load_map'
+        )
+        self._map_load_client = self.create_client(LoadMap, '/map_server/load_map')
+        self._initial_pose_publisher = self.create_publisher(
+            PoseWithCovarianceStamped, '/initialpose', 10,
         )
 
         self.create_timer(0.05, self._control_tick)
@@ -312,12 +399,266 @@ class DashboardGateway(Node):
             dispatch=self.dispatch,
             snapshot=self.snapshot,
             extra_messages=self._extra_messages,
+            connect_client=self._connect_dashboard,
+            renew_client=self._renew_dashboard,
+            disconnect_client=self._disconnect_dashboard,
+            session_dispatch=self._dispatch_dashboard,
         )
         self._web.start()
         if self._lidar_link is not None:
             threading.Thread(target=self._lidar_worker, daemon=True).start()
         self.get_logger().info('Dashboard gateway is listening on loopback only.')
         self.get_logger().info(f'Open the dashboard: {self._web.launch_url}')
+
+    @staticmethod
+    def _completed_future(result: dict[str, Any]) -> Future[dict[str, Any]]:
+        future: Future[dict[str, Any]] = Future()
+        future.set_result(result)
+        return future
+
+    def _claim_operator(self, client_id: str) -> dict[str, object]:
+        return self._operator_sessions.claim(client_id)
+
+    def _renew_operator(self, client_id: str, lease_id: str) -> bool:
+        return self._operator_sessions.renew(client_id, lease_id)
+
+    def _begin_operator_release(
+        self, client_id: str, lease_id: str,
+    ) -> Future[dict[str, Any]] | None:
+        if not self._operator_sessions.begin_release(client_id, lease_id):
+            return None
+        return self._queue_operator_release()
+
+    def _submit_operator_command(
+        self,
+        command: dict[str, Any],
+        client_id: str,
+        lease_id: str,
+    ) -> tuple[bool, str, Future[dict[str, Any]] | None]:
+        if not self._operator_sessions.authorize(client_id, lease_id):
+            return False, 'operator lease is missing, expired, or replaced', None
+        if not self._operator_sessions.renew(client_id, lease_id):
+            return False, 'operator lease expired', None
+        return True, '', self.dispatch(command)
+
+    def _connect_dashboard(self, client_id: str) -> str:
+        result = self._claim_operator(client_id)
+        return str(result['lease_id']) if result['granted'] else ''
+
+    def _renew_dashboard(self, client_id: str, lease_id: str) -> bool:
+        return self._renew_operator(client_id, lease_id)
+
+    def _disconnect_dashboard(self, client_id: str, lease_id: str) -> None:
+        self._begin_operator_release(client_id, lease_id)
+
+    def _dispatch_dashboard(
+        self,
+        command: dict[str, Any],
+        client_id: str,
+        lease_id: str,
+    ) -> Future[dict[str, Any]]:
+        kind = command['type']
+        if kind == 'claim_operator':
+            result = self._claim_operator(client_id)
+            if result['granted']:
+                self._web.update_operator_lease(client_id, str(result['lease_id']))
+                return self._completed_future({})
+            return self._completed_future({'error': str(result['reason'])})
+        if kind == 'release_operator':
+            future = self._begin_operator_release(client_id, lease_id)
+            if future is None:
+                return self._completed_future({'error': 'operator lease is not owned by this client'})
+            future.add_done_callback(
+                lambda _result: self._web.update_operator_lease(client_id, '')
+            )
+            return future
+        accepted, reason, future = self._submit_operator_command(
+            command, client_id, lease_id,
+        )
+        return future if accepted and future is not None else self._completed_future(
+            {'error': reason},
+        )
+
+    def _on_operator_claim(self, request, response):
+        result = self._claim_operator(request.client_id)
+        response.granted = bool(result['granted'])
+        response.lease_id = str(result['lease_id'])
+        response.reason = str(result['reason'])
+        return response
+
+    def _on_operator_renew(self, request, response):
+        renewed = self._renew_operator(request.client_id, request.lease_id)
+        response.renewed = renewed
+        response.reason = '' if renewed else 'operator lease is missing, expired, or replaced'
+        return response
+
+    def _on_operator_release(self, request, response):
+        if self._begin_operator_release(request.client_id, request.lease_id) is None:
+            response.accepted = False
+            response.reason = 'operator lease is missing, expired, replaced, or already releasing'
+            return response
+        response.accepted = True
+        response.reason = 'handoff started; control remains blocked until stop, cancel, and disarm settle'
+        return response
+
+    def _on_operator_command(self, request, response):
+        try:
+            command = validate_command(load_json_object(request.command_json))
+        except (ProtocolError, ValueError, TypeError, OverflowError, RecursionError) as error:
+            response.accepted = False
+            response.reason = str(error)
+            return response
+        if command['type'] in {'claim_operator', 'release_operator'}:
+            response.accepted = False
+            response.reason = 'use the dedicated operator lease service'
+            return response
+        accepted, reason, queued = self._submit_operator_command(
+            command, request.client_id, request.lease_id,
+        )
+        if not accepted or queued is None:
+            response.accepted = False
+            response.reason = reason
+            return response
+        request_id = command['requestId']
+        queued.add_done_callback(
+            lambda result: self._publish_operator_reply(request.client_id, request_id, result)
+        )
+        response.accepted = True
+        response.reason = ''
+        return response
+
+    def _publish_operator_reply(self, client_id: str, request_id: str, future) -> None:
+        try:
+            result = future.result()
+            payload = {
+                'client_id': client_id,
+                'requestId': request_id,
+                'ok': not bool(result.get('error')),
+                'result': result,
+            }
+        except Exception as error:
+            payload = {
+                'client_id': client_id,
+                'requestId': request_id,
+                'ok': False,
+                'result': {'error': str(error)},
+            }
+        message = String()
+        message.data = json.dumps({
+            'version': 1,
+            'type': 'operator_reply',
+            'payload': payload,
+        }, separators=(',', ':'))
+        self._operator_reply_publisher.publish(message)
+
+    def _queue_operator_release(self) -> Future[dict[str, Any]]:
+        with self._lock:
+            if self._operator_release_queued and self._operator_release_completion is not None:
+                return self._operator_release_completion
+            self._operator_release_queued = True
+            self._operator_release_command_started = False
+            completion = Future()
+            self._operator_release_completion = completion
+            self._commands.append(({
+                'type': '_operator_release',
+                'requestId': f'operator-release-{secrets.token_hex(8)}',
+            }, completion))
+            return completion
+
+    def _operator_api_tick(self) -> None:
+        now = time.monotonic()
+        expired_owner = self._operator_sessions.expire(now=now)
+        state = self._operator_sessions.state(now=now)
+        if expired_owner is not None or (
+            state['handoff_pending']
+            and self._operator_release_completion is None
+            and now >= self._operator_release_retry_at
+        ):
+            self._queue_operator_release()
+        self._advance_operator_release(now)
+
+        payload = self.snapshot()
+        payload.pop('map', None)
+        message = String()
+        message.data = json.dumps({
+            'version': 1,
+            'type': 'operator_state',
+            'payload': payload,
+        }, separators=(',', ':'))
+        self._operator_state_publisher.publish(message)
+        map_manager = String()
+        map_manager.data = json.dumps(
+            self._map_manager_message(), separators=(',', ':')
+        )
+        self._operator_map_manager_publisher.publish(map_manager)
+
+    def _advance_operator_release(self, now: float) -> None:
+        completion = self._operator_release_completion
+        if (
+            completion is None
+            or completion.done()
+            or not self._operator_release_command_started
+        ):
+            return
+        if self._mode == 'robot':
+            if self._operator_release_disarm_ok is None:
+                if self._operator_release_disarm is None:
+                    if now < self._operator_release_retry_at:
+                        return
+                    if not self._drive_control.service_is_ready():
+                        self._operator_release_retry_at = now + 1.0
+                        return
+                    self._operator_release_disarm = self._drive_control.call_async(
+                        SetBool.Request(data=False)
+                    )
+                    self._operator_release_started_at = now
+                    return
+                if not self._operator_release_disarm.done():
+                    if now - self._operator_release_started_at <= 2.0:
+                        return
+                    self._operator_release_disarm.cancel()
+                    self._operator_release_disarm = None
+                    self._operator_release_retry_at = now + 1.0
+                    return
+                try:
+                    self._operator_release_disarm_ok = bool(
+                        self._operator_release_disarm.result().success
+                    )
+                except Exception:
+                    self._operator_release_disarm_ok = False
+                self._operator_release_disarm = None
+                if not self._operator_release_disarm_ok:
+                    self._operator_sessions.complete_release(safe=False)
+                    completion.set_result({'error': 'drive disarm did not complete'})
+                    self._finish_operator_release(now)
+                    return
+            drive = self._drive_state.message(now)['payload']
+            disarmed = (
+                self._operator_release_disarm_ok
+                and drive is not None
+                and not drive['armed']
+            )
+        else:
+            disarmed = True
+
+        navigation_settled = (
+            not self._stop_needed
+            and self._navigation.state not in {'pending', 'active', 'canceling'}
+            and self._goal_handle is None
+            and not self._motion_pending
+        )
+        if disarmed and navigation_settled:
+            self._operator_sessions.complete_release(safe=True)
+            completion.set_result({})
+            self._finish_operator_release(now)
+
+    def _finish_operator_release(self, now: float) -> None:
+        self._operator_release_retry_at = now + 1.0
+        self._operator_release_queued = False
+        self._operator_release_completion = None
+        self._operator_release_command_started = False
+        self._operator_release_disarm = None
+        self._operator_release_disarm_ok = None
 
     def _seen(self, source: str) -> None:
         with self._lock:
@@ -376,7 +717,7 @@ class DashboardGateway(Node):
                     }, Future())
 
     def _publish_operator_presence(self) -> None:
-        present = self._web.has_clients
+        present = self._operator_present()
         if present:
             with self._lock:
                 self._last_operator_at = time.monotonic()
@@ -386,6 +727,13 @@ class DashboardGateway(Node):
             # policy can still trigger L1 and preserve an existing return.
             self._change_drive_mode('manual', cancel_operator_only=True)
         self._operator_publisher.publish(Bool(data=present))
+
+    def _operator_present(self, now: float | None = None) -> bool:
+        sessions = getattr(self, '_operator_sessions', None)
+        if sessions is not None:
+            state = sessions.state(now=now)
+            return bool(state['owner_present'])
+        return bool(self._web.has_clients)
 
     def _on_return_home(self, message: String) -> None:
         started = False
@@ -435,6 +783,8 @@ class DashboardGateway(Node):
         self._exploration.observe_map(map_receipt=receipt, now=time.monotonic())
         if getattr(self, '_map_load_pending', None) is not None:
             self._maybe_finish_map_load(payload, receipt)
+        if getattr(self, '_map_extend_pending', None) is not None:
+            self._maybe_finish_map_extend(receipt)
 
     def _on_scan(self, message: LaserScan) -> None:
         now_ros = self.get_clock().now().nanoseconds
@@ -500,6 +850,18 @@ class DashboardGateway(Node):
             self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
             self._last_scan_rejection = None
+            self._scan_receipt += 1
+            self._scan_stamp_ns = stamp_ns
+            pending = self._map_extend_pending
+            if (
+                pending is not None
+                and pending['service_succeeded']
+                and self._scan_receipt > pending['start_scan_receipt']
+                and pending['first_scan_stamp_ns'] is None
+            ):
+                pending['first_scan_stamp_ns'] = stamp_ns
+        if pending is not None:
+            self._maybe_finish_map_extend(self._map_receipt)
 
     def _discard_scan(self, reason: str = 'invalid or stale scan') -> None:
         """Clear stale map points and remove LiDAR from the freshness gate."""
@@ -539,11 +901,185 @@ class DashboardGateway(Node):
             return
         with self._lock:
             self._pose = pose
+            self._map_base_stamp_ns = (
+                transform.header.stamp.sec * 1_000_000_000
+                + transform.header.stamp.nanosec
+            )
             if self._map_base_stamp.observe(
                 transform.header.stamp.sec,
                 transform.header.stamp.nanosec,
             ):
                 self._last_seen['map_to_base'] = time.monotonic()
+        if getattr(self, '_map_extend_pending', None) is not None:
+            self._maybe_finish_map_extend(self._map_receipt)
+
+    def _on_slam_pose(self, message: PoseWithCovarianceStamped) -> None:
+        stamp_ns = (
+            message.header.stamp.sec * 1_000_000_000
+            + message.header.stamp.nanosec
+        )
+        pose_message = message.pose.pose
+        position = pose_message.position
+        orientation = pose_message.orientation
+        quaternion_norm = math.sqrt(
+            orientation.x * orientation.x + orientation.y * orientation.y
+            + orientation.z * orientation.z + orientation.w * orientation.w
+        )
+        if (
+            message.header.frame_id.lstrip('/') != 'map'
+            or stamp_ns <= 0
+            or not all(math.isfinite(float(value)) for value in (
+                position.x, position.y, quaternion_norm,
+            ))
+            or quaternion_norm <= 1e-9
+        ):
+            return
+        yaw = math.atan2(
+            2.0 * (orientation.w * orientation.z + orientation.x * orientation.y),
+            1.0 - 2.0 * (orientation.y * orientation.y + orientation.z * orientation.z),
+        )
+        with self._lock:
+            if stamp_ns <= self._slam_pose_stamp_ns:
+                return
+            self._slam_pose = {
+                'x': float(position.x), 'y': float(position.y), 'yaw': yaw,
+            }
+            self._slam_pose_stamp_ns = stamp_ns
+        if getattr(self, '_map_extend_pending', None) is not None:
+            self._maybe_finish_map_extend(self._map_receipt)
+
+    def _on_slam_graph(self, message: MarkerArray) -> None:
+        node_markers = [
+            marker for marker in message.markers
+            if marker.ns == 'slam_toolbox' and marker.action == 0
+        ]
+        edge_markers = [
+            marker for marker in message.markers
+            if marker.ns == 'slam_toolbox_edges' and marker.action == 0
+        ]
+        node_count = len(node_markers)
+        nodes = []
+        for marker in node_markers:
+            pose = getattr(marker, 'pose', None)
+            position = getattr(pose, 'position', None)
+            node_id = getattr(marker, 'id', None)
+            try:
+                x = float(getattr(position, 'x', math.nan))
+                y = float(getattr(position, 'y', math.nan))
+            except (TypeError, ValueError):
+                nodes = None
+                break
+            if (
+                type(node_id) is not int
+                or not math.isfinite(x)
+                or not math.isfinite(y)
+            ):
+                nodes = None
+                break
+            nodes.append({'id': node_id, 'x': x, 'y': y})
+        edges = []
+        for marker in edge_markers:
+            points = getattr(marker, 'points', None)
+            if points is None or len(points) % 2:
+                edges = None
+                break
+            for index in range(0, len(points), 2):
+                source, target = points[index:index + 2]
+                try:
+                    x1, y1 = float(source.x), float(source.y)
+                    x2, y2 = float(target.x), float(target.y)
+                except (AttributeError, TypeError, ValueError):
+                    edges = None
+                    break
+                if not all(math.isfinite(value) for value in (x1, y1, x2, y2)):
+                    edges = None
+                    break
+                edges.append({'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
+            if edges is None:
+                break
+        with self._lock:
+            self._slam_graph_node_count = node_count
+            self._slam_graph_nodes = nodes
+            self._slam_graph_edges = edges
+            self._slam_graph_updated_at = time.monotonic()
+            self._slam_graph_receipt += 1
+        if getattr(self, '_map_extend_pending', None) is not None:
+            self._maybe_finish_map_extend(self._map_receipt)
+
+    def _metadata_graph_node_anchors(
+        self,
+        graph_node_count: int | None,
+        nodes: list[dict[str, int | float]] | None,
+    ) -> list[dict[str, int | float]] | None:
+        if (
+            type(graph_node_count) is not int
+            or graph_node_count < 2
+            or nodes is None
+            or len(nodes) != graph_node_count
+        ):
+            return None
+        ordered = sorted(nodes, key=lambda node: node['id'])
+        if len({node['id'] for node in ordered}) != graph_node_count:
+            return None
+        return ordered
+
+    def _metadata_graph_edge_anchors(
+        self,
+        edges: list[dict[str, float]] | None,
+    ) -> list[dict[str, float]] | None:
+        if not isinstance(edges, list) or not edges:
+            return None
+        return edges
+
+    def _slam_graph_anchors_match(
+        self,
+        expected: list[dict[str, int | float]] | None,
+        actual: list[dict[str, int | float]] | None,
+    ) -> bool:
+        if not isinstance(expected, list) or len(expected) < 2 or actual is None:
+            return False
+        actual_by_id = {node['id']: node for node in actual}
+        if len(actual_by_id) != len(actual):
+            return False
+        return all(
+            anchor['id'] in actual_by_id
+            and math.hypot(
+                actual_by_id[anchor['id']]['x'] - anchor['x'],
+                actual_by_id[anchor['id']]['y'] - anchor['y'],
+            ) <= SLAM_GRAPH_ANCHOR_TOLERANCE_M
+            for anchor in expected
+        )
+
+    def _slam_graph_edges_match(
+        self,
+        expected: list[dict[str, float]] | None,
+        actual: list[dict[str, float]] | None,
+    ) -> bool:
+        if not isinstance(expected, list) or not expected or actual is None:
+            return False
+        unmatched = list(actual)
+        for expected_edge in expected:
+            match_index = next((
+                index for index, actual_edge in enumerate(unmatched)
+                if min(
+                    max(
+                        math.hypot(actual_edge['x1'] - expected_edge['x1'],
+                                   actual_edge['y1'] - expected_edge['y1']),
+                        math.hypot(actual_edge['x2'] - expected_edge['x2'],
+                                   actual_edge['y2'] - expected_edge['y2']),
+                    ),
+                    max(
+                        math.hypot(actual_edge['x1'] - expected_edge['x2'],
+                                   actual_edge['y1'] - expected_edge['y2']),
+                        math.hypot(actual_edge['x2'] - expected_edge['x1'],
+                                   actual_edge['y2'] - expected_edge['y1']),
+                    ),
+                ) <= SLAM_GRAPH_ANCHOR_TOLERANCE_M
+            ), None)
+            if match_index is None:
+                return False
+            unmatched.pop(match_index)
+        return True
 
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -586,6 +1122,10 @@ class DashboardGateway(Node):
                     'amcl': self._localization_active,
                 },
                 'navigation': self._navigation.snapshot(),
+                'exploration': self._exploration.snapshot(
+                    can_start=self._exploration.can_start,
+                ),
+                'operator': self._operator_sessions.state(now=now),
             }
         return payload
 
@@ -607,7 +1147,10 @@ class DashboardGateway(Node):
         with self._lock:
             while self._commands:
                 queued.append(self._commands.popleft())
-        stop_types = {'soft_stop', 'drive_disarm'} if self._mode == 'robot' else {'soft_stop'}
+        stop_types = (
+            {'soft_stop', 'drive_disarm', '_operator_release'}
+            if self._mode == 'robot' else {'soft_stop', '_operator_release'}
+        )
         last_stop = max(
             (i for i, (cmd, _) in enumerate(queued) if cmd['type'] in stop_types), default=-1,
         )
@@ -637,6 +1180,10 @@ class DashboardGateway(Node):
         self._supervise_auto_return_home(time.monotonic())
         if getattr(self, '_map_load_pending', None) is not None:
             self._supervise_map_load(time.monotonic())
+        if getattr(self, '_map_preview_pending', None) is not None:
+            self._supervise_map_preview(time.monotonic())
+        if getattr(self, '_map_extend_pending', None) is not None:
+            self._supervise_map_extend(time.monotonic())
 
         with self._lock:
             freshness = dict(self._last_seen)
@@ -662,6 +1209,27 @@ class DashboardGateway(Node):
             }
         ):
             return {'error': 'map loading is in progress'}
+        if (
+            getattr(self, '_map_preview_pending', None) is not None
+            and kind in {
+                'drive_arm', 'return_home', 'navigate_goal', 'start_exploration',
+                'teleop_heartbeat', 'set_drive_mode', 'set_home', 'save_map',
+                'load_map', 'preview_map', 'set_initial_pose', 'extend_map',
+            }
+        ):
+            return {'error': 'saved map preview is in progress; keep the robot stopped'}
+        if (
+            getattr(self, '_map_extend_pending', None) is not None
+            or getattr(self, '_map_extend_lockout', False)
+        ) and kind in {
+            'drive_arm', 'return_home', 'navigate_goal', 'start_exploration',
+            'teleop_heartbeat', 'set_drive_mode', 'set_home', 'save_map', 'load_map',
+            'set_initial_pose', 'extend_map', 'preview_map',
+        }:
+            return {
+                'error': 'map extension is in progress or its outcome is unknown; '
+                'keep the robot stopped and disarmed',
+            }
         if kind == 'teleop_heartbeat' and self.drive_mode == 'auto':
             return {'error': 'teleop is disabled in Auto mode'}
         if kind == 'navigate_goal' and self.drive_mode == 'manual':
@@ -670,7 +1238,7 @@ class DashboardGateway(Node):
             if not self._explore_enabled:
                 return {'error': 'autonomous mapping is disabled'}
             now = time.monotonic()
-            readiness_error = self._exploration_readiness_error(now)
+            readiness_error = self._exploration_readiness_error(now, for_start=True)
             if readiness_error is not None:
                 return {'error': readiness_error}
             self._exploration_session_counter += 1
@@ -742,6 +1310,31 @@ class DashboardGateway(Node):
                         return {'error': 'return home is in progress'}
             self._change_drive_mode(command['mode'])
             return {}
+        if kind == '_operator_release':
+            self._cancel_auto_return_home('operator handoff')
+            self._invalidate_exploration('operator handoff')
+            self._teleop.watchdog.stop(force=True)
+            self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+            if self._mode == 'robot':
+                if self.drive_mode != 'manual':
+                    self._change_drive_mode('manual')
+                else:
+                    self._stop_robot_motion()
+                self._operator_release_disarm_ok = None
+                self._operator_release_retry_at = time.monotonic()
+            else:
+                if self.drive_mode != 'manual':
+                    self._change_drive_mode('manual')
+                self._mode_canceled_goals.update(self._motion_pending)
+                if self._goal_handle is not None and self._navigation.state == 'active':
+                    self._handle_command({
+                        'type': 'cancel_navigation',
+                        'requestId': command['requestId'],
+                    }, Future())
+                self._operator_release_disarm_ok = True
+            self._operator_release_completion = completion
+            self._operator_release_command_started = True
+            return None
         if self._stop_needed and kind in {
             'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
             'start_exploration',
@@ -773,6 +1366,10 @@ class DashboardGateway(Node):
             return self._save_map(completion)
         if kind == 'load_map':
             return self._load_saved_map(command['name'], completion)
+        if kind == 'preview_map':
+            return self._preview_saved_map(command, completion)
+        if kind == 'extend_map':
+            return self._extend_saved_map(command, completion)
         if kind == 'set_initial_pose':
             return self._set_initial_pose(command)
         if kind in {'drive_arm', 'drive_disarm'}:
@@ -893,8 +1490,8 @@ class DashboardGateway(Node):
             return 'autonomous mapping is disabled'
         if self.drive_mode != 'auto':
             return 'Auto mode is required'
-        if not self._web.has_clients:
-            return 'an operator dashboard must remain connected'
+        if not self._operator_present(now):
+            return 'an operator must remain connected'
         if self._stop_needed:
             return 'waiting for navigation to stop'
         if self._return_start is not None:
@@ -903,6 +1500,8 @@ class DashboardGateway(Node):
             return 'Nav2 navigate_to_pose action is unavailable'
         if for_start and self._navigation.state in {'pending', 'active', 'canceling'}:
             return 'another navigation goal is in progress'
+        if for_start and self._mode == 'robot' and self._home_requires_revalidation:
+            return 'set Home again after restoring the map before Auto Mapping'
         inactive_nav2_servers = self._nav2_lifecycle_unready(now)
         if inactive_nav2_servers:
             return (
@@ -1231,9 +1830,9 @@ class DashboardGateway(Node):
             or self._exploration_return_home_canceled
         ):
             return 'exploration or Return Home was canceled', None
-        if self._mode != 'robot' or not self._web.has_clients:
-            return 'a connected real-robot operator is required', None
         now = time.monotonic()
+        if self._mode != 'robot' or not self._operator_present(now):
+            return 'a connected real-robot operator is required', None
         readiness_error = self._exploration_readiness_error(now, for_start=True)
         if readiness_error is not None:
             return readiness_error, None
@@ -1442,16 +2041,34 @@ class DashboardGateway(Node):
         if not client.service_is_ready():
             return {'error': f'{client.srv_name} service is unavailable'}
         if completion.set_running_or_notify_cancel():
-            response = client.call_async(request)
+            drive_control = client is getattr(self, '_drive_control', None)
+            if drive_control:
+                self._drive_control_pending = True
+            try:
+                response = client.call_async(request)
+            except Exception:
+                if drive_control:
+                    self._drive_control_pending = False
+                raise
             if starts_return:
                 self._return_start = response
                 self._motion_pending.add(response)
             response.add_done_callback(
-                lambda result: self._on_service_response(result, completion)
+                lambda result: self._on_service_response(
+                    result, completion, drive_control=drive_control,
+                )
             )
         return None
 
-    def _on_service_response(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+    def _on_service_response(
+        self,
+        future: Any,
+        completion: Future[dict[str, Any]],
+        *,
+        drive_control: bool = False,
+    ) -> None:
+        if drive_control:
+            self._drive_control_pending = False
         try:
             result = future.result()
             response = {}
@@ -1589,6 +2206,7 @@ class DashboardGateway(Node):
         self._map_load_completed_at = time.monotonic()
         self._initial_pose_after_map_at = None
         self._loaded_map_name = None
+        self._exploration_home_pose = None
         try:
             expected = occupancy_grid_payload(response.map)
         except (AttributeError, TypeError, ValueError) as exc:
@@ -1683,6 +2301,523 @@ class DashboardGateway(Node):
         self._map_catalog_cache_at = -math.inf
         return {}
 
+    def _map_preview_error(
+        self,
+        now: float,
+        *,
+        pending: dict[str, Any] | None = None,
+    ) -> str | None:
+        error = self._map_operation_error(
+            now, required_mode='mapping', allow_preview_pending=pending,
+        )
+        if error is not None:
+            return error
+        client = self._map_preview_client
+        if client is None or not client.service_is_ready():
+            return 'saved_map_server/load_map is unavailable in Mapping mode'
+        return None
+
+    def _preview_saved_map(
+        self, command: dict[str, Any], completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        now = time.monotonic()
+        error = self._map_preview_error(now)
+        if error is not None:
+            return {'error': error}
+        if not completion.set_running_or_notify_cancel():
+            return {'error': 'saved map preview request was canceled'}
+        self._teleop.watchdog.stop(force=True)
+        if hasattr(self, '_velocity_publisher'):
+            self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        pending = {
+            'name': command['name'],
+            'started_at': now,
+            'start_receipt': None,
+            'service_succeeded': False,
+            'expected_map': None,
+            'map_id': None,
+            'graph_node_count': None,
+            'graph_node_anchors': None,
+            'completion': completion,
+            'future': None,
+        }
+        self._map_preview_pending = pending
+        self._map_preview = None
+        self._map_preview_loaded_name = None
+        self._map_preview_map_id = None
+        self._map_preview_graph_node_count = None
+        self._map_preview_graph_anchors = None
+        self._map_preview_graph_edges = None
+        self._map_preview_status = 'verifying'
+        self._map_preview_message = f'Verifying {command["name"]} map bundle'
+        try:
+            threading.Thread(
+                target=self._start_map_preview, args=(pending,), daemon=True,
+            ).start()
+        except RuntimeError as exc:
+            self._finish_map_preview(pending, f'failed to start map verification: {exc}')
+            return None
+        return None
+
+    def _start_map_preview(self, pending: dict[str, Any]) -> None:
+        bundle = resolve_saved_map_bundle(self._maps_directory, pending['name'])
+        if bundle is None:
+            self._finish_map_preview(
+                pending,
+                'selected map has no verified pose-graph bundle; save it again before extending',
+            )
+            return
+        error = self._map_preview_error(time.monotonic(), pending=pending)
+        if error is not None:
+            self._finish_map_preview(pending, error)
+            return
+        path = Path(self._maps_directory).expanduser().resolve() / bundle['files']['yaml']['name']
+        request = LoadMap.Request()
+        request.map_url = str(path)
+        pending['map_id'] = bundle['map_id']
+        pending['graph_node_count'] = bundle.get('graph_node_count')
+        pending['graph_node_anchors'] = bundle.get('graph_node_anchors')
+        pending['graph_edge_anchors'] = bundle.get('graph_edge_anchors')
+        try:
+            with self._lock:
+                pending['start_receipt'] = self._map_preview_receipt
+            future = self._map_preview_client.call_async(request)
+        except Exception as exc:
+            self._finish_map_preview(
+                pending, f'failed to call saved_map_server/load_map: {exc}',
+            )
+            return
+        pending['future'] = future
+        self._map_preview_status = 'loading'
+        self._map_preview_message = f'Loading verified preview for {pending["name"]}'
+        future.add_done_callback(
+            lambda result: self._on_map_preview_loaded(result, pending)
+        )
+
+    def _on_map_preview_loaded(self, future: Any, pending: dict[str, Any]) -> None:
+        if pending is not self._map_preview_pending:
+            return
+        try:
+            response = future.result()
+        except Exception as exc:
+            self._finish_map_preview(pending, f'saved map preview service failed: {exc}')
+            return
+        if response.result != LoadMap.Response.RESULT_SUCCESS:
+            self._finish_map_preview(
+                pending, f'saved_map_server rejected the map file ({response.result})',
+            )
+            return
+        if response.map.header.frame_id.lstrip('/') != 'map':
+            self._finish_map_preview(
+                pending, 'saved map preview was not published in the map frame',
+            )
+            return
+        try:
+            expected = occupancy_grid_payload(response.map)
+            expected['data'] = tuple(expected['data'])
+        except (TypeError, ValueError) as exc:
+            self._finish_map_preview(pending, f'saved map preview is invalid: {exc}')
+            return
+        pending['expected_map'] = expected
+        pending['service_succeeded'] = True
+        self._maybe_finish_map_preview()
+
+    def _on_saved_map_preview(self, message: OccupancyGrid) -> None:
+        if message.header.frame_id.lstrip('/') != 'map':
+            return
+        try:
+            preview = occupancy_grid_payload(message)
+            preview['data'] = tuple(preview['data'])
+        except (TypeError, ValueError):
+            return
+        with self._lock:
+            self._map_preview = preview
+            self._map_preview_receipt += 1
+        self._maybe_finish_map_preview()
+
+    def _maybe_finish_map_preview(self) -> None:
+        pending = self._map_preview_pending
+        if (
+            pending is None
+            or not pending['service_succeeded']
+            or pending['expected_map'] is None
+            or self._map_preview_receipt <= pending['start_receipt']
+            or self._map_preview != pending['expected_map']
+        ):
+            return
+        self._finish_map_preview(pending, None)
+
+    def _finish_map_preview(
+        self, pending: dict[str, Any], error: str | None,
+    ) -> None:
+        if pending is not self._map_preview_pending:
+            return
+        self._map_preview_pending = None
+        self._map_preview_status = 'failed' if error else 'ready'
+        self._map_preview_message = error or f'Preview ready for {pending["name"]}'
+        if error is None:
+            self._map_preview_loaded_name = pending['name']
+            self._map_preview_map_id = pending['map_id']
+            self._map_preview_graph_node_count = pending['graph_node_count']
+            self._map_preview_graph_anchors = pending['graph_node_anchors']
+            self._map_preview_graph_edges = pending['graph_edge_anchors']
+        completion = pending['completion']
+        if not completion.done():
+            completion.set_result({'error': error} if error else {})
+
+    def _supervise_map_preview(self, now: float) -> None:
+        pending = self._map_preview_pending
+        if pending is None or now - pending['started_at'] <= MAP_LOAD_TIMEOUT_S:
+            return
+        future = pending['future']
+        self._finish_map_preview(
+            pending, 'saved map preview timed out; select it again after the map server is ready',
+        )
+        if future is not None and not future.done():
+            try:
+                future.cancel()
+            except Exception:
+                pass
+
+    def _extend_saved_map(
+        self, command: dict[str, Any], completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        now = time.monotonic()
+        error = self._map_extend_error(now)
+        if error is not None:
+            return {'error': error}
+        pose_error = self._map_extend_pose_error(command)
+        if pose_error is not None:
+            return {'error': pose_error}
+        if not completion.set_running_or_notify_cancel():
+            return {'error': 'map extension request was canceled'}
+        self._teleop.watchdog.stop(force=True)
+        if hasattr(self, '_velocity_publisher'):
+            self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        pending = {
+            'name': command['name'],
+            'command': dict(command),
+            'started_at': now,
+            'start_receipt': None,
+            'start_scan_receipt': None,
+            'start_graph_receipt': None,
+            'expected_graph_node_count': None,
+            'expected_graph_node_anchors': None,
+            'graph_identity_verified': False,
+            'first_scan_stamp_ns': None,
+            'alignment_verified': False,
+            'service_succeeded': False,
+            'completion': completion,
+            'future': None,
+        }
+        self._map_extend_pending = pending
+        self._map_extend_status = 'verifying'
+        self._map_extend_message = f'Verifying {command["name"]} pose-graph bundle'
+        try:
+            threading.Thread(
+                target=self._start_map_extend, args=(pending,), daemon=True,
+            ).start()
+        except RuntimeError as exc:
+            self._finish_map_extend(pending, f'failed to start map verification: {exc}')
+            return None
+        return None
+
+    def _start_map_extend(self, pending: dict[str, Any]) -> None:
+        command = pending['command']
+        bundle = resolve_saved_map_bundle(self._maps_directory, pending['name'])
+        if bundle is None:
+            self._finish_map_extend(
+                pending,
+                'selected map has no verified pose-graph bundle; save it again before extending',
+            )
+            return
+        if bundle['map_id'] != pending['command']['map_id']:
+            self._finish_map_extend(
+                pending, 'selected map identity changed after preview; preview it again',
+            )
+            return
+        graph_node_count = bundle.get('graph_node_count')
+        if type(graph_node_count) is not int or graph_node_count < 2:
+            self._finish_map_extend(
+                pending,
+                'pose graph node count is missing or too small to verify restoration; '
+                'save a fresh map after SLAM has added at least two graph nodes',
+            )
+            return
+        graph_node_anchors = bundle.get('graph_node_anchors')
+        graph_edge_anchors = bundle.get('graph_edge_anchors')
+        if (
+            not isinstance(graph_node_anchors, list)
+            or len(graph_node_anchors) != graph_node_count
+            or not isinstance(graph_edge_anchors, list)
+            or not graph_edge_anchors
+        ):
+            self._finish_map_extend(
+                pending,
+                'pose graph has no complete node and edge identity; save the map '
+                'again from a fresh graph visualization before extending',
+            )
+            return
+        pending['expected_graph_node_count'] = graph_node_count
+        pending['expected_graph_node_anchors'] = graph_node_anchors
+        pending['expected_graph_edge_anchors'] = graph_edge_anchors
+        error = self._map_extend_error(time.monotonic(), pending=pending)
+        if error is not None:
+            self._finish_map_extend(pending, error)
+            return
+        yaml_name = bundle['files']['yaml']['name']
+        map_path = Path(self._maps_directory).expanduser().resolve() / yaml_name
+        client = self._deserialize_map_client
+        request = DeserializePoseGraph.Request()
+        request.filename = str(map_path.with_suffix(''))
+        request.match_type = DeserializePoseGraph.Request.START_AT_GIVEN_POSE
+        request.initial_pose.x = command['x']
+        request.initial_pose.y = command['y']
+        request.initial_pose.theta = command['yaw']
+        self._map_extend_status = 'extending'
+        self._map_extend_message = f'Loading {pending["name"]} into SLAM'
+        try:
+            with self._lock:
+                pending['start_receipt'] = self._map_receipt
+                pending['start_scan_receipt'] = self._scan_receipt
+                pending['start_graph_receipt'] = self._slam_graph_receipt
+                pending['start_slam_pose_stamp_ns'] = self._slam_pose_stamp_ns
+                pending['start_map_base_stamp_ns'] = self._map_base_stamp_ns
+            future = client.call_async(request)
+        except Exception as exc:
+            self._finish_map_extend(
+                pending, f'failed to call /slam_toolbox/deserialize_map: {exc}',
+                uncertain=True,
+            )
+            return
+        pending['future'] = future
+        future.add_done_callback(
+            lambda result: self._on_map_extended(result, pending)
+        )
+
+    def _on_map_extended(self, future: Any, pending: dict[str, Any]) -> None:
+        if pending is not self._map_extend_pending:
+            return
+        try:
+            # Jazzy's DeserializePoseGraph response is empty. The service
+            # completion alone does not prove that its serialized graph matched.
+            future.result()
+        except Exception as exc:
+            self._finish_map_extend(
+                pending, f'/slam_toolbox/deserialize_map failed: {exc}',
+                uncertain=True,
+            )
+            return
+        self._home_requires_revalidation = True
+        self._initial_pose_after_map_at = None
+        self._loaded_map_name = None
+        self._exploration_home_pose = None
+        pending['service_succeeded'] = True
+        with self._lock:
+            pending['start_receipt'] = self._map_receipt
+            pending['start_scan_receipt'] = self._scan_receipt
+            pending['start_graph_receipt'] = self._slam_graph_receipt
+            pending['start_slam_pose_stamp_ns'] = self._slam_pose_stamp_ns
+            pending['start_map_base_stamp_ns'] = self._map_base_stamp_ns
+            pending['first_scan_stamp_ns'] = None
+        self._map_extend_message = (
+            f'Restoration requested for {pending["name"]}; waiting for a matched fresh scan'
+        )
+        self._maybe_finish_map_extend(self._map_receipt)
+
+    def _maybe_finish_map_extend(self, receipt: int) -> None:
+        pending = self._map_extend_pending
+        if (
+            pending is None
+            or not pending['service_succeeded']
+            or pending['alignment_verified']
+            or receipt <= pending['start_receipt']
+        ):
+            return
+        now = time.monotonic()
+        with self._lock:
+            freshness = dict(self._last_seen)
+            scan_receipt = self._scan_receipt
+            scan_stamp_ns = self._scan_stamp_ns
+            first_scan_stamp_ns = pending['first_scan_stamp_ns']
+            slam_pose_stamp_ns = self._slam_pose_stamp_ns
+            map_base_stamp_ns = self._map_base_stamp_ns
+            slam_pose = self._slam_pose
+            graph_receipt = self._slam_graph_receipt
+            graph_node_count = self._slam_graph_node_count
+            graph_nodes = self._slam_graph_nodes
+            graph_edges = self._slam_graph_edges
+            graph_updated_at = self._slam_graph_updated_at
+        if (
+            graph_receipt <= pending['start_graph_receipt']
+            or graph_node_count is None
+            or graph_node_count < pending['expected_graph_node_count']
+            or now - graph_updated_at > SLAM_GRAPH_VISUALIZATION_MAX_AGE
+        ):
+            return
+        if not self._slam_graph_anchors_match(
+            pending['expected_graph_node_anchors'], graph_nodes,
+        ):
+            return
+        if not self._slam_graph_edges_match(
+            pending['expected_graph_edge_anchors'], graph_edges,
+        ):
+            return
+        pending['graph_identity_verified'] = True
+        if (
+            scan_receipt <= pending['start_scan_receipt']
+            or first_scan_stamp_ns is None
+            or scan_stamp_ns != first_scan_stamp_ns
+            or slam_pose_stamp_ns != first_scan_stamp_ns
+            or slam_pose_stamp_ns <= pending['start_slam_pose_stamp_ns']
+            or map_base_stamp_ns <= pending['start_map_base_stamp_ns']
+            or slam_pose is None
+            or now - freshness.get('scan', -math.inf) > EXPLORATION_SCAN_MAX_AGE
+            or not self._teleop.gate.is_fresh('map_to_base', now, freshness)
+            or not self._teleop.gate.is_fresh('odom', now, freshness)
+        ):
+            return
+        requested = pending['command']
+        position_error = math.hypot(
+            slam_pose['x'] - requested['x'], slam_pose['y'] - requested['y'],
+        )
+        yaw_error = abs(math.atan2(
+            math.sin(slam_pose['yaw'] - requested['yaw']),
+            math.cos(slam_pose['yaw'] - requested['yaw']),
+        ))
+        if (
+            position_error > SLAM_RESTORE_POSITION_TOLERANCE_M
+            or yaw_error > SLAM_RESTORE_YAW_TOLERANCE_RAD
+        ):
+            self._finish_map_extend(
+                pending,
+                'SLAM scan did not align with the selected pose; correct the '
+                'starting pose and retry',
+            )
+            return
+        grid = self._map_preview_grid()
+        if grid is None or not is_valid_viewpoint(
+            grid, (slam_pose['x'], slam_pose['y']), self._explore_clearance_m,
+        ):
+            self._finish_map_extend(
+                pending,
+                'the first SLAM-aligned pose is outside known free map with '
+                'footprint clearance; correct the starting pose and retry',
+            )
+            return
+        pending['alignment_verified'] = True
+        pending['verified_pose'] = dict(slam_pose)
+        pending['localized_at'] = freshness['map_to_base']
+        self._record_map_extend_home(pending)
+
+    def _record_map_extend_home(self, pending: dict[str, Any]) -> None:
+        self._loaded_map_name = pending['name']
+        self._initial_pose_after_map_at = pending['localized_at']
+        if self._mode != 'robot':
+            self._exploration_home_pose = dict(pending['verified_pose'])
+            self._home_requires_revalidation = False
+            self._finish_map_extend(pending, None)
+            return
+        error = self._map_extend_error(time.monotonic(), pending=pending)
+        if error is not None:
+            self._finish_map_extend(
+                pending, f'pose graph restored but Home was not recorded: {error}',
+            )
+            return
+        client = getattr(self, '_home_services', {}).get('set_home')
+        if client is None or not client.service_is_ready():
+            self._finish_map_extend(
+                pending,
+                'pose graph restored but /robot/return_home/set_home is unavailable; '
+                'set Home while stopped before Auto Mapping',
+            )
+            return
+        self._map_extend_message = (
+            f'Restoration verified for {pending["name"]}; recording Auto Mapping Home'
+        )
+        try:
+            future = client.call_async(Trigger.Request())
+        except Exception as exc:
+            self._finish_map_extend(
+                pending, f'pose graph restored but Home could not be recorded: {exc}',
+            )
+            return
+        pending['home_future'] = future
+        future.add_done_callback(
+            lambda response: self._on_map_extend_home_set(response, pending)
+        )
+
+    def _on_map_extend_home_set(
+        self, future: Any, pending: dict[str, Any],
+    ) -> None:
+        if pending is not self._map_extend_pending:
+            return
+        try:
+            response = future.result()
+        except Exception as exc:
+            self._finish_map_extend(
+                pending, f'pose graph restored but Home could not be recorded: {exc}',
+            )
+            return
+        if not response.success:
+            self._finish_map_extend(
+                pending,
+                'pose graph restored but Home was not recorded: '
+                + (response.message or 'the robot has no fresh map pose'),
+            )
+            return
+        self._exploration_home_pose = dict(pending['verified_pose'])
+        self._home_requires_revalidation = False
+        self._finish_map_extend(pending, None)
+
+    def _finish_map_extend(
+        self,
+        pending: dict[str, Any],
+        error: str | None,
+        *,
+        uncertain: bool = False,
+    ) -> None:
+        if pending is not self._map_extend_pending:
+            return
+        self._map_extend_pending = None
+        self._map_extend_lockout = self._map_extend_lockout or uncertain
+        self._map_extend_status = 'failed' if error else 'extended'
+        self._map_extend_message = error or (
+            f'Extended {pending["name"]}; SLAM accepted a fresh scan at the '
+            'selected pose, restored graph node count, and fresh map/TF'
+        )
+        completion = pending['completion']
+        if not completion.done():
+            completion.set_result({'error': error} if error else {})
+
+    def _supervise_map_extend(self, now: float) -> None:
+        pending = self._map_extend_pending
+        if pending is None or now - pending['started_at'] <= MAP_EXTEND_TIMEOUT_S:
+            return
+        future = pending['future']
+        verified_service = pending['service_succeeded']
+        self._finish_map_extend(
+            pending,
+            (
+                'SLAM did not confirm the selected saved pose graph; '
+                'keep the robot stopped and disarmed, then restart Mapping before retrying'
+                if verified_service and not pending['graph_identity_verified'] else
+                'SLAM did not confirm alignment from the first fresh scan; '
+                'keep the robot stopped and disarmed, correct the starting pose, and retry'
+                if verified_service else
+                'map extension timed out before the service outcome was known; '
+                'keep the robot stopped and disarmed, then restart Mapping'
+            ),
+            uncertain=(
+                not verified_service or not pending['graph_identity_verified']
+            ),
+        )
+        if future is not None and not future.done():
+            try:
+                future.cancel()
+            except Exception:
+                pass
+
     def _save_map(self, completion: Future[dict[str, Any]]) -> dict[str, Any] | None:
         now = time.monotonic()
         if self._map_save_pending is not None:
@@ -1736,21 +2871,64 @@ class DashboardGateway(Node):
             request.filename = base_path
             serialized = self._serialize_map_client.call_async(request)
             serialized.add_done_callback(
-                lambda response: self._on_map_serialized(response, completion)
+                lambda response: self._on_map_serialized(
+                    response, base_path, completion,
+                )
             )
         except Exception as exc:
             completion.set_result({'error': f'map save service failed: {exc}'})
 
-    def _on_map_serialized(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+    def _on_map_serialized(
+        self, future: Any, base_path: str, completion: Future[dict[str, Any]],
+    ) -> None:
         try:
             result = future.result().result
         except Exception as exc:
             completion.set_result({'error': f'pose graph serialization failed: {exc}'})
             return
         if result == SerializePoseGraph.Response.RESULT_SUCCESS:
-            completion.set_result({})
+            with self._lock:
+                graph_fresh = (
+                    time.monotonic() - self._slam_graph_updated_at
+                    <= SLAM_GRAPH_VISUALIZATION_MAX_AGE
+                )
+                graph_node_count = self._slam_graph_node_count if graph_fresh else None
+                graph_node_anchors = self._metadata_graph_node_anchors(
+                    graph_node_count, self._slam_graph_nodes,
+                ) if graph_fresh else None
+                graph_edge_anchors = self._metadata_graph_edge_anchors(
+                    self._slam_graph_edges,
+                ) if graph_fresh else None
+            threading.Thread(
+                target=self._write_saved_map_metadata,
+                args=(
+                    base_path, completion, graph_node_count, graph_node_anchors,
+                    graph_edge_anchors,
+                ),
+                daemon=True,
+            ).start()
         else:
             completion.set_result({'error': f'failed to write pose graph ({result})'})
+
+    def _write_saved_map_metadata(
+        self,
+        base_path: str,
+        completion: Future[dict[str, Any]],
+        graph_node_count: int | None,
+        graph_node_anchors: list[dict[str, int | float]] | None,
+        graph_edge_anchors: list[dict[str, float]] | None,
+    ) -> None:
+        base = Path(base_path)
+        try:
+            create_saved_map_metadata(
+                str(base.parent), f'{base.name}.yaml', graph_node_count,
+                graph_node_anchors=graph_node_anchors,
+                graph_edge_anchors=graph_edge_anchors,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            completion.set_result({'error': f'failed to validate saved map bundle: {exc}'})
+            return
+        completion.set_result({})
 
     def _send_navigation_goal(
         self,
@@ -1988,8 +3166,6 @@ class DashboardGateway(Node):
             self._localization_active_at = time.monotonic()
 
     def _map_mode_name(self) -> str:
-        if self._mode != 'robot':
-            return 'simulation'
         now = time.monotonic()
         with self._lock:
             amcl_active = (
@@ -2007,17 +3183,46 @@ class DashboardGateway(Node):
             return 'mapping'
         return 'unknown'
 
-    def _map_operation_error(self, now: float) -> str | None:
-        if self._mode != 'robot':
-            return 'Map loading and initial pose are available on the real robot'
-        if self._map_mode_name() != 'localization':
+    def _map_operation_error(
+        self,
+        now: float,
+        *,
+        required_mode: str = 'localization',
+        allow_extend_pending: dict[str, Any] | None = None,
+        allow_preview_pending: dict[str, Any] | None = None,
+    ) -> str | None:
+        if self._mode not in {'robot', 'simulation'}:
+            return 'Map operations are unavailable in this gateway mode'
+        if self._map_mode_name() != required_mode:
+            if required_mode == 'mapping':
+                return 'Extend Existing is available only in Mapping mode'
             return 'Load a map and set its initial pose in Localization mode'
+        if getattr(self, '_map_extend_lockout', False):
+            return 'Map extension outcome is unknown; restart Mapping while stopped and disarmed'
         if self.drive_mode != 'manual':
             return 'Switch to Manual mode before changing map or initial pose'
         if self._stop_needed:
             return 'Waiting for the navigation stop to complete'
+        if getattr(self, '_drive_control_pending', False):
+            return 'Wait for the drive arm or disarm command to complete'
+        operator_release = getattr(self, '_operator_release_completion', None)
+        if operator_release is not None and not operator_release.done():
+            return 'Wait for operator handoff to finish before changing the map'
         if self._map_load_pending is not None:
             return 'A map load is already in progress'
+        if (
+            getattr(self, '_map_preview_pending', None) is not None
+            and self._map_preview_pending is not allow_preview_pending
+        ):
+            return 'A saved map preview is already in progress'
+        if (
+            getattr(self, '_map_extend_pending', None) is not None
+            and self._map_extend_pending is not allow_extend_pending
+        ):
+            return 'A map extension is already in progress'
+        map_save_pending = getattr(self, '_map_save_pending', None)
+        if map_save_pending is not None and not map_save_pending[1].done():
+            return 'A map save is already in progress'
         if (
             self._navigation.state in {'pending', 'active', 'canceling'}
             or self._goal_handle is not None
@@ -2025,15 +3230,83 @@ class DashboardGateway(Node):
             or self._return_start is not None
         ):
             return 'Cancel and settle navigation or Return Home first'
-        if self._exploration.active:
+        if self._exploration.state in {'running', 'stopping', 'paused'}:
             return 'Stop Auto Mapping before changing map or initial pose'
-        sample = self._drive_state.message(now)['payload']
-        if sample is None or not sample['linked']:
-            return 'A fresh robot drive link is required'
-        if sample['armed']:
-            return 'Disarm the robot before changing map or initial pose'
-        if sample['returning_home']:
-            return 'Wait for Return Home to finish before changing map or initial pose'
+        if self._mode == 'robot':
+            sample = self._drive_state.message(now)['payload']
+            if sample is None or not sample['linked']:
+                return 'A fresh robot drive link is required'
+            if sample['armed']:
+                return 'Disarm the robot before changing map or initial pose'
+            if sample['returning_home']:
+                return 'Wait for Return Home to finish before changing map or initial pose'
+        elif self._teleop.watchdog.active:
+            return 'Release Manual drive before changing the map'
+        return None
+
+    def _map_extend_error(
+        self,
+        now: float,
+        *,
+        pending: dict[str, Any] | None = None,
+    ) -> str | None:
+        error = self._map_operation_error(
+            now, required_mode='mapping', allow_extend_pending=pending,
+        )
+        if error is not None:
+            return error
+        with self._lock:
+            freshness = dict(self._last_seen)
+        if not self._teleop.gate.is_fresh('odom', now, freshness):
+            return 'Odometry is stale; wait for a fresh sample before extending the map'
+        if now - freshness.get('scan', -math.inf) > EXPLORATION_SCAN_MAX_AGE:
+            return 'LiDAR scan is stale; wait for a fresh sample before extending the map'
+        client = self._deserialize_map_client
+        if client is None or not client.service_is_ready():
+            return '/slam_toolbox/deserialize_map is unavailable; start Mapping mode'
+        return None
+
+    def _map_preview_grid(self) -> GridSnapshot | None:
+        preview = self._map_preview
+        if not isinstance(preview, dict):
+            return None
+        try:
+            origin = preview['origin']
+            grid = GridSnapshot(
+                width=preview['width'],
+                height=preview['height'],
+                resolution=preview['resolution'],
+                origin_x=origin['x'],
+                origin_y=origin['y'],
+                origin_yaw=origin['yaw'],
+                cells=tuple(preview['data']),
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+        return grid
+
+    def _map_extend_pose_error(self, command: dict[str, Any]) -> str | None:
+        if (
+            command.get('name') != self._map_preview_loaded_name
+            or command.get('map_id') != self._map_preview_map_id
+            or self._map_preview_status != 'ready'
+        ):
+            return 'preview the selected map and keep its map identity selected before extending'
+        values = (command.get('x'), command.get('y'), command.get('yaw'))
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            for value in values
+        ):
+            return 'starting pose position and yaw must be finite map-frame values'
+        if not -math.pi <= command['yaw'] <= math.pi:
+            return 'starting pose yaw must be within [-pi, pi]'
+        grid = self._map_preview_grid()
+        if grid is None or not is_valid_viewpoint(
+            grid, (command['x'], command['y']), self._explore_clearance_m,
+        ):
+            return 'starting pose must lie in the selected map’s known free area with footprint clearance'
         return None
 
     def _map_manager_message(self) -> dict[str, Any]:
@@ -2048,11 +3321,32 @@ class DashboardGateway(Node):
             self._map_catalog_cache_at = now
         mode = self._map_mode_name()
         operation_error = self._map_operation_error(now)
+        preview_error = self._map_preview_error(now)
+        extend_error = self._map_extend_error(now)
         load_error = operation_error
         if load_error is None and not self._map_load_client.service_is_ready():
             load_error = 'map_server/load_map is unavailable; start Localization mode'
         if load_error is None and not self._map_catalog_cache:
             load_error = self._map_catalog_error or 'No saved maps are available'
+        if preview_error is None and not self._map_catalog_cache:
+            preview_error = self._map_catalog_error or 'No saved maps are available'
+        preview_selected = (
+            self._map_preview_status == 'ready'
+            and self._map_preview_loaded_name is not None
+            and self._map_preview_map_id is not None
+        )
+        graph_extension_compatible = (
+            type(self._map_preview_graph_node_count) is int
+            and self._map_preview_graph_node_count >= 2
+            and isinstance(self._map_preview_graph_anchors, list)
+            and len(self._map_preview_graph_anchors)
+            == self._map_preview_graph_node_count
+            and isinstance(self._map_preview_graph_edges, list)
+            and bool(self._map_preview_graph_edges)
+        )
+        can_extend = (
+            extend_error is None and preview_selected and graph_extension_compatible
+        )
         initial_pose_error = operation_error
         if (
             initial_pose_error is None
@@ -2079,6 +3373,37 @@ class DashboardGateway(Node):
                 'loadReason': load_error,
                 'canSetInitialPose': initial_pose_error is None,
                 'initialPoseReason': initial_pose_error,
+                'canPreview': preview_error is None,
+                'previewReason': preview_error,
+                'previewStatus': self._map_preview_status,
+                'previewMessage': self._map_preview_message,
+                'previewMap': self._map_preview_loaded_name,
+                'previewMapId': self._map_preview_map_id,
+                'canExtend': can_extend,
+                'extendReason': (
+                    extend_error
+                    or (
+                        'Preview a verified saved map before extending'
+                        if not preview_selected else None
+                    )
+                    or (
+                        'Re-save this map after SLAM has added at least two graph nodes'
+                        if preview_selected and (
+                            type(self._map_preview_graph_node_count) is not int
+                            or self._map_preview_graph_node_count < 2
+                        ) else None
+                    )
+                    or (
+                        'Re-save this map with a complete pose graph identity before extending'
+                        if preview_selected and not graph_extension_compatible else None
+                    )
+                    or (
+                        self._map_catalog_error or 'No saved maps are available'
+                        if not self._map_catalog_cache else None
+                    )
+                ),
+                'extendStatus': self._map_extend_status,
+                'extendMessage': self._map_extend_message,
                 'loadStatus': self._map_load_status,
                 'loadMessage': self._map_load_message,
                 'loadedMap': self._loaded_map_name,
@@ -2151,9 +3476,9 @@ class DashboardGateway(Node):
         return messages
 
     def _should_poll_lidar(self) -> bool:
-        if self._web.has_clients:
-            return True
         now = time.monotonic()
+        if self._operator_present(now):
+            return True
         with self._lock:
             # Bridge the five-second L1 delay plus ROS publication latency.
             return self._drive_state.armed(now) and (

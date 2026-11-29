@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from typing import Any
+import uuid
 
 from .transforms import clamp_teleop
 
@@ -59,6 +60,7 @@ def validate_command(message: Any) -> dict[str, Any]:
     if kind in {
         'cancel_navigation', 'cancel_return_home', 'drive_arm', 'drive_disarm',
         'return_home', 'save_map', 'set_home', 'soft_stop',
+        'claim_operator', 'release_operator',
         'start_exploration', 'cancel_exploration', 'pause_exploration',
         'resume_exploration',
     }:
@@ -71,6 +73,53 @@ def validate_command(message: Any) -> dict[str, Any]:
         if not isinstance(name, str) or not name or len(name) > 255:
             raise ProtocolError('name must be a map filename')
         return {'type': kind, 'requestId': request_id, 'name': name}
+
+    if kind == 'preview_map':
+        _exact_keys(message, {'type', 'requestId', 'name'})
+        name = message['name']
+        if (
+            not isinstance(name, str)
+            or not name
+            or len(name) > 255
+            or name != name.strip()
+            or '/' in name
+            or '\\' in name
+            or not name.lower().endswith('.yaml')
+        ):
+            raise ProtocolError('name must be a map YAML filename')
+        return {'type': kind, 'requestId': request_id, 'name': name}
+
+    if kind == 'extend_map':
+        _exact_keys(message, {
+            'type', 'requestId', 'name', 'map_id', 'x', 'y', 'yaw',
+        })
+        name = message['name']
+        if (
+            not isinstance(name, str)
+            or not name
+            or len(name) > 255
+            or name != name.strip()
+            or '/' in name
+            or '\\' in name
+            or not name.lower().endswith('.yaml')
+        ):
+            raise ProtocolError('name must be a map YAML filename')
+        map_id = message['map_id']
+        try:
+            valid_map_id = isinstance(map_id, str) and str(uuid.UUID(map_id)) == map_id
+        except (ValueError, AttributeError):
+            valid_map_id = False
+        if not valid_map_id:
+            raise ProtocolError('map_id must be a canonical map UUID')
+        return {
+            'type': kind,
+            'requestId': request_id,
+            'name': name,
+            'map_id': map_id,
+            'x': _finite(message['x'], 'x'),
+            'y': _finite(message['y'], 'y'),
+            'yaw': _finite(message['yaw'], 'yaw'),
+        }
 
     if kind == 'set_initial_pose':
         names = ('x', 'y', 'yaw', 'sigma_x', 'sigma_y', 'sigma_yaw')

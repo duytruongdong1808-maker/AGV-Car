@@ -7,6 +7,7 @@ from concurrent.futures import Future
 from pathlib import Path
 import threading
 from typing import Any, AsyncIterator, Callable
+import uuid
 
 from aiohttp import web, WSMsgType
 
@@ -30,6 +31,13 @@ class DashboardWebServer:
         dispatch: Callable[[dict[str, Any]], Future[dict[str, Any]]],
         snapshot: Callable[[], dict[str, Any]],
         extra_messages: Callable[[], list[dict[str, Any]]] = lambda: [],
+        *,
+        connect_client: Callable[[str], str] = lambda _client_id: '',
+        renew_client: Callable[[str, str], bool] = lambda _client_id, _lease: False,
+        disconnect_client: Callable[[str, str], None] = lambda _client_id, _lease: None,
+        session_dispatch: Callable[
+            [dict[str, Any], str, str], Future[dict[str, Any]]
+        ] | None = None,
     ) -> None:
         # Sent every tick even without a valid map (e.g. LiDAR motor state:
         # the map cannot exist until the LiDAR has been started).
@@ -41,6 +49,10 @@ class DashboardWebServer:
         )
         self.dispatch = dispatch
         self.snapshot = snapshot
+        self._connect_client = connect_client
+        self._renew_client = renew_client
+        self._disconnect_client = disconnect_client
+        self._session_dispatch = session_dispatch
         self._loop: asyncio.AbstractEventLoop | None = None
         self._runner: web.AppRunner | None = None
         self._thread: threading.Thread | None = None
@@ -48,6 +60,9 @@ class DashboardWebServer:
         self._start_error: BaseException | None = None
         self._clients: set[web.WebSocketResponse] = set()
         self._client_map_revisions: dict[web.WebSocketResponse, int] = {}
+        self._client_ids: dict[web.WebSocketResponse, str] = {}
+        self._client_leases: dict[web.WebSocketResponse, str] = {}
+        self._client_lock = threading.Lock()
         self._connecting = False
         self._broadcast_task: asyncio.Task[None] | None = None
 
@@ -112,9 +127,27 @@ class DashboardWebServer:
             max_msg_size=MAX_MESSAGE_BYTES,
         )
         await socket.prepare(request)
+        client_id = f'dashboard:{uuid.uuid4().hex}'
+        lease_id = self._connect_client(client_id) or ''
+        with self._client_lock:
+            self._client_ids[socket] = client_id
+            self._client_leases[socket] = lease_id
         try:
             initial_snapshot = self.snapshot()
             await socket.send_json(ack('connect'))
+            if self._session_dispatch is not None:
+                await socket.send_json({
+                    'version': 1,
+                    'type': 'operator_session',
+                    'payload': {'client_id': client_id, 'owns_control': bool(lease_id)},
+                })
+                state_payload = dict(initial_snapshot)
+                state_payload.pop('map', None)
+                await socket.send_json({
+                    'version': 1,
+                    'type': 'operator_state',
+                    'payload': state_payload,
+                })
             for extra in self._extra_messages():
                 await socket.send_json(extra)
             if initial_snapshot.get('valid', True):
@@ -125,19 +158,39 @@ class DashboardWebServer:
             # Make the socket broadcast-eligible only after its initial full
             # snapshot is sent. Keep this registration block await-free.
             self._clients.add(socket)
-            await run_commands(self._text_frames(socket), self.dispatch, socket.send_json)
+
+            def dispatch(command):
+                if self._session_dispatch is None:
+                    return self.dispatch(command)
+                with self._client_lock:
+                    client_lease = self._client_leases.get(socket, '')
+                return self._session_dispatch(command, client_id, client_lease)
+
+            await run_commands(self._text_frames(socket), dispatch, socket.send_json)
         finally:
             self._connecting = False
             self._clients.discard(socket)
             self._client_map_revisions.pop(socket, None)
-            # Fire-and-forget: the ROS watchdog also provides a deterministic
-            # backstop if shutdown is already in progress.
-            self.dispatch({'type': '_disconnect_stop', 'requestId': 'disconnect'})
+            with self._client_lock:
+                old_client_id = self._client_ids.pop(socket, client_id)
+                old_lease_id = self._client_leases.pop(socket, '')
+            if old_lease_id:
+                self._disconnect_client(old_client_id, old_lease_id)
+            elif self._session_dispatch is None:
+                # Preserve the pre-lease transport behavior for standalone
+                # WebServer users and tests without the shared API.
+                self.dispatch({'type': '_disconnect_stop', 'requestId': 'disconnect'})
         return socket
 
     async def _broadcast(self) -> None:
         while True:
             await asyncio.sleep(0.2)
+            for socket in tuple(self._clients):
+                with self._client_lock:
+                    client_id = self._client_ids.get(socket, '')
+                    lease_id = self._client_leases.get(socket, '')
+                if lease_id and not self._renew_client(client_id, lease_id):
+                    self.update_operator_lease(client_id, '')
             if not self._clients:
                 continue
             for extra in self._extra_messages():
@@ -147,6 +200,19 @@ class DashboardWebServer:
                     except (ConnectionError, RuntimeError):
                         self._clients.discard(socket)
             snapshot = self.snapshot()
+            if self._session_dispatch is not None:
+                state_payload = dict(snapshot)
+                state_payload.pop('map', None)
+                state_message = {
+                    'version': 1,
+                    'type': 'operator_state',
+                    'payload': state_payload,
+                }
+                for socket in tuple(self._clients):
+                    try:
+                        await socket.send_json(state_message)
+                    except (ConnectionError, RuntimeError):
+                        self._clients.discard(socket)
             if not snapshot.get('valid', True):
                 continue
             revision = snapshot.get('map_revision')
@@ -166,6 +232,14 @@ class DashboardWebServer:
                 except (ConnectionError, RuntimeError):
                     self._clients.discard(socket)
                     self._client_map_revisions.pop(socket, None)
+
+    def update_operator_lease(self, client_id: str, lease_id: str) -> None:
+        """Update the server-held credential without exposing it to the browser."""
+        with self._client_lock:
+            for socket, current_id in self._client_ids.items():
+                if current_id == client_id:
+                    self._client_leases[socket] = lease_id
+                    return
 
     async def _start(self) -> None:
         app = web.Application(middlewares=[self._host_guard], client_max_size=MAX_MESSAGE_BYTES)

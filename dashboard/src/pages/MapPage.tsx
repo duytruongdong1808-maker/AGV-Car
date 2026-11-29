@@ -12,6 +12,7 @@ export function MapPage({
   theme,
   mode,
   driveState,
+  operatorSession,
   onDriveCommand,
   lidarMotor,
   onLidarMotor,
@@ -19,6 +20,8 @@ export function MapPage({
   explorationState,
   mapManager,
   onLoadMap,
+  onPreviewMap,
+  onExtendMap,
   onSetInitialPose,
 }: PageProps) {
   const mapProps = { source, telemetry, connection, theme };
@@ -28,6 +31,7 @@ export function MapPage({
       {source === "ros2" && onDriveCommand ? (
         <DrivePanel
           driveState={driveState ?? null}
+          operatorSession={operatorSession ?? null}
           onCommand={onDriveCommand}
           mapProps={mapProps}
           sessionMode={mode}
@@ -44,10 +48,12 @@ export function MapPage({
               {onSaveMap && (
                 <SaveMapButton onSaveMap={onSaveMap} />
               )}
-              {mode === "robot" && onLoadMap && onSetInitialPose && (
+              {onLoadMap && onPreviewMap && onExtendMap && onSetInitialPose && (
                 <MapManagerPanel
                   state={mapManager ?? null}
                   onLoadMap={onLoadMap}
+                  onPreviewMap={onPreviewMap}
+                  onExtendMap={onExtendMap}
                   onSetInitialPose={onSetInitialPose}
                 />
               )}

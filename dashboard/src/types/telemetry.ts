@@ -119,6 +119,14 @@ export interface TrendSample extends Velocity {
 export type ConnectionState =
   "connecting" | "connected" | "disconnected" | "stale";
 
+export interface OperatorSessionState {
+  clientId: string;
+  ownerClientId: string | null;
+  ownerPresent: boolean;
+  handoffPending: boolean;
+  ownsControl: boolean;
+}
+
 export type RosSessionMode = "simulation" | "robot";
 
 export interface TelemetryState {
@@ -135,4 +143,5 @@ export interface TelemetryState {
   driveState?: DriveState | null;
   explorationState?: ExplorationState | null;
   mapManager?: MapManagerState | null;
+  operatorSession?: OperatorSessionState | null;
 }

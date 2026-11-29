@@ -13,7 +13,12 @@ import {
   type DriveCommand,
 } from "../lib/robotDrive";
 import { parseExplorationState } from "../lib/exploration";
-import { parseMapManagerState, type InitialPoseEstimate } from "../lib/mapManager";
+import {
+  parseMapManagerState,
+  type InitialPoseEstimate,
+  type MapAlignmentPose,
+} from "../lib/mapManager";
+import { applyOperatorState, parseOperatorSession } from "../lib/operatorSession";
 import {
   connectRosGateway,
   type RosGatewayController,
@@ -27,11 +32,13 @@ import type {
 
 const STALE_AFTER_MS = 1_600;
 const DRIVE_STATE_STALE_AFTER_MS = 1_000;
+const OPERATOR_STATE_STALE_AFTER_MS = 700;
 const MAX_SAMPLES = 90;
 const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
 const DRIVE_COMMAND_TIMEOUT_MS = 4_000;
 // The map saver takes up to 15 s; map loading has a 10 s server/map-update guard.
 const SAVE_MAP_TIMEOUT_MS = 16_000;
+const EXTEND_MAP_TIMEOUT_MS = 30_000;
 
 export function applyHardwareMessage(
   state: TelemetryState,
@@ -72,6 +79,12 @@ export interface RobotTelemetryControls {
   sendLidarMotor: (action: LidarMotorAction) => Promise<string | null>;
   saveMap: () => Promise<string | null>;
   loadMap: (name: string) => Promise<string | null>;
+  previewMap: (name: string) => Promise<string | null>;
+  extendMap: (
+    name: string,
+    mapId: string,
+    pose: MapAlignmentPose,
+  ) => Promise<string | null>;
   setInitialPose: (pose: InitialPoseEstimate) => Promise<string | null>;
   sendDriveCommand: (command: DriveCommand) => Promise<string | null>;
 }
@@ -81,6 +94,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
   const gatewayRef = useRef<RosGatewayController | null>(null);
   const pendingAcks = useRef(new Map<string, (error: string | null) => void>());
   const nextRequest = useRef(0);
+  const operatorSessionRef = useRef<TelemetryState["operatorSession"]>(null);
   const [state, setState] = useState<TelemetryState>({
     connection: onGateway() ? "connecting" : "disconnected",
     source: "ros2",
@@ -88,6 +102,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     history: [],
     lastPacketAt: null,
     error: onGateway() ? null : MISSING_GATEWAY_URL,
+    operatorSession: null,
   });
 
   useEffect(() => {
@@ -121,6 +136,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
       let lastSnapshotAt = 0;
       let connectedAt = 0;
+      let lastOperatorStateAt = 0;
 
       const markInvalid = (error: string, mode?: RosSessionMode) => {
         lastSnapshotAt = 0;
@@ -136,11 +152,14 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
         handlers: {
           onConnected: () => {
             connectedAt = Date.now();
+            lastOperatorStateAt = 0;
+            operatorSessionRef.current = null;
             if (!active) return;
             setState((previous) => ({
               ...previous,
               connection: "connected",
               telemetry: null,
+              operatorSession: null,
               explorationState: null,
               mapManager: null,
               lastPacketAt: null,
@@ -155,6 +174,33 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               message = JSON.parse(String(data)) as typeof message;
             } catch {
               markInvalid("Invalid message from ROS gateway");
+              return;
+            }
+            if (message?.type === "operator_session") {
+              const operatorSession = parseOperatorSession(message.payload);
+              if (active && operatorSession) {
+                lastOperatorStateAt = Date.now();
+                operatorSessionRef.current = operatorSession;
+                setState((previous) => ({ ...previous, operatorSession }));
+              }
+              return;
+            }
+            if (message?.type === "operator_state") {
+              const payload = message.payload as { operator?: unknown } | null;
+              const previous = operatorSessionRef.current ?? null;
+              const operatorSession = applyOperatorState(
+                previous,
+                payload?.operator,
+              );
+              const valid = operatorSession !== null && operatorSession !== previous;
+              lastOperatorStateAt = valid ? Date.now() : 0;
+              operatorSessionRef.current = valid ? operatorSession : null;
+              if (active) {
+                setState((previousState) => ({
+                  ...previousState,
+                  operatorSession: valid ? operatorSession : null,
+                }));
+              }
               return;
             }
             if (message?.type === "hardware_status") {
@@ -225,8 +271,26 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
                 : undefined;
             const snapshot = normalizeRosSnapshot(message.payload);
             if (snapshot) {
+              const payload = message.payload as { operator?: unknown } | null;
+              const previous = operatorSessionRef.current ?? null;
+              const operatorSession = applyOperatorState(
+                previous,
+                payload?.operator,
+              );
+              const validOperatorState =
+                operatorSession !== null && operatorSession !== previous;
+              if (validOperatorState) lastOperatorStateAt = Date.now();
+              operatorSessionRef.current = validOperatorState
+                ? operatorSession
+                : null;
               lastSnapshotAt = Date.now();
-              if (active) acceptSnapshot(snapshot, mode);
+              if (active) {
+                setState((previousState) => ({
+                  ...previousState,
+                  operatorSession: validOperatorState ? operatorSession : null,
+                }));
+                acceptSnapshot(snapshot, mode);
+              }
             } else {
               markInvalid(
                 "Invalid ROS snapshot. Waiting for valid pose, velocity, and occupancy map data.",
@@ -239,6 +303,8 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             // socket as merely "stale".
             lastSnapshotAt = 0;
             connectedAt = 0;
+            lastOperatorStateAt = 0;
+            operatorSessionRef.current = null;
             if (!active) return;
             clearTimeout(driveStateTimer);
             setState((previous) => ({
@@ -248,6 +314,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               hardware: null,
               lidarMotor: null,
               driveState: null,
+              operatorSession: null,
               explorationState: null,
               mapManager: null,
               lastPacketAt: null,
@@ -258,6 +325,15 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
       });
       gatewayRef.current = disconnect;
       staleTimer = setInterval(() => {
+        if (
+          active &&
+          lastOperatorStateAt > 0 &&
+          Date.now() - lastOperatorStateAt > OPERATOR_STATE_STALE_AFTER_MS
+        ) {
+          lastOperatorStateAt = 0;
+          operatorSessionRef.current = null;
+          setState((previous) => ({ ...previous, operatorSession: null }));
+        }
         const latest = lastSnapshotAt || connectedAt;
         if (!active || latest === 0 || Date.now() - latest <= STALE_AFTER_MS)
           return;
@@ -291,27 +367,52 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
         | { type: "lidar_motor"; action: LidarMotorAction }
         | { type: "save_map" }
         | { type: "load_map"; name: string }
+        | { type: "preview_map"; name: string }
+        | ({ type: "extend_map"; name: string; map_id: string } & MapAlignmentPose)
         | ({ type: "set_initial_pose" } & InitialPoseEstimate),
     ) =>
       new Promise<string | null>((resolve) => {
+        if (
+          command.type !== "claim_operator" &&
+          !operatorSessionRef.current?.ownsControl
+        ) {
+          resolve("Dashboard is read-only until it owns operator control");
+          return;
+        }
         nextRequest.current += 1;
         const { type } = command;
         const prefix =
-          type === "lidar_motor"
+          type === "claim_operator" || type === "release_operator"
+            ? "operator"
+            : type === "lidar_motor"
             ? "lidar"
             : type === "set_initial_pose"
               ? "pose"
-              : type === "save_map" || type === "load_map"
+              : type === "save_map" || type === "load_map" || type === "preview_map" || type === "extend_map"
                 ? "map"
                 : "drive";
         const requestId = `${prefix}-${nextRequest.current}`;
         const message =
-          command.type === "lidar_motor"
+          command.type === "claim_operator" || command.type === "release_operator"
+            ? { type, requestId }
+            : command.type === "lidar_motor"
             ? { type, requestId, action: command.action }
             : command.type === "save_map"
               ? { type, requestId }
               : command.type === "load_map"
                 ? { type, requestId, name: command.name }
+                  : command.type === "preview_map"
+                    ? { type, requestId, name: command.name }
+                : command.type === "extend_map"
+                  ? {
+                      type,
+                      requestId,
+                      name: command.name,
+                      map_id: command.map_id,
+                      x: command.x,
+                      y: command.y,
+                      yaw: command.yaw,
+                    }
                 : command.type === "set_initial_pose"
                   ? {
                       type,
@@ -338,6 +439,10 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             ? SAVE_MAP_TIMEOUT_MS
             : type === "load_map"
               ? 12_000
+              : type === "preview_map"
+                ? 12_000
+              : type === "extend_map"
+                ? EXTEND_MAP_TIMEOUT_MS
             : type === "lidar_motor"
               ? LIDAR_COMMAND_TIMEOUT_MS
               : DRIVE_COMMAND_TIMEOUT_MS;
@@ -361,6 +466,15 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     (name: string) => sendCommand({ type: "load_map", name }),
     [sendCommand],
   );
+  const previewMap = useCallback(
+    (name: string) => sendCommand({ type: "preview_map", name }),
+    [sendCommand],
+  );
+  const extendMap = useCallback(
+    (name: string, mapId: string, pose: MapAlignmentPose) =>
+      sendCommand({ type: "extend_map", name, map_id: mapId, ...pose }),
+    [sendCommand],
+  );
   const setInitialPose = useCallback(
     (pose: InitialPoseEstimate) => sendCommand({ type: "set_initial_pose", ...pose }),
     [sendCommand],
@@ -371,6 +485,8 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     sendLidarMotor,
     saveMap,
     loadMap,
+    previewMap,
+    extendMap,
     setInitialPose,
     sendDriveCommand: sendCommand,
   };

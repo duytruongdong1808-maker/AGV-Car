@@ -15,6 +15,12 @@ Chassis and conveyor collisions are boxes, the LiDAR collision is a cylinder,
 and conveyor supports have no separate collision links. Box/cylinder inertias
 use the simulation mass estimates in `robot_params.yaml`.
 
+The simulation exposes an idealized Gazebo IMU at `imu_link`, provisionally
+aligned with `base_link` at the chassis origin. The physical IMU mount, bias,
+noise, and orientation have not been measured; the model does not claim those
+values. See the `vehicle_simulation` README for the sensor-derived odometry
+path and its remaining encoder-resolution limitation.
+
 `base_link` is the chassis plate centre, 0.035 m above `base_footprint`.
 Wheel centres are at (+/-0.085, +/-0.120, 0.030) m. The LDS02RR optical
 scan plane is at (0.190, 0, 0.1005) m in `base_footprint`, below the belt.

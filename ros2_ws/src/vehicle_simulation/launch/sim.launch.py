@@ -121,6 +121,7 @@ def generate_launch_description():
         arguments=[
             '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
             '/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan',
+            '/imu/data@sensor_msgs/msg/Imu[gz.msgs.IMU',
             # True chassis pose from Gazebo. The controller's /odom integrates
             # wheel rotation and cannot see slip, so it is not a valid
             # reference for motion tests.
@@ -148,6 +149,19 @@ def generate_launch_description():
             output='screen',
         )]
 
+    simulated_odometry = Node(
+        package='vehicle_simulation',
+        executable='simulated_odometry',
+        parameters=[{
+            'use_sim_time': use_sim_time,
+            'robot_params_file': robot_params_file,
+            'imu_max_age_s': 0.05,
+            'sample_max_interval_s': 0.1,
+            'imu_frame_id': 'imu_link',
+        }],
+        output='screen',
+    )
+
     # Activate both controllers together so cold Gazebo launches cannot race
     # independent switch requests.
     controllers = Node(
@@ -159,13 +173,11 @@ def generate_launch_description():
             '--activate-as-group',
             '--controller', 'joint_state_broadcaster',
             '--controller', 'mecanum_drive_controller',
-            # Without the tf_odometry remap the controller publishes
-            # odom -> base_footprint on its own private topic instead of /tf,
-            # and every Nav2 costmap refuses to activate for want of that
-            # transform. The motion test does not catch it: it reads Gazebo
-            # ground truth, not TF.
+            # Four-wheel controller odometry is diagnostic only. The
+            # two-rear-encoder-plus-IMU node owns autonomy-facing /odom and /tf.
             '--controller-ros-args',
-            '--ros-args -r ~/odometry:=/odom -r ~/tf_odometry:=/tf',
+            '--ros-args -r ~/odometry:=/simulation/four_wheel_controller/odometry '
+            '-r ~/tf_odometry:=/simulation/four_wheel_controller/tf',
         ],
         output='screen',
     )
@@ -183,6 +195,7 @@ def generate_launch_description():
         robot_state_publisher,
         spawn,
         bridge,
+        simulated_odometry,
         OpaqueFunction(function=footprint_filter),
         controllers,
     ])

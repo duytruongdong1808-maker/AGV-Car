@@ -16,9 +16,18 @@ The web server is intentionally loopback-only:
 ```
 
 It validates the Host and Origin headers and allows only one dashboard
-WebSocket client at a time. There is no session token: any local program that
-sends an allowed Origin header can connect and send commands, including drive
-commands in robot mode.
+WebSocket client at a time. Dashboard commands are accepted only for the
+current exclusive operator lease. The Dashboard adapter keeps the lease token
+server-side; a read-only Dashboard cannot command a robot owned by RViz.
+
+The ROS graph exposes the same gateway policy through
+`vehicle_operator_interfaces` services. The claim service returns a random
+lease token to the claiming ROS client, and the state topic never publishes
+that token. ROS 2 Security is not configured here, so any participant in the
+robot's ROS domain can request an unowned lease or deny service by claiming
+first. This is a local operator-control API, not a network authentication
+boundary. Authenticated UDP and the ESP32 lease/watchdog remain the final drive
+safety boundary.
 
 The node logs the dashboard URL (`http://127.0.0.1:8765/`) when it starts. Do
 not treat this gateway as a LAN- or Internet-facing API without a separate
@@ -58,6 +67,36 @@ Drive state uses JSON version 2 with the robot's `auto_locked` flag, plus
 `auto`). The gateway publishes the requested mode as a transient-local, depth-1
 `std_msgs/Bool` on `/robot/drive/auto`, starting with false.
 
+## Shared operator ROS API
+
+`vehicle_dashboard_gateway` is the sole command, ownership, and mission
+authority. Its interface package provides:
+
+- `/robot/operator/claim` (`ClaimOperator`): request exclusive control with a
+  client ID; a successful reply contains the lease token.
+- `/robot/operator/renew` (`RenewOperator`): refresh the token's one-second
+  lease. RViz clients should renew at least every 0.2 seconds.
+- `/robot/operator/release` (`ReleaseOperator`): begin a handoff. The current
+  owner becomes read-only immediately; the gateway stops motion, cancels the
+  mission, disarms the real drive, and permits a new claim only after those
+  actions settle.
+- `/robot/operator/command` (`OperatorCommand`): submit existing validated
+  Dashboard command JSON with the client ID and lease token. `accepted` means
+  the command was queued, not that the operation completed.
+- `/robot/operator/state` (`std_msgs/String`, transient-local): version-1
+  `operator_state` envelope with the latest gateway status snapshot and public
+  lease state. The map cell array is omitted; use `/map` and the normal RViz
+  displays.
+- `/robot/operator/replies` (`std_msgs/String`): version-1 `operator_reply`
+  envelope with correlated `client_id`, `requestId`, `ok`, and `result` fields.
+
+The Dashboard connection claims the lease if it is free. If RViz owns control,
+the Dashboard remains read-only; its adapter supports explicit claim and
+release requests without exposing the lease token to browser JavaScript. A
+lost or expired owner session triggers the same fail-closed stop/cancel/disarm
+sequence. A new operator must claim, explicitly arm, and issue a fresh
+command; missions are never resumed automatically after session replacement.
+
 ## Dashboard commands
 
 Supported command families include:
@@ -80,9 +119,9 @@ awaited concurrently, so Stop and Disarm are never queued behind a slow command
 such as `save_map` or `load_map` (15 s deadline; others 2 s).
 
 Browser teleoperation is guarded by a watchdog. If heartbeats stop, a zero
-velocity command is published. Disconnecting the client also requests a teleop
-stop; in robot mode it does not disarm — the return-home supervisor decides
-(5 s grace, then drive home). In robot mode teleop is allowed only while
+velocity command is published. Losing the owner session stops, cancels, and
+disarms before another client can claim; a read-only client's disconnect does
+not affect the current owner. In robot mode teleop is allowed only while
 `/odom`, `map -> base_footprint` and a linked `/robot/drive_state` are fresh,
 so the LiDAR and SLAM must be running before the robot can be driven.
 Robot-mode teleoperation also requires fresh `/scan` data (≤ 1.5 s); invalid,
