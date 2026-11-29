@@ -101,6 +101,21 @@ at the same current source revision. Prior green results remain historical.
 No tests, builds, simulation, or physical motion were run during this
 read-only audit; the CI logs and artifact were inspected.
 
+### Progress after the audited baseline
+
+- The isolated development branch is `codex/phase1-rviz-autonomy-plan`, based
+  on df3d8da and pushed for review. Documentation/execution update is commit
+  `e2a54cc`.
+- Commit `3e28af2d8707ee9da781f8f30ec71fafe807bee5` fixes the real
+  `robot_mapping.launch.py` lookup for `navigation.rviz` and adds a regression
+  for both installed RViz profiles. ROS 2 Jazzy CI run `46272678646` passed:
+  10 packages, 749 tests, 0 errors/failures, 4 cppcheck skips. This is build
+  and ROS regression evidence; no Gazebo scenario ran on this candidate.
+- This Cloud workspace has no `/opt/ros/jazzy` and no pytest. Python
+  compilation, source path existence, and `git diff --check` passed locally;
+  the package regression ran in GitHub CI. Full GUI/RViz simulation remains
+  owner-run on local Ubuntu 24.04 / Jazzy.
+
 ### Owner-confirmed physical and simulation status
 
 - Physical Manual Control, Wi-Fi communication, LiDAR, and map generation by
@@ -183,6 +198,14 @@ Nav2 recovery motion. After fresh, validated clearance and all readiness
 conditions pass, it resubmits the same logical goal. Nav2 may compute a new
 path after clearance. The Nav2 action UUID may change on resubmission; the
 mission ID and destination remain stable.
+
+The owner also approved conservative interrupted-mission recovery semantics.
+Pause cancels/settles the current Nav2 action but preserves the logical mission
+and goal; only an explicit Resume may continue it, after all readiness and
+clearance checks pass. STOP, Cancel, Disarm, session loss/replacement, Wi-Fi
+loss, stale/invalid sensors, localization loss, or a hardware fault invalidates
+the mission. After the safety state is cleared, the operator must start a new
+mission; Arm or reconnect alone can never reissue an old goal.
 
 The alternative was a custom Nav2 behavior tree that keeps the action active
 while waiting. It couples wait-state behavior to Nav2’s tree and lifecycle.
@@ -351,7 +374,7 @@ and unit-test coverage does not verify these end-to-end properties.
 | LiDAR/SLAM | Raw/filter path, SLAM, localization, map save/load, and scan freshness checks exist | Physical scan and map generation are owner-confirmed; current paired raw/filtered motion fidelity is not accepted |
 | Nav2/proxy | Mecanum Nav2, action proxy, readiness and costmap safeguards exist | Simple simulated goal previously succeeded; latest Corner goal 2 is rejected; hardware navigation untested |
 | Frontier | Gateway-owned selector/session, known-free planning, cancellation, and Pause/Resume code/tests exist | Latest simulation failed before action availability; distinct motion/map-growth acceptance is not verified |
-| RViz | Mapping and navigation configurations contain partial displays and stock goal tools | No custom Control Center or RViz owner/session integration; current real launch has a confirmed RViz config-path defect |
+| RViz | Mapping and navigation configurations contain partial displays and stock goal tools; the real launch config-path defect was fixed at `3e28af2` and covered by ROS CI | No custom Control Center or RViz owner/session integration |
 | Mode/map manager | Existing map manager and separate Mapping/Localization topologies exist | Runtime mode transition still requires stop/relaunch; no RViz transition flow or Extend Existing acceptance |
 | Stop-Wait | No obstacle-wait mission state or same-goal auto-resume policy in current mission code | Not implemented or tested |
 | Auto Save/Home | Save and guarded Return Home software paths exist as options | Natural-completion auto-save and Return Home are not the current default; no simulation end-to-end acceptance |
@@ -369,13 +392,13 @@ hardware verification.
 | --- | --- | --- | --- |
 | B1 / P0 | Mecanum Corner second Nav2 goal rejected at df3d8da; first goal and metric map gate passed; see run 45973997742 and scripts/test/validate_nav_goal.py | Failure is confirmed; rejection cause is not captured | Record action acceptance/rejection result, requested pose, TF/map/costmap state and Nav2 logs for the second goal; reproduce without changing thresholds |
 | B2 / P0 | Frontier timed out waiting for /navigate_to_pose after Nav2 startup; lifecycle service responses timed out; same run 45973997742 | Symptoms confirmed; cause not established | Isolated reproducible launch with lifecycle states, service responses, action discovery, clock, executor/resource data |
-| B3 / P0 | Required Stop-Wait-Auto-Resume, WAITING_FOR_OBSTACLE, clearance verification, and same-mission resume are absent | Confirmed feature gap | Unit/integration and Gazebo blocked-route tests including all explicit non-resume causes |
+| B3 / P0 | Required Stop-Wait-Auto-Resume, WAITING_FOR_OBSTACLE, clearance verification, and same-mission resume are absent; route-block/clearance predicate still needs evidence-backed implementation | Confirmed feature gap; predicate must use current collision/costmap/scan contracts and fail closed | Unit/integration and Gazebo blocked-route tests that prove cancellation precedes recovery/replanning, clearance requires fresh valid observations, and all non-resume causes invalidate the mission |
 | B4 / P0 | RViz has no custom control panel; operator presence and exploration admission depend on DashboardWebServer.has_clients; mux priority is not a shared owner session | Confirmed feature/architecture gap | RViz-only, Dashboard-only, handoff, PS4 takeover, focus loss, owner/session loss tests through the shared ROS API |
 | B5 / P0 | Natural exploration completion does not automatically save and Return Home by default; current options are guarded and off by default | Confirmed behavior gap | Natural completion end-to-end test; prove Pause/Stop/blocked/fault do not auto-save-and-return |
 | B6 / P0 | In-app Mapping/Localization mode transition and Extend Existing SLAM pose-graph restore are missing | Confirmed gap against new scope | Transition rollback/one-map-to-odom tests and pose-graph validity/compatibility tests |
 | B7 / P0 | Gazebo does not consume production-equivalent two-encoder-plus-IMU odometry and has no simulation IMU topic | Confirmed fidelity gap | Sim sensor outputs match the real observable interface and compare to isolated ground truth |
 | B8 / P1 | Gazebo/real geometry and LiDAR characteristics differ or remain estimates; collision structures are simplified | Confirmed unknowns and estimates, not grounds for adjustment | Record provenance; measure owner-supplied physical values before changing real profile; document residual sim limitations |
-| B9 / P1 | robot_mapping.launch.py looks for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Confirmed launch defect | Launch Mapping and Navigation RViz configurations from the documented entries |
+| B9 / P1 | robot_mapping.launch.py previously looked for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Resolved in candidate `3e28af2`; ROS CI run `46272678646` passed both-profile regression | Local operator validates the Navigation profile on Ubuntu 24.04 / Jazzy without a Dashboard session |
 | B10 / P1 | Current progress plan, Android handoff, and simulation notes contain status snapshots older than df3d8da or earlier workflow assumptions | Confirmed documentation drift | Reconcile after verified implementation; preserve dated historical evidence |
 | B11 / P0 hardware gate | No independent hardware E-stop; physical Auto Navigation/Auto Mapping, measured calibration, and full safety acceptance remain pending | Explicit physical limitation | Owner-supervised bench/floor checklist with actual measurements and logs; never claim from Cloud simulation |
 | B12 / P0 | The master plan requires one active operator owner and handoff tests but did not specify simultaneous RViz/Dashboard behavior or whether handoff cancels or retains the active mission | Resolved: owner approved an exclusive lease, read-only non-owner, and handoff stop/cancel/disarm | Add and pass concurrent-client, explicit-handoff, lost-session, and no-auto-resume tests through the shared API |
@@ -484,6 +507,11 @@ source patterns and record the choices in the implementation plan and code:
   explicit handoff that stops motion, cancels the mission, disarms, and
   requires the new owner to claim, arm, and issue a new command. Implement and
   test this behavior through the shared API.
+- Interrupted mission recovery: the owner approved Pause + explicit Resume for
+  a preserved mission; STOP, Cancel, Disarm, session loss/replacement, Wi-Fi
+  loss, stale/invalid sensing, localization loss, and hardware faults
+  invalidate it and require a fresh mission after recovery. Arm or reconnect
+  alone never resumes an old goal.
 
 If an implementation detail reveals a new owner-level safety or behavior
 choice that changes what the robot does, pause only that dependent behavior

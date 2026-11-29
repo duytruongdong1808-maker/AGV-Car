@@ -11,8 +11,9 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 - Refreshed `origin/feat/dashboard-glass-redesign` with `git fetch origin
   --prune`; current remote HEAD is `df3d8da2ba1a15c229c1572c56d9919dcca9d44c`.
 - Development is isolated in worktree `/workspace/work/phase1-audit` on
-  `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. The
-  primary `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
+  `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. Current
+  candidate `3e28af2` is pushed to the same-named remote branch. The primary
+  `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
   `d8ab4eb`; `android-integration` is untouched. No other uncommitted source
   work was found in the isolated worktree before implementation.
 - Requirements remain unchanged. Codex Cloud owns software, available builds,
@@ -33,7 +34,7 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 | Baseline audit | IMPLEMENTED | Code, plans, CI runs/artifacts, and confirmed gaps reconciled at `df3d8da`; latest focused Gazebo failures remain open with causes unproven. |
 | Digital Twin | NOT STARTED | Sensor-equivalent odometry, IMU, geometry provenance, and motion/scan acceptance gaps are documented. |
 | Shared operator API | IN PROGRESS | Owner approved exclusive lease and stop/cancel/disarm handoff; implementation is under way in an isolated worktree. |
-| RViz Control Center | IN PROGRESS | Confirmed real launch config-path defect is being fixed; no custom panel/session exists yet. |
+| RViz Control Center | IN PROGRESS | Real launch path fixed and regression-tested in commit `3e28af2`; custom panel/session still absent. |
 | Mode and map manager | NOT STARTED | Existing stop/relaunch flow is not the required in-app switch; serialized pose-graph extension needs validation. |
 | Autonomous navigation | NOT STARTED | Guarded proxy exists; latest Corner/Frontier failures and missing Stop-Wait state are documented. |
 | Autonomous mapping | NOT STARTED | Existing frontier selector/session exists; no unknown-start plus obstacle-wait acceptance. |
@@ -87,7 +88,10 @@ mission; it must never auto-resume.
    TF, Nav2, pause/STOP/fault checks pass. Preserve genuine progress failure
    behavior outside the intentional wait. Add unit/integration regressions for
    both successful same-goal resume and every non-resume cause. No threshold
-   is weakened to make a test pass.
+   is weakened to make a test pass. Pause preserves a settled mission for
+   explicit Resume only; STOP, Cancel, Disarm, owner/session loss, Wi-Fi loss,
+   stale sensing, localization loss, or hardware fault invalidates it and
+   requires a fresh mission after the safety state is cleared.
 5. **Unknown-start exploration and natural completion.** Start without manual
    seed; validate stationary observations, pose, and TF; record Home; choose
    safe reachable frontiers; keep blocked/canceled/paused/fault outcomes
@@ -130,6 +134,14 @@ mission; it must never auto-resume.
 - Dashboard/Firmware run `45959308268` at older SHA `678a493`: PASS; not a
   candidate-SHA gate. Current same-revision full Gazebo and end-to-end
   simulation acceptance are not established.
+- Candidate `3e28af2d8707ee9da781f8f30ec71fafe807bee5` on
+  `codex/phase1-rviz-autonomy-plan` fixes the real Navigation RViz config
+  lookup and adds Mapping/Navigation profile regression coverage. GitHub ROS 2
+  Jazzy run `46272678646`: PASS, 10 packages, 749 tests, 0 errors/failures,
+  4 cppcheck skips. The code is also pycompiled and the resolved profile path
+  exists in the source tree. The Cloud workspace itself lacks Jazzy and
+  pytest, so the package test ran in GitHub CI rather than locally. No Gazebo
+  scenario was run on this candidate; local GUI validation remains pending.
 - Owner reports Manual Control, Wi-Fi, LiDAR, and SLAM map generation working,
   with previous straight-line drift no longer observed. Auto Navigation,
   Auto Mapping, calibration, and complete physical safety acceptance remain
