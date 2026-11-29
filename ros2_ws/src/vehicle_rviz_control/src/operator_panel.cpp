@@ -523,7 +523,7 @@ bool OperatorPanel::eventFilter(QObject * watched, QEvent * event)
   if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) {
     return rviz_common::Panel::eventFilter(watched, event);
   }
-  const auto * focus = QApplication::focusWidget();
+  auto * focus = QApplication::focusWidget();
   if (focus == nullptr || (focus != this && !isAncestorOf(focus))) {
     return false;
   }
