@@ -111,13 +111,14 @@ def gateway():
     )
     for name in (
         '_on_drive_state', '_on_return_home', '_operator_present',
-        '_publish_operator_presence', '_handle_command',
+        '_publish_operator_presence', '_handle_command', '_runtime_mode_command_error',
         '_on_set_home_completed',
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',
         '_should_poll_lidar',
         '_change_drive_mode', '_reset_drive_mode_if_needed',
-        '_invalidate_exploration', '_cancel_auto_return_home',
+        '_invalidate_mission', '_invalidate_exploration',
+        '_cancel_pending_exploration_start', '_cancel_auto_return_home',
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node

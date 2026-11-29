@@ -35,11 +35,20 @@ describe("exploration state parser", () => {
     { ...payload, remainingReachableFrontiers: 0.5 },
     { ...payload, mapSaveStatus: "done" },
     { ...payload, mapSaveMessage: 4 },
-    { ...payload, returnHomeStatus: "running" },
+    { ...payload, returnHomeStatus: "unknown" },
     { ...payload, returnHomeMessage: false },
   ])("rejects malformed state %j", (value) => {
     expect(parseExplorationState(value)).toBeNull();
   });
+
+  it.each(["running", "completed"])(
+    "accepts managed Return Home status %s",
+    (returnHomeStatus) => {
+      expect(
+        parseExplorationState({ ...payload, returnHomeStatus }),
+      ).not.toBeNull();
+    },
+  );
 
   it("accepts nullable map statistics for an unavailable map", () => {
     expect(
@@ -53,7 +62,9 @@ describe("exploration state parser", () => {
   });
 
   it("reports when a new occupancy-map observation is pending", () => {
-    expect(parseExplorationState({ ...payload, waitingForMap: true })).toMatchObject({
+    expect(
+      parseExplorationState({ ...payload, waitingForMap: true }),
+    ).toMatchObject({
       state: "running",
       waitingForMap: true,
     });

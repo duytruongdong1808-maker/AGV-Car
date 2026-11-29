@@ -51,6 +51,13 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertIn('Name: Saved Map Preview', content)
         self.assertIn('Value: /operator/saved_map', content)
 
+    def test_panel_displays_held_mission_state_and_reason(self):
+        source = (ROOT / 'ros2_ws' / 'src' / 'vehicle_rviz_control' / 'src'
+                  / 'operator_panel.cpp').read_text(encoding='utf-8')
+        self.assertIn('state.value(QStringLiteral("mission"))', source)
+        self.assertIn('waiting_for_obstacle', source)
+        self.assertIn('mission.value(QStringLiteral("reason"))', source)
+
 
 if __name__ == '__main__':
     unittest.main()

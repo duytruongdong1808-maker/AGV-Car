@@ -22,11 +22,11 @@ from launch.actions import (
     DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription,
     OpaqueFunction, RegisterEventHandler,
 )
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from vehicle_lidar.footprint_filter import footprint_parameters
 import yaml
@@ -99,18 +99,36 @@ def _mapping_actions(context):
     slam = IfCondition(LaunchConfiguration('slam')).evaluate(context)
     explore = IfCondition(LaunchConfiguration('explore')).evaluate(context)
     gateway_enabled = IfCondition(LaunchConfiguration('gateway')).evaluate(context)
+    runtime_mode_manager = IfCondition(
+        LaunchConfiguration('runtime_mode_manager')
+    ).evaluate(context)
+    if runtime_mode_manager and not drive:
+        raise ValueError('runtime_mode_manager:=true requires drive:=true')
+    if runtime_mode_manager and not gateway_enabled:
+        raise ValueError('runtime_mode_manager:=true requires gateway:=true')
+    if runtime_mode_manager and nav2:
+        raise ValueError('runtime_mode_manager:=true requires nav2:=false in the persistent base')
     if explore:
-        if not nav2:
+        if not nav2 and not runtime_mode_manager:
             raise ValueError('explore:=true requires nav2:=true')
         if not drive:
             raise ValueError('explore:=true requires drive:=true')
         if not gateway_enabled:
             raise ValueError('explore:=true requires gateway:=true')
-        if not slam:
+        if not slam and not runtime_mode_manager:
             raise ValueError('explore:=true requires slam:=true mapping mode')
     if nav2 and not drive:
         raise ValueError('nav2:=true requires drive:=true')
-    map_path = None if slam else _validate_saved_map(value('map'))
+    map_path = None if slam or runtime_mode_manager else _validate_saved_map(value('map'))
+    readiness_timeout = value('runtime_topology_readiness_timeout').strip()
+    try:
+        if not math.isfinite(float(readiness_timeout)) or float(readiness_timeout) <= 0.0:
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError('runtime_topology_readiness_timeout must be positive and finite') from exc
+    nav_motion_model = value('runtime_topology_nav_motion_model').strip()
+    if nav_motion_model not in {'default', 'Omni', 'DiffDrive'}:
+        raise ValueError('runtime_topology_nav_motion_model is unsupported')
 
     xyz, rpy = value('lidar_xyz').split(), value('lidar_rpy').split()
     if bool(xyz) != bool(rpy):
@@ -151,6 +169,7 @@ def _mapping_actions(context):
         odom_parameters['publish_odometry'] = False
     rviz_config = (
         navigation / 'rviz' / 'navigation.rviz' if nav2
+        or runtime_mode_manager
         else bringup / 'rviz' / 'robot_mapping.rviz'
     )
     actions = [
@@ -180,15 +199,20 @@ def _mapping_actions(context):
                 ('slam.launch.py' if slam else 'localization.launch.py')
             )),
             launch_arguments=(
-                {'use_sim_time': 'false'} if slam else
+                {'use_sim_time': 'false'} if slam or runtime_mode_manager else
                 {'use_sim_time': 'false', 'map': map_path}
             ).items(),
+            condition=UnlessCondition(LaunchConfiguration('runtime_mode_manager')),
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(
                 localization / 'launch' / 'map_preview.launch.py'
             )),
-            condition=IfCondition(LaunchConfiguration('slam')),
+            condition=IfCondition(PythonExpression([
+                "'", LaunchConfiguration('runtime_mode_manager'),
+                "'.lower() == 'true' or '", LaunchConfiguration('slam'),
+                "'.lower() == 'true'",
+            ])),
             launch_arguments={'use_sim_time': 'false'}.items(),
         ),
         IncludeLaunchDescription(
@@ -198,6 +222,11 @@ def _mapping_actions(context):
                               'static_directory': value('static_directory'),
                               'maps_directory': value('maps_directory'),
                               'explore_enabled': str(explore).lower(),
+                              'runtime_mode_manager_enabled': str(runtime_mode_manager).lower(),
+                              'runtime_topology_sim': 'false',
+                              'runtime_topology_use_sim_time': 'false',
+                              'runtime_topology_readiness_timeout': readiness_timeout,
+                              'runtime_topology_nav_motion_model': nav_motion_model,
                               'explore_auto_save_on_complete': value(
                                   'explore_auto_save_on_complete'
                               ),
@@ -226,6 +255,7 @@ def _mapping_actions(context):
                  parameters=[{'robot_host': host, 'secret_file': value('secret_file'),
                               'use_sim_time': False}]),
             Node(package='vehicle_robot_link', executable='return_home', output='screen',
+                 condition=UnlessCondition(LaunchConfiguration('runtime_mode_manager')),
                  parameters=[{'use_sim_time': False, 'nav2': nav2,
                               'localization_mode': 'slam' if slam else 'amcl'}]),
         ])
@@ -297,6 +327,9 @@ def generate_launch_description():
         DeclareLaunchArgument('static_directory', default_value='',
                               description='Built dashboard/dist served by the gateway'),
         DeclareLaunchArgument('maps_directory', default_value='~/maps'),
+        DeclareLaunchArgument('runtime_mode_manager', default_value='false'),
+        DeclareLaunchArgument('runtime_topology_readiness_timeout', default_value='60.0'),
+        DeclareLaunchArgument('runtime_topology_nav_motion_model', default_value='default'),
         DeclareLaunchArgument(
             'explore_auto_save_on_complete', default_value='false',
             description='Save a map and SLAM pose graph after exploration completes.',

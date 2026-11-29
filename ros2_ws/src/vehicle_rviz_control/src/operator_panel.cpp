@@ -167,6 +167,11 @@ OperatorPanel::OperatorPanel(QWidget * parent)
     QStringLiteral("Choose a verified saved map, then preview it before extending."), map_manager);
   map_preview_label_->setWordWrap(true);
   map_layout->addWidget(map_preview_label_);
+  runtime_mode_label_ = new QLabel(QStringLiteral("Runtime mode unavailable."), map_manager);
+  runtime_mode_label_->setWordWrap(true);
+  map_layout->addWidget(runtime_mode_label_);
+  switch_map_mode_button_ = makeButton(QStringLiteral("Switch map mode"), map_manager);
+  map_layout->addWidget(switch_map_mode_button_);
   auto * map_buttons = new QHBoxLayout();
   save_map_button_ = makeButton(QStringLiteral("Save map + pose graph"), map_manager);
   load_map_button_ = makeButton(QStringLiteral("Load map"), map_manager);
@@ -291,6 +296,32 @@ OperatorPanel::OperatorPanel(QWidget * parent)
     }
     alignment_pose_valid_ = false;
     sendCommand(QJsonObject{{"type", "preview_map"}, {"name", name}});
+  });
+  connect(switch_map_mode_button_, &QPushButton::clicked, this, [this]() {
+    if (runtime_mode_status_ == QStringLiteral("fault") ||
+      runtime_mode_requires_mapping_restart_)
+    {
+      sendCommand(QJsonObject{{"type", "switch_map_mode"}, {"mode", "mapping"}});
+      return;
+    }
+    if (runtime_mode_ == QStringLiteral("mapping")) {
+      const auto name = saved_map_combo_->currentText().trimmed();
+      if (name.isEmpty() || preview_map_name_ != name || preview_map_id_.isEmpty()) {
+        setStatus(QStringLiteral("Preview the selected verified map before Localization."));
+        return;
+      }
+      if (!alignment_pose_valid_) {
+        setStatus(QStringLiteral(
+          "Select the robot position and yaw on the saved map with RViz Set Initial Pose."));
+        return;
+      }
+      sendCommand(QJsonObject{
+        {"type", "switch_map_mode"}, {"mode", "localization"},
+        {"name", name}, {"map_id", preview_map_id_},
+        {"x", alignment_x_}, {"y", alignment_y_}, {"yaw", alignment_yaw_}});
+    } else if (runtime_mode_ == QStringLiteral("localization")) {
+      sendCommand(QJsonObject{{"type", "switch_map_mode"}, {"mode", "mapping"}});
+    }
   });
   connect(saved_map_combo_, &QComboBox::currentTextChanged, this, [this](const QString &) {
     alignment_pose_valid_ = false;
@@ -672,10 +703,23 @@ void OperatorPanel::updateState(const QString & json)
     clearKeys();
   }
   const auto navigation = state.value(QStringLiteral("navigation")).toObject();
+  const auto mission = state.value(QStringLiteral("mission")).toObject();
   const auto exploration = state.value(QStringLiteral("exploration")).toObject();
   const auto health = state.value(QStringLiteral("health")).toObject();
   const auto exploration_state = exploration.value(QStringLiteral("state")).toString();
-  const auto mission_label = exploration_state == QStringLiteral("running") ||
+  const auto mission_state = mission.value(QStringLiteral("state")).toString();
+  const auto mission_source = mission.value(QStringLiteral("source")).toString();
+  const auto mission_active = mission_state == QStringLiteral("planning") ||
+    mission_state == QStringLiteral("navigating") ||
+    mission_state == QStringLiteral("waiting_for_obstacle") ||
+    mission_state == QStringLiteral("verifying_clearance") ||
+    mission_state == QStringLiteral("resuming") ||
+    mission_state == QStringLiteral("paused");
+  const auto mission_label = mission_active
+    ? (mission_source == QStringLiteral("exploration")
+        ? QStringLiteral("Mapping %1").arg(mission_state)
+        : QStringLiteral("Nav %1").arg(mission_state))
+    : exploration_state == QStringLiteral("running") ||
     exploration_state == QStringLiteral("paused") ||
     exploration_state == QStringLiteral("stopping") ||
     exploration_state == QStringLiteral("waiting_for_obstacle")
@@ -687,12 +731,16 @@ void OperatorPanel::updateState(const QString & json)
     .arg(health.value(QStringLiteral("lidar")).toBool() ? QStringLiteral("fresh") : QStringLiteral("stale"))
     .arg(health.value(QStringLiteral("odometry")).toBool() ? QStringLiteral("fresh") : QStringLiteral("stale"))
     .arg(health.value(QStringLiteral("localization")).toBool() ? QStringLiteral("fresh") : QStringLiteral("stale"));
-  state_label_->setText(QStringLiteral("%1 · Drive %2 · Mission %3 (%4%)\n%5")
+  const auto status_text = QStringLiteral("%1 · Drive %2 · Mission %3 (%4%)\n%5")
     .arg(current_mode_.isEmpty() ? QStringLiteral("mode unknown") : current_mode_)
     .arg(current_drive_mode_.isEmpty() ? QStringLiteral("unknown") : current_drive_mode_)
     .arg(mission_label)
     .arg(navigation.value(QStringLiteral("progress")).toInt())
-    .arg(health_text));
+    .arg(health_text);
+  const auto mission_reason = mission.value(QStringLiteral("reason")).toString();
+  state_label_->setText(mission_reason.isEmpty()
+    ? status_text
+    : QStringLiteral("%1\n%2").arg(status_text, mission_reason));
   const auto robot = current_mode_ == QStringLiteral("robot");
   arm_button_->setVisible(robot);
   disarm_button_->setVisible(robot);
@@ -738,6 +786,13 @@ void OperatorPanel::updateMapManager(const QString & json)
     }
   }
   map_manager_mode_ = state.value(QStringLiteral("mode")).toString();
+  const auto runtime = state.value(QStringLiteral("runtimeMode")).toObject();
+  runtime_mode_enabled_ = runtime.value(QStringLiteral("enabled")).toBool();
+  runtime_mode_ = runtime.value(QStringLiteral("mode")).toString();
+  runtime_mode_status_ = runtime.value(QStringLiteral("state")).toString();
+  runtime_mode_reason_ = runtime.value(QStringLiteral("reason")).toString();
+  runtime_mode_requires_mapping_restart_ = runtime.value(
+    QStringLiteral("requiresMappingRestart")).toBool();
   map_can_preview_ = state.value(QStringLiteral("canPreview")).toBool();
   map_can_extend_ = state.value(QStringLiteral("canExtend")).toBool();
   map_can_load_ = state.value(QStringLiteral("canLoad")).toBool();
@@ -746,6 +801,30 @@ void OperatorPanel::updateMapManager(const QString & json)
   preview_map_id_ = state.value(QStringLiteral("previewMapId")).toString();
   preview_status_ = state.value(QStringLiteral("previewStatus")).toString();
   extend_reason_ = state.value(QStringLiteral("extendReason")).toString();
+
+  if (!runtime_mode_enabled_) {
+    runtime_mode_label_->setText(QStringLiteral(
+      "Runtime mode switching is unavailable in this launch."));
+    switch_map_mode_button_->setText(QStringLiteral("Switch map mode"));
+  } else if (runtime_mode_status_ == QStringLiteral("fault")) {
+    runtime_mode_label_->setText(QStringLiteral("Runtime topology fault: %1")
+      .arg(runtime_mode_reason_));
+    switch_map_mode_button_->setText(QStringLiteral("Restart Mapping"));
+  } else if (runtime_mode_requires_mapping_restart_) {
+    runtime_mode_label_->setText(QStringLiteral(
+      "The extension outcome is uncertain. Restart Mapping while stopped."));
+    switch_map_mode_button_->setText(QStringLiteral("Restart Mapping"));
+  } else if (runtime_mode_status_ != QStringLiteral("ready")) {
+    runtime_mode_label_->setText(QStringLiteral("Runtime topology %1: %2")
+      .arg(runtime_mode_status_, runtime_mode_reason_));
+    switch_map_mode_button_->setText(QStringLiteral("Switching map mode…"));
+  } else {
+    runtime_mode_label_->setText(QStringLiteral("Runtime mode: %1")
+      .arg(runtime_mode_ == QStringLiteral("mapping")
+        ? QStringLiteral("Mapping") : QStringLiteral("Localization / Navigation")));
+    switch_map_mode_button_->setText(runtime_mode_ == QStringLiteral("mapping")
+      ? QStringLiteral("Switch to Localization") : QStringLiteral("Switch to Mapping"));
+  }
 
   if (saved_map_combo_->currentText() != previous_name ||
     preview_map_name_ != old_preview_name || preview_map_id_ != old_preview_id ||
@@ -846,6 +925,11 @@ void OperatorPanel::refreshMapControls()
 {
   const auto mapping = map_manager_mode_ == QStringLiteral("mapping");
   const auto localization = map_manager_mode_ == QStringLiteral("localization");
+  const auto has_selected_alignment = alignment_pose_valid_ &&
+    preview_map_name_ == saved_map_combo_->currentText() && !preview_map_id_.isEmpty();
+  const auto runtime_ready = runtime_mode_status_ == QStringLiteral("ready");
+  const auto fault_recovery = runtime_mode_status_ == QStringLiteral("fault");
+  const auto mapping_restart = runtime_mode_requires_mapping_restart_;
   saved_map_combo_->setVisible(mapping);
   preview_map_button_->setVisible(mapping);
   map_preview_label_->setVisible(mapping);
@@ -853,6 +937,21 @@ void OperatorPanel::refreshMapControls()
   extend_map_button_->setVisible(mapping);
   load_map_button_->setVisible(localization);
   set_initial_pose_button_->setVisible(localization);
+  runtime_mode_label_->setVisible(runtime_mode_enabled_);
+  switch_map_mode_button_->setVisible(runtime_mode_enabled_);
+  if (fault_recovery || mapping_restart) {
+    switch_map_mode_button_->setToolTip(runtime_mode_reason_);
+  } else if (runtime_mode_ == QStringLiteral("mapping")) {
+    switch_map_mode_button_->setToolTip(
+      has_selected_alignment ? QString() :
+      QStringLiteral("Preview a saved map and select its starting pose in RViz."));
+  } else {
+    switch_map_mode_button_->setToolTip(runtime_mode_reason_);
+  }
+  switch_map_mode_button_->setEnabled(!read_only_ && runtime_mode_enabled_ &&
+    (fault_recovery || mapping_restart || (runtime_ready &&
+      (runtime_mode_ == QStringLiteral("localization") ||
+      (runtime_mode_ == QStringLiteral("mapping") && has_selected_alignment)))));
   preview_map_button_->setEnabled(
     !read_only_ && map_can_preview_ && !saved_map_combo_->currentText().isEmpty());
   extend_map_button_->setEnabled(

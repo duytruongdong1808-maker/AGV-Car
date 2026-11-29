@@ -86,6 +86,10 @@ def _nav2_param_rewrites(use_sim_time, footprint: str, params: dict[str, float],
         'local_costmap.local_costmap.ros__parameters.footprint': footprint,
         'global_costmap.global_costmap.ros__parameters.footprint': footprint,
         'collision_monitor.ros__parameters.PolygonStop.points': _format_stop_box(params),
+        'bt_navigator.ros__parameters.default_nav_to_pose_bt_xml': os.path.join(
+            get_package_share_directory('vehicle_navigation'), 'config',
+            'navigation_no_recovery.xml',
+        ),
     })
     rewrites.update(_global_costmap_rewrites(slam))
     return rewrites

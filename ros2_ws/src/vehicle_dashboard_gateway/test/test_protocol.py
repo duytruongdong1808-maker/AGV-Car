@@ -178,3 +178,33 @@ def test_drive_mode_requires_mode_and_request_id():
     ):
         with pytest.raises(ProtocolError):
             validate_command(command)
+
+
+def test_runtime_map_mode_switch_accepts_explicit_mapping_or_localization_target():
+    mapping = {
+        'type': 'switch_map_mode', 'requestId': 'mode-map', 'mode': 'mapping',
+    }
+    localization = {
+        'type': 'switch_map_mode', 'requestId': 'mode-loc', 'mode': 'localization',
+        'name': 'office.yaml', 'map_id': '00000000-0000-0000-0000-000000000001',
+        'x': 1.0, 'y': -2.0, 'yaw': 0.5,
+    }
+
+    assert validate_command(mapping) == mapping
+    assert validate_command(localization) == localization
+
+
+def test_runtime_localization_switch_rejects_invalid_map_pose_and_identity():
+    command = {
+        'type': 'switch_map_mode', 'requestId': 'mode-loc', 'mode': 'localization',
+        'name': 'office.yaml', 'map_id': '00000000-0000-0000-0000-000000000001',
+        'x': 1.0, 'y': -2.0, 'yaw': 0.5,
+    }
+    with pytest.raises(ProtocolError, match='name'):
+        validate_command({**command, 'name': '../office.yaml'})
+    with pytest.raises(ProtocolError, match='map_id'):
+        validate_command({**command, 'map_id': 'stale'})
+    with pytest.raises(ProtocolError, match='finite'):
+        validate_command({**command, 'x': math.nan})
+    with pytest.raises(ProtocolError, match='mode'):
+        validate_command({**command, 'mode': 'automatic'})

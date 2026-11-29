@@ -237,7 +237,7 @@ class ExplorationRun:
         if (
             self.state != 'paused'
             or not math.isfinite(now)
-            or self._current_goal_id is not None
+            or self._goal_pending
             or map_receipt < 0
         ):
             return False
@@ -248,10 +248,78 @@ class ExplorationRun:
             return False
         self.state = 'running'
         self.reason = None
+        if self._current_goal_id is not None and self._goal_accepted:
+            self._selection_due = False
+            self._wait_map_receipt = None
+            self._map_deadline = None
+            self._map_wait_reason = None
+            return True
         self._wait_map_receipt = map_receipt
         self._map_deadline = now + self.map_timeout_s
         self._map_wait_reason = 'exploration resume'
         self._selection_due = False
+        return True
+
+    def goal_paused(self, request_id: str) -> bool:
+        """Settle an intentional pause while retaining its current frontier goal."""
+        if (
+            self.state != 'stopping'
+            or self._terminal_state != 'paused'
+            or self._current_goal_id != request_id
+            or self._goal_pending
+            or not self._goal_accepted
+        ):
+            return False
+        self.state = 'paused'
+        self.reason = 'operator paused exploration'
+        self._selection_due = False
+        self._wait_map_receipt = None
+        self._map_deadline = None
+        self._map_wait_reason = None
+        return True
+
+    def resume_goal_rejected(self, request_id: str, reason: str) -> bool:
+        """Block a retained mission if Nav2 rejects its same-goal resubmission."""
+        if (
+            self.state != 'running'
+            or self._current_goal_id != request_id
+            or self._goal_pending
+            or not self._goal_accepted
+        ):
+            return False
+        self._clear_current_goal()
+        self.state = 'blocked'
+        self.reason = reason
+        self._selection_due = False
+        self._wait_map_receipt = None
+        self._map_deadline = None
+        self._map_wait_reason = None
+        return True
+
+    def cancel_held_goal(
+        self,
+        request_id: str,
+        reason: str,
+        *,
+        terminal_state: str = 'stopped',
+    ) -> bool:
+        """Clear a retained goal after its Nav2 action already settled."""
+        if terminal_state not in {'stopped', 'blocked'}:
+            raise ValueError('terminal_state must be stopped or blocked')
+        if (
+            self.state not in {'running', 'stopping', 'paused'}
+            or self._current_goal_id != request_id
+            or self._goal_pending
+        ):
+            return False
+        self._record_current_attempt()
+        self._clear_current_goal()
+        self.state = terminal_state
+        self.reason = reason
+        self._selection_due = False
+        self._wait_map_receipt = None
+        self._map_deadline = None
+        self._map_wait_reason = None
         return True
 
     def block(self, reason: str) -> bool:

@@ -14,6 +14,8 @@ export type ReturnHomeStatus =
   | "not_requested"
   | "planning"
   | "requesting"
+  | "running"
+  | "completed"
   | "requested"
   | "skipped"
   | "failed";
@@ -82,6 +84,8 @@ const returnHomeStatuses = new Set<ReturnHomeStatus>([
   "not_requested",
   "planning",
   "requesting",
+  "running",
+  "completed",
   "requested",
   "skipped",
   "failed",
@@ -102,9 +106,8 @@ export function parseExplorationState(value: unknown): ExplorationState | null {
   const returnHomeStatus = source.returnHomeStatus ?? "not_requested";
   const returnHomeMessage = source.returnHomeMessage ?? null;
   const readinessReason = source.readinessReason ?? null;
-  const waitingForMap = source.waitingForMap === undefined
-    ? false
-    : source.waitingForMap;
+  const waitingForMap =
+    source.waitingForMap === undefined ? false : source.waitingForMap;
   if (
     (source.reason !== null && typeof source.reason !== "string") ||
     (readinessReason !== null && typeof readinessReason !== "string") ||

@@ -15,6 +15,7 @@
 """Exercise return-home handover with a fake Nav2 action endpoint."""
 
 from concurrent.futures import Future
+import math
 import time
 from types import SimpleNamespace
 
@@ -197,6 +198,87 @@ def test_dashboard_goal_admission_requires_full_readiness_and_auto_lock(missing,
 
     assert seen == [True]
     assert response == (GoalResponse.ACCEPT if expected == 'accept' else GoalResponse.REJECT)
+
+
+def test_managed_return_home_holds_the_saved_home_across_goal_cancel():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import Twist
+    from nav2_msgs.action import NavigateToPose
+    from rclpy.action import GoalResponse
+    from std_srvs.srv import Trigger
+    from vehicle_robot_link.return_home_node import _Goal, ReturnHomeNode
+
+    home = {'x': 1.0, 'y': -0.5, 'yaw': 0.7}
+    policy = ReturnHomePolicy()
+    policy.update(0.0, armed=True, present=True, pose=home)
+    speed_limits = []
+    internal_goals = []
+    node = SimpleNamespace(
+        _policy=policy,
+        _managed_home=None,
+        _goal=None,
+        _downstream=SimpleNamespace(server_is_ready=lambda: True),
+        _navigation_missing=lambda require_auto_locked: (),
+        _velocity=SimpleNamespace(publish=lambda _: None),
+        _publish=lambda: speed_limits.append(policy.speed_limit),
+        _send_home_if_idle=lambda: internal_goals.append(True),
+        get_logger=lambda: SimpleNamespace(warning=lambda *_args, **_kwargs: None),
+    )
+    node._send_home_if_idle = ReturnHomeNode._send_home_if_idle.__get__(node)
+    node._stop_goal = ReturnHomeNode._stop_goal.__get__(node)
+    for name in (
+        '_begin_return', '_start_managed', '_managed_goal_matches', '_admit_goal',
+        '_finish_goal',
+    ):
+        setattr(node, name, getattr(ReturnHomeNode, name).__get__(node))
+
+    response = ReturnHomeNode._start_managed(
+        node, Trigger.Request(), Trigger.Response(),
+    )
+
+    assert response.success
+    assert node._managed_home == home
+    assert policy.returning and policy.speed_limit == 50.0
+    assert internal_goals == []
+
+    request = NavigateToPose.Goal()
+    request.pose.header.frame_id = 'map'
+    request.pose.pose.position.x = home['x']
+    request.pose.pose.position.y = home['y']
+    request.pose.pose.orientation.z = math.sin(home['yaw'] / 2.0)
+    request.pose.pose.orientation.w = math.cos(home['yaw'] / 2.0)
+    assert node._admit_goal(request) == GoalResponse.ACCEPT
+    request.pose.pose.position.x += 0.1
+    assert node._admit_goal(request) == GoalResponse.REJECT
+
+    canceled_goal = _Goal(
+        dashboard=SimpleNamespace(
+            is_cancel_requested=True, canceled=lambda: None,
+            succeed=lambda: None, abort=lambda: None,
+        ),
+        result=Future(), cancel=True, managed_return_home=True,
+    )
+    node._goal = canceled_goal
+    ReturnHomeNode._finish_goal(node, canceled_goal, GoalStatus.STATUS_CANCELED, None)
+
+    assert policy.returning and node._managed_home == home
+    assert policy.speed_limit == 50.0
+    assert internal_goals == []
+
+    succeeded_goal = _Goal(
+        dashboard=SimpleNamespace(
+            is_cancel_requested=False, canceled=lambda: None,
+            succeed=lambda: None, abort=lambda: None,
+        ),
+        result=Future(), managed_return_home=True,
+    )
+    node._goal = succeeded_goal
+    ReturnHomeNode._finish_goal(node, succeeded_goal, GoalStatus.STATUS_SUCCEEDED, None)
+
+    assert not policy.returning and node._managed_home is None
+    assert speed_limits == [50.0, 100.0]
 
 
 def test_nav2_velocity_is_zeroed_and_goal_canceled_when_readiness_is_lost():

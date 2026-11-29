@@ -585,5 +585,25 @@ def test_exploration_behavior_tree_is_installed_and_has_no_recovery_motion():
     assert root.tag == 'root'
     assert 'planner_id="ExploreGridBased"' in tree
     assert 'controller_id="FollowPath"' in tree
-    assert 'RateController hz="1.0"' in tree
+    assert 'RateController' not in tree
+    assert 'PipelineSequence' not in tree
     assert not any(tag in tree for tag in ('<Spin', '<BackUp', 'ClearEntireCostmap'))
+
+
+def test_default_navigation_uses_installed_no_recovery_tree(launch_modules):
+    navigation = launch_modules['navigation']
+    params = _navigation_params(navigation)
+    tree_path = Path(
+        params['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']
+    )
+
+    assert tree_path.name == 'navigation_no_recovery.xml'
+    assert tree_path.is_file()
+    tree = ET.parse(tree_path).getroot()
+    tree_text = tree_path.read_text(encoding='utf-8')
+    assert tree.tag == 'root'
+    assert 'planner_id="GridBased"' in tree_text
+    assert 'controller_id="FollowPath"' in tree_text
+    assert not any(tag in tree_text for tag in (
+        '<Spin', '<BackUp', 'ClearEntireCostmap', 'ClearCostmap',
+    ))

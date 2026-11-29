@@ -19,6 +19,9 @@ def _module():
 
 
 def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree():
+    pytest.importorskip('launch')
+    pytest.importorskip('launch_ros')
+    pytest.importorskip('ament_index_python.packages')
     from launch import LaunchContext
 
     module = _module()
@@ -35,6 +38,11 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
         'explore_clearance_m': '',
         'explore_auto_save_on_complete': 'true',
         'explore_return_home_on_complete': 'false',
+        'runtime_mode_manager_enabled': 'true',
+        'runtime_topology_sim': 'true',
+        'runtime_topology_use_sim_time': 'true',
+        'runtime_topology_readiness_timeout': '75.0',
+        'runtime_topology_nav_motion_model': 'Omni',
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
         'nav2_params_file': str(
             REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
@@ -73,6 +81,9 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert params['explore_auto_save_on_complete'] is True
     assert params['explore_return_home_on_complete'] is False
     assert params['explore_behavior_tree'] == str(nav_share / 'config/exploration_nav.xml')
+    assert params['return_home_behavior_tree'] == str(
+        nav_share / 'config/return_home_nav.xml'
+    )
     assert isinstance(params['explore_clearance_m'], float)
     assert params['explore_clearance_m'] == pytest.approx(expected_clearance)
     assert params['explore_start_footprint_half_length_m'] == pytest.approx(
@@ -81,11 +92,20 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert params['explore_start_footprint_half_width_m'] == pytest.approx(
         start_footprint['half_width'],
     )
+    assert params['runtime_mode_manager_enabled'] is True
+    assert params['runtime_topology_sim'] is True
+    assert params['runtime_topology_use_sim_time'] is True
+    assert params['runtime_topology_readiness_timeout'] == pytest.approx(75.0)
+    assert params['runtime_topology_nav_motion_model'] == 'Omni'
 
 
-def test_auto_return_home_requires_robot_exploration_mode():
+def test_auto_return_home_can_be_enabled_in_simulation_mode():
+    pytest.importorskip('launch')
+    pytest.importorskip('launch_ros')
+    pytest.importorskip('ament_index_python.packages')
     from launch import LaunchContext
 
+    module = _module()
     context = LaunchContext()
     context.launch_configurations.update({
         'static_directory': '',
@@ -99,11 +119,30 @@ def test_auto_return_home_requires_robot_exploration_mode():
         'explore_clearance_m': '',
         'explore_auto_save_on_complete': 'false',
         'explore_return_home_on_complete': 'true',
+        'runtime_mode_manager_enabled': 'false',
+        'runtime_topology_sim': 'true',
+        'runtime_topology_use_sim_time': 'true',
+        'runtime_topology_readiness_timeout': '60.0',
+        'runtime_topology_nav_motion_model': 'default',
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
         'nav2_params_file': str(
             REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
         ),
     })
+    node = SimpleNamespace()
+    navigation_share = REPO_ROOT / 'ros2_ws/src/vehicle_navigation'
+    with patch.object(
+        module, 'Node', create=True,
+        side_effect=lambda **kwargs: setattr(node, 'kwargs', kwargs),
+    ), patch.object(
+        module, 'get_package_share_directory', create=True,
+        return_value=str(navigation_share),
+    ):
+        module._dashboard_gateway(context)
 
-    with pytest.raises(ValueError, match='robot mode'):
-        _module()._dashboard_gateway(context)
+    params = node.kwargs['parameters'][0]
+    assert params['explore_enabled'] is True
+    assert params['explore_return_home_on_complete'] is True
+    assert params['return_home_behavior_tree'] == str(
+        navigation_share / 'config/return_home_nav.xml'
+    )
