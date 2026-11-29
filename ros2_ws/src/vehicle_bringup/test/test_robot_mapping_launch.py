@@ -96,6 +96,25 @@ def test_robot_mapping_uses_wall_clock(mapping_module):
     assert all(args['use_sim_time'] == 'false' for args in includes)
 
 
+@pytest.mark.parametrize(
+    'nav2', ['false', 'true'],
+)
+def test_robot_mapping_uses_installed_rviz_profile(mapping_module, nav2):
+    actions = _actions(mapping_module, _context(
+        drive=nav2, nav2=nav2, rviz='true',
+    ))
+    rviz = next(args for kind, args in actions if kind == 'node'
+                and args['package'] == 'rviz2')
+    expected = (
+        Path(__file__).resolve().parents[4]
+        / 'ros2_ws/src/vehicle_navigation/rviz/navigation.rviz'
+        if nav2 == 'true' else Path('/share/rviz/robot_mapping.rviz')
+    )
+    assert rviz['arguments'] == [
+        '-d', str(expected),
+    ]
+
+
 def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     actions = _actions(mapping_module, _context())
     process = next(args for kind, args in actions if kind == 'process')

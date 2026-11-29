@@ -149,6 +149,10 @@ def _mapping_actions(context):
     odom_parameters = {'telemetry_url': f'http://{host}/status', 'use_sim_time': False}
     if drive:
         odom_parameters['publish_odometry'] = False
+    rviz_config = (
+        navigation / 'rviz' / 'navigation.rviz' if nav2
+        else bringup / 'rviz' / 'robot_mapping.rviz'
+    )
     actions = [
         ExecuteProcess(
             cmd=['ros2', 'run', 'vehicle_lidar', 'radar', '--robot-host', host,
@@ -203,11 +207,7 @@ def _mapping_actions(context):
         ),
         Node(package='rviz2', executable='rviz2',
              condition=IfCondition(LaunchConfiguration('rviz')),
-             arguments=[
-                 '-d',
-                 str(bringup / 'rviz' /
-                     ('navigation.rviz' if nav2 else 'robot_mapping.rviz')),
-             ],
+             arguments=['-d', str(rviz_config)],
              parameters=[{'use_sim_time': False}]),
     ]
     if drive:
