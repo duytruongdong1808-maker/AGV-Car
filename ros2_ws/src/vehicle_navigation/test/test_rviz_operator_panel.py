@@ -37,9 +37,12 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertNotIn('nav2_rviz_plugins/GoalTool', content)
         self.assertNotIn('rviz_default_plugins/SetInitialPose', content)
 
-    def test_mapping_profile_does_not_publish_initial_pose_directly(self):
+    def test_mapping_profile_uses_a_dedicated_graphical_alignment_pose_topic(self):
         content = PROFILES[1].read_text(encoding='utf-8')
-        self.assertNotIn('rviz_default_plugins/SetInitialPose', content)
+        self.assertIn('Value: /operator/saved_map', content)
+        self.assertIn('Class: rviz_default_plugins/SetInitialPose', content)
+        self.assertIn('Topic: /operator/map_alignment_pose', content)
+        self.assertNotIn('Topic: /initialpose', content)
 
 
 if __name__ == '__main__':

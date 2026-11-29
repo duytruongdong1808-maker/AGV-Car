@@ -13,7 +13,11 @@ import {
   type DriveCommand,
 } from "../lib/robotDrive";
 import { parseExplorationState } from "../lib/exploration";
-import { parseMapManagerState, type InitialPoseEstimate } from "../lib/mapManager";
+import {
+  parseMapManagerState,
+  type InitialPoseEstimate,
+  type MapAlignmentPose,
+} from "../lib/mapManager";
 import { applyOperatorState, parseOperatorSession } from "../lib/operatorSession";
 import {
   connectRosGateway,
@@ -34,6 +38,7 @@ const LIDAR_COMMAND_TIMEOUT_MS = 4_000;
 const DRIVE_COMMAND_TIMEOUT_MS = 4_000;
 // The map saver takes up to 15 s; map loading has a 10 s server/map-update guard.
 const SAVE_MAP_TIMEOUT_MS = 16_000;
+const EXTEND_MAP_TIMEOUT_MS = 30_000;
 
 export function applyHardwareMessage(
   state: TelemetryState,
@@ -74,6 +79,12 @@ export interface RobotTelemetryControls {
   sendLidarMotor: (action: LidarMotorAction) => Promise<string | null>;
   saveMap: () => Promise<string | null>;
   loadMap: (name: string) => Promise<string | null>;
+  previewMap: (name: string) => Promise<string | null>;
+  extendMap: (
+    name: string,
+    mapId: string,
+    pose: MapAlignmentPose,
+  ) => Promise<string | null>;
   setInitialPose: (pose: InitialPoseEstimate) => Promise<string | null>;
   sendDriveCommand: (command: DriveCommand) => Promise<string | null>;
 }
@@ -356,6 +367,8 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
         | { type: "lidar_motor"; action: LidarMotorAction }
         | { type: "save_map" }
         | { type: "load_map"; name: string }
+        | { type: "preview_map"; name: string }
+        | ({ type: "extend_map"; name: string; map_id: string } & MapAlignmentPose)
         | ({ type: "set_initial_pose" } & InitialPoseEstimate),
     ) =>
       new Promise<string | null>((resolve) => {
@@ -375,7 +388,7 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             ? "lidar"
             : type === "set_initial_pose"
               ? "pose"
-              : type === "save_map" || type === "load_map"
+              : type === "save_map" || type === "load_map" || type === "preview_map" || type === "extend_map"
                 ? "map"
                 : "drive";
         const requestId = `${prefix}-${nextRequest.current}`;
@@ -388,6 +401,18 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
               ? { type, requestId }
               : command.type === "load_map"
                 ? { type, requestId, name: command.name }
+                  : command.type === "preview_map"
+                    ? { type, requestId, name: command.name }
+                : command.type === "extend_map"
+                  ? {
+                      type,
+                      requestId,
+                      name: command.name,
+                      map_id: command.map_id,
+                      x: command.x,
+                      y: command.y,
+                      yaw: command.yaw,
+                    }
                 : command.type === "set_initial_pose"
                   ? {
                       type,
@@ -414,6 +439,10 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
             ? SAVE_MAP_TIMEOUT_MS
             : type === "load_map"
               ? 12_000
+              : type === "preview_map"
+                ? 12_000
+              : type === "extend_map"
+                ? EXTEND_MAP_TIMEOUT_MS
             : type === "lidar_motor"
               ? LIDAR_COMMAND_TIMEOUT_MS
               : DRIVE_COMMAND_TIMEOUT_MS;
@@ -437,6 +466,15 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     (name: string) => sendCommand({ type: "load_map", name }),
     [sendCommand],
   );
+  const previewMap = useCallback(
+    (name: string) => sendCommand({ type: "preview_map", name }),
+    [sendCommand],
+  );
+  const extendMap = useCallback(
+    (name: string, mapId: string, pose: MapAlignmentPose) =>
+      sendCommand({ type: "extend_map", name, map_id: mapId, ...pose }),
+    [sendCommand],
+  );
   const setInitialPose = useCallback(
     (pose: InitialPoseEstimate) => sendCommand({ type: "set_initial_pose", ...pose }),
     [sendCommand],
@@ -447,6 +485,8 @@ export function useRobotTelemetry(): TelemetryState & RobotTelemetryControls {
     sendLidarMotor,
     saveMap,
     loadMap,
+    previewMap,
+    extendMap,
     setInitialPose,
     sendDriveCommand: sendCommand,
   };

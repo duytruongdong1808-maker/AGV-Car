@@ -20,6 +20,7 @@
 #include <QWidget>
 
 #include <rclcpp/rclcpp.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <rviz_common/panel.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <vehicle_operator_interfaces/srv/claim_operator.hpp>
@@ -28,6 +29,7 @@
 #include <vehicle_operator_interfaces/srv/renew_operator.hpp>
 
 class QLabel;
+class QComboBox;
 class QPushButton;
 class QDoubleSpinBox;
 class QTimer;
@@ -56,10 +58,14 @@ private Q_SLOTS:
   void onKeyboardTick();
   void updateState(const QString & json);
   void updateReply(const QString & json);
+  void updateMapManager(const QString & json);
+  void updateAlignmentPose(const QString & json);
 
 Q_SIGNALS:
   void stateMessage(const QString & json);
   void replyMessage(const QString & json);
+  void mapManagerMessage(const QString & json);
+  void alignmentPoseMessage(const QString & json);
 
 private:
   void sendCommand(QJsonObject command);
@@ -67,6 +73,7 @@ private:
   void clearKeys();
   void setReadOnly(bool read_only);
   void setStatus(const QString & text);
+  void refreshMapControls();
   QString nextRequestId();
   bool hasLease() const;
 
@@ -76,16 +83,33 @@ private:
   rclcpp::Client<vehicle_operator_interfaces::srv::ReleaseOperator>::SharedPtr release_client_;
   rclcpp::Client<vehicle_operator_interfaces::srv::OperatorCommand>::SharedPtr command_client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_subscriber_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr map_manager_subscriber_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr reply_subscriber_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr
+    alignment_pose_subscriber_;
 
   QString client_id_;
   QString lease_id_;
   QString current_mode_;
   QString current_drive_mode_;
+  QString map_manager_mode_;
+  QString preview_map_name_;
+  QString preview_map_id_;
+  QString preview_status_;
+  QString extend_reason_;
   QString pending_request_id_;
   quint64 request_counter_{0};
   QSet<int> held_keys_;
   bool renew_pending_{false};
+  bool map_can_preview_{false};
+  bool map_can_extend_{false};
+  bool map_can_load_{false};
+  bool map_can_set_initial_pose_{false};
+  bool read_only_{true};
+  bool alignment_pose_valid_{false};
+  double alignment_x_{0.0};
+  double alignment_y_{0.0};
+  double alignment_yaw_{0.0};
 
   QLabel * ownership_label_{};
   QLabel * state_label_{};
@@ -110,6 +134,10 @@ private:
   QPushButton * cancel_home_button_{};
   QPushButton * save_map_button_{};
   QPushButton * load_map_button_{};
+  QPushButton * extend_map_button_{};
+  QPushButton * preview_map_button_{};
+  QLabel * map_preview_label_{};
+  QComboBox * saved_map_combo_{};
   QPushButton * set_initial_pose_button_{};
   QDoubleSpinBox * pose_x_{};
   QDoubleSpinBox * pose_y_{};

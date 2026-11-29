@@ -16,6 +16,7 @@ cmake_minimum_required(VERSION 3.8)
 project(vehicle_rviz_control)
 
 find_package(ament_cmake REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rviz_common REQUIRED)
@@ -35,7 +36,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_link_libraries(${PROJECT_NAME} Qt5::Widgets)
 ament_target_dependencies(${PROJECT_NAME}
-  pluginlib rclcpp rviz_common std_msgs vehicle_operator_interfaces
+  geometry_msgs pluginlib rclcpp rviz_common std_msgs vehicle_operator_interfaces
 )
 
 pluginlib_export_plugin_description_file(rviz_common plugin_description.xml)
@@ -49,7 +50,7 @@ install(TARGETS ${PROJECT_NAME}
 )
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(
-  pluginlib rclcpp rviz_common std_msgs vehicle_operator_interfaces
+  geometry_msgs pluginlib rclcpp rviz_common std_msgs vehicle_operator_interfaces
 )
 
 ament_package()

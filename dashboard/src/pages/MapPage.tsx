@@ -20,6 +20,8 @@ export function MapPage({
   explorationState,
   mapManager,
   onLoadMap,
+  onPreviewMap,
+  onExtendMap,
   onSetInitialPose,
 }: PageProps) {
   const mapProps = { source, telemetry, connection, theme };
@@ -46,10 +48,12 @@ export function MapPage({
               {onSaveMap && (
                 <SaveMapButton onSaveMap={onSaveMap} />
               )}
-              {mode === "robot" && onLoadMap && onSetInitialPose && (
+              {onLoadMap && onPreviewMap && onExtendMap && onSetInitialPose && (
                 <MapManagerPanel
                   state={mapManager ?? null}
                   onLoadMap={onLoadMap}
+                  onPreviewMap={onPreviewMap}
+                  onExtendMap={onExtendMap}
                   onSetInitialPose={onSetInitialPose}
                 />
               )}

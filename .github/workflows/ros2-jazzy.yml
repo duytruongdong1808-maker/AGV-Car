@@ -51,6 +51,9 @@ jobs:
           rosdep install --from-paths src --ignore-src --rosdistro jazzy \
             --skip-keys=ament_python -r -y
 
+      - name: Report installed SLAM Toolbox version
+        run: dpkg-query --show --showformat='ros-jazzy-slam-toolbox: ${Version}\n' ros-jazzy-slam-toolbox
+
       - name: Build workspace
         run: |
           source /opt/ros/jazzy/setup.bash

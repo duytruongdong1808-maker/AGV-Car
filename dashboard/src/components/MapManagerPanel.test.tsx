@@ -13,6 +13,16 @@ const state: MapManagerState = {
   loadReason: null,
   canSetInitialPose: true,
   initialPoseReason: null,
+  canExtend: false,
+  extendReason: "Extend Existing is available only in Mapping mode",
+  canPreview: false,
+  previewReason: "Extend Existing is available only in Mapping mode",
+  previewStatus: "not_requested",
+  previewMessage: null,
+  previewMap: null,
+  previewMapId: null,
+  extendStatus: "not_requested",
+  extendMessage: null,
   loadStatus: "not_requested",
   loadMessage: null,
   loadedMap: null,
@@ -24,7 +34,13 @@ const noError = () => Promise.resolve(null);
 
 it("shows saved map selection and initial pose fields in Localization mode", () => {
   const markup = renderToStaticMarkup(
-    <MapManagerPanel state={state} onLoadMap={noError} onSetInitialPose={noError} />,
+    <MapManagerPanel
+      state={state}
+      onLoadMap={noError}
+      onPreviewMap={noError}
+      onExtendMap={noError}
+      onSetInitialPose={noError}
+    />,
   );
   expect(markup).toContain("Mode: <strong>localization</strong>");
   expect(markup).toContain('value="office.yaml"');
@@ -47,10 +63,41 @@ it("keeps map operations disabled when the gateway safety gate is closed", () =>
         homeRequiresRevalidation: true,
       }}
       onLoadMap={noError}
+      onPreviewMap={noError}
+      onExtendMap={noError}
       onSetInitialPose={noError}
     />,
   );
   expect(markup).toContain("Disarm the robot before changing map or initial pose");
-  expect(markup).toContain("Set an initial pose, wait for fresh localization, then set Home again.");
+  expect(markup).toContain("Reconfirm localization and set Home again before Return Home.");
   expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Load map<\/button>/);
+});
+
+it("shows the map-frame alignment form only in Mapping mode", () => {
+  const markup = renderToStaticMarkup(
+    <MapManagerPanel
+      state={{
+        ...state, mode: "mapping", canExtend: true, extendReason: null,
+        canPreview: true, previewMap: "office.yaml", previewMapId: "map-id",
+      }}
+      onLoadMap={noError}
+      onPreviewMap={noError}
+      onExtendMap={noError}
+      onSetInitialPose={noError}
+    />,
+  );
+  expect(markup).toContain("use RViz’s Set Initial Pose tool");
+  expect(markup).toContain('>Preview saved map</button>');
+  expect(markup).toContain(">Extend Existing</button>");
+  expect(
+    renderToStaticMarkup(
+      <MapManagerPanel
+        state={state}
+        onLoadMap={noError}
+        onPreviewMap={noError}
+        onExtendMap={noError}
+        onSetInitialPose={noError}
+      />,
+    ),
+  ).not.toContain(">Extend Existing</button>");
 });

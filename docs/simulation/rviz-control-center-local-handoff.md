@@ -3,23 +3,20 @@
 ## Scope and status
 
 This handoff covers the shared operator lease, Dashboard adapter, RViz control
-panel, and the Mapping and Navigation RViz profiles. The implementation is on
-`codex/phase1-rviz-autonomy-plan`; the RViz panel first landed in commit
-`7f527ea`. Commit `2ee2bc7` fixes the first Jazzy CI compile error in the
-panel. Commit `6397898` fixes the CI report findings from its next run.
-Commit `fe9a6bd` adds verified metadata for successfully saved map bundles;
-`6c6c7b6` updates its test fixture. Use the latest branch head recorded in the
-accompanying project update.
+panel, the Mapping and Navigation profiles, and Extend Existing Map through
+SLAM Toolbox. The implementation branch is
+`codex/phase1-rviz-autonomy-plan`; use its latest pushed commit from the project
+update. Earlier milestones include the panel (`7f527ea`), verified artifact
+metadata (`fe9a6bd`), and the Jazzy compile/test fixes (`2ee2bc7`, `6397898`).
 
 At `6c6c7b6`, ROS 2 Jazzy CI passed all 12 packages and reported 797 test
 results, 0 errors, 0 failures, and 4 skipped. This verifies the workspace
 build and package checks; it does not verify the local Gazebo/RViz scenarios
 below.
 
-This is a local verification handoff for the operator-control slice. Runtime
-Mapping/Localization mode switching and mission Stop-Wait-Auto-Resume remain
-open work. The available Cloud checks do not establish Gazebo/RViz runtime or
-physical acceptance.
+Cloud code-level tests do not establish Gazebo/RViz runtime or physical
+acceptance. Runtime Mapping/Localization mode switching and mission
+Stop-Wait-Auto-Resume remain open work.
 
 ## Build on Ubuntu 24.04 / Jazzy
 
@@ -66,7 +63,8 @@ source /opt/ros/jazzy/setup.bash
 source ros2_ws/install/setup.bash
 ros2 launch vehicle_dashboard_gateway dashboard_gateway.launch.py \
   robot_mode:=simulation use_sim_time:=true \
-  static_directory:="$(git rev-parse --show-toplevel)/dashboard/dist"
+  static_directory:="$(git rev-parse --show-toplevel)/dashboard/dist" \
+  maps_directory:="$HOME/maps"
 ```
 
 Terminal 3 opens the Navigation profile with the custom panel:
@@ -112,6 +110,43 @@ commands pass through the gateway.
    the owner must start the gateway's stop/cancel handoff and block a new
    claim until it settles.
 
+## Extend Existing Map check
+
+Use the Mapping RViz profile and a saved map bundle created with the current
+version-two metadata. The bundle must include YAML, image, `.posegraph`, `.data`,
+matching hashes, and a fresh graph visualization count of at least two nodes.
+Older version-one bundles can be previewed, but the panel disables Extend until
+the map is saved again with graph-count evidence.
+
+1. Start the same Gazebo and gateway terminals above with the robot stopped.
+   For a physical robot, keep it stationary and disarmed for the whole restore.
+2. Open `robot_mapping.rviz`. In the Control Center, select the saved YAML and
+   press **Preview saved map**. Confirm the saved grid appears and the panel says
+   the preview is ready for that selected map.
+3. Select RViz's **Set Initial Pose** tool. Click the robot's current position
+   in the saved map and drag along its current heading to set yaw. The panel
+   should show the map-frame position and yaw; make sure the previewed map name
+   still matches the selection.
+4. Press **Extend Existing Map**. Keep the robot stopped and disarmed while the
+   gateway validates the bundle, calls
+   `/slam_toolbox/deserialize_map` with `START_AT_GIVEN_POSE`, and waits for the
+   fresh scan, same-stamp `/slam_toolbox/pose`, graph node count, map, odometry,
+   and `map -> base_footprint` transform checks.
+5. On success, expect the panel's extension status to become `extended`. On a
+   real robot, expect Home to be recorded at the verified aligned pose before
+   Auto Mapping becomes available. Confirm the saved map directory still
+   contains the original files. Save the extended map afterwards and confirm
+   that it appears as a new map artifact.
+6. Try an invalid guess outside known free space: the request must be rejected
+   before the deserialize service call. For an in-map but incorrect alignment,
+   keep the robot stopped until the panel reports failure; select a corrected
+   pose with Set Initial Pose and retry. A known alignment failure must not
+   fall back to the graph's first node. An unknown service outcome requires a
+   stopped Mapping restart before another attempt.
+7. Inspect `map -> odom` with `ros2 run tf2_ros tf2_monitor map odom`. The
+   saved-map preview must add no broadcaster; SLAM Toolbox remains the sole
+   Mapping authority.
+
 Do not run physical robot commands as part of this simulation procedure.
 
 ## Logs and bag capture
@@ -130,8 +165,9 @@ and motion path while reproducing a scenario:
 
 ```bash
 ros2 bag record -o logs/rviz-control-center/operator-session \
-  /tf /tf_static /scan /odom /map \
-  /robot/operator/state /robot/operator/replies \
+  /tf /tf_static /scan /odom /map /operator/saved_map \
+  /slam_toolbox/pose /slam_toolbox/graph_visualization \
+  /robot/operator/state /robot/operator/map_manager /robot/operator/replies \
   /cmd_vel_dashboard /cmd_vel_navigation /cmd_vel
 ```
 

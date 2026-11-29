@@ -47,12 +47,13 @@ class MapBundleMetadataTests(unittest.TestCase):
         return resolver
 
     def test_saved_map_gets_identity_and_hashes_for_all_required_files(self):
-        metadata = self._writer()(str(self.directory), self.map_name)
+        metadata = self._writer()(str(self.directory), self.map_name, 3)
 
         self.assertEqual(
             set(metadata['files']), {'yaml', 'image', 'posegraph', 'data'},
         )
         self.assertEqual(metadata['files']['yaml']['name'], self.map_name)
+        self.assertEqual(metadata['graph_node_count'], 3)
         self.assertEqual(metadata['files']['image']['name'], 'office.pgm')
         self.assertEqual(
             metadata['files']['posegraph']['sha256'],
@@ -73,12 +74,12 @@ class MapBundleMetadataTests(unittest.TestCase):
         (self.directory / 'office.data').unlink()
 
         with self.assertRaisesRegex(ValueError, 'office.data'):
-            self._writer()(str(self.directory), self.map_name)
+            self._writer()(str(self.directory), self.map_name, 3)
 
         self.assertFalse((self.directory / 'office.metadata.json').exists())
 
     def test_bundle_validator_rejects_changed_content_in_any_file(self):
-        self._writer()(str(self.directory), self.map_name)
+        self._writer()(str(self.directory), self.map_name, 3)
         original = {
             name: (self.directory / name).read_bytes()
             for name in (
@@ -93,7 +94,7 @@ class MapBundleMetadataTests(unittest.TestCase):
         }
         for name, mutate in mutations.items():
             with self.subTest(name=name):
-                self._writer()(str(self.directory), self.map_name)
+                self._writer()(str(self.directory), self.map_name, 3)
                 path = self.directory / name
                 path.write_bytes(mutate(original[name]))
                 self.assertIsNone(
@@ -111,7 +112,7 @@ class MapBundleMetadataTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ValueError, 'invalid resolution'):
-            self._writer()(str(self.directory), self.map_name)
+            self._writer()(str(self.directory), self.map_name, 3)
 
         self.assertFalse((self.directory / 'office.metadata.json').exists())
 
@@ -123,6 +124,18 @@ class MapBundleMetadataTests(unittest.TestCase):
         self.assertIsNone(
             self._resolver()(str(self.directory), self.map_name),
         )
+
+    def test_version_one_bundle_remains_previewable_without_graph_size_proof(self):
+        metadata = self._writer()(str(self.directory), self.map_name, 3)
+        metadata['version'] = 1
+        metadata.pop('graph_node_count')
+        (self.directory / 'office.metadata.json').write_text(
+            json.dumps(metadata), encoding='utf-8',
+        )
+
+        resolved = self._resolver()(str(self.directory), self.map_name)
+
+        self.assertEqual(resolved, metadata)
 
     def test_metadata_writer_rejects_an_image_outside_the_map_directory(self):
         (self.directory / 'office.pgm').unlink()
@@ -136,7 +149,7 @@ class MapBundleMetadataTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(ValueError, 'inside the maps directory'):
-            self._writer()(str(self.directory), self.map_name)
+            self._writer()(str(self.directory), self.map_name, 3)
 
         self.assertFalse((self.directory / 'office.metadata.json').exists())
 
@@ -178,6 +191,8 @@ class MapBundleMetadataTests(unittest.TestCase):
             'SaveMap': save_type,
             'Path': Path,
             'threading': threading,
+            'time': SimpleNamespace(monotonic=lambda: 100.0),
+            'SLAM_GRAPH_VISUALIZATION_MAX_AGE': 15.0,
             'create_saved_map_metadata': map_catalog.create_saved_map_metadata,
         }
         exec(
@@ -191,7 +206,12 @@ class MapBundleMetadataTests(unittest.TestCase):
             service_is_ready=lambda: True,
             call_async=lambda request: serialize_requests.append(request) or serialize_response,
         )
-        gateway = SimpleNamespace(_serialize_map_client=client)
+        gateway = SimpleNamespace(
+            _serialize_map_client=client,
+            _lock=threading.RLock(),
+            _slam_graph_node_count=3,
+            _slam_graph_updated_at=100.0,
+        )
         gateway._on_map_saved = MethodType(scope['_on_map_saved'], gateway)
         gateway._on_map_serialized = MethodType(scope['_on_map_serialized'], gateway)
         gateway._write_saved_map_metadata = MethodType(

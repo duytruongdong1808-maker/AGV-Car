@@ -236,6 +236,19 @@ def generate_launch_description():
         ),
     )
 
+    saved_map_preview = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(loc_share, 'launch', 'map_preview.launch.py')
+        ),
+        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        condition=IfCondition(
+            PythonExpression([
+                "'", slam, "'.lower() == 'true' and '", nav2,
+                "'.lower() == 'true'",
+            ])
+        ),
+    )
+
     localization = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(loc_share, 'launch', 'localization.launch.py')
@@ -324,6 +337,7 @@ def generate_launch_description():
             mux,
             adapter,
             mapping,
+            saved_map_preview,
             localization,
             readiness_gate,
             RegisterEventHandler(

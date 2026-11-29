@@ -185,6 +185,13 @@ def _mapping_actions(context):
             ).items(),
         ),
         IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(
+                localization / 'launch' / 'map_preview.launch.py'
+            )),
+            condition=IfCondition(LaunchConfiguration('slam')),
+            launch_arguments={'use_sim_time': 'false'}.items(),
+        ),
+        IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(gateway / 'launch' / 'dashboard_gateway.launch.py')),
             condition=IfCondition(LaunchConfiguration('gateway')),
             launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',

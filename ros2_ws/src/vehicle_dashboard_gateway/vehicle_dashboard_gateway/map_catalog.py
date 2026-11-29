@@ -14,7 +14,8 @@ import uuid
 import yaml
 
 
-_MAP_METADATA_VERSION = 1
+_MAP_METADATA_VERSION = 2
+_LEGACY_MAP_METADATA_VERSION = 1
 _MAP_FILE_ROLES = ('yaml', 'image', 'posegraph', 'data')
 
 
@@ -155,7 +156,12 @@ def _map_bundle_files(root: Path, yaml_path: Path) -> dict[str, dict[str, str]]:
     return records
 
 
-def _saved_map_metadata(root: Path, name: object, map_id: str) -> dict[str, object]:
+def _saved_map_metadata(
+    root: Path,
+    name: object,
+    map_id: str,
+    graph_node_count: int | None,
+) -> dict[str, object]:
     yaml_path = resolve_saved_map(str(root), name)
     if yaml_path is None:
         raise ValueError('map YAML must be a regular file in the maps directory')
@@ -163,16 +169,25 @@ def _saved_map_metadata(root: Path, name: object, map_id: str) -> dict[str, obje
         'version': _MAP_METADATA_VERSION,
         'map_id': map_id,
         'map_name': yaml_path.name,
+        'graph_node_count': graph_node_count,
         'files': _map_bundle_files(root, yaml_path),
     }
 
 
-def create_saved_map_metadata(directory: str, name: object) -> dict[str, object]:
+def create_saved_map_metadata(
+    directory: str, name: object, graph_node_count: int | None,
+) -> dict[str, object]:
     """Write an atomic identity and integrity sidecar for a complete SLAM bundle."""
+    if graph_node_count is not None and (
+        type(graph_node_count) is not int or graph_node_count < 0
+    ):
+        raise ValueError('graph_node_count must be a nonnegative integer or None')
     root = Path(directory).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f'maps directory does not exist: {root}')
-    metadata = _saved_map_metadata(root, name, str(uuid.uuid4()))
+    metadata = _saved_map_metadata(
+        root, name, str(uuid.uuid4()), graph_node_count,
+    )
     metadata_path = root / f"{Path(str(name)).stem}.metadata.json"
     if metadata_path.is_symlink():
         raise ValueError(f'map metadata path cannot be a symbolic link: {metadata_path}')
@@ -210,10 +225,27 @@ def resolve_saved_map_bundle(directory: str, name: object) -> dict[str, object] 
             not isinstance(map_id, str)
             or str(uuid.UUID(map_id)) != map_id
             or type(metadata.get('version')) is not int
-            or metadata.get('version') != _MAP_METADATA_VERSION
+            or metadata.get('version') not in {
+                _LEGACY_MAP_METADATA_VERSION, _MAP_METADATA_VERSION,
+            }
         ):
             return None
-        expected = _saved_map_metadata(root, name, map_id)
+        if metadata['version'] == _LEGACY_MAP_METADATA_VERSION:
+            expected = {
+                'version': _LEGACY_MAP_METADATA_VERSION,
+                'map_id': map_id,
+                'map_name': resolve_saved_map(str(root), name).name,
+                'files': _map_bundle_files(
+                    root, resolve_saved_map(str(root), name),
+                ),
+            }
+        else:
+            graph_node_count = metadata.get('graph_node_count')
+            if graph_node_count is not None and (
+                type(graph_node_count) is not int or graph_node_count < 0
+            ):
+                return None
+            expected = _saved_map_metadata(root, name, map_id, graph_node_count)
     except (OSError, RuntimeError, UnicodeError, ValueError, json.JSONDecodeError):
         return None
     return metadata if metadata == expected else None

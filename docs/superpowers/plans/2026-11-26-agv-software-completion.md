@@ -35,13 +35,44 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 | Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6c6c7b6`. Gazebo and motion-fidelity acceptance remain pending. |
 | Shared operator API | IN PROGRESS | ROS lease services, server-held Dashboard lease, and RViz client are implemented in `474b708` and `7f527ea`; Dashboard checks and Jazzy CI pass. Owner handoff scenarios remain gates. |
 | RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6c6c7b6`. Local RViz runtime remains a gate. |
-| Mode and map manager | IN PROGRESS | Saved maps now receive a verified identity/integrity sidecar after successful serialization in `fe9a6bd`; runtime mode switches and SLAM pose-graph restoration remain open. |
-| Autonomous navigation | NOT STARTED | Guarded proxy exists; latest Corner/Frontier failures and missing Stop-Wait state are documented. |
-| Autonomous mapping | NOT STARTED | Existing frontier selector/session exists; no unknown-start plus obstacle-wait acceptance. |
-| Auto Save and Return Home | NOT STARTED | Guarded optional paths exist; natural-completion integrated flow is not accepted. |
+| Mode and map manager | IN PROGRESS | This candidate implements operator-pose graph restoration, graph compatibility evidence, and saved-map preview; Mapping/Localization mode switching remains open. Awaiting same-SHA Jazzy CI and owner-run simulation. |
+| Autonomous navigation | IN PROGRESS | Guarded proxy exists; mission-held Stop-Wait-Auto-Resume and the historical Corner/Frontier causes remain open. |
+| Autonomous mapping | IN PROGRESS | Frontier selector/session and Auto Save/Return Home paths exist; unknown-start exploration and obstacle-wait acceptance remain open. |
+| Auto Save and Return Home | IN PROGRESS | Guarded optional flow exists; natural-completion integrated acceptance and Home recovery remain open. |
 | Simulation readiness | IN PROGRESS | A control-panel local handoff is documented in `docs/simulation/rviz-control-center-local-handoff.md`; full GUI acceptance and owner evidence remain pending. |
 | Physical readiness | BLOCKED | Manual/Wi-Fi/LiDAR/SLAM baseline is owner-reported; no Cloud physical operation or hardware acceptance. |
 | Release and Android handoff | NOT STARTED | Phase 1 only; Android implementation and branch merge are excluded. |
+
+### Current implementation update — Extend Existing Map
+
+The current candidate adds a Mapping-profile RViz pose selector and a saved
+map preview topic. It validates the selected map UUID and all four map-bundle
+file hashes, rejects invalid/non-free starting poses, then requests Jazzy
+`DeserializePoseGraph` with `START_AT_GIVEN_POSE` and `Pose2D` coordinates.
+Restoration is not accepted from the service response: Jazzy returns an empty
+response. The gateway waits for a fresh accepted scan and same-stamp
+`/slam_toolbox/pose`, valid fresh `map -> base_footprint` TF/odometry, and a new
+graph visualization whose node count is at least the saved count. The map
+preview MapServer does not publish TF, preserving one SLAM `map -> odom`
+authority. A verified extension records Home at its aligned pose before Auto
+Mapping is allowed; previous files remain untouched and later map saves use a
+new name. A known alignment failure can be retried with a corrected RViz pose;
+an unknown service timeout locks extension until a stopped Mapping restart.
+
+New metadata version 2 stores the graph-node count. Version-one bundles remain
+previewable, but the gateway blocks extension without a verified multi-node
+count and gives a re-save instruction. This is a conservative limit imposed by
+the Jazzy service's empty response and the need to distinguish a restored graph
+from a fresh one-node mapping session.
+
+The official `slam_toolbox` `jazzy` branch reports package version 2.8.5; its
+`srv/DeserializePoseGraph.srv` confirms `match_type` plus
+`geometry_msgs/Pose2D initial_pose`, with an empty response. The ROS CI workflow
+now reports the installed `ros-jazzy-slam-toolbox` package version and runs a
+wire-contract regression against the installed Jazzy interfaces. Cloud has no
+`/opt/ros/jazzy` or `colcon`; this workflow must confirm the installed package
+contract on the candidate SHA. Local simulation acceptance is pending the
+owner's Ubuntu 24.04 / Jazzy run.
 
 Status vocabulary: NOT STARTED, IN PROGRESS, IMPLEMENTED, CLOUD TESTED,
 READY FOR LOCAL SIMULATION, LOCAL SIMULATION VERIFIED, HARDWARE VERIFIED,
@@ -331,10 +362,11 @@ passed until its evidence is reviewed.
 
 ## Current implementation order
 
-1. **Saved-map manager:** implementation, UI, protocol validation, readiness guards and regression coverage are complete locally. Mode changes require stop/relaunch because SLAM Toolbox and AMCL/map_server are separate TF authorities.
-2. **Documentation and calibration collection:** checklist and Android handoff are drafted; collect wheel, geometry, gyro, LiDAR and Wi-Fi measurements on the actual vehicle before tuning or enabling control compensation.
-3. **Simulation acceptance:** full run `45871020879` passed headless, dynamic obstacle, Warehouse and Mecanum challenge groups; targeted Frontier run `45886851803` still blocked before its first goal. The latest run received scan data and used a 0.05 m grid but still had no viewpoint at the configured 0.467 m clearance. Current Start handling waits for a new map reception before selecting; rerun Frontier first. If it passes goal, map-growth and Pause/Stop criteria, rerun every mandatory scenario at the same SHA before recording full simulation acceptance.
-4. **Stable baseline:** only identify a stable commit after remote software CI, simulation acceptance and the supervised vehicle validation sequence pass.
+1. **Extend Existing Map:** implementation and focused regressions are in the current candidate; verify the installed Jazzy service contract in same-SHA ROS CI, then run the local Extend success/failure/retry scenario. Runtime Mapping/Localization switching still requires a separate safe topology-transition implementation.
+2. **Mission manager:** implement and test WAITING_FOR_OBSTACLE, same mission/goal retention, fresh-clearance auto-resume, and invalidation after Pause, STOP, Disarm, link/sensor/localization loss, or session replacement.
+3. **Autonomous Mapping and Return Home:** investigate the still-open Frontier no-viewpoint/action-readiness failures from captured evidence; then run unknown-start exploration, dynamic obstacle wait, natural completion, map save, Home validation and safe Return Home at one candidate SHA.
+4. **Local runbook and physical data:** use `docs/simulation/rviz-control-center-local-handoff.md` for exact launch and test steps. Collect measured wheel, geometry, gyro, LiDAR and Wi-Fi values on the vehicle before tuning or enabling control compensation.
+5. **Stable baseline:** only identify a stable commit after remote software CI, full local simulation acceptance and the supervised vehicle validation sequence pass.
 
 Motor feedforward, yaw PID and Heading Hold remain disabled until the owner supplies repeatable wheel, battery and gyro measurements. Do not invent encoder resolution, geometry or calibration values. No independent physical E-stop exists; Dashboard STOP and PS4 Cross are software paths and require an operator at the power cutoff during vehicle tests.
 

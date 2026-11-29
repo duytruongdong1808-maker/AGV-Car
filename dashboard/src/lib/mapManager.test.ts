@@ -9,6 +9,16 @@ const payload = {
   loadReason: "Disarm the robot before changing map or initial pose",
   canSetInitialPose: false,
   initialPoseReason: "Disarm the robot before changing map or initial pose",
+  canExtend: false,
+  extendReason: "Extend Existing is available only in Mapping mode",
+  canPreview: false,
+  previewReason: "Extend Existing is available only in Mapping mode",
+  previewStatus: "not_requested",
+  previewMessage: null,
+  previewMap: null,
+  previewMapId: null,
+  extendStatus: "not_requested",
+  extendMessage: null,
   loadStatus: "loaded",
   loadMessage: "Loaded room.yaml",
   loadedMap: "room.yaml",
@@ -26,6 +36,7 @@ describe("parseMapManagerState", () => {
       parseMapManagerState({ ...payload, maps: [{ ...payload.maps[0], sizeBytes: -1 }] }),
     ).toBeNull();
     expect(parseMapManagerState({ ...payload, loadStatus: "running" })).toBeNull();
+    expect(parseMapManagerState({ ...payload, extendStatus: "running" })).toBeNull();
     expect(parseMapManagerState({ ...payload, canLoad: 1 })).toBeNull();
   });
 });

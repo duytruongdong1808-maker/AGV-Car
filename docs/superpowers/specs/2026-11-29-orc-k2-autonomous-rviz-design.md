@@ -315,6 +315,33 @@ required files before switching. Map changes invalidate stale goals and Home.
 Keep occupancy YAML/image, serialized pose graph, metadata, and map identity
 together.
 
+Extend Existing takes the starting position and yaw from the Mapping RViz
+profile's `Set Initial Pose` tool in the selected saved map frame. The gateway
+loads the saved map on `/operator/saved_map` for preview; that map server must
+not publish TF. Before restoration, require a stopped, disarmed robot, the
+selected map UUID, matching bundle hashes, a free-space pose with footprint
+clearance, a compatible saved graph, and the Jazzy
+`DeserializePoseGraph.START_AT_GIVEN_POSE` request. Never substitute
+`START_AT_FIRST_NODE` after a failure.
+
+Jazzy's `DeserializePoseGraph` request contains `geometry_msgs/Pose2D` and its
+response is empty. Service completion therefore does not count as restoration
+success. Require a fresh accepted scan, `/slam_toolbox/pose` for that exact
+scan stamp, a fresh `map -> base_footprint` transform and odometry, and a new
+SLAM graph visualization with at least the saved graph's recorded node count.
+The saved bundle records this count only from fresh graph visualization data;
+extension needs a verified count of at least two nodes. Older version-one
+bundles remain previewable, but need a fresh save to add this restoration
+evidence. A failed scan alignment can be retried with a corrected pose while
+the service outcome is known; an ambiguous service timeout requires Mapping
+restart while stopped. On verified restore, record Home at the aligned pose
+before Auto Mapping is admitted. Keep previous map files intact and save the
+extended map as a new artifact.
+
+The saved-map preview and SLAM Toolbox are the only relevant Mapping topology
+nodes here. The preview is a Nav2 map server with no transform broadcaster;
+SLAM Toolbox remains the sole `map -> odom` authority.
+
 On transition failure, remain stopped and disarmed, do not leave a partial
 topology running, and report the cause. The operator must explicitly re-arm
 and command after a successful transition.
@@ -411,7 +438,7 @@ and unit-test coverage does not verify these end-to-end properties.
 | Digital Twin sensor path | IN PROGRESS | Two-encoder/gyro odometry and `/imu/data` are implemented; 7 built-in tests and full Jazzy CI at `6c6c7b6` pass. No Gazebo motion comparison is established yet. |
 | Shared operator API | IN PROGRESS | ROS lease services, Dashboard WebSocket adapter, and RViz client share gateway authority. Dashboard checks and direct lease/WebSocket harnesses pass; local concurrent-client behavior remains a gate. |
 | RViz Control Center | IN PROGRESS | Custom panel and both profiles are implemented; Python profile tests and Jazzy CI pass. Live plugin loading, mode switching, and local scenarios remain open. |
-| Mode/map manager | IN PROGRESS | Save artifacts get a versioned, checksum-verified identity sidecar. Mapping/Localization still requires stop/relaunch; Extend Existing graph restore and runtime compatibility checks are not implemented. |
+| Mode/map manager | IN PROGRESS | Current candidate implements RViz-selected-pose restoration with verified bundle identity, graph-node compatibility evidence, disarmed gating, scan/pose/TF checks, and a TF-free map preview. Runtime Mapping/Localization switching and same-SHA CI/local simulation remain open. |
 | Stop-Wait and natural completion | NOT STARTED | The selected interrupted-mission policy is documented; route clearance, same-goal resume, and completion save/Home flow are not implemented. |
 
 Use the execution update’s status vocabulary: NOT STARTED, IN PROGRESS,
@@ -429,7 +456,7 @@ hardware verification.
 | B3 / P0 | Required Stop-Wait-Auto-Resume, WAITING_FOR_OBSTACLE, clearance verification, and same-mission resume are absent; route-block/clearance predicate still needs evidence-backed implementation | Confirmed feature gap; predicate must use current collision/costmap/scan contracts and fail closed | Unit/integration and Gazebo blocked-route tests that prove cancellation precedes recovery/replanning, clearance requires fresh valid observations, and all non-resume causes invalidate the mission |
 | B4 / P0 | The shared lease API and custom RViz/Dashboard adapters are implemented; the first ROS build found a Qt constness error, fixed in `2ee2bc7`; complete ROS CI passed in `46282365569` at `6c6c7b6` | Cloud build and package tests pass; local operator scenarios remain open | RViz-only, Dashboard-only, explicit handoff, PS4 takeover, focus loss, and owner-session-loss checks |
 | B5 / P0 | Natural exploration completion does not automatically save and Return Home by default; current options are guarded and off by default | Confirmed behavior gap | Natural completion end-to-end test; prove Pause/Stop/blocked/fault do not auto-save-and-return |
-| B6 / P0 | In-app Mapping/Localization mode transition and Extend Existing SLAM pose-graph restore are missing; saved-map file identity/integrity validation is implemented in `fe9a6bd` | Artifact integrity is covered; topology switching and runtime graph compatibility remain open | Transition rollback/one-map-to-odom tests and successful/failed SLAM pose-graph deserialization tests |
+| B6 / P0 | Runtime Mapping/Localization switching remains missing. Current candidate adds `START_AT_GIVEN_POSE` restore with a verified bundle UUID/hashes, fresh graph-node count, scan, pose and TF; Jazzy's service response is empty, so graph visualization is required as positive load evidence. | Mode transition and installed-package contract wait for ROS CI; local runtime is pending | Same-SHA Jazzy build/test plus local Extend Existing success, failure/retry, map-to-odom authority, and mode-switch checks |
 | B7 / P0 | Two-encoder/gyro odometry and `/imu/data` are implemented; Jazzy CI passed at `6c6c7b6`; no motion acceptance has run | Sensor-path code present; simulation fidelity unverified | Launch on Jazzy; compare forward, reverse, strafe, rotation, and diagonal odometry against isolated ground truth |
 | B8 / P1 | Gazebo/real geometry and LiDAR characteristics differ or remain estimates; collision structures are simplified | Confirmed unknowns and estimates, not grounds for adjustment | Record provenance; measure owner-supplied physical values before changing real profile; document residual sim limitations |
 | B9 / P1 | robot_mapping.launch.py previously looked for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Launch path fix passed ROS CI at `3e28af2`; plugin profiles and full workspace pass CI at `6c6c7b6` | Local operator loads both RViz profiles on Ubuntu 24.04 / Jazzy without requiring a Dashboard session |

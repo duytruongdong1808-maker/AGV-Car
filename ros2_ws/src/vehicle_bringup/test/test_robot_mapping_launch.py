@@ -92,8 +92,9 @@ def test_robot_mapping_uses_wall_clock(mapping_module):
     assert nodes
     assert all(node['parameters'][0]['use_sim_time'] is False for node in nodes)
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
-    assert len(includes) == 2
+    assert len(includes) == 3
     assert all(args['use_sim_time'] == 'false' for args in includes)
+    assert includes[1]['use_sim_time'] == 'false'
 
 
 @pytest.mark.parametrize(
@@ -183,7 +184,7 @@ def test_exploration_forwards_real_profile_clearance_and_tree(mapping_module):
         drive='true', nav2='true', explore='true',
     ))
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
-    gateway = includes[1]
+    gateway = includes[-1]
     assert gateway['explore_enabled'] == 'true'
     root = Path(__file__).resolve().parents[4]
     navigation = root / 'ros2_ws/src/vehicle_navigation'

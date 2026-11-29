@@ -16,6 +16,7 @@
 
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFormLayout>
@@ -23,6 +24,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
@@ -31,6 +33,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -154,14 +157,26 @@ OperatorPanel::OperatorPanel(QWidget * parent)
 
   auto * map_manager = new QGroupBox(QStringLiteral("Map and Home"), content);
   auto * map_layout = new QVBoxLayout(map_manager);
+  auto * saved_map_row = new QHBoxLayout();
+  saved_map_combo_ = new QComboBox(map_manager);
+  preview_map_button_ = makeButton(QStringLiteral("Preview saved map"), map_manager);
+  saved_map_row->addWidget(saved_map_combo_);
+  saved_map_row->addWidget(preview_map_button_);
+  map_layout->addLayout(saved_map_row);
+  map_preview_label_ = new QLabel(
+    QStringLiteral("Choose a verified saved map, then preview it before extending."), map_manager);
+  map_preview_label_->setWordWrap(true);
+  map_layout->addWidget(map_preview_label_);
   auto * map_buttons = new QHBoxLayout();
   save_map_button_ = makeButton(QStringLiteral("Save map + pose graph"), map_manager);
   load_map_button_ = makeButton(QStringLiteral("Load map"), map_manager);
+  extend_map_button_ = makeButton(QStringLiteral("Extend existing map"), map_manager);
   set_home_button_ = makeButton(QStringLiteral("Set Home"), map_manager);
   return_home_button_ = makeButton(QStringLiteral("Return Home"), map_manager);
   cancel_home_button_ = makeButton(QStringLiteral("Cancel Home"), map_manager);
   map_buttons->addWidget(save_map_button_);
   map_buttons->addWidget(load_map_button_);
+  map_buttons->addWidget(extend_map_button_);
   map_buttons->addWidget(set_home_button_);
   map_buttons->addWidget(return_home_button_);
   map_buttons->addWidget(cancel_home_button_);
@@ -253,6 +268,36 @@ OperatorPanel::OperatorPanel(QWidget * parent)
       sendCommand(QJsonObject{{"type", "load_map"}, {"name", name.trimmed()}});
     }
   });
+  connect(extend_map_button_, &QPushButton::clicked, this, [this]() {
+    const auto name = saved_map_combo_->currentText().trimmed();
+    if (name.isEmpty() || preview_map_name_ != name || preview_map_id_.isEmpty()) {
+      setStatus(QStringLiteral("Preview the selected verified map before extending."));
+      return;
+    }
+    if (!alignment_pose_valid_) {
+      setStatus(QStringLiteral(
+        "Select robot position and yaw on the saved map with RViz Set Initial Pose."));
+      return;
+    }
+    sendCommand(QJsonObject{
+      {"type", "extend_map"}, {"name", name}, {"map_id", preview_map_id_},
+      {"x", alignment_x_}, {"y", alignment_y_}, {"yaw", alignment_yaw_}});
+  });
+  connect(preview_map_button_, &QPushButton::clicked, this, [this]() {
+    const auto name = saved_map_combo_->currentText().trimmed();
+    if (name.isEmpty()) {
+      setStatus(QStringLiteral("Select a saved map to preview."));
+      return;
+    }
+    alignment_pose_valid_ = false;
+    sendCommand(QJsonObject{{"type", "preview_map"}, {"name", name}});
+  });
+  connect(saved_map_combo_, &QComboBox::currentTextChanged, this, [this](const QString &) {
+    alignment_pose_valid_ = false;
+    map_preview_label_->setText(QStringLiteral(
+      "Preview the selected map, then choose position and yaw with RViz Set Initial Pose."));
+    refreshMapControls();
+  });
   connect(set_home_button_, &QPushButton::clicked, this, [this]() {
     sendCommand(QJsonObject{{"type", "set_home"}});
   });
@@ -308,6 +353,28 @@ void OperatorPanel::onInitialize()
       }
       Q_EMIT guard->stateMessage(QString::fromStdString(message->data));
     });
+  map_manager_subscriber_ = node_->create_subscription<std_msgs::msg::String>(
+    "/robot/operator/map_manager", state_qos,
+    [guard](const std_msgs::msg::String::ConstSharedPtr message) {
+      if (guard) {
+        Q_EMIT guard->mapManagerMessage(QString::fromStdString(message->data));
+      }
+    });
+  alignment_pose_subscriber_ = node_->create_subscription<
+    geometry_msgs::msg::PoseWithCovarianceStamped>(
+    "/operator/map_alignment_pose", rclcpp::QoS(5).reliable(),
+    [guard](const geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr message) {
+      if (!guard) {
+        return;
+      }
+      const auto & pose = message->pose.pose;
+      Q_EMIT guard->alignmentPoseMessage(QJsonDocument(QJsonObject{
+        {"frame_id", QString::fromStdString(message->header.frame_id)},
+        {"x", pose.position.x}, {"y", pose.position.y}, {"z", pose.position.z},
+        {"qx", pose.orientation.x}, {"qy", pose.orientation.y},
+        {"qz", pose.orientation.z}, {"qw", pose.orientation.w},
+      }).toJson(QJsonDocument::Compact));
+    });
   reply_subscriber_ = node_->create_subscription<std_msgs::msg::String>(
     "/robot/operator/replies", rclcpp::QoS(10),
     [guard](const std_msgs::msg::String::ConstSharedPtr message) {
@@ -317,6 +384,10 @@ void OperatorPanel::onInitialize()
       Q_EMIT guard->replyMessage(QString::fromStdString(message->data));
     });
   connect(this, &OperatorPanel::stateMessage, this, &OperatorPanel::updateState,
+    Qt::QueuedConnection);
+  connect(this, &OperatorPanel::mapManagerMessage, this, &OperatorPanel::updateMapManager,
+    Qt::QueuedConnection);
+  connect(this, &OperatorPanel::alignmentPoseMessage, this, &OperatorPanel::updateAlignmentPose,
     Qt::QueuedConnection);
   connect(this, &OperatorPanel::replyMessage, this, &OperatorPanel::updateReply,
     Qt::QueuedConnection);
@@ -631,6 +702,106 @@ void OperatorPanel::updateState(const QString & json)
   return_home_button_->setVisible(robot);
   cancel_home_button_->setVisible(robot);
   setReadOnly(!hasLease());
+  refreshMapControls();
+}
+
+void OperatorPanel::updateMapManager(const QString & json)
+{
+  QJsonParseError error;
+  const auto document = QJsonDocument::fromJson(json.toUtf8(), &error);
+  if (error.error != QJsonParseError::NoError || !document.isObject()) {
+    return;
+  }
+  const auto state = document.object().value(QStringLiteral("payload")).toObject();
+  if (state.isEmpty()) {
+    return;
+  }
+
+  const auto previous_name = saved_map_combo_->currentText();
+  const auto old_preview_name = preview_map_name_;
+  const auto old_preview_id = preview_map_id_;
+  const auto old_preview_status = preview_status_;
+  {
+    const QSignalBlocker blocker(saved_map_combo_);
+    saved_map_combo_->clear();
+    const auto maps = state.value(QStringLiteral("maps")).toArray();
+    for (const auto value : maps) {
+      const auto map = value.toObject();
+      const auto name = map.value(QStringLiteral("name")).toString();
+      if (!name.isEmpty()) {
+        saved_map_combo_->addItem(name);
+      }
+    }
+    const auto previous_index = saved_map_combo_->findText(previous_name);
+    if (previous_index >= 0) {
+      saved_map_combo_->setCurrentIndex(previous_index);
+    }
+  }
+  map_manager_mode_ = state.value(QStringLiteral("mode")).toString();
+  map_can_preview_ = state.value(QStringLiteral("canPreview")).toBool();
+  map_can_extend_ = state.value(QStringLiteral("canExtend")).toBool();
+  map_can_load_ = state.value(QStringLiteral("canLoad")).toBool();
+  map_can_set_initial_pose_ = state.value(QStringLiteral("canSetInitialPose")).toBool();
+  preview_map_name_ = state.value(QStringLiteral("previewMap")).toString();
+  preview_map_id_ = state.value(QStringLiteral("previewMapId")).toString();
+  preview_status_ = state.value(QStringLiteral("previewStatus")).toString();
+  extend_reason_ = state.value(QStringLiteral("extendReason")).toString();
+
+  if (saved_map_combo_->currentText() != previous_name ||
+    preview_map_name_ != old_preview_name || preview_map_id_ != old_preview_id ||
+    preview_status_ != old_preview_status || preview_status_ != QStringLiteral("ready") ||
+    preview_map_name_ != saved_map_combo_->currentText())
+  {
+    alignment_pose_valid_ = false;
+  }
+  const auto status = state.value(QStringLiteral("previewMessage")).toString();
+  map_preview_label_->setText(status.isEmpty()
+    ? QStringLiteral("Preview a verified map, then choose position and yaw with RViz Set Initial Pose.")
+    : status);
+  refreshMapControls();
+}
+
+void OperatorPanel::updateAlignmentPose(const QString & json)
+{
+  QJsonParseError error;
+  const auto document = QJsonDocument::fromJson(json.toUtf8(), &error);
+  if (error.error != QJsonParseError::NoError || !document.isObject()) {
+    alignment_pose_valid_ = false;
+    refreshMapControls();
+    return;
+  }
+  const auto pose = document.object();
+  const auto qx = pose.value(QStringLiteral("qx")).toDouble();
+  const auto qy = pose.value(QStringLiteral("qy")).toDouble();
+  const auto qz = pose.value(QStringLiteral("qz")).toDouble();
+  const auto qw = pose.value(QStringLiteral("qw")).toDouble();
+  const auto x = pose.value(QStringLiteral("x")).toDouble();
+  const auto y = pose.value(QStringLiteral("y")).toDouble();
+  const auto norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+  if (pose.value(QStringLiteral("frame_id")).toString() != QStringLiteral("map") ||
+    preview_status_ != QStringLiteral("ready") ||
+    preview_map_name_ != saved_map_combo_->currentText() ||
+    !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(norm) || norm < 1e-9 ||
+    std::abs(qx / norm) > 1e-3 || std::abs(qy / norm) > 1e-3)
+  {
+    alignment_pose_valid_ = false;
+    refreshMapControls();
+    return;
+  }
+  const auto normalized_z = qz / norm;
+  const auto normalized_w = qw / norm;
+  alignment_x_ = x;
+  alignment_y_ = y;
+  alignment_yaw_ = std::atan2(
+    2.0 * normalized_w * normalized_z,
+    1.0 - 2.0 * normalized_z * normalized_z);
+  alignment_pose_valid_ = std::isfinite(alignment_yaw_);
+  if (alignment_pose_valid_) {
+    map_preview_label_->setText(QStringLiteral("Map-frame alignment pose: %1, %2 · yaw %3 rad")
+      .arg(alignment_x_, 0, 'f', 2).arg(alignment_y_, 0, 'f', 2)
+      .arg(alignment_yaw_, 0, 'f', 2));
+  }
+  refreshMapControls();
 }
 
 void OperatorPanel::updateReply(const QString & json)
@@ -660,6 +831,7 @@ void OperatorPanel::updateReply(const QString & json)
 
 void OperatorPanel::setReadOnly(bool read_only)
 {
+  read_only_ = read_only;
   claim_button_->setEnabled(read_only);
   release_button_->setEnabled(!read_only);
   for (auto * button : findChildren<QPushButton *>()) {
@@ -667,6 +839,28 @@ void OperatorPanel::setReadOnly(bool read_only)
       button->setEnabled(!read_only);
     }
   }
+  refreshMapControls();
+}
+
+void OperatorPanel::refreshMapControls()
+{
+  const auto mapping = map_manager_mode_ == QStringLiteral("mapping");
+  const auto localization = map_manager_mode_ == QStringLiteral("localization");
+  saved_map_combo_->setVisible(mapping);
+  preview_map_button_->setVisible(mapping);
+  map_preview_label_->setVisible(mapping);
+  save_map_button_->setVisible(mapping);
+  extend_map_button_->setVisible(mapping);
+  load_map_button_->setVisible(localization);
+  set_initial_pose_button_->setVisible(localization);
+  preview_map_button_->setEnabled(
+    !read_only_ && map_can_preview_ && !saved_map_combo_->currentText().isEmpty());
+  extend_map_button_->setEnabled(
+    !read_only_ && map_can_extend_ && alignment_pose_valid_ &&
+    preview_map_name_ == saved_map_combo_->currentText() && !preview_map_id_.isEmpty());
+  extend_map_button_->setToolTip(extend_reason_);
+  load_map_button_->setEnabled(!read_only_ && map_can_load_);
+  set_initial_pose_button_->setEnabled(!read_only_ && map_can_set_initial_pose_);
 }
 
 void OperatorPanel::setStatus(const QString & text)

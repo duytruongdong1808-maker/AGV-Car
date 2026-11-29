@@ -133,6 +133,8 @@ export default function App() {
             onSaveMap={telemetryState.saveMap}
             mapManager={telemetryState.mapManager}
             onLoadMap={telemetryState.loadMap}
+            onPreviewMap={telemetryState.previewMap}
+            onExtendMap={telemetryState.extendMap}
             onSetInitialPose={telemetryState.setInitialPose}
             driveState={telemetryState.driveState}
             explorationState={telemetryState.explorationState}
