@@ -1,0 +1,6 @@
+string client_id
+string lease_id
+string command_json
+---
+bool accepted
+string reason

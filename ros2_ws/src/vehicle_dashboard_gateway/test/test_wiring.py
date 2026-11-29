@@ -37,3 +37,15 @@ def test_auto_topic_is_latched_and_starts_manual_on_both_ends():
     assert "Bool, '/robot/drive/auto', self._on_auto" in bridge
     assert 'QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)' in bridge
     assert 'self._link.set_auto(message.data)' in bridge
+
+
+def test_dashboard_gateway_exposes_the_shared_operator_ros_api():
+    gateway = (PACKAGE_ROOT / 'vehicle_dashboard_gateway/gateway.py').read_text()
+    assert "ClaimOperator, '/robot/operator/claim'" in gateway
+    assert "RenewOperator, '/robot/operator/renew'" in gateway
+    assert "ReleaseOperator, '/robot/operator/release'" in gateway
+    assert "OperatorCommand, '/robot/operator/command'" in gateway
+    assert "'/robot/operator/state'" in gateway
+    assert "'/robot/operator/replies'" in gateway
+    assert 'self._operator_sessions.authorize' in gateway
+    assert 'vehicle_operator_interfaces' in (PACKAGE_ROOT / 'package.xml').read_text()

@@ -1,0 +1,5 @@
+string client_id
+string lease_id
+---
+bool accepted
+string reason

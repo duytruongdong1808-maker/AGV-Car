@@ -49,11 +49,12 @@ def test_stop_is_dispatched_and_acked_while_map_save_is_pending(stop):
     asyncio.run(exercise())
 
 
-def test_disconnect_does_not_cancel_a_dispatched_stop():
+@pytest.mark.parametrize('kind', ['soft_stop', 'drive_disarm', 'release_operator'])
+def test_disconnect_does_not_cancel_a_dispatched_stop(kind):
     pending = Future()
 
     async def frames():
-        yield '{"type":"soft_stop","requestId":"stop"}'
+        yield json.dumps({'type': kind, 'requestId': 'stop'})
 
     async def send(_):
         pytest.fail('a closed connection cannot receive an acknowledgment')

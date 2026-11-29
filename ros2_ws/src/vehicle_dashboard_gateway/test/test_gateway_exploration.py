@@ -339,6 +339,21 @@ def test_same_tick_stop_supersedes_queued_exploration_start(gateway):
     assert gateway.sent == []
 
 
+def test_operator_handoff_supersedes_queued_exploration_start(gateway):
+    start, release = Future(), Future()
+    gateway._commands.extend([
+        ({'type': 'start_exploration', 'requestId': 'start'}, start),
+        ({'type': '_operator_release', 'requestId': 'handoff'}, release),
+    ])
+
+    gateway._control_tick()
+
+    assert start.result() == {'error': 'command superseded by Stop'}
+    assert not release.done()
+    assert gateway._exploration.state == 'idle'
+    assert gateway.sent == []
+
+
 def test_failed_goal_retries_an_alternate_viewpoint(gateway):
     gateway._gateway_globals['select_viewpoint'] = (
         lambda _, __, ___, attempted, **kwargs: SimpleNamespace(

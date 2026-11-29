@@ -6,8 +6,10 @@ from collections import deque
 from concurrent.futures import Future
 import copy
 from datetime import datetime
+import json
 import math
 from pathlib import Path
+import secrets
 import threading
 import time
 from typing import Any
@@ -33,6 +35,8 @@ from slam_toolbox.srv import SaveMap, SerializePoseGraph
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
+from vehicle_operator_interfaces.srv import ClaimOperator, OperatorCommand
+from vehicle_operator_interfaces.srv import ReleaseOperator, RenewOperator
 
 from .drive_state import DriveStateCache
 from .exploration import ExplorationRun
@@ -43,10 +47,13 @@ from .hardware_status import HardwareStatusCache, map_base_path
 from .map_catalog import list_saved_maps, resolve_saved_map
 from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
+from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
 from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
+from .security import load_json_object
 from .transforms import try_laser_scan_to_points
+from .protocol import ProtocolError, validate_command
 from .web_server import DashboardWebServer
 
 
@@ -77,11 +84,22 @@ class DashboardGateway(Node):
         self.declare_parameter('explore_start_footprint_half_width_m', 0.0)
         self.declare_parameter('explore_auto_save_on_complete', False)
         self.declare_parameter('explore_return_home_on_complete', False)
+        self.declare_parameter('operator_lease_timeout', 1.0)
 
         mode = str(self.get_parameter('robot_mode').value)
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._operator_sessions = OperatorSession(
+            float(self.get_parameter('operator_lease_timeout').value)
+        )
+        self._operator_release_queued = False
+        self._operator_release_completion: Future[dict[str, Any]] | None = None
+        self._operator_release_command_started = False
+        self._operator_release_disarm: Any = None
+        self._operator_release_disarm_ok: bool | None = None
+        self._operator_release_started_at = -math.inf
+        self._operator_release_retry_at = -math.inf
         self._explore_enabled = bool(self.get_parameter('explore_enabled').value)
         self._explore_auto_save_on_complete = bool(
             self.get_parameter('explore_auto_save_on_complete').value
@@ -196,6 +214,25 @@ class DashboardGateway(Node):
         )
         self._drive_auto_publisher = self.create_publisher(Bool, '/robot/drive/auto', map_qos)
         self._drive_auto_publisher.publish(Bool(data=False))
+        self._operator_state_publisher = self.create_publisher(
+            String, '/robot/operator/state', map_qos,
+        )
+        self._operator_reply_publisher = self.create_publisher(
+            String, '/robot/operator/replies', 10,
+        )
+        self.create_service(
+            ClaimOperator, '/robot/operator/claim', self._on_operator_claim,
+        )
+        self.create_service(
+            RenewOperator, '/robot/operator/renew', self._on_operator_renew,
+        )
+        self.create_service(
+            ReleaseOperator, '/robot/operator/release', self._on_operator_release,
+        )
+        self.create_service(
+            OperatorCommand, '/robot/operator/command', self._on_operator_command,
+        )
+        self.create_timer(0.2, self._operator_api_tick)
         tf_static_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
@@ -312,12 +349,261 @@ class DashboardGateway(Node):
             dispatch=self.dispatch,
             snapshot=self.snapshot,
             extra_messages=self._extra_messages,
+            connect_client=self._connect_dashboard,
+            renew_client=self._renew_dashboard,
+            disconnect_client=self._disconnect_dashboard,
+            session_dispatch=self._dispatch_dashboard,
         )
         self._web.start()
         if self._lidar_link is not None:
             threading.Thread(target=self._lidar_worker, daemon=True).start()
         self.get_logger().info('Dashboard gateway is listening on loopback only.')
         self.get_logger().info(f'Open the dashboard: {self._web.launch_url}')
+
+    @staticmethod
+    def _completed_future(result: dict[str, Any]) -> Future[dict[str, Any]]:
+        future: Future[dict[str, Any]] = Future()
+        future.set_result(result)
+        return future
+
+    def _claim_operator(self, client_id: str) -> dict[str, object]:
+        return self._operator_sessions.claim(client_id)
+
+    def _renew_operator(self, client_id: str, lease_id: str) -> bool:
+        return self._operator_sessions.renew(client_id, lease_id)
+
+    def _begin_operator_release(
+        self, client_id: str, lease_id: str,
+    ) -> Future[dict[str, Any]] | None:
+        if not self._operator_sessions.begin_release(client_id, lease_id):
+            return None
+        return self._queue_operator_release()
+
+    def _submit_operator_command(
+        self,
+        command: dict[str, Any],
+        client_id: str,
+        lease_id: str,
+    ) -> tuple[bool, str, Future[dict[str, Any]] | None]:
+        if not self._operator_sessions.authorize(client_id, lease_id):
+            return False, 'operator lease is missing, expired, or replaced', None
+        if not self._operator_sessions.renew(client_id, lease_id):
+            return False, 'operator lease expired', None
+        return True, '', self.dispatch(command)
+
+    def _connect_dashboard(self, client_id: str) -> str:
+        result = self._claim_operator(client_id)
+        return str(result['lease_id']) if result['granted'] else ''
+
+    def _renew_dashboard(self, client_id: str, lease_id: str) -> bool:
+        return self._renew_operator(client_id, lease_id)
+
+    def _disconnect_dashboard(self, client_id: str, lease_id: str) -> None:
+        self._begin_operator_release(client_id, lease_id)
+
+    def _dispatch_dashboard(
+        self,
+        command: dict[str, Any],
+        client_id: str,
+        lease_id: str,
+    ) -> Future[dict[str, Any]]:
+        kind = command['type']
+        if kind == 'claim_operator':
+            result = self._claim_operator(client_id)
+            if result['granted']:
+                self._web.update_operator_lease(client_id, str(result['lease_id']))
+                return self._completed_future({})
+            return self._completed_future({'error': str(result['reason'])})
+        if kind == 'release_operator':
+            future = self._begin_operator_release(client_id, lease_id)
+            if future is None:
+                return self._completed_future({'error': 'operator lease is not owned by this client'})
+            future.add_done_callback(
+                lambda _result: self._web.update_operator_lease(client_id, '')
+            )
+            return future
+        accepted, reason, future = self._submit_operator_command(
+            command, client_id, lease_id,
+        )
+        return future if accepted and future is not None else self._completed_future(
+            {'error': reason},
+        )
+
+    def _on_operator_claim(self, request, response):
+        result = self._claim_operator(request.client_id)
+        response.granted = bool(result['granted'])
+        response.lease_id = str(result['lease_id'])
+        response.reason = str(result['reason'])
+        return response
+
+    def _on_operator_renew(self, request, response):
+        renewed = self._renew_operator(request.client_id, request.lease_id)
+        response.renewed = renewed
+        response.reason = '' if renewed else 'operator lease is missing, expired, or replaced'
+        return response
+
+    def _on_operator_release(self, request, response):
+        if self._begin_operator_release(request.client_id, request.lease_id) is None:
+            response.accepted = False
+            response.reason = 'operator lease is missing, expired, replaced, or already releasing'
+            return response
+        response.accepted = True
+        response.reason = 'handoff started; control remains blocked until stop, cancel, and disarm settle'
+        return response
+
+    def _on_operator_command(self, request, response):
+        try:
+            command = validate_command(load_json_object(request.command_json))
+        except (ProtocolError, ValueError, TypeError, OverflowError, RecursionError) as error:
+            response.accepted = False
+            response.reason = str(error)
+            return response
+        if command['type'] in {'claim_operator', 'release_operator'}:
+            response.accepted = False
+            response.reason = 'use the dedicated operator lease service'
+            return response
+        accepted, reason, queued = self._submit_operator_command(
+            command, request.client_id, request.lease_id,
+        )
+        if not accepted or queued is None:
+            response.accepted = False
+            response.reason = reason
+            return response
+        request_id = command['requestId']
+        queued.add_done_callback(
+            lambda result: self._publish_operator_reply(request.client_id, request_id, result)
+        )
+        response.accepted = True
+        response.reason = ''
+        return response
+
+    def _publish_operator_reply(self, client_id: str, request_id: str, future) -> None:
+        try:
+            result = future.result()
+            payload = {
+                'client_id': client_id,
+                'requestId': request_id,
+                'ok': not bool(result.get('error')),
+                'result': result,
+            }
+        except Exception as error:
+            payload = {
+                'client_id': client_id,
+                'requestId': request_id,
+                'ok': False,
+                'result': {'error': str(error)},
+            }
+        message = String()
+        message.data = json.dumps({
+            'version': 1,
+            'type': 'operator_reply',
+            'payload': payload,
+        }, separators=(',', ':'))
+        self._operator_reply_publisher.publish(message)
+
+    def _queue_operator_release(self) -> Future[dict[str, Any]]:
+        with self._lock:
+            if self._operator_release_queued and self._operator_release_completion is not None:
+                return self._operator_release_completion
+            self._operator_release_queued = True
+            self._operator_release_command_started = False
+            completion = Future()
+            self._operator_release_completion = completion
+            self._commands.append(({
+                'type': '_operator_release',
+                'requestId': f'operator-release-{secrets.token_hex(8)}',
+            }, completion))
+            return completion
+
+    def _operator_api_tick(self) -> None:
+        now = time.monotonic()
+        expired_owner = self._operator_sessions.expire(now=now)
+        state = self._operator_sessions.state(now=now)
+        if expired_owner is not None or (
+            state['handoff_pending']
+            and self._operator_release_completion is None
+            and now >= self._operator_release_retry_at
+        ):
+            self._queue_operator_release()
+        self._advance_operator_release(now)
+
+        payload = self.snapshot()
+        payload.pop('map', None)
+        message = String()
+        message.data = json.dumps({
+            'version': 1,
+            'type': 'operator_state',
+            'payload': payload,
+        }, separators=(',', ':'))
+        self._operator_state_publisher.publish(message)
+
+    def _advance_operator_release(self, now: float) -> None:
+        completion = self._operator_release_completion
+        if (
+            completion is None
+            or completion.done()
+            or not self._operator_release_command_started
+        ):
+            return
+        if self._mode == 'robot':
+            if self._operator_release_disarm_ok is None:
+                if self._operator_release_disarm is None:
+                    if now < self._operator_release_retry_at:
+                        return
+                    if not self._drive_control.service_is_ready():
+                        self._operator_release_retry_at = now + 1.0
+                        return
+                    self._operator_release_disarm = self._drive_control.call_async(
+                        SetBool.Request(data=False)
+                    )
+                    self._operator_release_started_at = now
+                    return
+                if not self._operator_release_disarm.done():
+                    if now - self._operator_release_started_at <= 2.0:
+                        return
+                    self._operator_release_disarm.cancel()
+                    self._operator_release_disarm = None
+                    self._operator_release_retry_at = now + 1.0
+                    return
+                try:
+                    self._operator_release_disarm_ok = bool(
+                        self._operator_release_disarm.result().success
+                    )
+                except Exception:
+                    self._operator_release_disarm_ok = False
+                self._operator_release_disarm = None
+                if not self._operator_release_disarm_ok:
+                    self._operator_sessions.complete_release(safe=False)
+                    completion.set_result({'error': 'drive disarm did not complete'})
+                    self._finish_operator_release(now)
+                    return
+            drive = self._drive_state.message(now)['payload']
+            disarmed = (
+                self._operator_release_disarm_ok
+                and drive is not None
+                and not drive['armed']
+            )
+        else:
+            disarmed = True
+
+        navigation_settled = (
+            not self._stop_needed
+            and self._navigation.state not in {'pending', 'active', 'canceling'}
+            and self._goal_handle is None
+            and not self._motion_pending
+        )
+        if disarmed and navigation_settled:
+            self._operator_sessions.complete_release(safe=True)
+            completion.set_result({})
+            self._finish_operator_release(now)
+
+    def _finish_operator_release(self, now: float) -> None:
+        self._operator_release_retry_at = now + 1.0
+        self._operator_release_queued = False
+        self._operator_release_completion = None
+        self._operator_release_command_started = False
+        self._operator_release_disarm = None
+        self._operator_release_disarm_ok = None
 
     def _seen(self, source: str) -> None:
         with self._lock:
@@ -376,7 +662,7 @@ class DashboardGateway(Node):
                     }, Future())
 
     def _publish_operator_presence(self) -> None:
-        present = self._web.has_clients
+        present = self._operator_present()
         if present:
             with self._lock:
                 self._last_operator_at = time.monotonic()
@@ -386,6 +672,13 @@ class DashboardGateway(Node):
             # policy can still trigger L1 and preserve an existing return.
             self._change_drive_mode('manual', cancel_operator_only=True)
         self._operator_publisher.publish(Bool(data=present))
+
+    def _operator_present(self, now: float | None = None) -> bool:
+        sessions = getattr(self, '_operator_sessions', None)
+        if sessions is not None:
+            state = sessions.state(now=now)
+            return bool(state['owner_present'])
+        return bool(self._web.has_clients)
 
     def _on_return_home(self, message: String) -> None:
         started = False
@@ -586,6 +879,7 @@ class DashboardGateway(Node):
                     'amcl': self._localization_active,
                 },
                 'navigation': self._navigation.snapshot(),
+                'operator': self._operator_sessions.state(now=now),
             }
         return payload
 
@@ -607,7 +901,10 @@ class DashboardGateway(Node):
         with self._lock:
             while self._commands:
                 queued.append(self._commands.popleft())
-        stop_types = {'soft_stop', 'drive_disarm'} if self._mode == 'robot' else {'soft_stop'}
+        stop_types = (
+            {'soft_stop', 'drive_disarm', '_operator_release'}
+            if self._mode == 'robot' else {'soft_stop', '_operator_release'}
+        )
         last_stop = max(
             (i for i, (cmd, _) in enumerate(queued) if cmd['type'] in stop_types), default=-1,
         )
@@ -742,6 +1039,31 @@ class DashboardGateway(Node):
                         return {'error': 'return home is in progress'}
             self._change_drive_mode(command['mode'])
             return {}
+        if kind == '_operator_release':
+            self._cancel_auto_return_home('operator handoff')
+            self._invalidate_exploration('operator handoff')
+            self._teleop.watchdog.stop(force=True)
+            self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+            if self._mode == 'robot':
+                if self.drive_mode != 'manual':
+                    self._change_drive_mode('manual')
+                else:
+                    self._stop_robot_motion()
+                self._operator_release_disarm_ok = None
+                self._operator_release_retry_at = time.monotonic()
+            else:
+                if self.drive_mode != 'manual':
+                    self._change_drive_mode('manual')
+                self._mode_canceled_goals.update(self._motion_pending)
+                if self._goal_handle is not None and self._navigation.state == 'active':
+                    self._handle_command({
+                        'type': 'cancel_navigation',
+                        'requestId': command['requestId'],
+                    }, Future())
+                self._operator_release_disarm_ok = True
+            self._operator_release_completion = completion
+            self._operator_release_command_started = True
+            return None
         if self._stop_needed and kind in {
             'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
             'start_exploration',
@@ -893,8 +1215,8 @@ class DashboardGateway(Node):
             return 'autonomous mapping is disabled'
         if self.drive_mode != 'auto':
             return 'Auto mode is required'
-        if not self._web.has_clients:
-            return 'an operator dashboard must remain connected'
+        if not self._operator_present(now):
+            return 'an operator must remain connected'
         if self._stop_needed:
             return 'waiting for navigation to stop'
         if self._return_start is not None:
@@ -1231,9 +1553,9 @@ class DashboardGateway(Node):
             or self._exploration_return_home_canceled
         ):
             return 'exploration or Return Home was canceled', None
-        if self._mode != 'robot' or not self._web.has_clients:
-            return 'a connected real-robot operator is required', None
         now = time.monotonic()
+        if self._mode != 'robot' or not self._operator_present(now):
+            return 'a connected real-robot operator is required', None
         readiness_error = self._exploration_readiness_error(now, for_start=True)
         if readiness_error is not None:
             return readiness_error, None
@@ -2151,9 +2473,9 @@ class DashboardGateway(Node):
         return messages
 
     def _should_poll_lidar(self) -> bool:
-        if self._web.has_clients:
-            return True
         now = time.monotonic()
+        if self._operator_present(now):
+            return True
         with self._lock:
             # Bridge the five-second L1 delay plus ROS publication latency.
             return self._drive_state.armed(now) and (

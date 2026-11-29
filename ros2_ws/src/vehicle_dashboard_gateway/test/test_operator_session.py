@@ -1,0 +1,58 @@
+from vehicle_dashboard_gateway.operator_session import OperatorSession
+
+
+def test_operator_session_grants_one_exclusive_lease():
+    sessions = OperatorSession(lease_timeout=1.0)
+
+    first = sessions.claim('rviz:one', now=10.0)
+    second = sessions.claim('dashboard:one', now=10.1)
+    repeated_claim = sessions.claim('rviz:one', now=10.15)
+
+    assert first['granted']
+    assert first['lease_id']
+    assert not second['granted']
+    assert second['lease_id'] == ''
+    assert not repeated_claim['granted']
+    assert repeated_claim['lease_id'] == ''
+    assert sessions.authorize('rviz:one', first['lease_id'], now=10.2)
+    assert not sessions.authorize('dashboard:one', first['lease_id'], now=10.2)
+    assert not sessions.authorize('rviz:one', 'wrong-token', now=10.2)
+
+
+def test_explicit_release_blocks_claim_until_safety_finishes():
+    sessions = OperatorSession(lease_timeout=1.0)
+    owner = sessions.claim('rviz:one', now=10.0)
+
+    assert sessions.begin_release('rviz:one', owner['lease_id'], now=10.1)
+    assert not sessions.authorize('rviz:one', owner['lease_id'], now=10.2)
+    assert not sessions.claim('dashboard:one', now=10.2)['granted']
+    assert sessions.state(now=10.2)['handoff_pending']
+
+    sessions.complete_release(safe=True)
+    next_owner = sessions.claim('dashboard:one', now=10.3)
+    assert next_owner['granted']
+    assert sessions.authorize('dashboard:one', next_owner['lease_id'], now=10.4)
+
+
+def test_failed_release_stays_fail_closed():
+    sessions = OperatorSession(lease_timeout=1.0)
+    owner = sessions.claim('rviz:one', now=10.0)
+
+    assert sessions.begin_release('rviz:one', owner['lease_id'], now=10.1)
+    sessions.complete_release(safe=False)
+
+    assert sessions.state(now=10.2)['handoff_pending']
+    assert not sessions.claim('dashboard:one', now=10.3)['granted']
+
+
+def test_expired_owner_is_revoked_and_requires_safety_completion():
+    sessions = OperatorSession(lease_timeout=1.0)
+    owner = sessions.claim('rviz:one', now=10.0)
+    assert sessions.renew('rviz:one', owner['lease_id'], now=10.8)
+    assert not sessions.expire(now=11.7)
+    assert sessions.expire(now=11.9) == 'rviz:one'
+    assert not sessions.authorize('rviz:one', owner['lease_id'], now=11.9)
+    assert not sessions.claim('dashboard:one', now=11.9)['granted']
+
+    sessions.complete_release(safe=True)
+    assert sessions.claim('dashboard:one', now=12.0)['granted']

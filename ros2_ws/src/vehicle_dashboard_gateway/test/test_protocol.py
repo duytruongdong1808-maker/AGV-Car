@@ -132,6 +132,14 @@ def test_drive_controls_are_allowlisted(kind):
         validate_command({**command, 'vx': 0})
 
 
+@pytest.mark.parametrize('kind', ['claim_operator', 'release_operator'])
+def test_operator_session_commands_accept_only_request_envelope(kind):
+    command = {'type': kind, 'requestId': 'operator-1'}
+    assert validate_command(command) == command
+    with pytest.raises(ProtocolError, match='unknown field'):
+        validate_command({**command, 'lease_id': 'client-supplied'})
+
+
 @pytest.mark.parametrize('mode', ['manual', 'auto'])
 def test_drive_mode_command_accepts_only_exact_schema(mode):
     command = {'type': 'set_drive_mode', 'requestId': 'mode-1', 'mode': mode}

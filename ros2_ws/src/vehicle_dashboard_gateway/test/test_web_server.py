@@ -166,3 +166,97 @@ def test_stop_is_dispatched_and_acked_while_map_save_is_pending():
         asyncio.run(exercise())
     finally:
         server.stop()
+
+
+def test_shared_operator_adapter_keeps_lease_server_side():
+    aiohttp = pytest.importorskip('aiohttp')
+    from vehicle_dashboard_gateway.web_server import DashboardWebServer
+
+    events = []
+    dispatched = []
+
+    def connect(client_id):
+        events.append(('connect', client_id))
+        return 'server-only-lease'
+
+    def renew(client_id, lease_id):
+        events.append(('renew', client_id, lease_id))
+        return True
+
+    def disconnect(client_id, lease_id):
+        events.append(('disconnect', client_id, lease_id))
+
+    def session_dispatch(command, client_id, lease_id):
+        dispatched.append((command['type'], client_id, lease_id))
+        result = Future()
+        result.set_result({})
+        return result
+
+    async def exercise():
+        base_url = 'http://127.0.0.1:8765'
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(
+                base_url + '/ws', headers={'Origin': base_url},
+            ) as socket:
+                assert (await socket.receive_json())['requestId'] == 'connect'
+                owner = await socket.receive_json()
+                assert owner['type'] == 'operator_session'
+                assert owner['payload']['owns_control'] is True
+                assert 'lease_id' not in owner['payload']
+                await socket.receive_json()  # initial snapshot
+                await socket.send_json({'type': 'soft_stop', 'requestId': 'stop'})
+                async with asyncio.timeout(2.0):
+                    while True:
+                        message = await socket.receive_json()
+                        if message.get('requestId') == 'stop':
+                            assert message['ok']
+                            break
+                await asyncio.sleep(0.25)
+
+    server = DashboardWebServer(
+        '', _dispatch, _snapshot, connect_client=connect,
+        renew_client=renew, disconnect_client=disconnect,
+        session_dispatch=session_dispatch,
+    )
+    server.start()
+    try:
+        asyncio.run(exercise())
+    finally:
+        server.stop()
+
+    client_id = events[0][1]
+    assert client_id.startswith('dashboard:')
+    assert dispatched == [('soft_stop', client_id, 'server-only-lease')]
+    assert any(event[0] == 'renew' for event in events)
+    assert events[-1] == ('disconnect', client_id, 'server-only-lease')
+
+
+def test_read_only_dashboard_disconnect_does_not_stop_the_owner():
+    aiohttp = pytest.importorskip('aiohttp')
+    from vehicle_dashboard_gateway.web_server import DashboardWebServer
+
+    dispatched.clear()
+
+    async def exercise():
+        base_url = 'http://127.0.0.1:8765'
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(
+                base_url + '/ws', headers={'Origin': base_url},
+            ) as socket:
+                await socket.receive_json()  # connect acknowledgment
+                owner = await socket.receive_json()
+                assert owner['type'] == 'operator_session'
+                assert owner['payload']['owns_control'] is False
+                await socket.receive_json()  # initial snapshot
+
+    server = DashboardWebServer(
+        '', _dispatch, lambda: {'valid': False},
+        connect_client=lambda _client_id: '',
+        session_dispatch=lambda _command, _client_id, _lease_id: _dispatch({}),
+    )
+    server.start()
+    try:
+        asyncio.run(exercise())
+    finally:
+        server.stop()
+    assert dispatched == []
