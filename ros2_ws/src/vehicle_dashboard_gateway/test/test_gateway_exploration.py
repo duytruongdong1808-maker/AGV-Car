@@ -67,7 +67,9 @@ def gateway():
         'Trigger': SimpleNamespace(Request=lambda: SimpleNamespace()),
         'NavigateToPose': SimpleNamespace(Goal=FakeGoal),
         'ComputePathToPose': SimpleNamespace(
-            Goal=lambda: SimpleNamespace(goal=FakePoseStamped(), use_start=True),
+            Goal=lambda: SimpleNamespace(
+                goal=FakePoseStamped(), use_start=True, planner_id='',
+            ),
             Result=SimpleNamespace(NONE=0),
         ),
         'GoalStatus': SimpleNamespace(
@@ -104,6 +106,7 @@ def gateway():
     node.__dict__.update(
         _mode='simulation', drive_mode='auto', _lock=RLock(), _commands=deque(),
         _explore_enabled=True, _explore_behavior_tree='/trusted/exploration_nav.xml',
+        _return_home_behavior_tree='/trusted/return_home_nav.xml',
         _explore_clearance_m=0.3, _explore_start_footprint=(0.293, 0.181),
         _exploration=ExplorationRun(),
         _exploration_home_pose=None,
@@ -803,9 +806,10 @@ def _prepare_auto_home(gateway):
     gateway._exploration_readiness_error = lambda *_, **__: None
     gateway._mission_readiness_error = lambda *_, **__: None
     gateway.plan_future = Future()
+    gateway.plan_goals = []
     gateway._compute_path_to_pose = SimpleNamespace(
         server_is_ready=lambda: True,
-        send_goal_async=lambda goal: gateway.plan_future,
+        send_goal_async=lambda goal: gateway.plan_goals.append(goal) or gateway.plan_future,
     )
     gateway.return_requests = []
     gateway._request_service = lambda client, request, completion, starts_return=False: (
@@ -846,6 +850,8 @@ def test_auto_return_home_requires_safe_planned_known_path(gateway):
     )
     assert gateway._mission.source == 'return_home'
     assert gateway._mission.goal == home
+    assert gateway.plan_goals[0].planner_id == 'ExploreGridBased'
+    assert gateway.sent[-1].behavior_tree == '/trusted/return_home_nav.xml'
     assert gateway.sent[-1].pose.pose.position.x == home['x']
     assert gateway.sent[-1].pose.pose.position.y == home['y']
 
@@ -859,9 +865,10 @@ def test_simulation_auto_return_home_uses_the_mission_goal_lane(gateway):
     gateway._exploration_readiness_error = lambda *_, **__: None
     gateway._mission_readiness_error = lambda *_, **__: None
     gateway.plan_future = Future()
+    gateway.plan_goals = []
     gateway._compute_path_to_pose = SimpleNamespace(
         server_is_ready=lambda: True,
-        send_goal_async=lambda goal: gateway.plan_future,
+        send_goal_async=lambda goal: gateway.plan_goals.append(goal) or gateway.plan_future,
     )
     gateway._begin_auto_return_home(5)
     gateway.plan_result = Future()
@@ -875,8 +882,10 @@ def test_simulation_auto_return_home_uses_the_mission_goal_lane(gateway):
 
     assert gateway._mission.source == 'return_home'
     assert gateway._mission.goal == gateway._exploration_home_pose
+    assert gateway.plan_goals[0].planner_id == 'ExploreGridBased'
     assert gateway.sent[-1].pose.pose.position.x == 0.55
     assert gateway.sent[-1].pose.pose.position.y == 0.55
+    assert gateway.sent[-1].behavior_tree == '/trusted/return_home_nav.xml'
     assert gateway._exploration_return_home_status == 'running'
 
 
@@ -902,6 +911,116 @@ def test_return_home_wait_resumes_the_same_mission_and_home_goal(gateway):
     assert gateway._mission.source == 'return_home'
     assert gateway.sent[-1].pose.pose.position.x == home['x']
     assert gateway.sent[-1].pose.pose.position.y == home['y']
+    assert gateway.sent[-1].behavior_tree == '/trusted/return_home_nav.xml'
+
+
+@pytest.mark.parametrize('response_error', [False, True])
+def test_canceled_pending_return_home_goal_does_not_cancel_next_mission(
+    gateway, response_error,
+):
+    gateway._explore_return_home_on_complete = True
+    gateway._exploration_return_home_session_id = 5
+    gateway._exploration_return_home_status = 'running'
+    home = {'x': 0.55, 'y': 0.55, 'yaw': 0.0}
+    completion = Future()
+
+    assert gateway._send_navigation_goal(
+        {'type': 'navigate_goal', 'requestId': 'auto-home-5', **home},
+        completion,
+        behavior_tree=gateway._return_home_behavior_tree,
+        mission_source='return_home',
+    ) is None
+    pending_goal = gateway.action_futures[-1]
+
+    gateway._cancel_auto_return_home('operator stopped navigation')
+
+    assert gateway._mission_cancel_pending
+    assert gateway._exploration_return_home_status == 'skipped'
+    if response_error:
+        pending_goal.set_exception(RuntimeError('goal response failed'))
+    else:
+        pending_goal.set_result(SimpleNamespace(accepted=False))
+
+    assert not gateway._mission_cancel_pending
+    assert gateway._exploration_return_home_status == 'skipped'
+
+    canceled_next_goal = []
+    next_goal_future = Future()
+    next_result_future = Future()
+    gateway._navigate.send_goal_async = lambda *_args, **_kwargs: next_goal_future
+    next_goal_handle = SimpleNamespace(
+        accepted=True,
+        cancel_goal_async=lambda: canceled_next_goal.append(True) or Future(),
+        get_result_async=lambda: next_result_future,
+    )
+    assert gateway._send_navigation_goal(
+        {'type': 'navigate_goal', 'requestId': 'new-mission', **home}, Future(),
+    ) is None
+    next_goal_future.set_result(next_goal_handle)
+
+    assert gateway._mission.state == 'navigating'
+    assert canceled_next_goal == []
+
+
+def test_late_return_home_stop_retries_cancel_send_failure(gateway):
+    gateway._explore_return_home_on_complete = True
+    gateway._exploration_return_home_session_id = 5
+    gateway._exploration_return_home_status = 'running'
+    home = {'x': 0.55, 'y': 0.55, 'yaw': 0.0}
+    result = Future()
+    cancel_response = Future()
+    cancel_attempts = []
+
+    def cancel_goal():
+        cancel_attempts.append(True)
+        if len(cancel_attempts) == 1:
+            raise RuntimeError('cancel service transport failed')
+        return cancel_response
+
+    pending_goal = Future()
+    gateway._navigate.send_goal_async = lambda *_args, **_kwargs: pending_goal
+    assert gateway._send_navigation_goal(
+        {'type': 'navigate_goal', 'requestId': 'auto-home-5', **home},
+        Future(),
+        behavior_tree=gateway._return_home_behavior_tree,
+        mission_source='return_home',
+    ) is None
+    gateway._cancel_auto_return_home('operator stopped navigation')
+    handle = SimpleNamespace(
+        accepted=True,
+        cancel_goal_async=cancel_goal,
+        get_result_async=lambda: result,
+    )
+
+    pending_goal.set_result(handle)
+
+    assert cancel_attempts == [True]
+    assert gateway._mission_cancel_pending
+    gateway._mission_cancel_retry_at = -float('inf')
+    gateway._mission_tick()
+    assert cancel_attempts == [True, True]
+    assert not gateway._mission_cancel_pending
+
+    cancel_response.set_result(SimpleNamespace(goals_canceling=[handle]))
+    result.set_result(SimpleNamespace(status=5))
+    assert not gateway._mission_cancel_pending
+
+    canceled_next_goal = []
+    next_goal_future = Future()
+    next_result_future = Future()
+    gateway._navigate.send_goal_async = lambda *_args, **_kwargs: next_goal_future
+    next_goal_handle = SimpleNamespace(
+        accepted=True,
+        cancel_goal_async=lambda: canceled_next_goal.append(True) or Future(),
+        get_result_async=lambda: next_result_future,
+    )
+    assert gateway._send_navigation_goal(
+        {'type': 'navigate_goal', 'requestId': 'new-mission', **home}, Future(),
+    ) is None
+    next_goal_future.set_result(next_goal_handle)
+
+    assert gateway._mission.state == 'navigating'
+    assert canceled_next_goal == []
 
 
 @pytest.mark.parametrize(('status', 'expected'), [(4, 'completed'), (6, 'failed')])

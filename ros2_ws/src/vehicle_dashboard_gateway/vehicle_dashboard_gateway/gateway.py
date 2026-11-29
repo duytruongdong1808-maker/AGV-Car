@@ -100,6 +100,7 @@ class DashboardGateway(Node):
         self.declare_parameter('maps_directory', '~/maps')
         self.declare_parameter('explore_enabled', False)
         self.declare_parameter('explore_behavior_tree', '')
+        self.declare_parameter('return_home_behavior_tree', '')
         self.declare_parameter('explore_clearance_m', 0.0)
         self.declare_parameter('explore_start_footprint_half_length_m', 0.0)
         self.declare_parameter('explore_start_footprint_half_width_m', 0.0)
@@ -159,6 +160,13 @@ class DashboardGateway(Node):
         self._explore_behavior_tree = str(
             self.get_parameter('explore_behavior_tree').value
         )
+        self._return_home_behavior_tree = str(
+            self.get_parameter('return_home_behavior_tree').value
+        ).strip()
+        if self._explore_return_home_on_complete and not self._return_home_behavior_tree:
+            raise ValueError(
+                'automatic Return Home requires a known-space behavior tree'
+            )
         self._explore_clearance_m = float(
             self.get_parameter('explore_clearance_m').value
         )
@@ -2514,6 +2522,7 @@ class DashboardGateway(Node):
         half_yaw = home['yaw'] * 0.5
         goal.goal.pose.orientation.z = math.sin(half_yaw)
         goal.goal.pose.orientation.w = math.cos(half_yaw)
+        goal.planner_id = 'ExploreGridBased'
         goal.use_start = False
         self._exploration_return_home_target = dict(home)
         self._exploration_return_home_map_revision = self._map_revision
@@ -2726,6 +2735,7 @@ class DashboardGateway(Node):
                     **home,
                 },
                 Future(),
+                behavior_tree=self._return_home_behavior_tree,
                 mission_source='return_home',
             )
             if response is not None:
@@ -3865,6 +3875,7 @@ class DashboardGateway(Node):
             future = goal_handle.cancel_goal_async()
         except Exception as exc:
             navigation.cancel_response(False)
+            self._mission_cancel_pending = True
             self._mission_cancel_retry_at = now + 0.25
             self.get_logger().warning(f'Mission goal cancellation failed: {exc}')
             return
@@ -3881,6 +3892,7 @@ class DashboardGateway(Node):
         except Exception:
             accepted = False
         self._navigation.cancel_response(accepted)
+        self._mission_cancel_pending = not accepted
         self._mission_cancel_retry_at = (
             math.inf if accepted else time.monotonic() + 0.25
         )
@@ -3898,7 +3910,8 @@ class DashboardGateway(Node):
             {'type': 'navigate_goal', 'requestId': mission.mission_id, **mission.goal},
             Future(),
             behavior_tree=(
-                self._explore_behavior_tree if source == 'exploration' else ''
+                self._explore_behavior_tree if source == 'exploration' else
+                self._return_home_behavior_tree if source == 'return_home' else ''
             ),
             exploration_session_id=exploration_session_id,
             mission_source=source,
@@ -3913,7 +3926,12 @@ class DashboardGateway(Node):
 
     def _mission_tick(self) -> None:
         mission = getattr(self, '_mission', None)
-        if mission is None or mission.state not in {
+        if mission is None:
+            return
+        if getattr(self, '_mission_cancel_pending', False):
+            self._request_mission_goal_cancel(force=True)
+            return
+        if mission.state not in {
             'planning', 'navigating', 'waiting_for_obstacle',
             'verifying_clearance', 'resuming', 'paused',
         }:
@@ -4049,6 +4067,9 @@ class DashboardGateway(Node):
             'waiting_for_obstacle', 'paused',
         }
         mission_source = mission.source if mission is not None else None
+        mission_was_invalidated = (
+            mission is not None and mission.state in {'canceled', 'fault'}
+        )
         exploration_owner = getattr(self, '_exploration_goal_futures', {}).pop(
             future, None,
         )
@@ -4085,10 +4106,14 @@ class DashboardGateway(Node):
                         self._exploration.block(str(exc))
             if mission_source == 'return_home':
                 self._cancel_managed_return_home()
-                self._set_auto_return_home_status(
-                    'failed', f'Nav2 rejected the Home goal: {exc}',
-                    self._exploration_return_home_session_id,
-                )
+                if not mission_was_invalidated:
+                    self._set_auto_return_home_status(
+                        'failed', f'Nav2 rejected the Home goal: {exc}',
+                        self._exploration_return_home_session_id,
+                    )
+            if self._mission_cancel_pending:
+                self._mission_cancel_pending = False
+                self._mission_cancel_retry_at = -math.inf
             if not completion.done():
                 completion.set_result(response)
             return
@@ -4120,9 +4145,13 @@ class DashboardGateway(Node):
                         self._exploration.block(rejection)
             if mission_source == 'return_home':
                 self._cancel_managed_return_home()
-                self._set_auto_return_home_status(
-                    'failed', rejection, self._exploration_return_home_session_id,
-                )
+                if not mission_was_invalidated:
+                    self._set_auto_return_home_status(
+                        'failed', rejection, self._exploration_return_home_session_id,
+                    )
+            if self._mission_cancel_pending:
+                self._mission_cancel_pending = False
+                self._mission_cancel_retry_at = -math.inf
             if not completion.done():
                 completion.set_result(response)
             return
@@ -4195,6 +4224,9 @@ class DashboardGateway(Node):
         with self._lock:
             self._navigation.finish(state)
             self._goal_handle = None
+        self._mission_cancel_pending = False
+        self._mission_cancel_retry_at = -math.inf
+        self._mission_cancel_future = None
         mission = getattr(self, '_mission', None)
         held = (
             mission is not None

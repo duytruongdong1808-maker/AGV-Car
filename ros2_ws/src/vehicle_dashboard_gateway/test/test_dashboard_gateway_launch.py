@@ -81,6 +81,9 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     assert params['explore_auto_save_on_complete'] is True
     assert params['explore_return_home_on_complete'] is False
     assert params['explore_behavior_tree'] == str(nav_share / 'config/exploration_nav.xml')
+    assert params['return_home_behavior_tree'] == str(
+        nav_share / 'config/return_home_nav.xml'
+    )
     assert isinstance(params['explore_clearance_m'], float)
     assert params['explore_clearance_m'] == pytest.approx(expected_clearance)
     assert params['explore_start_footprint_half_length_m'] == pytest.approx(
@@ -140,3 +143,6 @@ def test_auto_return_home_can_be_enabled_in_simulation_mode():
     params = node.kwargs['parameters'][0]
     assert params['explore_enabled'] is True
     assert params['explore_return_home_on_complete'] is True
+    assert params['return_home_behavior_tree'] == str(
+        navigation_share / 'config/return_home_nav.xml'
+    )

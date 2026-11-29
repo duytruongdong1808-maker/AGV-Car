@@ -81,6 +81,13 @@ def _dashboard_gateway(context):
     behavior_tree = value('explore_behavior_tree').strip() or str(
         navigation_share / 'config' / 'exploration_nav.xml'
     )
+    return_home_behavior_tree = str(
+        navigation_share / 'config' / 'return_home_nav.xml'
+    )
+    if return_home_on_complete and not Path(return_home_behavior_tree).is_file():
+        raise ValueError(
+            'automatic Return Home requires an installed known-space behavior tree'
+        )
     clearance_value = value('explore_clearance_m').strip()
     clearance = (
         float(clearance_value)
@@ -132,6 +139,7 @@ def _dashboard_gateway(context):
             'explore_auto_save_on_complete': auto_save_on_complete,
             'explore_return_home_on_complete': return_home_on_complete,
             'explore_behavior_tree': behavior_tree,
+            'return_home_behavior_tree': return_home_behavior_tree,
             'explore_clearance_m': clearance,
             'explore_start_footprint_half_length_m': start_footprint[0],
             'explore_start_footprint_half_width_m': start_footprint[1],

@@ -16,6 +16,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 import pytest
+import yaml
 
 
 @pytest.mark.parametrize(
@@ -23,6 +24,7 @@ import pytest
     [
         ('navigation_no_recovery.xml', 'GridBased'),
         ('exploration_nav.xml', 'ExploreGridBased'),
+        ('return_home_nav.xml', 'ExploreGridBased'),
     ],
 )
 def test_active_goal_does_not_replan_or_run_recovery_motion(filename, planner_id):
@@ -39,3 +41,11 @@ def test_active_goal_does_not_replan_or_run_recovery_motion(filename, planner_id
     ]
     assert sequence[0].attrib['planner_id'] == planner_id
     assert sequence[1].attrib['controller_id'] == 'FollowPath'
+
+
+def test_return_home_planner_rejects_unknown_cells():
+    path = Path(__file__).resolve().parents[1] / 'config' / 'nav2_mecanum.yaml'
+    parameters = yaml.safe_load(path.read_text(encoding='utf-8'))
+    planner = parameters['planner_server']['ros__parameters']['ExploreGridBased']
+
+    assert planner['allow_unknown'] is False
