@@ -52,7 +52,8 @@ jobs:
             --skip-keys=ament_python -r -y
 
       - name: Report installed SLAM Toolbox version
-        run: dpkg-query --show --showformat='ros-jazzy-slam-toolbox: ${Version}\n' ros-jazzy-slam-toolbox
+        run: |
+          dpkg-query --show --showformat='ros-jazzy-slam-toolbox: ${Version}\n' ros-jazzy-slam-toolbox
 
       - name: Build workspace
         run: |
