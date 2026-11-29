@@ -46,7 +46,8 @@ def rear_encoder_positions(names: list[str], positions: list[float]) -> tuple[fl
 
 
 class TwoEncoderGyroOdometry:
-    """Integrate rear-left/rear-right joint positions with IMU gyro Z.
+    """
+    Integrate rear-left/rear-right joint positions with IMU gyro Z.
 
     Gazebo joint angles stand in for the two physical encoder channels. The
     model does not claim to reproduce encoder tick quantization because the

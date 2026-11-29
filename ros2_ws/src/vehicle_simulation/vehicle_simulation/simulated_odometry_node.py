@@ -29,7 +29,7 @@ from sensor_msgs.msg import Imu, JointState
 from tf2_ros import TransformBroadcaster
 import yaml
 
-from .two_encoder_odometry import TwoEncoderGyroOdometry, rear_encoder_positions
+from .two_encoder_odometry import rear_encoder_positions, TwoEncoderGyroOdometry
 
 
 def _stamp_seconds(stamp) -> float:
