@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
+import json
+import math
 import os
 from pathlib import Path
+import tempfile
+import uuid
+
+import yaml
+
+
+_MAP_METADATA_VERSION = 1
+_MAP_FILE_ROLES = ('yaml', 'image', 'posegraph', 'data')
 
 
 def list_saved_maps(directory: str) -> list[dict[str, object]]:
@@ -54,3 +65,155 @@ def resolve_saved_map(directory: str, name: object) -> Path | None:
     except (OSError, RuntimeError):
         return None
     return resolved if resolved.parent == root else None
+
+
+def _regular_map_file(root: Path, path: Path, role: str) -> tuple[Path, str]:
+    """Resolve a nonempty map artifact without following symlinks."""
+    try:
+        relative = path.relative_to(root) if path.is_absolute() else path
+        if relative.is_absolute() or not relative.parts or any(
+            part in {'.', '..'} for part in relative.parts
+        ):
+            raise ValueError
+        candidate = root / relative
+        current = root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise ValueError
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(root)
+        if not resolved.is_file() or resolved.stat().st_size == 0:
+            raise ValueError
+    except (OSError, RuntimeError, ValueError) as error:
+        raise ValueError(
+            f'{role} must be a nonempty regular file inside the maps directory: {path}'
+        ) from error
+    return resolved, relative.as_posix()
+
+
+def _map_bundle_files(root: Path, yaml_path: Path) -> dict[str, dict[str, str]]:
+    try:
+        with yaml_path.open(encoding='utf-8') as stream:
+            content = yaml.safe_load(stream)
+    except (OSError, yaml.YAMLError) as error:
+        raise ValueError(f'cannot read map YAML {yaml_path.name}: {error}') from error
+    if not isinstance(content, dict):
+        raise ValueError('map YAML must contain an image and map metadata')
+
+    resolution = content.get('resolution')
+    origin = content.get('origin')
+    free_threshold = content.get('free_thresh')
+    occupied_threshold = content.get('occupied_thresh')
+    negate = content.get('negate')
+    mode = content.get('mode', 'trinary')
+    if (
+        type(resolution) not in (int, float)
+        or not math.isfinite(resolution)
+        or resolution <= 0.0
+        or not isinstance(origin, list)
+        or len(origin) != 3
+        or any(type(value) not in (int, float) or not math.isfinite(value) for value in origin)
+        or type(free_threshold) not in (int, float)
+        or type(occupied_threshold) not in (int, float)
+        or not math.isfinite(free_threshold)
+        or not math.isfinite(occupied_threshold)
+        or not 0.0 <= free_threshold < occupied_threshold <= 1.0
+        or type(negate) not in (int, float)
+        or negate not in (0, 1)
+        or not isinstance(mode, str)
+        or mode not in {'trinary', 'scale', 'raw'}
+    ):
+        raise ValueError('map YAML has invalid resolution, origin, thresholds, negate, or mode')
+
+    image = content.get('image')
+    if not isinstance(image, str) or not image.strip():
+        raise ValueError('map YAML has no image entry')
+    if image.startswith(('package://', 'file://')):
+        raise ValueError('map image must be stored inside the maps directory')
+    image_path = Path(image).expanduser()
+    if not image_path.is_absolute():
+        image_path = root / image_path
+    base_path = yaml_path.with_suffix('')
+    paths = {
+        'yaml': yaml_path,
+        'image': image_path,
+        'posegraph': Path(f'{base_path}.posegraph'),
+        'data': Path(f'{base_path}.data'),
+    }
+    records = {}
+    for role in _MAP_FILE_ROLES:
+        resolved, relative_name = _regular_map_file(root, paths[role], role)
+        digest = hashlib.sha256()
+        with resolved.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+        records[role] = {
+            'name': relative_name,
+            'sha256': digest.hexdigest(),
+        }
+    return records
+
+
+def _saved_map_metadata(root: Path, name: object, map_id: str) -> dict[str, object]:
+    yaml_path = resolve_saved_map(str(root), name)
+    if yaml_path is None:
+        raise ValueError('map YAML must be a regular file in the maps directory')
+    return {
+        'version': _MAP_METADATA_VERSION,
+        'map_id': map_id,
+        'map_name': yaml_path.name,
+        'files': _map_bundle_files(root, yaml_path),
+    }
+
+
+def create_saved_map_metadata(directory: str, name: object) -> dict[str, object]:
+    """Write an atomic identity and integrity sidecar for a complete SLAM bundle."""
+    root = Path(directory).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError(f'maps directory does not exist: {root}')
+    metadata = _saved_map_metadata(root, name, str(uuid.uuid4()))
+    metadata_path = root / f"{Path(str(name)).stem}.metadata.json"
+    if metadata_path.is_symlink():
+        raise ValueError(f'map metadata path cannot be a symbolic link: {metadata_path}')
+
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w', encoding='utf-8', dir=root,
+            prefix=f'.{metadata_path.stem}.', suffix='.tmp', delete=False,
+        ) as stream:
+            temporary_path = Path(stream.name)
+            json.dump(metadata, stream, sort_keys=True, separators=(',', ':'))
+            stream.write('\n')
+        os.replace(temporary_path, metadata_path)
+    except OSError as error:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise ValueError(f'cannot write map metadata: {error}') from error
+    return metadata
+
+
+def resolve_saved_map_bundle(directory: str, name: object) -> dict[str, object] | None:
+    """Return a saved map bundle only when its identity and every file hash match."""
+    root = Path(directory).expanduser().resolve()
+    yaml_path = resolve_saved_map(str(root), name)
+    if yaml_path is None:
+        return None
+    metadata_path = root / f'{yaml_path.stem}.metadata.json'
+    if metadata_path.is_symlink() or not metadata_path.is_file():
+        return None
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
+        map_id = metadata.get('map_id') if isinstance(metadata, dict) else None
+        if (
+            not isinstance(map_id, str)
+            or str(uuid.UUID(map_id)) != map_id
+            or type(metadata.get('version')) is not int
+            or metadata.get('version') != _MAP_METADATA_VERSION
+        ):
+            return None
+        expected = _saved_map_metadata(root, name, map_id)
+    except (OSError, RuntimeError, UnicodeError, ValueError, json.JSONDecodeError):
+        return None
+    return metadata if metadata == expected else None

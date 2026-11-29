@@ -95,6 +95,20 @@ def test_save_map_waits_for_both_services(gateway, serialize_result):
     gateway._save_map_client.response.set_result(SimpleNamespace(result=0))
     assert gateway._serialize_map_client.request.filename == str(base)
     assert not completion.done()
+    if serialize_result == 0:
+        base.with_suffix('.yaml').write_text(
+            f'image: {base.name}.pgm\n'
+            'mode: trinary\n'
+            'resolution: 0.05\n'
+            'origin: [0.0, 0.0, 0.0]\n'
+            'negate: 0\n'
+            'occupied_thresh: 0.65\n'
+            'free_thresh: 0.25\n',
+            encoding='utf-8',
+        )
+        base.with_suffix('.pgm').write_bytes(b'P5\n1 1\n255\n\x7f')
+        Path(f'{base}.posegraph').write_bytes(b'serialized pose graph')
+        Path(f'{base}.data').write_bytes(b'serialized scan data')
     gateway._serialize_map_client.response.set_result(SimpleNamespace(result=serialize_result))
     response = completion.result(timeout=2)
     if serialize_result == 0:

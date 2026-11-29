@@ -44,7 +44,9 @@ from .frames import apply_ros_transform_2d, occupancy_grid_payload
 from .frames import transform_to_pose_2d
 from .frontier import GridSnapshot, is_path_clear, is_valid_viewpoint, select_viewpoint
 from .hardware_status import HardwareStatusCache, map_base_path
-from .map_catalog import list_saved_maps, resolve_saved_map
+from .map_catalog import (
+    create_saved_map_metadata, list_saved_maps, resolve_saved_map,
+)
 from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
 from .operator_session import OperatorSession
@@ -2061,21 +2063,42 @@ class DashboardGateway(Node):
             request.filename = base_path
             serialized = self._serialize_map_client.call_async(request)
             serialized.add_done_callback(
-                lambda response: self._on_map_serialized(response, completion)
+                lambda response: self._on_map_serialized(
+                    response, base_path, completion,
+                )
             )
         except Exception as exc:
             completion.set_result({'error': f'map save service failed: {exc}'})
 
-    def _on_map_serialized(self, future: Any, completion: Future[dict[str, Any]]) -> None:
+    def _on_map_serialized(
+        self, future: Any, base_path: str, completion: Future[dict[str, Any]],
+    ) -> None:
         try:
             result = future.result().result
         except Exception as exc:
             completion.set_result({'error': f'pose graph serialization failed: {exc}'})
             return
         if result == SerializePoseGraph.Response.RESULT_SUCCESS:
-            completion.set_result({})
+            threading.Thread(
+                target=self._write_saved_map_metadata,
+                args=(base_path, completion),
+                daemon=True,
+            ).start()
         else:
             completion.set_result({'error': f'failed to write pose graph ({result})'})
+
+    def _write_saved_map_metadata(
+        self, base_path: str, completion: Future[dict[str, Any]],
+    ) -> None:
+        base = Path(base_path)
+        try:
+            create_saved_map_metadata(
+                str(base.parent), f'{base.name}.yaml',
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            completion.set_result({'error': f'failed to validate saved map bundle: {exc}'})
+            return
+        completion.set_result({})
 
     def _send_navigation_goal(
         self,
