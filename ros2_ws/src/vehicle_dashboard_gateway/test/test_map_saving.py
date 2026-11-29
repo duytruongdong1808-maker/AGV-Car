@@ -55,7 +55,8 @@ def gateway(tmp_path):
         _serialize_map_client=_Client(),
     )
     for method in (
-        '_handle_command', '_save_map', '_start_map_save', '_on_map_saved', '_on_map_serialized'
+        '_handle_command', '_save_map', '_start_map_save', '_on_map_saved',
+        '_on_map_serialized', '_write_saved_map_metadata',
     ):
         setattr(node, method, getattr(DashboardGateway, method).__get__(node))
     return node
