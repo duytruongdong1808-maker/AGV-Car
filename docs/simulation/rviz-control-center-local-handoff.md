@@ -6,10 +6,12 @@ This handoff covers the shared operator lease, Dashboard adapter, RViz control
 panel, and the Mapping and Navigation RViz profiles. The implementation is on
 `codex/phase1-rviz-autonomy-plan`; the RViz panel first landed in commit
 `7f527ea`. Commit `2ee2bc7` fixes the first Jazzy CI compile error in the
-panel. Commit `6397898` fixes the CI report findings from its next run. Use the
-latest branch head recorded in the accompanying project update.
+panel. Commit `6397898` fixes the CI report findings from its next run.
+Commit `fe9a6bd` adds verified metadata for successfully saved map bundles;
+`6c6c7b6` updates its test fixture. Use the latest branch head recorded in the
+accompanying project update.
 
-At `6397898`, ROS 2 Jazzy CI passed all 12 packages and reported 790 test
+At `6c6c7b6`, ROS 2 Jazzy CI passed all 12 packages and reported 797 test
 results, 0 errors, 0 failures, and 4 skipped. This verifies the workspace
 build and package checks; it does not verify the local Gazebo/RViz scenarios
 below.

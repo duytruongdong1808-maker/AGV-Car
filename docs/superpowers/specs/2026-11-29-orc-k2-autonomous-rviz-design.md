@@ -131,6 +131,14 @@ read-only audit; the CI logs and artifact were inspected.
 - This Cloud workspace has no `/opt/ros/jazzy`, `colcon`, or pytest. The
   plugin build and package pytest suite therefore depend on GitHub ROS CI;
   full Gazebo GUI/RViz scenarios remain owner-run on Ubuntu 24.04 / Jazzy.
+- `fe9a6bd` adds a versioned UUID and SHA-256 sidecar for successfully saved
+  map YAML, image, `.posegraph`, and `.data`; validation rejects malformed
+  YAML, missing/outside files, and changed contents. Legacy occupancy maps
+  remain loadable for Localization. Commit `6c6c7b6` fixes the save test
+  fixture for the background metadata worker. Jazzy CI run `46282365569`
+  passed: 12 packages, 797 tests, 0 errors, 0 failures, and 4 skipped; the
+  focused metadata suite passes 7/7 locally. Runtime mode transition and
+  actual SLAM graph deserialization remain unimplemented.
 
 ### Owner-confirmed physical and simulation status
 
@@ -396,14 +404,14 @@ and unit-test coverage does not verify these end-to-end properties.
 | Auto Save/Home | Save and guarded Return Home software paths exist as options | Natural-completion auto-save and Return Home are not the current default; no simulation end-to-end acceptance |
 | Hardware/release | Supervised hardware validation checklist and Android handoff exist | Checklist has no entered measurement or acceptance record; no stable release or hardware acceptance |
 
-### Implementation status after code candidate `6397898`
+### Implementation status after code candidate `6c6c7b6`
 
 | Workstream | Status | Evidence boundary |
 | --- | --- | --- |
-| Digital Twin sensor path | IN PROGRESS | Two-encoder/gyro odometry and `/imu/data` are implemented; 7 built-in tests and full Jazzy CI at `6397898` pass. No Gazebo motion comparison is established yet. |
+| Digital Twin sensor path | IN PROGRESS | Two-encoder/gyro odometry and `/imu/data` are implemented; 7 built-in tests and full Jazzy CI at `6c6c7b6` pass. No Gazebo motion comparison is established yet. |
 | Shared operator API | IN PROGRESS | ROS lease services, Dashboard WebSocket adapter, and RViz client share gateway authority. Dashboard checks and direct lease/WebSocket harnesses pass; local concurrent-client behavior remains a gate. |
 | RViz Control Center | IN PROGRESS | Custom panel and both profiles are implemented; Python profile tests and Jazzy CI pass. Live plugin loading, mode switching, and local scenarios remain open. |
-| Mode/map manager | NOT STARTED | Mapping/Localization is still a stop/relaunch transition; Extend Existing pose-graph restore is not implemented. |
+| Mode/map manager | IN PROGRESS | Save artifacts get a versioned, checksum-verified identity sidecar. Mapping/Localization still requires stop/relaunch; Extend Existing graph restore and runtime compatibility checks are not implemented. |
 | Stop-Wait and natural completion | NOT STARTED | The selected interrupted-mission policy is documented; route clearance, same-goal resume, and completion save/Home flow are not implemented. |
 
 Use the execution update’s status vocabulary: NOT STARTED, IN PROGRESS,
@@ -419,12 +427,12 @@ hardware verification.
 | B1 / P0 | Mecanum Corner second Nav2 goal rejected at df3d8da; first goal and metric map gate passed; see run 45973997742 and scripts/test/validate_nav_goal.py | Failure is confirmed; rejection cause is not captured | Record action acceptance/rejection result, requested pose, TF/map/costmap state and Nav2 logs for the second goal; reproduce without changing thresholds |
 | B2 / P0 | Frontier timed out waiting for /navigate_to_pose after Nav2 startup; lifecycle service responses timed out; same run 45973997742 | Symptoms confirmed; cause not established | Isolated reproducible launch with lifecycle states, service responses, action discovery, clock, executor/resource data |
 | B3 / P0 | Required Stop-Wait-Auto-Resume, WAITING_FOR_OBSTACLE, clearance verification, and same-mission resume are absent; route-block/clearance predicate still needs evidence-backed implementation | Confirmed feature gap; predicate must use current collision/costmap/scan contracts and fail closed | Unit/integration and Gazebo blocked-route tests that prove cancellation precedes recovery/replanning, clearance requires fresh valid observations, and all non-resume causes invalidate the mission |
-| B4 / P0 | The shared lease API and custom RViz/Dashboard adapters are implemented; the first ROS build found a Qt constness error, fixed in `2ee2bc7`; complete ROS CI passed in `46279683278` at `6397898` | Cloud build and package tests pass; local operator scenarios remain open | RViz-only, Dashboard-only, explicit handoff, PS4 takeover, focus loss, and owner-session-loss checks |
+| B4 / P0 | The shared lease API and custom RViz/Dashboard adapters are implemented; the first ROS build found a Qt constness error, fixed in `2ee2bc7`; complete ROS CI passed in `46282365569` at `6c6c7b6` | Cloud build and package tests pass; local operator scenarios remain open | RViz-only, Dashboard-only, explicit handoff, PS4 takeover, focus loss, and owner-session-loss checks |
 | B5 / P0 | Natural exploration completion does not automatically save and Return Home by default; current options are guarded and off by default | Confirmed behavior gap | Natural completion end-to-end test; prove Pause/Stop/blocked/fault do not auto-save-and-return |
-| B6 / P0 | In-app Mapping/Localization mode transition and Extend Existing SLAM pose-graph restore are missing | Confirmed gap against new scope | Transition rollback/one-map-to-odom tests and pose-graph validity/compatibility tests |
-| B7 / P0 | Two-encoder/gyro odometry and `/imu/data` are implemented; Jazzy CI passed at `6397898`; no motion acceptance has run | Sensor-path code present; simulation fidelity unverified | Launch on Jazzy; compare forward, reverse, strafe, rotation, and diagonal odometry against isolated ground truth |
+| B6 / P0 | In-app Mapping/Localization mode transition and Extend Existing SLAM pose-graph restore are missing; saved-map file identity/integrity validation is implemented in `fe9a6bd` | Artifact integrity is covered; topology switching and runtime graph compatibility remain open | Transition rollback/one-map-to-odom tests and successful/failed SLAM pose-graph deserialization tests |
+| B7 / P0 | Two-encoder/gyro odometry and `/imu/data` are implemented; Jazzy CI passed at `6c6c7b6`; no motion acceptance has run | Sensor-path code present; simulation fidelity unverified | Launch on Jazzy; compare forward, reverse, strafe, rotation, and diagonal odometry against isolated ground truth |
 | B8 / P1 | Gazebo/real geometry and LiDAR characteristics differ or remain estimates; collision structures are simplified | Confirmed unknowns and estimates, not grounds for adjustment | Record provenance; measure owner-supplied physical values before changing real profile; document residual sim limitations |
-| B9 / P1 | robot_mapping.launch.py previously looked for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Launch path fix passed ROS CI at `3e28af2`; plugin profiles and full workspace pass CI at `6397898` | Local operator loads both RViz profiles on Ubuntu 24.04 / Jazzy without requiring a Dashboard session |
+| B9 / P1 | robot_mapping.launch.py previously looked for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Launch path fix passed ROS CI at `3e28af2`; plugin profiles and full workspace pass CI at `6c6c7b6` | Local operator loads both RViz profiles on Ubuntu 24.04 / Jazzy without requiring a Dashboard session |
 | B10 / P1 | Current progress plan, Android handoff, and simulation notes contain status snapshots older than df3d8da or earlier workflow assumptions | Confirmed documentation drift | Reconcile after verified implementation; preserve dated historical evidence |
 | B11 / P0 hardware gate | No independent hardware E-stop; physical Auto Navigation/Auto Mapping, measured calibration, and full safety acceptance remain pending | Explicit physical limitation | Owner-supervised bench/floor checklist with actual measurements and logs; never claim from Cloud simulation |
 | B12 / P0 | Concurrent ownership policy was unspecified | Decision resolved: exclusive lease, read-only non-owner, and handoff stop/cancel/disarm are implemented in the shared API | ROS CI and local concurrent-client, explicit-handoff, lost-session, and no-auto-resume acceptance remain pending |

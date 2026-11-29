@@ -12,7 +12,7 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
   --prune`; current remote HEAD is `df3d8da2ba1a15c229c1572c56d9919dcca9d44c`.
 - Development is isolated in worktree `/workspace/work/phase1-audit` on
   `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. Current
-  pushed code candidate is `6397898`. The primary
+  pushed code candidate is `6c6c7b6`. The primary
   `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
   `d8ab4eb`; `android-integration` is untouched. The audited Phase 1 source
   base remains `df3d8da`.
@@ -32,10 +32,10 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 | Workstream | Status | Current evidence / next gate |
 | --- | --- | --- |
 | Baseline audit | IMPLEMENTED | Code, plans, CI runs/artifacts, and confirmed gaps reconciled at `df3d8da`; latest focused Gazebo failures remain open with causes unproven. |
-| Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6397898`. Gazebo and motion-fidelity acceptance remain pending. |
+| Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6c6c7b6`. Gazebo and motion-fidelity acceptance remain pending. |
 | Shared operator API | IN PROGRESS | ROS lease services, server-held Dashboard lease, and RViz client are implemented in `474b708` and `7f527ea`; Dashboard checks and Jazzy CI pass. Owner handoff scenarios remain gates. |
-| RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6397898`. Local RViz runtime remains a gate. |
-| Mode and map manager | NOT STARTED | Existing stop/relaunch flow is not the required in-app switch; serialized pose-graph extension needs validation. |
+| RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6c6c7b6`. Local RViz runtime remains a gate. |
+| Mode and map manager | IN PROGRESS | Saved maps now receive a verified identity/integrity sidecar after successful serialization in `fe9a6bd`; runtime mode switches and SLAM pose-graph restoration remain open. |
 | Autonomous navigation | NOT STARTED | Guarded proxy exists; latest Corner/Frontier failures and missing Stop-Wait state are documented. |
 | Autonomous mapping | NOT STARTED | Existing frontier selector/session exists; no unknown-start plus obstacle-wait acceptance. |
 | Auto Save and Return Home | NOT STARTED | Guarded optional paths exist; natural-completion integrated flow is not accepted. |
@@ -83,6 +83,16 @@ mission; it must never auto-resume.
   `/opt/ros/jazzy`, `colcon`, or `pytest`, so the plugin build and package
   pytest suite require CI. Full Gazebo/RViz execution remains owner-run
   locally.
+- Commit `fe9a6bd` writes a versioned metadata sidecar only after SLAM saves
+  the occupancy map and pose graph successfully. It binds a UUID to SHA-256
+  hashes for YAML, image, `.posegraph`, and `.data`; malformed YAML, missing
+  files, out-of-directory images, or changed content fail validation. Legacy
+  occupancy maps remain loadable for Localization. Commit `6c6c7b6` updates
+  the save-path test double for the background metadata worker. Jazzy CI run
+  `46282365569` passed at `6c6c7b6`: 12 packages, 797 tests, 0 errors,
+  0 failures, and 4 skipped. The focused metadata suite passes 7/7 locally.
+  This validates file identity/integrity, not runtime SLAM pose-graph
+  compatibility or a mode transition.
 
 ### Implementation milestones
 
