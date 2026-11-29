@@ -136,6 +136,7 @@ export default function App() {
             onSetInitialPose={telemetryState.setInitialPose}
             driveState={telemetryState.driveState}
             explorationState={telemetryState.explorationState}
+            operatorSession={telemetryState.operatorSession ?? null}
             onDriveCommand={telemetryState.sendDriveCommand}
             onOpenMap={() => selectPage("map")}
           />

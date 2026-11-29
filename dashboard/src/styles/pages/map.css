@@ -55,6 +55,15 @@
   grid-area: 1 / 2;
 }
 
+.dashboard-operator-tools {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .map-workspace-controls,
 .drive-controls,
 .auto-mapping {

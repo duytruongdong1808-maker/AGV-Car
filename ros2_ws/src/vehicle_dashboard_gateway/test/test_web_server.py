@@ -236,6 +236,15 @@ def test_read_only_dashboard_disconnect_does_not_stop_the_owner():
     from vehicle_dashboard_gateway.web_server import DashboardWebServer
 
     dispatched.clear()
+    current_snapshot = {
+        'valid': False,
+        'operator': {
+            'owner_client_id': 'rviz:owner',
+            'owner_present': True,
+            'handoff_pending': False,
+        },
+        'map': {'data': [0]},
+    }
 
     async def exercise():
         base_url = 'http://127.0.0.1:8765'
@@ -247,10 +256,26 @@ def test_read_only_dashboard_disconnect_does_not_stop_the_owner():
                 owner = await socket.receive_json()
                 assert owner['type'] == 'operator_session'
                 assert owner['payload']['owns_control'] is False
-                await socket.receive_json()  # initial snapshot
+                state = await socket.receive_json()
+                assert state['type'] == 'operator_state'
+                assert state['payload']['operator'] == {
+                    'owner_client_id': 'rviz:owner',
+                    'owner_present': True,
+                    'handoff_pending': False,
+                }
+                assert 'map' not in state['payload']
+                current_snapshot['operator'] = {
+                    'owner_client_id': 'rviz:owner',
+                    'owner_present': False,
+                    'handoff_pending': True,
+                }
+                handoff = await socket.receive_json(timeout=1.0)
+                assert handoff['type'] == 'operator_state'
+                assert handoff['payload']['operator']['handoff_pending'] is True
+                assert 'map' not in handoff['payload']
 
     server = DashboardWebServer(
-        '', _dispatch, lambda: {'valid': False},
+        '', _dispatch, lambda: current_snapshot,
         connect_client=lambda _client_id: '',
         session_dispatch=lambda _command, _client_id, _lease_id: _dispatch({}),
     )

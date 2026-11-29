@@ -70,6 +70,8 @@ export function parseDriveState(payload: unknown): DriveState | null {
 }
 
 type DriveAction =
+  | "claim_operator"
+  | "release_operator"
   | "drive_arm"
   | "drive_disarm"
   | "soft_stop"

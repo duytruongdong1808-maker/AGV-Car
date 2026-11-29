@@ -12,6 +12,7 @@ export function MapPage({
   theme,
   mode,
   driveState,
+  operatorSession,
   onDriveCommand,
   lidarMotor,
   onLidarMotor,
@@ -28,6 +29,7 @@ export function MapPage({
       {source === "ros2" && onDriveCommand ? (
         <DrivePanel
           driveState={driveState ?? null}
+          operatorSession={operatorSession ?? null}
           onCommand={onDriveCommand}
           mapProps={mapProps}
           sessionMode={mode}

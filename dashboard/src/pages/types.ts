@@ -9,6 +9,7 @@ import type {
   DataSource,
   RobotTelemetry,
   RosSessionMode,
+  OperatorSessionState,
   TrendSample,
 } from "../types/telemetry";
 
@@ -32,6 +33,7 @@ export interface PageProps {
   onSetInitialPose?: (pose: InitialPoseEstimate) => Promise<string | null>;
   driveState?: DriveState | null;
   explorationState?: ExplorationState | null;
+  operatorSession?: OperatorSessionState | null;
   onOpenMap?: () => void;
   onDriveCommand?: (command: DriveCommand) => Promise<string | null>;
 }

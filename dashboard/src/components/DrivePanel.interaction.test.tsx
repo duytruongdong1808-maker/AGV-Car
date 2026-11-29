@@ -5,6 +5,7 @@ import { MapLocationCard } from "./cards/MapLocationCard";
 import type { DriveCommand, DriveState } from "../lib/robotDrive";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 import type { ExplorationState } from "../lib/exploration";
+import type { OperatorSessionState } from "../types/telemetry";
 
 vi.mock("react", async (original) => {
   const actual = await original<typeof React>();
@@ -54,6 +55,7 @@ function mount(
     sessionMode?: "robot" | "simulation";
     driveMode?: "manual" | "auto";
     explorationState?: ExplorationState | null;
+    operatorSession?: OperatorSessionState | null;
   } = {},
 ) {
   let cursor = 0;
@@ -101,6 +103,13 @@ function mount(
       sessionMode: options.sessionMode ?? "robot",
       driveMode: options.driveMode,
       explorationState: options.explorationState,
+      operatorSession: options.operatorSession ?? {
+        clientId: "dashboard:current",
+        ownerClientId: "dashboard:current",
+        ownerPresent: true,
+        handoffPending: false,
+        ownsControl: true,
+      },
       mapProps: {
         source: "ros2",
         telemetry,
@@ -120,6 +129,26 @@ function mount(
     dispose: () => effects.forEach((effect) => effect.cleanup?.()),
   };
 }
+
+it("claims and releases the shared operator lease from the Dashboard", () => {
+  const panel = mount(state, undefined, {
+    operatorSession: {
+      clientId: "dashboard:current",
+      ownerClientId: null,
+      ownerPresent: false,
+      handoffPending: false,
+      ownsControl: false,
+    },
+  });
+  click(button(panel.render(), "Claim control"));
+  expect(panel.send).toHaveBeenCalledWith({ type: "claim_operator" });
+
+  const ownerPanel = mount();
+  click(button(ownerPanel.render(), "Release control"));
+  expect(ownerPanel.send).toHaveBeenCalledWith({ type: "release_operator" });
+  panel.dispose();
+  ownerPanel.dispose();
+});
 
 type Element = React.ReactElement<Record<string, unknown>>;
 function find(

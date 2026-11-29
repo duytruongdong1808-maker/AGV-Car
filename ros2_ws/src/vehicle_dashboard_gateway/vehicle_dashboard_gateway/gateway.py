@@ -879,6 +879,9 @@ class DashboardGateway(Node):
                     'amcl': self._localization_active,
                 },
                 'navigation': self._navigation.snapshot(),
+                'exploration': self._exploration.snapshot(
+                    can_start=self._exploration.can_start,
+                ),
                 'operator': self._operator_sessions.state(now=now),
             }
         return payload

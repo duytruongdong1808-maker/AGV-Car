@@ -33,6 +33,10 @@ if(BUILD_TESTING)
     test_rviz_configuration
     test/test_rviz_configuration.py
   )
+  ament_add_pytest_test(
+    test_rviz_operator_panel
+    test/test_rviz_operator_panel.py
+  )
 endif()
 
 ament_package()

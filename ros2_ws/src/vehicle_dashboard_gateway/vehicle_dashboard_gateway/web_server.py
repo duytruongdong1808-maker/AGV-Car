@@ -141,6 +141,13 @@ class DashboardWebServer:
                     'type': 'operator_session',
                     'payload': {'client_id': client_id, 'owns_control': bool(lease_id)},
                 })
+                state_payload = dict(initial_snapshot)
+                state_payload.pop('map', None)
+                await socket.send_json({
+                    'version': 1,
+                    'type': 'operator_state',
+                    'payload': state_payload,
+                })
             for extra in self._extra_messages():
                 await socket.send_json(extra)
             if initial_snapshot.get('valid', True):
@@ -193,6 +200,19 @@ class DashboardWebServer:
                     except (ConnectionError, RuntimeError):
                         self._clients.discard(socket)
             snapshot = self.snapshot()
+            if self._session_dispatch is not None:
+                state_payload = dict(snapshot)
+                state_payload.pop('map', None)
+                state_message = {
+                    'version': 1,
+                    'type': 'operator_state',
+                    'payload': state_payload,
+                }
+                for socket in tuple(self._clients):
+                    try:
+                        await socket.send_json(state_message)
+                    except (ConnectionError, RuntimeError):
+                        self._clients.discard(socket)
             if not snapshot.get('valid', True):
                 continue
             revision = snapshot.get('map_revision')

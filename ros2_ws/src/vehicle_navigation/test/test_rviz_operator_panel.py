@@ -1,0 +1,46 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[4]
+PROFILES = (
+    ROOT / 'ros2_ws' / 'src' / 'vehicle_navigation' / 'rviz' / 'navigation.rviz',
+    ROOT / 'ros2_ws' / 'src' / 'vehicle_bringup' / 'rviz' / 'robot_mapping.rviz',
+)
+
+
+class RVizOperatorPanelConfigurationTest(unittest.TestCase):
+    def test_both_profiles_load_the_shared_operator_panel(self):
+        for profile in PROFILES:
+            with self.subTest(profile=profile):
+                content = profile.read_text(encoding='utf-8')
+                panels = content.split('Visualization Manager:', 1)[0]
+                self.assertIn('Class: vehicle_rviz_control/OperatorPanel', panels)
+
+    def test_navigation_profile_does_not_bypass_gateway_for_motion_commands(self):
+        content = PROFILES[0].read_text(encoding='utf-8')
+        self.assertNotIn('nav2_rviz_plugins/Navigation 2', content)
+        self.assertNotIn('nav2_rviz_plugins/GoalTool', content)
+        self.assertNotIn('rviz_default_plugins/SetInitialPose', content)
+
+    def test_mapping_profile_does_not_publish_initial_pose_directly(self):
+        content = PROFILES[1].read_text(encoding='utf-8')
+        self.assertNotIn('rviz_default_plugins/SetInitialPose', content)
+
+
+if __name__ == '__main__':
+    unittest.main()

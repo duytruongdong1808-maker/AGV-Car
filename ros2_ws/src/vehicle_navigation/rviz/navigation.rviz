@@ -21,8 +21,8 @@ Panels:
         - /LiDAR1
       Splitter Ratio: 0.5
     Tree Height: 620
-  - Class: nav2_rviz_plugins/Navigation 2
-    Name: Navigation 2
+  - Class: vehicle_rviz_control/OperatorPanel
+    Name: ORC K2 Control Center
 Visualization Manager:
   Class: ""
   Name: root
@@ -143,10 +143,6 @@ Visualization Manager:
   Tools:
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
-    - Class: rviz_default_plugins/SetInitialPose
-      Topic:
-        Value: /initialpose
-    - Class: nav2_rviz_plugins/GoalTool
   Views:
     Current:
       Angle: 0
