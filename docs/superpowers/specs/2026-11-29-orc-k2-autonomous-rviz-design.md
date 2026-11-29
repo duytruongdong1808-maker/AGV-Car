@@ -111,10 +111,26 @@ read-only audit; the CI logs and artifact were inspected.
   for both installed RViz profiles. ROS 2 Jazzy CI run `46272678646` passed:
   10 packages, 749 tests, 0 errors/failures, 4 cppcheck skips. This is build
   and ROS regression evidence; no Gazebo scenario ran on this candidate.
-- This Cloud workspace has no `/opt/ros/jazzy` and no pytest. Python
-  compilation, source path existence, and `git diff --check` passed locally;
-  the package regression ran in GitHub CI. Full GUI/RViz simulation remains
-  owner-run on local Ubuntu 24.04 / Jazzy.
+- Commit `1ffe85e` adds two-encoder-plus-gyro-Z simulated odometry and a
+  separate `/imu/data` output. Four-wheel controller odometry is diagnostic
+  only. Built-in sensor tests pass 7/7; no measured calibration values were
+  added.
+- Commit `474b708` adds the shared ROS lease/command/state API. Commit
+  `7f527ea` adds the RViz panel, both profile integrations, and Dashboard
+  claim/release/read-only controls. Dashboard CI run `46278343961` passed,
+  including Dashboard, ESP32, and OpenBot jobs. ROS Jazzy run `46278343887`
+  found a const-qualified Qt focus pointer at the plugin build. Commit
+  `2ee2bc7` fixed that compile error. Rerun `46278912442` built the workspace
+  and ran tests but reported two outdated test-double errors and three new
+  simulation-package copyright/style failures; `6397898` fixes those findings
+  and Jazzy rerun `46279683278` passed: 12 packages built, 790 test results,
+  0 errors, 0 failures, and 4 skipped. Dashboard checks pass locally: lint,
+  typecheck, 213 tests, and production build. Four RViz profile tests pass
+  under `unittest`; a direct aiohttp
+  harness verified Dashboard state delivery while the map is invalid.
+- This Cloud workspace has no `/opt/ros/jazzy`, `colcon`, or pytest. The
+  plugin build and package pytest suite therefore depend on GitHub ROS CI;
+  full Gazebo GUI/RViz scenarios remain owner-run on Ubuntu 24.04 / Jazzy.
 
 ### Owner-confirmed physical and simulation status
 
@@ -353,12 +369,12 @@ save, Home validation, or route plan remains stationary with a clear reason.
 | Area | Current implementation | Gap before fidelity acceptance |
 | --- | --- | --- |
 | Visual model | Xacro references 15 Fusion STL visuals; mesh README records origins and structural tests check scale/paths/origins | Reconcile visuals with physical overhangs and mounting; visual meshes do not define collision or inertia |
-| Wheels/drive | Four Mecanum wheels and passive roller/friction model; nominal wheel radius 0.030 m and centers (+/-0.085, +/-0.120) m | Sim odometry consumes four simulated wheel states; real production has only two encoder channels and gyro Z |
+| Wheels/drive | Four Mecanum wheels and passive roller/friction model; nominal wheel radius 0.030 m and centers (+/-0.085, +/-0.120) m. Sim odometry now integrates rear-left/rear-right joint positions with fresh gyro Z | Verify encoder mapping/polarity against firmware and compare simulated odometry to isolated ground truth |
 | Chassis/conveyor | Basic chassis and conveyor collision boxes; some support/electronics visuals | Collision geometry omits some support structures and physical overhangs; sim/real conveyor Z differs 0.130/0.154 m |
 | Mass/inertia | Simulation-specific inertial properties exist | Values are estimates and not measured; do not copy real sentinel masses into Gazebo |
 | LiDAR mounts | Simulation X offset 0.190 m, yaw 0; real profile X offset 0.200 m and estimated yaw -0.14 rad | Reconcile against measured extrinsics; retain estimates until measured |
 | LiDAR model | Gazebo scan is 360 rays at 5 Hz, 0.05-6.0 m, 0.01 m noise; raw-to-filtered pipeline emits NaN for masked self-returns | Real driver uses 90 packets per scan and may miss points from UART throughput; sim does not model packet loss. Validate occlusion and scan alignment during motion/rotation |
-| IMU/odometry | Firmware odometry uses rear encoders plus gyro Z; ground truth is published separately for acceptance | No simulated IMU topic or production-equivalent two-encoder-plus-gyro odometry path exists |
+| IMU/odometry | Firmware odometry uses rear encoders plus gyro Z; simulation publishes `/imu/data` and sensor-derived odometry; ground truth remains separate for acceptance | ROS/Gazebo integration and motion-error acceptance remain pending; bias/noise values are provisional |
 | TF/SLAM separation | Ground truth odometry has no TF and is consumed by acceptance validation | Verify one map-to-odom owner across transitions and compare sensor-derived odometry to ground truth without feeding truth to autonomy |
 
 Simulation fidelity acceptance covers forward/reverse, strafe, rotation,
@@ -380,6 +396,16 @@ and unit-test coverage does not verify these end-to-end properties.
 | Auto Save/Home | Save and guarded Return Home software paths exist as options | Natural-completion auto-save and Return Home are not the current default; no simulation end-to-end acceptance |
 | Hardware/release | Supervised hardware validation checklist and Android handoff exist | Checklist has no entered measurement or acceptance record; no stable release or hardware acceptance |
 
+### Implementation status after code candidate `6397898`
+
+| Workstream | Status | Evidence boundary |
+| --- | --- | --- |
+| Digital Twin sensor path | IN PROGRESS | Two-encoder/gyro odometry and `/imu/data` are implemented; 7 built-in tests and full Jazzy CI at `6397898` pass. No Gazebo motion comparison is established yet. |
+| Shared operator API | IN PROGRESS | ROS lease services, Dashboard WebSocket adapter, and RViz client share gateway authority. Dashboard checks and direct lease/WebSocket harnesses pass; local concurrent-client behavior remains a gate. |
+| RViz Control Center | IN PROGRESS | Custom panel and both profiles are implemented; Python profile tests and Jazzy CI pass. Live plugin loading, mode switching, and local scenarios remain open. |
+| Mode/map manager | NOT STARTED | Mapping/Localization is still a stop/relaunch transition; Extend Existing pose-graph restore is not implemented. |
+| Stop-Wait and natural completion | NOT STARTED | The selected interrupted-mission policy is documented; route clearance, same-goal resume, and completion save/Home flow are not implemented. |
+
 Use the execution update’s status vocabulary: NOT STARTED, IN PROGRESS,
 IMPLEMENTED, CLOUD TESTED, READY FOR LOCAL SIMULATION, LOCAL SIMULATION
 VERIFIED, HARDWARE VERIFIED, and BLOCKED. Report unit, integration, and static
@@ -393,15 +419,15 @@ hardware verification.
 | B1 / P0 | Mecanum Corner second Nav2 goal rejected at df3d8da; first goal and metric map gate passed; see run 45973997742 and scripts/test/validate_nav_goal.py | Failure is confirmed; rejection cause is not captured | Record action acceptance/rejection result, requested pose, TF/map/costmap state and Nav2 logs for the second goal; reproduce without changing thresholds |
 | B2 / P0 | Frontier timed out waiting for /navigate_to_pose after Nav2 startup; lifecycle service responses timed out; same run 45973997742 | Symptoms confirmed; cause not established | Isolated reproducible launch with lifecycle states, service responses, action discovery, clock, executor/resource data |
 | B3 / P0 | Required Stop-Wait-Auto-Resume, WAITING_FOR_OBSTACLE, clearance verification, and same-mission resume are absent; route-block/clearance predicate still needs evidence-backed implementation | Confirmed feature gap; predicate must use current collision/costmap/scan contracts and fail closed | Unit/integration and Gazebo blocked-route tests that prove cancellation precedes recovery/replanning, clearance requires fresh valid observations, and all non-resume causes invalidate the mission |
-| B4 / P0 | RViz has no custom control panel; operator presence and exploration admission depend on DashboardWebServer.has_clients; mux priority is not a shared owner session | Confirmed feature/architecture gap | RViz-only, Dashboard-only, handoff, PS4 takeover, focus loss, owner/session loss tests through the shared ROS API |
+| B4 / P0 | The shared lease API and custom RViz/Dashboard adapters are implemented; the first ROS build found a Qt constness error, fixed in `2ee2bc7`; complete ROS CI passed in `46279683278` at `6397898` | Cloud build and package tests pass; local operator scenarios remain open | RViz-only, Dashboard-only, explicit handoff, PS4 takeover, focus loss, and owner-session-loss checks |
 | B5 / P0 | Natural exploration completion does not automatically save and Return Home by default; current options are guarded and off by default | Confirmed behavior gap | Natural completion end-to-end test; prove Pause/Stop/blocked/fault do not auto-save-and-return |
 | B6 / P0 | In-app Mapping/Localization mode transition and Extend Existing SLAM pose-graph restore are missing | Confirmed gap against new scope | Transition rollback/one-map-to-odom tests and pose-graph validity/compatibility tests |
-| B7 / P0 | Gazebo does not consume production-equivalent two-encoder-plus-IMU odometry and has no simulation IMU topic | Confirmed fidelity gap | Sim sensor outputs match the real observable interface and compare to isolated ground truth |
+| B7 / P0 | Two-encoder/gyro odometry and `/imu/data` are implemented; Jazzy CI passed at `6397898`; no motion acceptance has run | Sensor-path code present; simulation fidelity unverified | Launch on Jazzy; compare forward, reverse, strafe, rotation, and diagonal odometry against isolated ground truth |
 | B8 / P1 | Gazebo/real geometry and LiDAR characteristics differ or remain estimates; collision structures are simplified | Confirmed unknowns and estimates, not grounds for adjustment | Record provenance; measure owner-supplied physical values before changing real profile; document residual sim limitations |
-| B9 / P1 | robot_mapping.launch.py previously looked for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Resolved in candidate `3e28af2`; ROS CI run `46272678646` passed both-profile regression | Local operator validates the Navigation profile on Ubuntu 24.04 / Jazzy without a Dashboard session |
+| B9 / P1 | robot_mapping.launch.py previously looked for navigation.rviz in vehicle_bringup though it is installed by vehicle_navigation | Launch path fix passed ROS CI at `3e28af2`; plugin profiles and full workspace pass CI at `6397898` | Local operator loads both RViz profiles on Ubuntu 24.04 / Jazzy without requiring a Dashboard session |
 | B10 / P1 | Current progress plan, Android handoff, and simulation notes contain status snapshots older than df3d8da or earlier workflow assumptions | Confirmed documentation drift | Reconcile after verified implementation; preserve dated historical evidence |
 | B11 / P0 hardware gate | No independent hardware E-stop; physical Auto Navigation/Auto Mapping, measured calibration, and full safety acceptance remain pending | Explicit physical limitation | Owner-supervised bench/floor checklist with actual measurements and logs; never claim from Cloud simulation |
-| B12 / P0 | The master plan requires one active operator owner and handoff tests but did not specify simultaneous RViz/Dashboard behavior or whether handoff cancels or retains the active mission | Resolved: owner approved an exclusive lease, read-only non-owner, and handoff stop/cancel/disarm | Add and pass concurrent-client, explicit-handoff, lost-session, and no-auto-resume tests through the shared API |
+| B12 / P0 | Concurrent ownership policy was unspecified | Decision resolved: exclusive lease, read-only non-owner, and handoff stop/cancel/disarm are implemented in the shared API | ROS CI and local concurrent-client, explicit-handoff, lost-session, and no-auto-resume acceptance remain pending |
 
 ## 10. Safety and acceptance contract
 

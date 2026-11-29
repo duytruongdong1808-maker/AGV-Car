@@ -12,10 +12,10 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
   --prune`; current remote HEAD is `df3d8da2ba1a15c229c1572c56d9919dcca9d44c`.
 - Development is isolated in worktree `/workspace/work/phase1-audit` on
   `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. Current
-  candidate `3e28af2` is pushed to the same-named remote branch. The primary
+  pushed code candidate is `6397898`. The primary
   `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
-  `d8ab4eb`; `android-integration` is untouched. No other uncommitted source
-  work was found in the isolated worktree before implementation.
+  `d8ab4eb`; `android-integration` is untouched. The audited Phase 1 source
+  base remains `df3d8da`.
 - Requirements remain unchanged. Codex Cloud owns software, available builds,
   tests, debugging, review, and local-validation preparation. The owner runs
   full Gazebo GUI/RViz scenarios on Ubuntu 24.04 / Jazzy. Do not block coding
@@ -32,14 +32,14 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 | Workstream | Status | Current evidence / next gate |
 | --- | --- | --- |
 | Baseline audit | IMPLEMENTED | Code, plans, CI runs/artifacts, and confirmed gaps reconciled at `df3d8da`; latest focused Gazebo failures remain open with causes unproven. |
-| Digital Twin | NOT STARTED | Sensor-equivalent odometry, IMU, geometry provenance, and motion/scan acceptance gaps are documented. |
-| Shared operator API | IN PROGRESS | Owner approved exclusive lease and stop/cancel/disarm handoff; implementation is under way in an isolated worktree. |
-| RViz Control Center | IN PROGRESS | Real launch path fixed and regression-tested in commit `3e28af2`; custom panel/session still absent. |
+| Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6397898`. Gazebo and motion-fidelity acceptance remain pending. |
+| Shared operator API | IN PROGRESS | ROS lease services, server-held Dashboard lease, and RViz client are implemented in `474b708` and `7f527ea`; Dashboard checks and Jazzy CI pass. Owner handoff scenarios remain gates. |
+| RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6397898`. Local RViz runtime remains a gate. |
 | Mode and map manager | NOT STARTED | Existing stop/relaunch flow is not the required in-app switch; serialized pose-graph extension needs validation. |
 | Autonomous navigation | NOT STARTED | Guarded proxy exists; latest Corner/Frontier failures and missing Stop-Wait state are documented. |
 | Autonomous mapping | NOT STARTED | Existing frontier selector/session exists; no unknown-start plus obstacle-wait acceptance. |
 | Auto Save and Return Home | NOT STARTED | Guarded optional paths exist; natural-completion integrated flow is not accepted. |
-| Simulation readiness | NOT STARTED | GitHub Actions remains enabled; complete local runbook and owner GUI evidence are pending. |
+| Simulation readiness | IN PROGRESS | A control-panel local handoff is documented in `docs/simulation/rviz-control-center-local-handoff.md`; full GUI acceptance and owner evidence remain pending. |
 | Physical readiness | BLOCKED | Manual/Wi-Fi/LiDAR/SLAM baseline is owner-reported; no Cloud physical operation or hardware acceptance. |
 | Release and Android handoff | NOT STARTED | Phase 1 only; Android implementation and branch merge are excluded. |
 
@@ -55,6 +55,34 @@ read-only access for the non-owner, and an explicit handoff that stops motion,
 cancels the active mission, disarms, and requires the new owner to claim,
 arm, and issue a new command. Session loss or replacement also invalidates a
 mission; it must never auto-resume.
+
+### Implementation update — 2026-11-29
+
+- `1ffe85e` adds simulation odometry from the two rear encoder joints plus
+  fresh gyro Z, publishes separate `/imu/data`, and keeps four-wheel
+  controller odometry diagnostic-only. Built-in unit and sensor-contract
+  checks pass 7/7; values marked provisional have not been measured.
+- `474b708` adds the exclusive ROS operator lease/command/state API. `7f527ea`
+  adds the RViz panel and makes Dashboard ownership visible and actionable.
+  Dashboard ownership state now updates even when the map is invalid, and the
+  browser's local command gate expires stale ownership state.
+- Dashboard verification at `7f527ea`: lint, typecheck, 213 tests, and
+  production build passed. The build retains the existing large-chunk warning.
+  Four RViz profile tests and seven Digital Twin unit/sensor tests passed
+  under Python `unittest`; four lease assertions and the no-map WebSocket
+  state update passed direct Python harnesses.
+- Dashboard/firmware CI run `46278343961` passed at `7f527ea`, including
+  Dashboard checks, ESP32 native tests/board builds, and OpenBot checks.
+  Jazzy CI run `46278343887` failed at the plugin build because the focused
+  widget pointer was const when passed to `qobject_cast`. Commit `2ee2bc7`
+  fixed the compile error. Rerun `46278912442` built and tested the workspace,
+  but its report step found two outdated test-double errors and three new
+  simulation-package copyright/style failures. Commit `6397898` fixes those
+  findings; Jazzy rerun `46279683278` passed: 12 packages built, 790 test
+  results, 0 errors, 0 failures, and 4 skipped. This Cloud checkout has no
+  `/opt/ros/jazzy`, `colcon`, or `pytest`, so the plugin build and package
+  pytest suite require CI. Full Gazebo/RViz execution remains owner-run
+  locally.
 
 ### Implementation milestones
 
