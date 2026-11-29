@@ -139,7 +139,7 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     }]
     assert 'twist_mux' not in nodes
     assert 'drive_bridge' not in nodes
-    assert isinstance(nodes['return_home']['condition'], mapping_module.UnlessCondition)
+    assert 'return_home' not in nodes
     scan = nodes['scan_node']['parameters'][0]
     assert (scan['host'], scan['port'], scan['frame_id']) == ('127.0.0.1', 8769, 'lidar_link')
     assert scan['mirror_scan'] is False
@@ -279,7 +279,7 @@ def test_runtime_mode_manager_leaves_mode_authority_to_child_topology(mapping_mo
     assert gateway['runtime_topology_use_sim_time'] == 'false'
     assert gateway['runtime_topology_readiness_timeout'] == '60.0'
     assert gateway['runtime_topology_nav_motion_model'] == 'default'
-    assert 'return_home' not in nodes
+    assert isinstance(nodes['return_home']['condition'], mapping_module.UnlessCondition)
     rviz = next(args for kind, args in actions if kind == 'node' and args['package'] == 'rviz2')
     assert rviz['arguments'][1].endswith('vehicle_navigation/rviz/navigation.rviz')
 

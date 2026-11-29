@@ -5,6 +5,12 @@
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 import importlib.util
 from pathlib import Path
@@ -109,7 +115,7 @@ def test_localization_topology_uses_selected_map_and_pose(tmp_path, topology_mod
     ('overrides', 'message'),
     [
         ({'mode': 'other'}, 'mode must be mapping or localization'),
-        ({'mode': 'localization'}, 'map YAML does not exist'),
+        ({'mode': 'localization', 'explore': 'false'}, 'map YAML does not exist'),
         ({'mode': 'localization', 'explore': 'true'}, 'explore:=true is supported only'),
         ({'initial_pose_yaw': '4.0'}, 'yaw must be within'),
         ({'sim': 'false', 'real_robot': 'false'}, 'exactly one robot backend'),
