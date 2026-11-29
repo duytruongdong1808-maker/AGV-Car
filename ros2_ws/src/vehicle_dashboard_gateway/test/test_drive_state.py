@@ -117,7 +117,8 @@ def gateway():
         '_request_navigation_stop', '_on_navigation_stop',
         '_should_poll_lidar',
         '_change_drive_mode', '_reset_drive_mode_if_needed',
-        '_invalidate_mission', '_invalidate_exploration', '_cancel_auto_return_home',
+        '_invalidate_mission', '_invalidate_exploration',
+        '_cancel_pending_exploration_start', '_cancel_auto_return_home',
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node
