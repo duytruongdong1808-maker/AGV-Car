@@ -188,17 +188,18 @@ Resume can issue another; Stop does not save or return home. Set
 after natural completion. A failed save is reported in the mapping status and
 does not change the completed run state. `save_map` remains available as a
 separate manual command in either mode when SLAM Toolbox exposes both save
-services. `explore_return_home_on_complete:=true` is an opt-in for real-robot
-mode only. It requires a connected operator, fresh navigation inputs, a linked
-and armed drive with Auto lock, a fresh Home pose inside known free map with
-footprint clearance, and a successful Nav2 `ComputePathToPose` result. The
-gateway checks each path segment against the current known-free map, then asks
-the existing Return Home supervisor to admit the request. Stop, Manual,
-disconnect, loss of fresh navigation readiness, a changed map/Home pose or a
-failed path check suppresses the request. Leave this option off until the
-Return Home hardware sequence has passed. Physical exploration is unvalidated
-and requires a supervising operator; Dashboard STOP and PS4 Cross are not
-independent physical emergency stops.
+services. `explore_return_home_on_complete:=true` opts into managed Return Home
+in simulation and robot mode. Both require a connected operator, fresh
+navigation inputs, a fresh Home pose inside known free map with footprint
+clearance, and a successful Nav2 `ComputePathToPose` result. The gateway checks
+each path segment against the current known-free map and submits Home through
+the mission manager. Robot mode also requires a linked and armed drive with
+Auto lock and the existing Return Home supervisor. Stop, Manual, disconnect,
+loss of fresh navigation readiness, a changed map/Home pose or a failed path
+check suppresses the request. Leave this option off until the Return Home
+hardware sequence has passed. Physical exploration is unvalidated and requires
+a supervising operator; Dashboard STOP and PS4 Cross are not independent
+physical emergency stops.
 
 ## Saved-map manager
 
@@ -260,7 +261,7 @@ Launch arguments:
 | `lidar_radar_url` / `lidar_radar_token` | empty | Local radar bridge for LiDAR motor control (set by `robot_mapping.launch.py`) |
 | `explore_enabled` | `false` | Enable Gateway frontier session commands and Nav2 lifecycle readiness checks |
 | `explore_auto_save_on_complete` | `false` | Save occupancy map and SLAM pose graph after natural completion; Stop/cancel never triggers a save |
-| `explore_return_home_on_complete` | `false` | Real-robot only; check Home and a known-free path before asking the existing supervisor to return |
+| `explore_return_home_on_complete` | `false` | Check Home and a known-free path before starting the managed Return Home mission |
 | `explore_behavior_tree` | installed `exploration_nav.xml` | Internal behavior tree used only for Gateway-owned exploration goals |
 | `explore_clearance_m` | profile-derived when empty | Minimum candidate clearance computed from footprint, costmap padding and goal tolerance |
 

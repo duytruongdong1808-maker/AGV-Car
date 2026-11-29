@@ -8,14 +8,16 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 
 ### Repository and execution strategy
 
-- Refreshed `origin/feat/dashboard-glass-redesign` with `git fetch origin
-  --prune`; current remote HEAD is `df3d8da2ba1a15c229c1572c56d9919dcca9d44c`.
-- Development is isolated in worktree `/workspace/work/phase1-audit` on
-  `codex/phase1-rviz-autonomy-plan`, based on that exact Phase 1 HEAD. Current
-  pushed code candidate is `6c6c7b6`. The primary
+- Refreshed `origin/feat/dashboard-glass-redesign`; its current remote HEAD is
+  `a5bd9e822d1f8e2ba4adc1727c94aec5d5b08ea9`. PR #6 targets this branch from
+  `codex/phase1-mode-manager`; current source candidate `5b3ff90` is pushed.
+- The active isolated worktree is `/workspace/work/phase1-stop-wait` on
+  `codex/phase1-stop-wait`, based on PR #6. It contains the approved Mode
+  Manager and Stop-Wait changes plus managed Auto Return Home integration.
+  Commit `5b3ff90` was pushed as a fast-forward update to PR #6's
+  `codex/phase1-mode-manager` head. The primary
   `/workspace/mecanum-autonomous-robot` checkout remains on `work` at
-  `d8ab4eb`; `android-integration` is untouched. The audited Phase 1 source
-  base remains `df3d8da`.
+  `d8ab4eb`; remote `android-integration` remains at `5a70812` and is untouched.
 - Requirements remain unchanged. Codex Cloud owns software, available builds,
   tests, debugging, review, and local-validation preparation. The owner runs
   full Gazebo GUI/RViz scenarios on Ubuntu 24.04 / Jazzy. Do not block coding
@@ -31,17 +33,25 @@ RViz Control Center](../specs/2026-11-29-orc-k2-autonomous-rviz-design.md).
 
 | Workstream | Status | Current evidence / next gate |
 | --- | --- | --- |
-| Baseline audit | IMPLEMENTED | Code, plans, CI runs/artifacts, and confirmed gaps reconciled at `df3d8da`; latest focused Gazebo failures remain open with causes unproven. |
-| Digital Twin | IN PROGRESS | Two simulated encoder channels, gyro-Z odometry, and `/imu/data` are implemented in `1ffe85e`; 7 built-in sensor tests pass and the complete Jazzy workspace CI passes at `6c6c7b6`. Gazebo and motion-fidelity acceptance remain pending. |
-| Shared operator API | IN PROGRESS | ROS lease services, server-held Dashboard lease, and RViz client are implemented in `474b708` and `7f527ea`; Dashboard checks and Jazzy CI pass. Owner handoff scenarios remain gates. |
-| RViz Control Center | IN PROGRESS | Custom leased panel, Mapping/Navigation profile integration, goal/map/Home controls, and focus-loss deadman are implemented in `7f527ea`; plugin compilation and Jazzy CI pass at `6c6c7b6`. Local RViz runtime remains a gate. |
-| Mode and map manager | IN PROGRESS | Operator-pose graph restoration and opt-in runtime Mapping/Localization switching are implemented with identity checks and stopped/disarmed readiness gates. Same-SHA Jazzy CI and owner-run simulation remain gates. |
-| Autonomous navigation | IN PROGRESS | Guarded proxy exists; mission-held Stop-Wait-Auto-Resume and the historical Corner/Frontier causes remain open. |
-| Autonomous mapping | IN PROGRESS | Frontier selector/session and Auto Save/Return Home paths exist; unknown-start exploration and obstacle-wait acceptance remain open. |
-| Auto Save and Return Home | IN PROGRESS | Guarded optional flow exists; natural-completion integrated acceptance and Home recovery remain open. |
-| Simulation readiness | IN PROGRESS | A control-panel local handoff is documented in `docs/simulation/rviz-control-center-local-handoff.md`; full GUI acceptance and owner evidence remain pending. |
-| Physical readiness | BLOCKED | Manual/Wi-Fi/LiDAR/SLAM baseline is owner-reported; no Cloud physical operation or hardware acceptance. |
-| Release and Android handoff | NOT STARTED | Phase 1 only; Android implementation and branch merge are excluded. |
+| Baseline audit | IN PROGRESS | Current branch and PR state are reconciled; earlier Frontier and Corner acceptance failures remain open pending source-specific evidence and owner simulation. |
+| Digital Twin | IN PROGRESS | Simulated encoder/IMU interfaces and existing visual/collision geometry are implemented; Gazebo fidelity and comparison with unmeasured physical parameters remain open. |
+| Shared operator API | IN PROGRESS | Exclusive ROS lease, Dashboard adapter, and RViz client are implemented; PR #6 Jazzy CI passed at `5b3ff90`. Owner handoff and local runtime checks remain. |
+| RViz Control Center | IN PROGRESS | Leased panel, Mapping/Navigation profiles, map/Home controls, and focus-loss stop are implemented; PR #6 Jazzy CI passed at `5b3ff90`. Owner RViz runtime remains pending. |
+| Mode and map manager | IN PROGRESS | Operator-pose `START_AT_GIVEN_POSE` restoration, graph identity checks, stopped/disarmed gates, and runtime topology switching are implemented; PR #6 Jazzy CI passed, with local simulation still pending. |
+| Autonomous navigation | IN PROGRESS | Mission-held Stop-Wait-Auto-Resume, no recovery motion, and no active route replanning are implemented; PR #6 Jazzy CI passed, with obstacle-world acceptance pending. |
+| Autonomous mapping | IN PROGRESS | Frontier lifecycle, Home-at-start, and managed Return Home are implemented with regression coverage; the earlier Frontier refusal remains a simulation acceptance gate. |
+| Auto Save and Return Home | IN PROGRESS | Natural completion uses a known-free path check and shared mission manager; PR #6 Jazzy, Dashboard and firmware CI passed, with owner-run end-to-end acceptance pending. |
+| Simulation readiness | IN PROGRESS | A consolidated Gazebo/RViz/Extend Map/Stop-Wait handoff is documented in `docs/simulation/rviz-control-center-local-handoff.md`; owner simulation evidence is pending. |
+| Physical readiness | BLOCKED | No Cloud physical operation, measured LiDAR geometry, or hardware acceptance is available. |
+| Release and Android handoff | NOT STARTED | Release gates are open; Android implementation and changes to `android-integration` remain excluded. |
+
+Local candidate verification at `5b3ff90`: `669 passed, 120 skipped, 2
+deselected, 15 subtests passed`. The Python run excluded three ROS-only test
+modules because this shell has no ROS 2 message packages; two additional map
+timestamp tests were deselected because `nav_msgs` is unavailable. Candidate
+ROS 2 Jazzy and Dashboard/firmware GitHub CI passed at `5b3ff90`. The preceding
+candidate `ca1e123` also passed both workflows. Local Gazebo/RViz
+acceptance remains pending the owner's Ubuntu 24.04 / Jazzy run.
 
 ### Current implementation update — Extend Existing Map
 
@@ -69,12 +79,12 @@ operator alignment-pose tool used by Auto Mapping.
 
 The official `slam_toolbox` `jazzy` branch reports package version 2.8.5; its
 `srv/DeserializePoseGraph.srv` confirms `match_type` plus
-`geometry_msgs/Pose2D initial_pose`, with an empty response. The ROS CI workflow
-reports the installed `ros-jazzy-slam-toolbox` package version and runs a
-wire-contract regression against the installed Jazzy interfaces. Cloud has no
-`/opt/ros/jazzy` or `colcon`; this workflow must confirm the installed package
-contract on the candidate SHA. Local simulation acceptance is pending the
-owner's Ubuntu 24.04 / Jazzy run.
+`geometry_msgs/Pose2D initial_pose`, with an empty response. Jazzy CI at
+`ca1e123` installed `ros-jazzy-slam-toolbox` version
+`2.8.5-1noble.20261105.115130` and passed the wire-contract regression against
+the installed interface. Follow-up PR run `46319194220` passed 918 ROS test
+results with zero failures/errors and four `cppcheck` skips. Local simulation
+acceptance is pending the owner's Ubuntu 24.04 / Jazzy run.
 
 ### Current implementation update — runtime mode control
 
@@ -88,8 +98,30 @@ disarm. The new topology stays motion-interlocked until it is the sole
 `map -> odom` publisher and fresh map, scan, odometry, TF, controller/drive,
 Nav2 lifecycle, and AMCL state (for Localization) pass the readiness checks.
 Unexpected child exit latches a fault; recovery requires an explicit Mapping
-restart. Same-SHA Jazzy build/test and owner-run simulation verification remain
-pending.
+restart. PR #6 SHA `5b3ff90` passed Jazzy CI. Owner-run simulation
+verification remains pending.
+
+### Current implementation update — Stop-Wait and managed Return Home
+
+Mission goals now remain owned by the gateway mission manager through obstacle
+wait, clearance verification, and same-goal resume. The Navigation and
+Exploration behavior trees do not execute recovery motion or active route
+replanning around a blocked obstacle. Explicit Pause retains a goal only for
+operator Resume; STOP, Cancel, Disarm, session loss, mode change, and faults
+invalidate the mission.
+
+Natural Auto Mapping completion validates a known-free, footprint-clear route
+to Home, then sends Home through the same mission manager on robot and
+simulation paths. Robot Auto Mapping records Home through the supervisor before
+the session starts; simulation stores the accepted start pose. Obstacle wait
+and cancellation are covered by gateway and supervisor regressions, including
+cancel races while Home is being recorded or managed Return Home is being
+prepared. Home execution and resume use a no-replan behavior tree with the
+known-space planner (`allow_unknown: false`). A failed cancel-send retries
+until the original goal settles, then clears its pending state. The local
+Python suite passes 669 tests with 120 environment skips, 2 ROS-message
+deselections, and 15 subtests. Candidate CI passed; owner-run end-to-end
+simulation remains a gate.
 
 Status vocabulary: NOT STARTED, IN PROGRESS, IMPLEMENTED, CLOUD TESTED,
 READY FOR LOCAL SIMULATION, LOCAL SIMULATION VERIFIED, HARDWARE VERIFIED,
@@ -379,11 +411,11 @@ passed until its evidence is reviewed.
 
 ## Current implementation order
 
-1. **Extend Existing Map:** implementation and focused regressions are in the current candidate; verify the installed Jazzy service contract in same-SHA ROS CI, then run the local Extend success/failure/retry scenario. Runtime Mapping/Localization switching still requires a separate safe topology-transition implementation.
-2. **Mission manager:** implement and test WAITING_FOR_OBSTACLE, same mission/goal retention, fresh-clearance auto-resume, and invalidation after Pause, STOP, Disarm, link/sensor/localization loss, or session replacement.
-3. **Autonomous Mapping and Return Home:** investigate the still-open Frontier no-viewpoint/action-readiness failures from captured evidence; then run unknown-start exploration, dynamic obstacle wait, natural completion, map save, Home validation and safe Return Home at one candidate SHA.
-4. **Local runbook and physical data:** use `docs/simulation/rviz-control-center-local-handoff.md` for exact launch and test steps. Collect measured wheel, geometry, gyro, LiDAR and Wi-Fi values on the vehicle before tuning or enabling control compensation.
-5. **Stable baseline:** only identify a stable commit after remote software CI, full local simulation acceptance and the supervised vehicle validation sequence pass.
+1. **Extend Existing Map:** implementation and regression coverage are in PR #6. Jazzy interface verification passed at `5b3ff90`; the owner-run success, invalid-pose, failed-alignment/retry and TF-authority scenarios remain pending.
+2. **Mission manager and Return Home:** Stop-Wait-Auto-Resume, same-goal retention, conservative invalidation, known-space Home routing and cancel-retry handling are implemented and reviewed. Candidate CI passed; owner-run obstacle, STOP, Pause/Resume, save and Return Home scenarios remain gates.
+3. **Frontier and Corner acceptance:** the map-resolution-dependent Corner coverage threshold is expressed in physical metres and regression-tested. Earlier Frontier simulation failures remain open; run the local scenarios in `docs/simulation/rviz-control-center-local-handoff.md` and capture goal, map-growth, clearance, collision and stop-settling evidence without relaxing unknown-space or safety policies.
+4. **Physical data and acceptance:** owner measurements and supervised checks for wheel geometry, LiDAR mount, gyro, Wi-Fi, STOP, watchdog and navigation remain required. Keep feedforward and yaw correction disabled until the measured calibration data exists.
+5. **Stable baseline:** select a release commit only after candidate ROS/Dashboard/firmware CI, owner-run local simulation, and supervised vehicle validation pass. `android-integration` remains untouched.
 
 Motor feedforward, yaw PID and Heading Hold remain disabled until the owner supplies repeatable wheel, battery and gyro measurements. Do not invent encoder resolution, geometry or calibration values. No independent physical E-stop exists; Dashboard STOP and PS4 Cross are software paths and require an operator at the power cutoff during vehicle tests.
 
