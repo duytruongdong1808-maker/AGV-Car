@@ -29,6 +29,10 @@ if(BUILD_TESTING)
     test_map_world_consistency
     test/test_map_world_consistency.py
   )
+  ament_add_pytest_test(
+    test_rviz_configuration
+    test/test_rviz_configuration.py
+  )
 endif()
 
 ament_package()
