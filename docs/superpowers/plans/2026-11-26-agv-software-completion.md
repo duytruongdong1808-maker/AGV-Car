@@ -50,9 +50,9 @@ map preview topic. It validates the selected map UUID and all four map-bundle
 file hashes, rejects invalid/non-free starting poses, then requests Jazzy
 `DeserializePoseGraph` with `START_AT_GIVEN_POSE` and `Pose2D` coordinates.
 Restoration is not accepted from the service response: Jazzy returns an empty
-response. The gateway checks saved graph-node anchors and count, then waits for
-a fresh accepted scan and same-stamp `/slam_toolbox/pose`, a result within the
-configured scan-matcher position/yaw window, and valid fresh
+response. The gateway checks every saved graph-node position and edge segment,
+then waits for a fresh accepted scan and same-stamp `/slam_toolbox/pose`, a
+result within the configured scan-matcher position/yaw window, and valid fresh
 `map -> base_footprint` TF/odometry. The Mapping and Localization launch paths
 select one `map -> odom` publisher; the saved map preview MapServer publishes
 no TF. A verified extension records Home at its aligned pose before Auto
@@ -61,10 +61,11 @@ new name. Corrected-pose retry is allowed after graph identity is confirmed;
 graph identity failure or an unknown service timeout keeps motion locked until
 a stopped Mapping restart.
 
-New metadata version 3 stores the graph-node count and up to five spatial node
-anchors. Version-one and version-two bundles remain previewable, but extension
-requires the new anchor evidence. The Nav2 RViz profile now also includes the
-saved-map preview and operator alignment-pose tool used by Auto Mapping.
+New metadata version 4 stores the graph-node count, every graph-node position,
+and all visualized edge segments. Version-one through version-three bundles
+remain previewable, but extension requires the complete node-and-edge
+signature. The Nav2 RViz profile now also includes the saved-map preview and
+operator alignment-pose tool used by Auto Mapping.
 
 The official `slam_toolbox` `jazzy` branch reports package version 2.8.5; its
 `srv/DeserializePoseGraph.srv` confirms `match_type` plus

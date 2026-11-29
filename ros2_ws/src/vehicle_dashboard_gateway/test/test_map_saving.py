@@ -54,6 +54,7 @@ def gateway(tmp_path):
         _map_save_pending=None,
         _slam_graph_node_count=None,
         _slam_graph_nodes=None,
+        _slam_graph_edges=None,
         _slam_graph_updated_at=float('-inf'),
         _save_map_client=_Client(),
         _serialize_map_client=_Client(),
@@ -61,7 +62,7 @@ def gateway(tmp_path):
     for method in (
         '_handle_command', '_save_map', '_start_map_save', '_on_map_saved',
         '_on_map_serialized', '_write_saved_map_metadata',
-        '_metadata_graph_node_anchors',
+        '_metadata_graph_node_anchors', '_metadata_graph_edge_anchors',
     ):
         setattr(node, method, getattr(DashboardGateway, method).__get__(node))
     return node

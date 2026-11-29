@@ -14,9 +14,10 @@ import uuid
 import yaml
 
 
-_MAP_METADATA_VERSION = 3
+_MAP_METADATA_VERSION = 4
 _LEGACY_MAP_METADATA_VERSION = 1
 _PREVIOUS_MAP_METADATA_VERSION = 2
+_SAMPLED_GRAPH_METADATA_VERSION = 3
 _MAP_FILE_ROLES = ('yaml', 'image', 'posegraph', 'data')
 
 
@@ -163,6 +164,7 @@ def _saved_map_metadata(
     map_id: str,
     graph_node_count: int | None,
     graph_node_anchors: list[dict[str, int | float]] | None,
+    graph_edge_anchors: list[dict[str, float]] | None,
 ) -> dict[str, object]:
     yaml_path = resolve_saved_map(str(root), name)
     if yaml_path is None:
@@ -173,6 +175,7 @@ def _saved_map_metadata(
         'map_name': yaml_path.name,
         'graph_node_count': graph_node_count,
         'graph_node_anchors': graph_node_anchors,
+        'graph_edge_anchors': graph_edge_anchors,
         'files': _map_bundle_files(root, yaml_path),
     }
 
@@ -180,12 +183,16 @@ def _saved_map_metadata(
 def _validated_graph_node_anchors(
     anchors: object,
     graph_node_count: int | None,
+    *,
+    allow_partial: bool = False,
 ) -> list[dict[str, int | float]] | None:
     if anchors is None:
         return None
     if not isinstance(anchors, list) or len(anchors) < 2:
         raise ValueError('graph_node_anchors must contain at least two graph nodes')
-    if graph_node_count is None or len(anchors) > graph_node_count:
+    if graph_node_count is None or len(anchors) > graph_node_count or (
+        not allow_partial and len(anchors) != graph_node_count
+    ):
         raise ValueError('graph_node_anchors must match graph_node_count')
     validated = []
     seen_ids = set()
@@ -209,24 +216,49 @@ def _validated_graph_node_anchors(
     return validated
 
 
+def _validated_graph_edge_anchors(edges: object) -> list[dict[str, float]] | None:
+    if edges is None:
+        return None
+    if not isinstance(edges, list) or not edges:
+        raise ValueError('graph_edge_anchors must contain graph edge poses')
+    validated = []
+    for edge in edges:
+        if not isinstance(edge, dict):
+            raise ValueError('graph_edge_anchors entries must be edge mappings')
+        values = tuple(edge.get(name) for name in ('x1', 'y1', 'x2', 'y2'))
+        if any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            for value in values
+        ):
+            raise ValueError('graph_edge_anchors must contain finite graph edge poses')
+        validated.append(dict(zip(
+            ('x1', 'y1', 'x2', 'y2'), map(float, values),
+        )))
+    return validated
+
+
 def create_saved_map_metadata(
     directory: str,
     name: object,
     graph_node_count: int | None,
     *,
     graph_node_anchors: object = None,
+    graph_edge_anchors: object = None,
 ) -> dict[str, object]:
     """Write an atomic identity and integrity sidecar for a complete SLAM bundle."""
     if graph_node_count is not None and (
         type(graph_node_count) is not int or graph_node_count < 0
     ):
         raise ValueError('graph_node_count must be a nonnegative integer or None')
-    anchors = _validated_graph_node_anchors(graph_node_anchors, graph_node_count)
+    anchors = _validated_graph_node_anchors(
+        graph_node_anchors, graph_node_count,
+    )
+    edge_anchors = _validated_graph_edge_anchors(graph_edge_anchors)
     root = Path(directory).expanduser().resolve()
     if not root.is_dir():
         raise ValueError(f'maps directory does not exist: {root}')
     metadata = _saved_map_metadata(
-        root, name, str(uuid.uuid4()), graph_node_count, anchors,
+        root, name, str(uuid.uuid4()), graph_node_count, anchors, edge_anchors,
     )
     metadata_path = root / f"{Path(str(name)).stem}.metadata.json"
     if metadata_path.is_symlink():
@@ -267,7 +299,7 @@ def resolve_saved_map_bundle(directory: str, name: object) -> dict[str, object] 
             or type(metadata.get('version')) is not int
             or metadata.get('version') not in {
                 _LEGACY_MAP_METADATA_VERSION, _PREVIOUS_MAP_METADATA_VERSION,
-                _MAP_METADATA_VERSION,
+                _SAMPLED_GRAPH_METADATA_VERSION, _MAP_METADATA_VERSION,
             }
         ):
             return None
@@ -294,6 +326,24 @@ def resolve_saved_map_bundle(directory: str, name: object) -> dict[str, object] 
                 'graph_node_count': graph_node_count,
                 'files': _map_bundle_files(root, yaml_path),
             }
+        elif metadata['version'] == _SAMPLED_GRAPH_METADATA_VERSION:
+            graph_node_count = metadata.get('graph_node_count')
+            if graph_node_count is not None and (
+                type(graph_node_count) is not int or graph_node_count < 0
+            ):
+                return None
+            anchors = _validated_graph_node_anchors(
+                metadata.get('graph_node_anchors'), graph_node_count,
+                allow_partial=True,
+            )
+            expected = {
+                'version': _SAMPLED_GRAPH_METADATA_VERSION,
+                'map_id': map_id,
+                'map_name': yaml_path.name,
+                'graph_node_count': graph_node_count,
+                'graph_node_anchors': anchors,
+                'files': _map_bundle_files(root, yaml_path),
+            }
         else:
             graph_node_count = metadata.get('graph_node_count')
             if graph_node_count is not None and (
@@ -303,8 +353,11 @@ def resolve_saved_map_bundle(directory: str, name: object) -> dict[str, object] 
             anchors = _validated_graph_node_anchors(
                 metadata.get('graph_node_anchors'), graph_node_count,
             )
+            edge_anchors = _validated_graph_edge_anchors(
+                metadata.get('graph_edge_anchors'),
+            )
             expected = _saved_map_metadata(
-                root, name, map_id, graph_node_count, anchors,
+                root, name, map_id, graph_node_count, anchors, edge_anchors,
             )
     except (OSError, RuntimeError, UnicodeError, ValueError, json.JSONDecodeError):
         return None

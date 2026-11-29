@@ -130,6 +130,7 @@ class MapBundleMetadataTests(unittest.TestCase):
         metadata['version'] = 1
         metadata.pop('graph_node_count')
         metadata.pop('graph_node_anchors')
+        metadata.pop('graph_edge_anchors')
         (self.directory / 'office.metadata.json').write_text(
             json.dumps(metadata), encoding='utf-8',
         )
@@ -142,6 +143,7 @@ class MapBundleMetadataTests(unittest.TestCase):
         metadata = self._writer()(str(self.directory), self.map_name, 3)
         metadata['version'] = 2
         metadata.pop('graph_node_anchors')
+        metadata.pop('graph_edge_anchors')
         (self.directory / 'office.metadata.json').write_text(
             json.dumps(metadata), encoding='utf-8',
         )
@@ -150,22 +152,47 @@ class MapBundleMetadataTests(unittest.TestCase):
             self._resolver()(str(self.directory), self.map_name), metadata,
         )
 
-    def test_new_bundle_records_graph_node_identity_anchors(self):
+    def test_version_three_bundle_remains_previewable_with_sparse_anchors(self):
+        metadata = self._writer()(
+            str(self.directory), self.map_name, 2,
+            graph_node_anchors=[
+                {'id': 2, 'x': 1.0, 'y': -2.0},
+                {'id': 5, 'x': 2.0, 'y': -1.0},
+            ],
+        )
+        metadata['version'] = 3
+        metadata['graph_node_count'] = 8
+        metadata.pop('graph_edge_anchors')
+        (self.directory / 'office.metadata.json').write_text(
+            json.dumps(metadata), encoding='utf-8',
+        )
+
+        self.assertEqual(
+            self._resolver()(str(self.directory), self.map_name), metadata,
+        )
+
+    def test_new_bundle_records_all_graph_nodes_and_edges(self):
         anchors = [
-            {'id': 2, 'x': 1.0, 'y': -2.0},
-            {'id': 5, 'x': 2.0, 'y': -1.0},
+            {'id': node_id, 'x': float(node_id), 'y': -2.0}
+            for node_id in range(8)
+        ]
+        edges = [
+            {
+                'x1': float(node_id), 'y1': -2.0,
+                'x2': float(node_id + 1), 'y2': -2.0,
+            }
+            for node_id in range(7)
         ]
 
         metadata = self._writer()(
             str(self.directory), self.map_name, 8,
             graph_node_anchors=anchors,
+            graph_edge_anchors=edges,
         )
 
-        self.assertEqual(metadata['version'], 3)
-        self.assertEqual(metadata['graph_node_anchors'], [
-            {'id': 2, 'x': 1.0, 'y': -2.0},
-            {'id': 5, 'x': 2.0, 'y': -1.0},
-        ])
+        self.assertEqual(metadata['version'], 4)
+        self.assertEqual(metadata['graph_node_anchors'], anchors)
+        self.assertEqual(metadata['graph_edge_anchors'], edges)
         self.assertEqual(
             self._resolver()(str(self.directory), self.map_name), metadata,
         )
@@ -178,8 +205,32 @@ class MapBundleMetadataTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, 'unique finite node poses'):
             self._writer()(
-                str(self.directory), self.map_name, 8,
+                str(self.directory), self.map_name, 2,
                 graph_node_anchors=anchors,
+            )
+
+    def test_new_bundle_rejects_an_incomplete_graph_node_signature(self):
+        with self.assertRaisesRegex(ValueError, 'match graph_node_count'):
+            self._writer()(
+                str(self.directory), self.map_name, 3,
+                graph_node_anchors=[
+                    {'id': 0, 'x': 1.0, 'y': 2.0},
+                    {'id': 1, 'x': 2.0, 'y': 3.0},
+                ],
+            )
+
+    def test_new_bundle_rejects_nonfinite_graph_edge_anchors(self):
+        with self.assertRaisesRegex(ValueError, 'finite graph edge poses'):
+            self._writer()(
+                str(self.directory), self.map_name, 2,
+                graph_node_anchors=[
+                    {'id': 0, 'x': 1.0, 'y': 2.0},
+                    {'id': 1, 'x': 2.0, 'y': 3.0},
+                ],
+                graph_edge_anchors=[{
+                    'x1': 1.0, 'y1': 2.0,
+                    'x2': float('nan'), 'y2': 3.0,
+                }],
             )
 
     def test_metadata_writer_rejects_an_image_outside_the_map_directory(self):
@@ -213,7 +264,7 @@ class MapBundleMetadataTests(unittest.TestCase):
             if isinstance(item, ast.FunctionDef)
             and item.name in {
                 '_on_map_saved', '_on_map_serialized', '_write_saved_map_metadata',
-                '_metadata_graph_node_anchors',
+                '_metadata_graph_node_anchors', '_metadata_graph_edge_anchors',
             }
         ]
         callback_module = ast.Module(
@@ -261,6 +312,13 @@ class MapBundleMetadataTests(unittest.TestCase):
                 {'id': 1, 'x': 1.0, 'y': 0.2},
                 {'id': 2, 'x': 1.5, 'y': 0.2},
             ],
+            _slam_graph_edges=[{
+                'x1': 0.1, 'y1': 0.2,
+                'x2': 1.0, 'y2': 0.2,
+            }, {
+                'x1': 1.0, 'y1': 0.2,
+                'x2': 1.5, 'y2': 0.2,
+            }],
             _slam_graph_updated_at=100.0,
         )
         gateway._on_map_saved = MethodType(scope['_on_map_saved'], gateway)
@@ -270,6 +328,9 @@ class MapBundleMetadataTests(unittest.TestCase):
         )
         gateway._metadata_graph_node_anchors = MethodType(
             scope['_metadata_graph_node_anchors'], gateway,
+        )
+        gateway._metadata_graph_edge_anchors = MethodType(
+            scope['_metadata_graph_edge_anchors'], gateway,
         )
         completion = Future()
         saved_response = Future()
@@ -285,3 +346,8 @@ class MapBundleMetadataTests(unittest.TestCase):
         self.assertIsNotNone(
             map_catalog.resolve_saved_map_bundle(str(self.directory), self.map_name),
         )
+        metadata = map_catalog.resolve_saved_map_bundle(
+            str(self.directory), self.map_name,
+        )
+        self.assertEqual(len(metadata['graph_node_anchors']), 3)
+        self.assertEqual(len(metadata['graph_edge_anchors']), 2)

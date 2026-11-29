@@ -347,6 +347,7 @@ class DashboardGateway(Node):
         self._map_preview_map_id: str | None = None
         self._map_preview_graph_node_count: int | None = None
         self._map_preview_graph_anchors: list[dict[str, int | float]] | None = None
+        self._map_preview_graph_edges: list[dict[str, float]] | None = None
         self._map_preview_status = 'not_requested'
         self._map_preview_message: str | None = None
         self._scan_receipt = 0
@@ -356,6 +357,7 @@ class DashboardGateway(Node):
         self._slam_graph_receipt = 0
         self._slam_graph_node_count: int | None = None
         self._slam_graph_nodes: list[dict[str, int | float]] | None = None
+        self._slam_graph_edges: list[dict[str, float]] | None = None
         self._slam_graph_updated_at = -math.inf
         self._map_base_stamp_ns = 0
         self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
@@ -951,14 +953,22 @@ class DashboardGateway(Node):
             marker for marker in message.markers
             if marker.ns == 'slam_toolbox' and marker.action == 0
         ]
+        edge_markers = [
+            marker for marker in message.markers
+            if marker.ns == 'slam_toolbox_edges' and marker.action == 0
+        ]
         node_count = len(node_markers)
         nodes = []
         for marker in node_markers:
             pose = getattr(marker, 'pose', None)
             position = getattr(pose, 'position', None)
-            x = getattr(position, 'x', math.nan)
-            y = getattr(position, 'y', math.nan)
             node_id = getattr(marker, 'id', None)
+            try:
+                x = float(getattr(position, 'x', math.nan))
+                y = float(getattr(position, 'y', math.nan))
+            except (TypeError, ValueError):
+                nodes = None
+                break
             if (
                 type(node_id) is not int
                 or not math.isfinite(x)
@@ -966,10 +976,31 @@ class DashboardGateway(Node):
             ):
                 nodes = None
                 break
-            nodes.append({'id': node_id, 'x': float(x), 'y': float(y)})
+            nodes.append({'id': node_id, 'x': x, 'y': y})
+        edges = []
+        for marker in edge_markers:
+            points = getattr(marker, 'points', None)
+            if points is None or len(points) % 2:
+                edges = None
+                break
+            for index in range(0, len(points), 2):
+                source, target = points[index:index + 2]
+                try:
+                    x1, y1 = float(source.x), float(source.y)
+                    x2, y2 = float(target.x), float(target.y)
+                except (AttributeError, TypeError, ValueError):
+                    edges = None
+                    break
+                if not all(math.isfinite(value) for value in (x1, y1, x2, y2)):
+                    edges = None
+                    break
+                edges.append({'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
+            if edges is None:
+                break
         with self._lock:
             self._slam_graph_node_count = node_count
             self._slam_graph_nodes = nodes
+            self._slam_graph_edges = edges
             self._slam_graph_updated_at = time.monotonic()
             self._slam_graph_receipt += 1
         if getattr(self, '_map_extend_pending', None) is not None:
@@ -988,11 +1019,17 @@ class DashboardGateway(Node):
         ):
             return None
         ordered = sorted(nodes, key=lambda node: node['id'])
-        if len(ordered) <= 5:
-            return ordered
-        indices = sorted({0, len(ordered) // 4, len(ordered) // 2,
-                          3 * len(ordered) // 4, len(ordered) - 1})
-        return [ordered[index] for index in indices]
+        if len({node['id'] for node in ordered}) != graph_node_count:
+            return None
+        return ordered
+
+    def _metadata_graph_edge_anchors(
+        self,
+        edges: list[dict[str, float]] | None,
+    ) -> list[dict[str, float]] | None:
+        if not isinstance(edges, list) or not edges:
+            return None
+        return edges
 
     def _slam_graph_anchors_match(
         self,
@@ -1002,6 +1039,8 @@ class DashboardGateway(Node):
         if not isinstance(expected, list) or len(expected) < 2 or actual is None:
             return False
         actual_by_id = {node['id']: node for node in actual}
+        if len(actual_by_id) != len(actual):
+            return False
         return all(
             anchor['id'] in actual_by_id
             and math.hypot(
@@ -1010,6 +1049,37 @@ class DashboardGateway(Node):
             ) <= SLAM_GRAPH_ANCHOR_TOLERANCE_M
             for anchor in expected
         )
+
+    def _slam_graph_edges_match(
+        self,
+        expected: list[dict[str, float]] | None,
+        actual: list[dict[str, float]] | None,
+    ) -> bool:
+        if not isinstance(expected, list) or not expected or actual is None:
+            return False
+        unmatched = list(actual)
+        for expected_edge in expected:
+            match_index = next((
+                index for index, actual_edge in enumerate(unmatched)
+                if min(
+                    max(
+                        math.hypot(actual_edge['x1'] - expected_edge['x1'],
+                                   actual_edge['y1'] - expected_edge['y1']),
+                        math.hypot(actual_edge['x2'] - expected_edge['x2'],
+                                   actual_edge['y2'] - expected_edge['y2']),
+                    ),
+                    max(
+                        math.hypot(actual_edge['x1'] - expected_edge['x2'],
+                                   actual_edge['y1'] - expected_edge['y2']),
+                        math.hypot(actual_edge['x2'] - expected_edge['x1'],
+                                   actual_edge['y2'] - expected_edge['y1']),
+                    ),
+                ) <= SLAM_GRAPH_ANCHOR_TOLERANCE_M
+            ), None)
+            if match_index is None:
+                return False
+            unmatched.pop(match_index)
+        return True
 
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
@@ -2277,6 +2347,7 @@ class DashboardGateway(Node):
         self._map_preview_map_id = None
         self._map_preview_graph_node_count = None
         self._map_preview_graph_anchors = None
+        self._map_preview_graph_edges = None
         self._map_preview_status = 'verifying'
         self._map_preview_message = f'Verifying {command["name"]} map bundle'
         try:
@@ -2306,6 +2377,7 @@ class DashboardGateway(Node):
         pending['map_id'] = bundle['map_id']
         pending['graph_node_count'] = bundle.get('graph_node_count')
         pending['graph_node_anchors'] = bundle.get('graph_node_anchors')
+        pending['graph_edge_anchors'] = bundle.get('graph_edge_anchors')
         try:
             with self._lock:
                 pending['start_receipt'] = self._map_preview_receipt
@@ -2388,6 +2460,7 @@ class DashboardGateway(Node):
             self._map_preview_map_id = pending['map_id']
             self._map_preview_graph_node_count = pending['graph_node_count']
             self._map_preview_graph_anchors = pending['graph_node_anchors']
+            self._map_preview_graph_edges = pending['graph_edge_anchors']
         completion = pending['completion']
         if not completion.done():
             completion.set_result({'error': error} if error else {})
@@ -2472,15 +2545,22 @@ class DashboardGateway(Node):
             )
             return
         graph_node_anchors = bundle.get('graph_node_anchors')
-        if not isinstance(graph_node_anchors, list) or len(graph_node_anchors) < 2:
+        graph_edge_anchors = bundle.get('graph_edge_anchors')
+        if (
+            not isinstance(graph_node_anchors, list)
+            or len(graph_node_anchors) != graph_node_count
+            or not isinstance(graph_edge_anchors, list)
+            or not graph_edge_anchors
+        ):
             self._finish_map_extend(
                 pending,
-                'pose graph has no node identity anchors; save the map again from a '
-                'fresh graph visualization before extending',
+                'pose graph has no complete node and edge identity; save the map '
+                'again from a fresh graph visualization before extending',
             )
             return
         pending['expected_graph_node_count'] = graph_node_count
         pending['expected_graph_node_anchors'] = graph_node_anchors
+        pending['expected_graph_edge_anchors'] = graph_edge_anchors
         error = self._map_extend_error(time.monotonic(), pending=pending)
         if error is not None:
             self._finish_map_extend(pending, error)
@@ -2566,6 +2646,7 @@ class DashboardGateway(Node):
             graph_receipt = self._slam_graph_receipt
             graph_node_count = self._slam_graph_node_count
             graph_nodes = self._slam_graph_nodes
+            graph_edges = self._slam_graph_edges
             graph_updated_at = self._slam_graph_updated_at
         if (
             graph_receipt <= pending['start_graph_receipt']
@@ -2576,6 +2657,10 @@ class DashboardGateway(Node):
             return
         if not self._slam_graph_anchors_match(
             pending['expected_graph_node_anchors'], graph_nodes,
+        ):
+            return
+        if not self._slam_graph_edges_match(
+            pending['expected_graph_edge_anchors'], graph_edges,
         ):
             return
         pending['graph_identity_verified'] = True
@@ -2811,9 +2896,15 @@ class DashboardGateway(Node):
                 graph_node_anchors = self._metadata_graph_node_anchors(
                     graph_node_count, self._slam_graph_nodes,
                 ) if graph_fresh else None
+                graph_edge_anchors = self._metadata_graph_edge_anchors(
+                    self._slam_graph_edges,
+                ) if graph_fresh else None
             threading.Thread(
                 target=self._write_saved_map_metadata,
-                args=(base_path, completion, graph_node_count, graph_node_anchors),
+                args=(
+                    base_path, completion, graph_node_count, graph_node_anchors,
+                    graph_edge_anchors,
+                ),
                 daemon=True,
             ).start()
         else:
@@ -2825,12 +2916,14 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
         graph_node_count: int | None,
         graph_node_anchors: list[dict[str, int | float]] | None,
+        graph_edge_anchors: list[dict[str, float]] | None,
     ) -> None:
         base = Path(base_path)
         try:
             create_saved_map_metadata(
                 str(base.parent), f'{base.name}.yaml', graph_node_count,
                 graph_node_anchors=graph_node_anchors,
+                graph_edge_anchors=graph_edge_anchors,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             completion.set_result({'error': f'failed to validate saved map bundle: {exc}'})
@@ -3246,7 +3339,10 @@ class DashboardGateway(Node):
             type(self._map_preview_graph_node_count) is int
             and self._map_preview_graph_node_count >= 2
             and isinstance(self._map_preview_graph_anchors, list)
-            and len(self._map_preview_graph_anchors) >= 2
+            and len(self._map_preview_graph_anchors)
+            == self._map_preview_graph_node_count
+            and isinstance(self._map_preview_graph_edges, list)
+            and bool(self._map_preview_graph_edges)
         )
         can_extend = (
             extend_error is None and preview_selected and graph_extension_compatible
@@ -3291,7 +3387,14 @@ class DashboardGateway(Node):
                         if not preview_selected else None
                     )
                     or (
-                        'Re-save this map with a multi-node pose graph identity before extending'
+                        'Re-save this map after SLAM has added at least two graph nodes'
+                        if preview_selected and (
+                            type(self._map_preview_graph_node_count) is not int
+                            or self._map_preview_graph_node_count < 2
+                        ) else None
+                    )
+                    or (
+                        'Re-save this map with a complete pose graph identity before extending'
                         if preview_selected and not graph_extension_compatible else None
                     )
                     or (
