@@ -34,6 +34,10 @@ class MissionManager:
     def resume_allowed(self) -> bool:
         return self._resume_allowed and self.state == 'verifying_clearance'
 
+    @property
+    def pause_requires_clearance(self) -> bool:
+        return self._pause_requires_clearance
+
     def start(self, mission_id: str, goal: Mapping[str, float], *, source: str) -> bool:
         if self.state not in {'idle', *self._TERMINAL_STATES}:
             return False
@@ -76,14 +80,25 @@ class MissionManager:
         self._invalidate('blocked', reason)
         return False
 
+    def goal_failed(self, reason: str) -> bool:
+        if self.state not in {
+            'planning', 'navigating', 'waiting_for_obstacle', 'verifying_clearance',
+            'resuming', 'paused',
+        }:
+            return False
+        self._invalidate('blocked', reason)
+        return True
+
     def goal_reached(self) -> bool:
-        if self.state != 'navigating':
+        if self.state not in {
+            'navigating', 'waiting_for_obstacle', 'paused',
+        }:
             return False
         self._invalidate('goal_reached', None)
         return True
 
     def obstacle_detected(self, *, now: float) -> bool:
-        if self.state != 'navigating' or not math.isfinite(now):
+        if self.state not in {'planning', 'navigating', 'resuming'} or not math.isfinite(now):
             return False
         self.state = 'waiting_for_obstacle'
         self.reason = 'route is blocked by the Collision Monitor'
@@ -168,9 +183,11 @@ class MissionManager:
         return True
 
     def pause(self) -> bool:
-        if self.state not in {'navigating', 'waiting_for_obstacle', 'verifying_clearance'}:
+        if self.state not in {
+            'planning', 'navigating', 'waiting_for_obstacle', 'verifying_clearance',
+        }:
             return False
-        active_goal = self.state == 'navigating'
+        active_goal = self.state in {'planning', 'navigating'}
         self._pause_requires_clearance = self.state in {
             'waiting_for_obstacle', 'verifying_clearance',
         }

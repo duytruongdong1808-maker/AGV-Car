@@ -97,6 +97,8 @@ def test_pause_preserves_goal_for_explicit_resume_only():
     assert mission.state == 'paused'
     assert not mission.resume_allowed
     assert not mission.begin_resume(readiness_ok=True)
+    assert not mission.resume_explicit(readiness_ok=True)
+    assert mission.cancellation_settled()
     assert mission.resume_explicit(readiness_ok=True)
     assert mission.state == 'resuming'
     assert mission.goal == GOAL
@@ -127,8 +129,6 @@ def test_pause_during_obstacle_wait_requires_clearance_and_explicit_resume():
     )
     assert mission.state == 'paused'
     assert not mission.resume_allowed
-    assert not mission.resume_explicit(readiness_ok=True)
-    assert mission.cancellation_settled()
     assert mission.resume_explicit(readiness_ok=True)
     assert mission.goal_accepted()
     assert mission.state == 'navigating'

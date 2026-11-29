@@ -12,6 +12,7 @@ import pytest
 
 from vehicle_dashboard_gateway.exploration import ExplorationRun
 from vehicle_dashboard_gateway.frontier import GridSnapshot, Viewpoint, is_path_clear
+from vehicle_dashboard_gateway.mission_manager import MissionManager
 from vehicle_dashboard_gateway.navigation import NavigationLifecycle
 from vehicle_dashboard_gateway.safety import RosFreshnessGate, TeleopSafety
 
@@ -87,6 +88,10 @@ def gateway():
         'EXPLORATION_MAP_MAX_AGE': 3.0,
         'EXPLORATION_SCAN_MAX_AGE': 1.5,
         'EXPLORATION_CLOCK_FUTURE_TOLERANCE_NS': 100_000_000,
+        'MISSION_CLEARANCE_DWELL_S': 1.0,
+        'CollisionMonitorState': SimpleNamespace(
+            DO_NOTHING=0, STOP=1, SLOWDOWN=2, APPROACH=3, LIMIT=4,
+        ),
         'EXPLORATION_NAV2_LIFECYCLE_NODES': (
             'controller_server', 'smoother_server', 'planner_server', 'route_server',
             'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
@@ -101,7 +106,18 @@ def gateway():
         _explore_enabled=True, _explore_behavior_tree='/trusted/exploration_nav.xml',
         _explore_clearance_m=0.3, _explore_start_footprint=(0.293, 0.181),
         _exploration=ExplorationRun(),
+        _mission=MissionManager(clearance_dwell_s=1.0),
+        _mission_exploration_session_id=None,
+        _mission_wait_started_at=-math.inf,
+        _mission_last_scan_receipt=0,
+        _mission_cancel_future=None,
+        _mission_cancel_retry_at=-math.inf,
+        _mission_cancel_pending=False,
+        _collision_monitor_action_type=None,
+        _collision_monitor_polygon_name=None,
+        _collision_monitor_updated_at=-math.inf,
         _exploration_session_counter=0, _exploration_goal_futures={},
+        _scan_receipt=0,
         _exploration_cancel_requested=False, _exploration_cancel_future=None,
         _exploration_cancel_retry_at=-math.inf, _map_receipt=1,
         _map_ros_stamp_ns=100_000_000_000, _last_seen={
@@ -155,6 +171,11 @@ def gateway():
         '_on_auto_return_home_plan_response', '_on_auto_return_home_plan_result',
         '_on_auto_return_home_requested', '_set_auto_return_home_status',
         '_cancel_auto_return_home',
+        '_on_collision_monitor_state', '_mission_readiness_error',
+        '_mission_safety_fault', '_invalidate_mission',
+        '_request_mission_goal_cancel', '_on_mission_cancel_response',
+        '_resume_held_mission_goal', '_mission_tick',
+        '_operator_present',
     ):
         if hasattr(cls, method):
             setattr(node, method, getattr(cls, method).__get__(node))
@@ -311,17 +332,130 @@ def test_pause_settles_goal_and_resume_reuses_the_session(gateway):
 
     assert command(gateway, 'resume_exploration') == {}
     gateway._control_tick()
-    assert gateway._exploration.waiting_for_map
-    assert len(gateway.sent) == 1
-    gateway._map_receipt += 1
-    assert gateway._exploration.observe_map(
-        map_receipt=gateway._map_receipt, now=100.1,
-    )
-    gateway._control_tick()
-
+    assert not gateway._exploration.waiting_for_map
+    assert gateway._exploration.current_goal_id == 'explore-1-1'
     assert gateway._exploration.session_id == 1
     assert gateway._exploration.state == 'running'
     assert len(gateway.sent) == 2
+    assert gateway.sent[1].pose.pose.position.x == gateway.sent[0].pose.pose.position.x
+    assert gateway.sent[1].pose.pose.position.y == gateway.sent[0].pose.pose.position.y
+
+
+def test_collision_monitor_waits_then_resumes_the_same_frontier(gateway):
+    start_exploration(gateway)
+    result, cancel_response = Future(), Future()
+    canceled = []
+    handle = SimpleNamespace(
+        accepted=True, get_result_async=lambda: result,
+        cancel_goal_async=lambda: canceled.append(cancel_response) or cancel_response,
+    )
+    gateway.action_futures[0].set_result(handle)
+    gateway._mission_readiness_error = lambda *_: None
+
+    gateway._on_collision_monitor_state(
+        SimpleNamespace(action_type=1, polygon_name='PolygonStop'),
+    )
+    assert gateway._mission.state == 'waiting_for_obstacle'
+    assert gateway._mission.needs_cancel
+    assert len(canceled) == 1
+    cancel_response.set_result(SimpleNamespace(goals_canceling=[handle]))
+    result.set_result(SimpleNamespace(status=5))
+    assert gateway._mission.state == 'waiting_for_obstacle'
+    assert gateway._exploration.current_goal_id == 'explore-1-1'
+
+    gateway.now[0] = 100.1
+    gateway._on_collision_monitor_state(
+        SimpleNamespace(action_type=0, polygon_name=''),
+    )
+    gateway._scan_receipt += 1
+    gateway._mission_tick()
+    assert gateway._mission.state == 'waiting_for_obstacle'
+    gateway.now[0] = 101.2
+    gateway._scan_receipt += 1
+    gateway._mission_tick()
+
+    assert gateway._mission.state == 'resuming'
+    assert len(gateway.sent) == 2
+    assert gateway.sent[1].pose.pose.position.x == gateway.sent[0].pose.pose.position.x
+    assert gateway.sent[1].pose.pose.position.y == gateway.sent[0].pose.pose.position.y
+    assert gateway._exploration.current_goal_id == 'explore-1-1'
+
+
+def test_rejected_obstacle_resume_blocks_without_selecting_another_frontier(gateway):
+    start_exploration(gateway)
+    result, cancel_response = Future(), Future()
+    handle = SimpleNamespace(
+        accepted=True, get_result_async=lambda: result,
+        cancel_goal_async=lambda: cancel_response,
+    )
+    gateway.action_futures[0].set_result(handle)
+    gateway._mission_readiness_error = lambda *_: None
+    gateway._on_collision_monitor_state(
+        SimpleNamespace(action_type=1, polygon_name='PolygonStop'),
+    )
+    cancel_response.set_result(SimpleNamespace(goals_canceling=[handle]))
+    result.set_result(SimpleNamespace(status=5))
+    gateway.now[0] = 100.1
+    gateway._on_collision_monitor_state(
+        SimpleNamespace(action_type=0, polygon_name=''),
+    )
+    gateway._scan_receipt += 1
+    gateway._mission_tick()
+    gateway.now[0] = 101.2
+    gateway._scan_receipt += 1
+    gateway._mission_tick()
+    assert len(gateway.action_futures) == 2
+
+    gateway.action_futures[1].set_result(SimpleNamespace(accepted=False))
+
+    assert gateway._mission.state == 'blocked'
+    assert gateway._exploration.state == 'blocked'
+    assert gateway._exploration.current_goal_id is None
+    gateway._control_tick()
+    assert len(gateway.sent) == 2
+
+
+def test_navigation_obstacle_wait_resubmits_the_original_pose(gateway):
+    gateway._mission_readiness_error = lambda *_: None
+    assert command(gateway, 'navigate_goal', x=2.0, y=3.0, yaw=0.5) is None
+    first_result, cancel_response = Future(), Future()
+    handle = SimpleNamespace(
+        accepted=True, get_result_async=lambda: first_result,
+        cancel_goal_async=lambda: cancel_response,
+    )
+    gateway.action_futures[0].set_result(handle)
+    assert gateway._mission.state == 'navigating'
+    first_goal = gateway.sent[0]
+
+    gateway._on_collision_monitor_state(
+        SimpleNamespace(action_type=1, polygon_name='PolygonStop'),
+    )
+    cancel_response.set_result(SimpleNamespace(goals_canceling=[handle]))
+    first_result.set_result(SimpleNamespace(status=5))
+    assert gateway._mission.state == 'waiting_for_obstacle'
+
+    gateway.now[0] = 100.1
+    gateway._on_collision_monitor_state(
+        SimpleNamespace(action_type=0, polygon_name=''),
+    )
+    gateway._scan_receipt += 1
+    gateway._mission_tick()
+    gateway.now[0] = 101.2
+    gateway._scan_receipt += 1
+    gateway._mission_tick()
+
+    assert gateway._mission.state == 'resuming'
+    assert len(gateway.sent) == 2
+    assert gateway.sent[1].pose.pose.position.x == first_goal.pose.pose.position.x
+    assert gateway.sent[1].pose.pose.position.y == first_goal.pose.pose.position.y
+    assert gateway.sent[1].pose.pose.orientation.z == first_goal.pose.pose.orientation.z
+    assert gateway.sent[1].pose.pose.orientation.w == first_goal.pose.pose.orientation.w
+
+    second_result = Future()
+    gateway.action_futures[1].set_result(SimpleNamespace(
+        accepted=True, get_result_async=lambda: second_result,
+    ))
+    assert gateway._mission.state == 'navigating'
 
 
 def test_same_tick_stop_supersedes_queued_exploration_start(gateway):

@@ -703,10 +703,23 @@ void OperatorPanel::updateState(const QString & json)
     clearKeys();
   }
   const auto navigation = state.value(QStringLiteral("navigation")).toObject();
+  const auto mission = state.value(QStringLiteral("mission")).toObject();
   const auto exploration = state.value(QStringLiteral("exploration")).toObject();
   const auto health = state.value(QStringLiteral("health")).toObject();
   const auto exploration_state = exploration.value(QStringLiteral("state")).toString();
-  const auto mission_label = exploration_state == QStringLiteral("running") ||
+  const auto mission_state = mission.value(QStringLiteral("state")).toString();
+  const auto mission_source = mission.value(QStringLiteral("source")).toString();
+  const auto mission_active = mission_state == QStringLiteral("planning") ||
+    mission_state == QStringLiteral("navigating") ||
+    mission_state == QStringLiteral("waiting_for_obstacle") ||
+    mission_state == QStringLiteral("verifying_clearance") ||
+    mission_state == QStringLiteral("resuming") ||
+    mission_state == QStringLiteral("paused");
+  const auto mission_label = mission_active
+    ? (mission_source == QStringLiteral("exploration")
+        ? QStringLiteral("Mapping %1").arg(mission_state)
+        : QStringLiteral("Nav %1").arg(mission_state))
+    : exploration_state == QStringLiteral("running") ||
     exploration_state == QStringLiteral("paused") ||
     exploration_state == QStringLiteral("stopping") ||
     exploration_state == QStringLiteral("waiting_for_obstacle")
@@ -718,12 +731,16 @@ void OperatorPanel::updateState(const QString & json)
     .arg(health.value(QStringLiteral("lidar")).toBool() ? QStringLiteral("fresh") : QStringLiteral("stale"))
     .arg(health.value(QStringLiteral("odometry")).toBool() ? QStringLiteral("fresh") : QStringLiteral("stale"))
     .arg(health.value(QStringLiteral("localization")).toBool() ? QStringLiteral("fresh") : QStringLiteral("stale"));
-  state_label_->setText(QStringLiteral("%1 · Drive %2 · Mission %3 (%4%)\n%5")
+  const auto status_text = QStringLiteral("%1 · Drive %2 · Mission %3 (%4%)\n%5")
     .arg(current_mode_.isEmpty() ? QStringLiteral("mode unknown") : current_mode_)
     .arg(current_drive_mode_.isEmpty() ? QStringLiteral("unknown") : current_drive_mode_)
     .arg(mission_label)
     .arg(navigation.value(QStringLiteral("progress")).toInt())
-    .arg(health_text));
+    .arg(health_text);
+  const auto mission_reason = mission.value(QStringLiteral("reason")).toString();
+  state_label_->setText(mission_reason.isEmpty()
+    ? status_text
+    : QStringLiteral("%1\n%2").arg(status_text, mission_reason));
   const auto robot = current_mode_ == QStringLiteral("robot");
   arm_button_->setVisible(robot);
   disarm_button_->setVisible(robot);

@@ -189,6 +189,25 @@ def test_pause_cancels_current_goal_and_resume_waits_for_it_to_settle():
     assert run.session_id == 21 and run.attempts == 1
 
 
+def test_goal_level_pause_can_resume_same_frontier_goal():
+    run = ExplorationRun()
+    start_after_map(run, session_id=23, now=0.0, map_receipt=1)
+    goal = Viewpoint(1.0, 1.0, 0.0)
+    assert run.begin_goal(goal, 'explore-23-1', now=0.1)
+    assert not run.goal_response('explore-23-1', accepted=True)
+
+    assert run.pause()
+    assert run.goal_paused('explore-23-1')
+    assert run.state == 'paused'
+    assert run.current_goal_id == 'explore-23-1'
+    assert run.current_viewpoint == goal
+    assert run.resume(now=0.5, map_receipt=2)
+    assert run.state == 'running'
+    assert run.current_goal_id == 'explore-23-1'
+    assert not run.waiting_for_map
+    assert not run.selection_due
+
+
 def test_pause_without_goal_is_immediate_and_stop_ends_paused_session():
     run = ExplorationRun()
     run.start(session_id=22, now=0.0, map_receipt=1)
