@@ -224,6 +224,39 @@ if wait_for_action /missing 1; then exit 4; fi
 (( SECONDS < 4 ))
 ''', source_runner=True)
 
+    def test_navigate_to_pose_waits_until_bt_navigator_is_active(self):
+        source = SCRIPT.read_text()
+        wait_helpers = source[
+            source.index("wait_for_action() {"):source.index("run_check() {")
+        ]
+        self.run_shell(wait_helpers + '''
+launch_pid=$$
+launch_log=/dev/null
+lifecycle_query_file="$(mktemp)"
+printf '0\\n' > "$lifecycle_query_file"
+ros2() {
+  if [[ "$1" == action ]]; then
+    echo 'Action servers: 1'
+  elif [[ "$1" == lifecycle ]]; then
+    local lifecycle_queries
+    lifecycle_queries="$(cat "$lifecycle_query_file")"
+    lifecycle_queries=$((lifecycle_queries + 1))
+    printf '%s\\n' "$lifecycle_queries" > "$lifecycle_query_file"
+    if (( lifecycle_queries < 2 )); then
+      echo 'inactive [1]'
+    else
+      echo 'active [3]'
+    fi
+  else
+    return 1
+  fi
+}
+timeout() { shift 3; "$@"; }
+wait_for_action /navigate_to_pose 5
+[[ "$(cat "$lifecycle_query_file")" -eq 2 ]]
+rm -f "$lifecycle_query_file"
+''')
+
 
 if __name__ == "__main__":
     unittest.main()

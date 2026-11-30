@@ -161,8 +161,18 @@ wait_for_topic() {
 wait_for_action() {
   local action="$1"
   local timeout_seconds="${2:-120}"
+  local deadline=$((SECONDS + timeout_seconds)) remaining
   wait_for_graph_match "${action}" "${timeout_seconds}" 'Action servers: [1-9][0-9]*' \
-    action info "${action}"
+    action info "${action}" || return
+  if [[ "${action}" != /navigate_to_pose ]]; then
+    return 0
+  fi
+  remaining=$((deadline - SECONDS))
+  (( remaining > 0 )) || return 1
+  # Nav2 creates this action endpoint while configuring BT Navigator, before
+  # the lifecycle manager activates it. Do not send goals during that window.
+  wait_for_graph_match "${action} lifecycle readiness" "${remaining}" \
+    'active \[3\]' lifecycle get /bt_navigator
 }
 
 wait_for_graph_match() {
