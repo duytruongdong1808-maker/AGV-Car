@@ -68,7 +68,7 @@
 - Modify: bringup package install metadata and RViz profile only as needed.
 - Test: launch isolation and interface-contract tests; manual RViz plugin loading if Jazzy/GUI exists.
 
-- [x] Add launch contract tests that allow only the mock, robot-state publisher and RViz nodes and require local-only discovery plus a separate ROS domain.
+- [x] Add launch contract tests that allow only the mock, robot-state publisher and RViz nodes and require local-only discovery plus a reserved, non-overridable ROS domain.
 - [x] Add fixed map, scan, path, costmap, robot-description and telemetry fixtures with simulated command replies and the requested scenarios.
 - [x] Launch only mock nodes, safe robot-state publishing and RViz; no Drive Bridge or LiDAR Radar process is launched.
 - [x] Mark the entire interface `OFFLINE PREVIEW` and show unavailable live values explicitly.
@@ -87,5 +87,6 @@
 - Host C++ checks exercised the authenticated firmware v4 source packet and source arbitration. PlatformIO was unavailable in WSL; no ESP32-S3 build or flash was done.
 - The current preview launch remains running in WSL. RViz rendered the map fixture, but one initial shared profile logged an OGRE indexed-map shader link warning; a preview-specific profile now disables the saved-map and costmap overlays by default. Visual confirmation of that final profile is still pending.
 - Owner explicitly directed that the current safety edits to `firmware/esp32_mecanum_controller/lib/lidar/proximity_guard.h` and `ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml` be included in the feature push; their values are preserved exactly. The firmware proximity test expectations were updated to the supplied conservative stop bounds.
-- The remote branch was not fetched because the original checkout denied `.git/FETCH_HEAD`; recheck the remote ref before pushing and do not overwrite newer remote history.
+- Before the final review fixes, `git ls-remote` confirmed remote `feat/dashboard-glass-redesign` remained at `6cd46a3`; the local branch base includes nine unpublished commits beyond that reviewed ref. Push only by normal fast-forward, never force-update.
+- Final review identified two issues now fixed: the preview domain is fixed at 42 and refuses an inherited domain 42, and the panel/Gateway disable or reject source switching until fresh PS4 receiver/connection/activity telemetry is known.
 - If a new hardware behavior choice becomes necessary, pause only that dependent change. Continue independent UI/mock work and report the boundary.

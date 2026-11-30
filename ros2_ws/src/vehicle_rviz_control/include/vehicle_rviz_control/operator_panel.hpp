@@ -122,6 +122,7 @@ private:
   bool read_only_{true};
   bool alignment_pose_valid_{false};
   bool current_armed_{false};
+  bool current_ps4_status_known_{false};
   bool button_motion_active_{false};
   double button_forward_{0.0};
   double button_strafe_{0.0};

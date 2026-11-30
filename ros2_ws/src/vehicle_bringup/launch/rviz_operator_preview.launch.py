@@ -17,7 +17,7 @@ import shlex
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription, Substitution
-from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -32,10 +32,24 @@ class _QuotedPath(Substitution):
         return shlex.quote(context.perform_substitution(self.path))
 
 
+def _guard_preview_domain(_context):
+    inherited_domain = os.environ.get('ROS_DOMAIN_ID')
+    if inherited_domain is not None:
+        try:
+            domain_id = int(inherited_domain)
+        except ValueError as error:
+            raise RuntimeError('inherited ROS_DOMAIN_ID is invalid') from error
+        if domain_id == 42:
+            raise RuntimeError(
+                'ROS domain 42 is reserved for the offline preview; '
+                'start it from a different domain',
+            )
+    return []
+
+
 def generate_launch_description():
     bringup_share = get_package_share_directory('vehicle_bringup')
     description_share = get_package_share_directory('vehicle_description')
-    domain_id = LaunchConfiguration('ros_domain_id')
     rviz_config = LaunchConfiguration('rviz_config')
     robot_description = ParameterValue(Command([
         'xacro ',
@@ -45,10 +59,6 @@ def generate_launch_description():
     ]), value_type=str)
 
     return LaunchDescription([
-        DeclareLaunchArgument(
-            'ros_domain_id', default_value='42',
-            description='ROS domain reserved for the offline RViz preview.',
-        ),
         DeclareLaunchArgument(
             'scenario', default_value='connected_disarmed',
             description='Mock scenario: disconnected, connected_disarmed, rviz_source, '
@@ -60,7 +70,8 @@ def generate_launch_description():
             'rviz_config',
             default_value=os.path.join(bringup_share, 'rviz', 'rviz_operator_preview.rviz'),
         ),
-        SetEnvironmentVariable('ROS_DOMAIN_ID', domain_id),
+        OpaqueFunction(function=_guard_preview_domain),
+        SetEnvironmentVariable('ROS_DOMAIN_ID', '42'),
         SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
         Node(
             package='vehicle_bringup',

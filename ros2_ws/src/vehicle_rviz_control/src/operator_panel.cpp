@@ -883,6 +883,7 @@ void OperatorPanel::updateState(const QString & json)
   const auto receiver = control_source.value(QStringLiteral("ps4_receiver_available"));
   const auto connected = control_source.value(QStringLiteral("ps4_connected"));
   const auto active = control_source.value(QStringLiteral("ps4_active"));
+  current_ps4_status_known_ = receiver.isBool() && connected.isBool() && active.isBool();
   const auto availability_label = receiver.isBool()
     ? (receiver.toBool() ? QStringLiteral("Available") : QStringLiteral("Unavailable"))
     : QStringLiteral("Unavailable");
@@ -1254,7 +1255,7 @@ void OperatorPanel::refreshSourceControls()
       current_mode_ != QStringLiteral("offline_preview")) || current_armed_);
   control_source_combo_->setEnabled(!read_only_ &&
     current_control_source_ != QStringLiteral("unavailable") &&
-    source_switch_status_ != QStringLiteral("pending"));
+    source_switch_status_ != QStringLiteral("pending") && current_ps4_status_known_);
   manual_button_->setEnabled(!read_only_ && source_is_rviz);
   auto_button_->setEnabled(!read_only_ && source_is_rviz);
   arm_button_->setEnabled(!read_only_ && source_is_rviz);

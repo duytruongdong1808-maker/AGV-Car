@@ -1274,6 +1274,10 @@ class DashboardGateway(Node):
         drive = self._drive_state.message(now)['payload']
         if drive is None or not drive['linked']:
             return {'error': 'a fresh linked firmware status is required to switch control source'}
+        if any(type(drive.get(name)) is not bool for name in (
+            'ps4_receiver_ready', 'ps4_connected', 'ps4_active',
+        )):
+            return {'error': 'fresh firmware PS4 receiver and connection status is required'}
         if drive['control_source'] == command['source']:
             return {}
 

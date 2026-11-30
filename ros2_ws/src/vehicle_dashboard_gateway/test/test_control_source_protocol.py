@@ -114,6 +114,7 @@ class ControlSourceCommandTest(unittest.TestCase):
             _last_source_switch_result={},
             _drive_state=SimpleNamespace(message=lambda _now: {'payload': {
                 'linked': True, 'control_source': 'ps4',
+                'ps4_receiver_ready': True, 'ps4_connected': True, 'ps4_active': False,
             }}),
             drive_mode='auto',
             _teleop=SimpleNamespace(watchdog=SimpleNamespace(
@@ -137,6 +138,24 @@ class ControlSourceCommandTest(unittest.TestCase):
             'stop_watchdog', 'stop_zero', 'stop_movement', 'cancel_mission',
             'cancel_return_home', 'cancel_exploration', 'set_manual',
         ])
+
+    def test_source_switch_rejects_unavailable_ps4_telemetry(self):
+        node = SimpleNamespace(
+            _mode='robot',
+            _source_switch=None,
+            _drive_state=SimpleNamespace(message=lambda _now: {'payload': {
+                'linked': True, 'control_source': 'rviz',
+                'ps4_receiver_ready': None, 'ps4_connected': None, 'ps4_active': None,
+            }}),
+        )
+
+        response = gateway_method('_begin_control_source_switch')(
+            node, {'source': 'ps4'}, Future(),
+        )
+
+        self.assertEqual(
+            response['error'], 'fresh firmware PS4 receiver and connection status is required',
+        )
 
     def test_gateway_waits_for_disarm_and_neutral_ps4_before_authoritative_confirmation(self):
         disarm_future = Future()

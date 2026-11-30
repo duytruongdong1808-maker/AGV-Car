@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import ast
+import os
 from pathlib import Path
 import unittest
 
@@ -25,7 +26,8 @@ MOCK = ROOT / 'ros2_ws/src/vehicle_bringup/scripts/rviz_operator_preview_mock.py
 class RvizOperatorPreviewContractTest(unittest.TestCase):
     def test_launch_isolated_domain_starts_only_mock_and_rviz(self):
         self.assertTrue(LAUNCH.is_file(), 'offline preview launch is missing')
-        tree = ast.parse(LAUNCH.read_text(encoding='utf-8'))
+        source = LAUNCH.read_text(encoding='utf-8')
+        tree = ast.parse(source)
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
         node_packages = {
             keyword.value.value
@@ -40,9 +42,38 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('SetEnvironmentVariable', {
             call.func.id for call in calls if isinstance(call.func, ast.Name)
         })
-        self.assertIn('ROS_DOMAIN_ID', LAUNCH.read_text(encoding='utf-8'))
-        self.assertIn('ROS_AUTOMATIC_DISCOVERY_RANGE', LAUNCH.read_text(encoding='utf-8'))
-        self.assertIn('mock', LAUNCH.read_text(encoding='utf-8'))
+        launch_arguments = [
+            call.args[0].value for call in calls
+            if isinstance(call.func, ast.Name) and call.func.id == 'DeclareLaunchArgument'
+            and call.args and isinstance(call.args[0], ast.Constant)
+        ]
+        self.assertNotIn('ros_domain_id', launch_arguments)
+        self.assertIn("SetEnvironmentVariable('ROS_DOMAIN_ID', '42')", source)
+        self.assertIn('ROS_AUTOMATIC_DISCOVERY_RANGE', source)
+        self.assertIn('mock', source)
+
+    def test_preview_launch_refuses_an_inherited_live_domain_42(self):
+        tree = ast.parse(LAUNCH.read_text(encoding='utf-8'))
+        guard = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == '_guard_preview_domain'
+        )
+        module = ast.Module(body=[guard], type_ignores=[])
+        namespace = {'os': os, 'RuntimeError': RuntimeError}
+        exec(compile(ast.fix_missing_locations(module), str(LAUNCH), 'exec'), namespace)
+        check_domain = namespace['_guard_preview_domain']
+        original = os.environ.get('ROS_DOMAIN_ID')
+        try:
+            os.environ['ROS_DOMAIN_ID'] = '7'
+            self.assertEqual(check_domain(None), [])
+            os.environ['ROS_DOMAIN_ID'] = '42'
+            with self.assertRaisesRegex(RuntimeError, 'reserved for the offline preview'):
+                check_domain(None)
+        finally:
+            if original is None:
+                os.environ.pop('ROS_DOMAIN_ID', None)
+            else:
+                os.environ['ROS_DOMAIN_ID'] = original
 
     def test_mock_state_is_explicitly_offline_and_hardware_commands_reject(self):
         self.assertTrue(MOCK.is_file(), 'offline preview mock is missing')
@@ -71,6 +102,7 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('OFFLINE PREVIEW', panel)
         self.assertIn('set_control_source', panel)
         self.assertIn('current_armed_', panel)
+        self.assertIn('current_ps4_status_known_', panel)
         self.assertIn('button_motion_active_', panel)
         self.assertIn('source_switch_status_ == QStringLiteral("pending")', panel)
         self.assertIn('setProperty("requires_arm", true)', panel)
