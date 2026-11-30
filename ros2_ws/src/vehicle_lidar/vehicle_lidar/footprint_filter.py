@@ -23,9 +23,6 @@ def mask_footprint(
     for index, distance in enumerate(ranges):
         if math.isfinite(distance):
             angle = angle_min + index * angle_increment
-            if mirror_scan:
-                # Recover the input ray angle so the mask follows the mirrored scan.
-                angle = math.pi - angle
             angle += lidar_yaw
             x = lidar_x + distance * math.cos(angle)
             y = lidar_y + distance * math.sin(angle)
