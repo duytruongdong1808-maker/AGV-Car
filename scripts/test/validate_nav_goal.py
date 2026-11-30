@@ -128,6 +128,42 @@ def quaternion_yaw(x: float, y: float, z: float, w: float) -> float:
     return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
 
 
+def _footprint_intersects_box(
+    x: float,
+    y: float,
+    yaw: float,
+    obstacle_x: float,
+    obstacle_y: float,
+    obstacle_half_x: float,
+    obstacle_half_y: float,
+) -> bool:
+    """Test the robot rectangle against a box expanded by the safety margin."""
+
+    cos_yaw = math.cos(yaw)
+    sin_yaw = math.sin(yaw)
+    dx = obstacle_x - x
+    dy = obstacle_y - y
+    obstacle_half_x += SAFETY_MARGIN
+    obstacle_half_y += SAFETY_MARGIN
+
+    for axis_x, axis_y in (
+        (1.0, 0.0),
+        (0.0, 1.0),
+        (cos_yaw, sin_yaw),
+        (-sin_yaw, cos_yaw),
+    ):
+        robot_radius = (
+            VEHICLE_HALF_LENGTH * abs(axis_x * cos_yaw + axis_y * sin_yaw)
+            + VEHICLE_HALF_WIDTH * abs(-axis_x * sin_yaw + axis_y * cos_yaw)
+        )
+        obstacle_radius = (
+            obstacle_half_x * abs(axis_x) + obstacle_half_y * abs(axis_y)
+        )
+        if abs(dx * axis_x + dy * axis_y) > robot_radius + obstacle_radius:
+            return False
+    return True
+
+
 class NavigationAcceptance(Node):
     def __init__(
         self,
@@ -155,7 +191,7 @@ class NavigationAcceptance(Node):
         self.truth_received = False
         self.collision = False
         self.collision_samples = 0
-        self.collision_pose: tuple[float, float] | None = None
+        self.collision_pose: tuple[float, float, float] | None = None
 
         # A moving obstacle cannot be described by the static SDF box list: the
         # parser would freeze it at its spawn pose and then wave the robot
@@ -192,9 +228,9 @@ class NavigationAcceptance(Node):
         self.truth_received = True
         c = abs(math.cos(yaw))
         s = abs(math.sin(yaw))
-        # Axis-aligned world obstacles are tested against the yaw-aware AABB
-        # projection of the complete rectangular vehicle.  It is conservative
-        # at non-zero yaw and therefore cannot miss a conveyor corner.
+        # The room wall check uses the yaw-aware footprint projection. Obstacle
+        # boxes use the oriented footprint directly to avoid false collisions
+        # from overlapping AABBs at non-zero yaw.
         half_x = c * VEHICLE_HALF_LENGTH + s * VEHICLE_HALF_WIDTH + SAFETY_MARGIN
         half_y = s * VEHICLE_HALF_LENGTH + c * VEHICLE_HALF_WIDTH + SAFETY_MARGIN
         x = pose.position.x
@@ -208,8 +244,15 @@ class NavigationAcceptance(Node):
         )
         if not hit:
             hit = any(
-                abs(x - obstacle_x) <= obstacle_width / 2.0 + half_x
-                and abs(y - obstacle_y) <= obstacle_height / 2.0 + half_y
+                _footprint_intersects_box(
+                    x,
+                    y,
+                    yaw,
+                    obstacle_x,
+                    obstacle_y,
+                    obstacle_width / 2.0,
+                    obstacle_height / 2.0,
+                )
                 for obstacle_x, obstacle_y, obstacle_width, obstacle_height in self.obstacles
             )
         if not hit and self.dynamic_obstacle_xy is not None:
@@ -226,7 +269,7 @@ class NavigationAcceptance(Node):
             hit = gap_x < 0.0 and gap_y < 0.0
 
         if hit and not self.collision:
-            self.collision_pose = (x, y)
+            self.collision_pose = (x, y, yaw)
         if hit:
             self.collision_samples += 1
         self.collision = self.collision or hit
@@ -298,9 +341,10 @@ class NavigationAcceptance(Node):
             )
             return 1
         if self.collision:
-            x, y = self.collision_pose or (float('nan'), float('nan'))
+            x, y, yaw = self.collision_pose or (float('nan'), float('nan'), float('nan'))
             print(
-                f'[FAIL] collision envelope entered at x={x:.3f}, y={y:.3f}; '
+                f'[FAIL] collision envelope entered at x={x:.3f}, y={y:.3f}, '
+                f'yaw={yaw:.3f} rad; '
                 f'collision samples={self.collision_samples}',
                 file=sys.stderr,
             )

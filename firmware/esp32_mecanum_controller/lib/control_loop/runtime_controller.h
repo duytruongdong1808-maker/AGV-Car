@@ -174,7 +174,7 @@ private:
         const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
         // Track new scan sequences even while stopped, so an old retained scan
         // cannot look fresh again after the 32-bit micros() clock wraps.
-        static_cast<void>(proximity_scan_fresh(input.proximity, now_us, now_ms));
+        const bool scan_fresh = proximity_scan_fresh(input.proximity, now_us, now_ms);
         latest_.ps4_active = health_.ps4_connected && sample.gamepad.active();
         const bool cross_live = health_.ps4_connected && sample.gamepad_connected;
         const bool cross_edge = cross_live && sample.gamepad.cross && cross_released_;
@@ -186,6 +186,9 @@ private:
                        cross_edge, health_.imu_ready && sample.gyro_sample_valid &&
                            !health_.odometry_degraded,
                        battery_.autonomous_ok(), battery_.remote_ok());
+        if (cross_edge && remote_.status().selected_source == ControlSource::Ps4) {
+            remote_.disarm(RemoteReason::Ps4EStop);
+        }
         guard_proximity(input.proximity, now_us, now_ms);
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
@@ -208,6 +211,7 @@ private:
             ps4_source_recovery_pending_ = false;
         }
         const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected &&
+                              scan_fresh &&
                               remote_.status().selected_source == ControlSource::Ps4 &&
                               !force_stop && !ps4_recovery_pending_ &&
                               !ps4_source_recovery_pending_ &&
@@ -234,7 +238,8 @@ private:
 
     bool proximity_scan_fresh(const proximity::Scan* scan, uint32_t now_us,
                               uint64_t now_ms) {
-        if (scan == nullptr || scan->seq == 0) return false;
+        if (scan == nullptr || scan->seq == 0 ||
+            (scan->observed_rays == 0 && scan->count == 0)) return false;
         if (!have_proximity_scan_sequence_ || scan->seq != last_proximity_scan_sequence_) {
             have_proximity_scan_sequence_ = true;
             last_proximity_scan_sequence_ = scan->seq;
@@ -335,7 +340,8 @@ private:
 
     void update_conveyor(const OrcHardwareSample& sample) {
         ConveyorInterlocks interlocks;
-        interlocks.ps4_live = health_.ps4_connected && !suppress_conveyor_;
+        interlocks.ps4_live = health_.ps4_connected && !suppress_conveyor_ &&
+                              !ps4_source_recovery_pending_;
         interlocks.motor_driver_ready = health_.motor_driver_ready;
         interlocks.motor_driver_io_ok = last_hw_.motor_driver_io_ok;
         interlocks.heartbeat_alive = health_.heartbeat_alive && health_.control_deadline_ok;

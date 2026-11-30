@@ -32,6 +32,7 @@ struct Scan {
     uint32_t at_us = 0;
     uint32_t seq = 0;  // 0 = no scan yet
     uint16_t count = 0;
+    uint16_t observed_rays = 0;
     float x[kMaxPoints] = {};
     float y[kMaxPoints] = {};
 };
@@ -44,6 +45,7 @@ inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
     out.at_us = at_us;
     out.seq = seq;
     out.count = 0;
+    out.observed_rays = 0;
     const float body_x = g.half_length_m + g.self_padding_m;
     const float body_y = g.half_width_m + g.self_padding_m;
     for (size_t i = 0; i < slots && out.count < Scan::kMaxPoints; ++i) {
@@ -53,6 +55,7 @@ inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
         const float x = g.lidar_x_m + r * std::cos(a);
         const float y = g.lidar_y_m + r * std::sin(a);
         if (std::fabs(x) <= body_x && std::fabs(y) <= body_y) continue;  // self
+        ++out.observed_rays;
         if (std::hypot(x, y) > g.keep_radius_m + g.half_length_m) continue;
         out.x[out.count] = x;
         out.y[out.count] = y;

@@ -66,7 +66,7 @@ def test_scan_period_rejects_invalid_deltas(current_ns, previous_ns):
 
 @pytest.mark.parametrize("profile,lidar_x,lidar_yaw", [
     ("robot_params.yaml", 0.19, 0.0),
-    ("robot_params_real.yaml", 0.200, -0.14),  # bench measurement 2026-11-19
+    ("robot_params_real.yaml", 0.200, 0.06),  # owner-tuned forward target on real robot
 ])
 def test_parameters_come_from_robot_profiles(profile, lidar_x, lidar_yaw):
     root = Path(__file__).resolve().parents[4]

@@ -26,6 +26,10 @@ class SimSensorContractTest(unittest.TestCase):
         script = PACKAGE / 'scripts/simulated_odometry'
         self.assertTrue(os.access(script, os.X_OK), str(script))
 
+    def test_simulated_odometry_script_has_lf_line_endings(self):
+        script = PACKAGE / 'scripts/simulated_odometry'
+        self.assertNotIn(b'\r', script.read_bytes(), str(script))
+
     def test_xacro_exposes_a_separate_gazebo_imu_sensor(self):
         root = ET.parse(
             PACKAGE.parent / 'vehicle_description/urdf/vehicle.urdf.xacro'

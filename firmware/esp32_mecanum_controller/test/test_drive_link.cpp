@@ -117,7 +117,7 @@ TEST_F(DriveLink, WelcomeEchoesNonceAndAdvertisesFirmwareLimits) {
     EXPECT_EQ(hex(reply.bytes, reply.size),
         "4f52434404020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
         "ddccbbaa3333b33e9a99993fc800e803"
-        "fab665e45b13d5bd7956825f1d136d9ebdec64d8a3089bd02e143ce315bd4c6c");
+        "cfe23ee4b74f96952d1139a28c858e59d9913f3cdaf7449a389b24a082abc3ee");
 }
 
 TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
@@ -476,12 +476,12 @@ TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
     snapshot.odometry.body_velocity = {-0.25f, 0.125f, -1};
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f5243440306000044332211020000002c000000ddccbbaa010203040700000006020600"
+        "4f5243440406000044332211020000002c000000ddccbbaa010203040700000086020600"
         "0000803f000000c00000003f000080be0000003e000080bf01000100"
-        "e151a7e311c2af2f40f4a1bd89d183b42f0694e0d514465c6a0d7ff294ec9864");
+        "9f7b4bd276efd53b176fc2cffa6d615dc437e1d997a7e36c323472fd42a3177a");
     snapshot.ps4_active = false;
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
-    EXPECT_EQ(reply.payload()[12], 2u);
+    EXPECT_EQ(reply.payload()[12], 0x82u);
     snapshot.stale = true;
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(reply.payload()[12], 0u);
