@@ -45,6 +45,24 @@ class SimSensorContractTest(unittest.TestCase):
                 world.name,
             )
 
+    def test_simulated_odometry_starts_with_ros_sim_time_override(self):
+        import rclpy
+        from vehicle_simulation.simulated_odometry_node import SimulatedOdometryNode
+
+        profile = PACKAGE.parents[2] / 'config/robot/robot_params.yaml'
+        rclpy.init(args=[
+            '--ros-args', '-p', 'use_sim_time:=true',
+            '-p', f'robot_params_file:={profile}',
+        ])
+        try:
+            node = SimulatedOdometryNode()
+            try:
+                self.assertTrue(node.get_parameter('use_sim_time').value)
+            finally:
+                node.destroy_node()
+        finally:
+            rclpy.shutdown()
+
     def test_sensor_odometry_node_does_not_subscribe_to_ground_truth(self):
         node = (
             PACKAGE / 'vehicle_simulation/simulated_odometry_node.py'
