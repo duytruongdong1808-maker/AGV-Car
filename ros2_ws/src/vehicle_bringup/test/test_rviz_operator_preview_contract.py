@@ -24,6 +24,12 @@ MOCK = ROOT / 'ros2_ws/src/vehicle_bringup/scripts/rviz_operator_preview_mock.py
 
 
 class RvizOperatorPreviewContractTest(unittest.TestCase):
+    def test_preview_mock_is_executable_for_symlink_install(self):
+        self.assertTrue(
+            os.access(MOCK, os.X_OK),
+            'offline preview mock must be executable for ROS 2 launch',
+        )
+
     def test_launch_isolated_domain_starts_only_mock_and_rviz(self):
         self.assertTrue(LAUNCH.is_file(), 'offline preview launch is missing')
         source = LAUNCH.read_text(encoding='utf-8')
