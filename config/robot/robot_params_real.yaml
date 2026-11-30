@@ -68,7 +68,7 @@ conveyor_support_height: 0.176  # [m] Fusion, follows the raised belt; measure
 lidar_offset_x: 0.200  # [m] User measurement 2026-11-19 (axis 200 mm ahead of chassis centre)
 lidar_offset_y: 0.0  # [m] User measurement 2026-11-19
 lidar_offset_z: 0.0655  # [m] Fusion/photo estimate, measure
-lidar_offset_yaw: -0.14  # [rad] about Z, estimated 2026-11-20 from /scan_raw support bars
+lidar_offset_yaw: 0.06  # [rad] about Z, tuned on the real robot using a forward target
 
 # Mass estimates (for URDF <inertial>, affects dynamics sim if ever added).
 # Phase 3: use scale to measure total mass, then estimate component breakdown.

@@ -38,6 +38,7 @@ def main(args=None) -> int:
             self.declare_parameter("port", 8769)
             self.declare_parameter("frame_id", "lidar_link")
             self.declare_parameter("mirror_scan", False)
+            self.declare_parameter("mirror_scan_left_right", False)
             self.declare_parameter("range_min_m", 0.0)
             self.declare_parameter("range_max_m", 16.383)
             self.declare_parameter("latency_compensation_s", 0.0)
@@ -50,6 +51,7 @@ def main(args=None) -> int:
             self.port = int(self.get_parameter("port").value)
             self.frame_id = str(self.get_parameter("frame_id").value)
             self.mirror_scan = self.get_parameter("mirror_scan").value
+            self.mirror_scan_left_right = self.get_parameter("mirror_scan_left_right").value
             self.range_min = float(self.get_parameter("range_min_m").value)
             self.range_max = float(self.get_parameter("range_max_m").value)
             self.latency = float(self.get_parameter("latency_compensation_s").value)
@@ -78,6 +80,7 @@ def main(args=None) -> int:
             self.get_logger().info(
                 f"/scan from TCP {self.host}:{self.port}; frame_id={self.frame_id}; "
                 f"mirror_scan={self.mirror_scan}; "
+                f"mirror_scan_left_right={self.mirror_scan_left_right}; "
                 "TCP client only, no Android USB access"
             )
 
@@ -187,9 +190,11 @@ def main(args=None) -> int:
 
             ranges = ranges_to_meters(scan["ranges_mm"], self.range_min, self.range_max)
             intensities = [float(value) for value in scan["quality"]]
-            if self.mirror_scan:
-                # Reflect across lidar_link's Y axis: theta becomes pi - theta.
-                indices = [(180 - index) % 360 for index in range(360)]
+            if self.mirror_scan or self.mirror_scan_left_right:
+                # Reflect around the requested axis. Two reflections rotate by 180 degrees.
+                zero_bin = 180 if self.mirror_scan else 0
+                step = 1 if self.mirror_scan and self.mirror_scan_left_right else -1
+                indices = [(zero_bin + step * index) % 360 for index in range(360)]
                 ranges = [ranges[index] for index in indices]
                 intensities = [intensities[index] for index in indices]
             now = self.get_clock().now().to_msg()
