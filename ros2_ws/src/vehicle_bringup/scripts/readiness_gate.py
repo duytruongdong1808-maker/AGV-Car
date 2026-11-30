@@ -47,6 +47,9 @@ from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
 
+CONTROLLER_QUERY_TIMEOUT_SECONDS = 1.0
+
+
 class ReadinessGate(Node):
     """Observe startup dependencies and terminate with a useful status."""
 
@@ -75,6 +78,7 @@ class ReadinessGate(Node):
         self.controllers_active = not self.require_controllers
         self.amcl_active = False
         self._controller_future = None
+        self._controller_requested_at: float | None = None
         self._amcl_future = None
         self._last_missing: tuple[str, ...] = ()
         self._last_pose_publish = 0.0
@@ -129,26 +133,34 @@ class ReadinessGate(Node):
         self.map_received = True
 
     def _check_controller(self) -> None:
+        now = time.monotonic()
         if self._controller_future is not None:
             if not self._controller_future.done():
-                return
-            try:
-                response = self._controller_future.result()
-                active = {
-                    controller.name
-                    for controller in response.controller
-                    if controller.state == 'active'
-                }
-                required = {'joint_state_broadcaster', 'mecanum_drive_controller'}
-                self.controllers_active = required.issubset(active)
-            except Exception as exc:  # pragma: no cover - middleware failure path
-                self.get_logger().warning(f'controller query failed: {exc}')
+                requested_at = self._controller_requested_at
+                if (requested_at is None
+                        or now - requested_at < CONTROLLER_QUERY_TIMEOUT_SECONDS):
+                    return
+                self.controller_client.remove_pending_request(self._controller_future)
+            else:
+                try:
+                    response = self._controller_future.result()
+                    active = {
+                        controller.name
+                        for controller in response.controller
+                        if controller.state == 'active'
+                    }
+                    required = {'joint_state_broadcaster', 'mecanum_drive_controller'}
+                    self.controllers_active = required.issubset(active)
+                except Exception as exc:  # pragma: no cover - middleware failure path
+                    self.get_logger().warning(f'controller query failed: {exc}')
             self._controller_future = None
+            self._controller_requested_at = None
 
         if self._controller_future is None and self.controller_client.service_is_ready():
             self._controller_future = self.controller_client.call_async(
                 ListControllers.Request()
             )
+            self._controller_requested_at = now
 
     def _check_amcl(self) -> None:
         if self._amcl_future is not None:
@@ -181,10 +193,16 @@ class ReadinessGate(Node):
         now = time.monotonic()
         if now - self._last_pose_publish < 0.5:
             return
+        try:
+            odom_transform = self.tf_buffer.lookup_transform(
+                'odom', 'base_footprint', Time(),
+            )
+        except Exception:  # TF may briefly lag the simulation clock.
+            return
         self._last_pose_publish = now
         x, y, yaw = self.initial_pose
         message = PoseWithCovarianceStamped()
-        message.header.stamp = self.get_clock().now().to_msg()
+        message.header.stamp = odom_transform.header.stamp
         message.header.frame_id = 'map'
         message.pose.pose.position.x = x
         message.pose.pose.position.y = y

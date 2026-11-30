@@ -98,6 +98,74 @@ start_stack dummy bash -c 'sleep 30'
 stop_stack
 ''')
 
+    def test_graceful_interrupt_targets_launch_before_group_fallback(self):
+        output = self.run_shell('''
+LOG_DIR="$(mktemp -d)"
+EVENTS_FILE="$LOG_DIR/events"
+export EVENTS_FILE
+cat > "$LOG_DIR/leader.sh" <<'EOF'
+#!/usr/bin/env python3
+import os
+import signal
+import subprocess
+import sys
+import time
+
+events = os.environ['EVENTS_FILE']
+def record(name):
+    with open(events, 'a', encoding='utf-8') as stream:
+        stream.write(name + '\\n')
+
+child = subprocess.Popen([sys.executable, os.environ['CHILD_SCRIPT']])
+def interrupt(_signum, _frame):
+    record('leader-int')
+    child.terminate()
+    child.wait()
+    raise SystemExit(0)
+
+signal.signal(signal.SIGINT, interrupt)
+signal.signal(signal.SIGTERM, lambda *_: record('leader-term'))
+record('leader-ready')
+while True:
+    time.sleep(1)
+EOF
+cat > "$LOG_DIR/child.sh" <<'EOF'
+#!/usr/bin/env python3
+import os
+import signal
+import time
+
+events = os.environ['EVENTS_FILE']
+def record(name):
+    with open(events, 'a', encoding='utf-8') as stream:
+        stream.write(name + '\\n')
+
+signal.signal(signal.SIGINT, lambda *_: record('child-int'))
+signal.signal(signal.SIGTERM, lambda *_: (record('child-term'), exit(0)))
+record('child-ready')
+while True:
+    time.sleep(1)
+EOF
+chmod +x "$LOG_DIR/leader.sh" "$LOG_DIR/child.sh"
+export CHILD_SCRIPT="$LOG_DIR/child.sh"
+setsid python3 "$LOG_DIR/leader.sh" &
+launch_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  launch_pgid="$(ps -o pgid= -p "$launch_pid" | tr -d " ")"
+  grep -q child-ready "$EVENTS_FILE" && break
+  sleep 0.01
+done
+[[ "$launch_pgid" == "$launch_pid" ]]
+stop_stack
+events_text="$(cat "$EVENTS_FILE")"
+printf "%s\n" "$events_text"
+[[ "$events_text" == *leader-int* ]]
+[[ "$events_text" != *child-int* ]]
+rm -f "$LOG_DIR/leader.sh" "$LOG_DIR/child.sh" "$EVENTS_FILE"
+rmdir "$LOG_DIR"
+''')
+        self.assertNotIn('child-int', output)
+
     def test_failed_motion_still_runs_mux_mapping_and_localization(self):
         stdout = self.run_shell('''
 REPO_ROOT="$(mktemp -d)"

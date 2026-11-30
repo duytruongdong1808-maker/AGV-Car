@@ -57,7 +57,11 @@ launch_is_running() {
 
 signal_launch() {
   local signal="$1"
-  if has_safe_launch_group; then
+  if [[ "${signal}" == INT ]]; then
+    # Let ros2 launch handle SIGINT and coordinate its children before the
+    # bounded group-wide TERM/KILL fallback.
+    kill -s INT "${launch_pid}" 2>/dev/null || true
+  elif has_safe_launch_group; then
     kill -s "${signal}" -- "-${launch_pgid}" 2>/dev/null || true
   else
     # setsid can leave the launch in this runner's group; only signal its tree.
