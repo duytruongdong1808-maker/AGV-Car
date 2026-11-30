@@ -374,7 +374,7 @@ collision_monitor:
     PolygonStop:
       type: polygon
       action_type: stop
-      points: "[[0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211]]"
+      points: "[[0.423, 0.311], [0.423, -0.311], [-0.423, -0.311], [-0.423, 0.311]]"
       min_points: 3
       visualize: false
       enabled: true
@@ -382,7 +382,7 @@ collision_monitor:
       type: polygon
       action_type: approach
       footprint_topic: /local_costmap/published_footprint
-      time_before_collision: 1.2
+      time_before_collision: 1.8
       simulation_time_step: 0.1
       min_points: 6
       visualize: false

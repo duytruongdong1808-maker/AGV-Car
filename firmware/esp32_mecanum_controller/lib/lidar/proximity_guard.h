@@ -20,9 +20,9 @@ struct Geometry {
     float half_width_m = 0.0f;
     float lidar_yaw_rad = 0.0f;
     float self_padding_m = 0.02f;  // returns this close to the body are the body
-    float stop_min_m = 0.25f;      // minimum clearance ahead of the footprint edge
-    float stop_base_m = 0.15f;
-    float reaction_s = 0.4f;
+    float stop_min_m = 0.40f;      // minimum clearance ahead of the footprint edge
+    float stop_base_m = 0.30f;
+    float reaction_s = 0.6f;
     float side_margin_m = 0.03f;    // corridor widening on each side
     float keep_radius_m = 1.0f;     // farther points cannot matter at 0.35 m/s
 };

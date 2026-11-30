@@ -57,19 +57,19 @@ TEST(ProximityGuard, StopsForwardMotionIntoCloseObstacleOnly) {
     EXPECT_FALSE(proximity::blocks(far, {0.1f, 0, 0}, kGeometry));
 }
 
-TEST(ProximityGuard, StopDistanceKeepsTodayUpTo025) {
-    EXPECT_FLOAT_EQ(proximity::stop_distance(0.10f, kGeometry), 0.25f);
-    EXPECT_FLOAT_EQ(proximity::stop_distance(0.25f, kGeometry), 0.25f);
+TEST(ProximityGuard, StopDistanceUsesConservativeMinimumAndReactionTime) {
+    EXPECT_FLOAT_EQ(proximity::stop_distance(0.10f, kGeometry), 0.40f);
+    EXPECT_FLOAT_EQ(proximity::stop_distance(0.25f, kGeometry), 0.45f);
 }
 
 TEST(ProximityGuard, StopDistanceGrowsAt035) {
-    EXPECT_NEAR(proximity::stop_distance(0.35f, kGeometry), 0.29f, 1e-4f);
+    EXPECT_NEAR(proximity::stop_distance(0.35f, kGeometry), 0.51f, 1e-4f);
 }
 
-TEST(ProximityGuard, BlocksAt035ButNotAt010For027Gap) {
+TEST(ProximityGuard, ConservativeClearanceBlocksAtBothSpeedsFor027Gap) {
     const Scan obstacle = scan_with_point(0.273f + 0.27f, 0.0f);
     EXPECT_TRUE(proximity::blocks(obstacle, {0.35f, 0, 0}, kGeometry));
-    EXPECT_FALSE(proximity::blocks(obstacle, {0.10f, 0, 0}, kGeometry));
+    EXPECT_TRUE(proximity::blocks(obstacle, {0.10f, 0, 0}, kGeometry));
 }
 
 TEST(ProximityGuard, MotionAwayOrPastTheObstacleIsAllowed) {
