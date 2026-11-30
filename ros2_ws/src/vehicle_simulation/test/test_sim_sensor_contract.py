@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
@@ -21,6 +22,10 @@ PACKAGE = Path(__file__).resolve().parents[1]
 
 
 class SimSensorContractTest(unittest.TestCase):
+    def test_simulated_odometry_script_is_executable(self):
+        script = PACKAGE / 'scripts/simulated_odometry'
+        self.assertTrue(os.access(script, os.X_OK), str(script))
+
     def test_xacro_exposes_a_separate_gazebo_imu_sensor(self):
         root = ET.parse(
             PACKAGE.parent / 'vehicle_description/urdf/vehicle.urdf.xacro'
