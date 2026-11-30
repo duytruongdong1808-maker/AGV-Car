@@ -24,6 +24,7 @@ from nav2_msgs.srv import LoadMap
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.clock import Clock as SteadyClock, ClockType
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
@@ -318,7 +319,11 @@ class DashboardGateway(Node):
         self.create_subscription(
             MarkerArray, '/slam_toolbox/graph_visualization', self._on_slam_graph, 10,
         )
-        self.create_subscription(LaserScan, '/scan', self._on_scan, qos_profile_sensor_data)
+        self._scan_callback_group = MutuallyExclusiveCallbackGroup()
+        self.create_subscription(
+            LaserScan, '/scan', self._on_scan, qos_profile_sensor_data,
+            callback_group=self._scan_callback_group,
+        )
         self.create_subscription(
             CollisionMonitorState, '/collision_monitor_state',
             self._on_collision_monitor_state, 10,
@@ -447,7 +452,10 @@ class DashboardGateway(Node):
             0.1, self._mission_tick,
             clock=SteadyClock(clock_type=ClockType.STEADY_TIME),
         )
-        self.create_timer(0.1, self._transform_tick)
+        self.create_timer(
+            0.1, self._transform_tick,
+            clock=SteadyClock(clock_type=ClockType.STEADY_TIME),
+        )
         self.create_timer(
             0.25, self._health_tick, clock=SteadyClock(clock_type=ClockType.STEADY_TIME),
         )
@@ -935,7 +943,7 @@ class DashboardGateway(Node):
                 'map',
                 message.header.frame_id.lstrip('/'),
                 Time.from_msg(message.header.stamp),
-                timeout=Duration(seconds=0.02),
+                timeout=Duration(seconds=1.0),
             )
             map_points = apply_ros_transform_2d(points, transform)
         except (TransformException, TypeError, ValueError) as exc:
@@ -4521,12 +4529,35 @@ class DashboardGateway(Node):
             self._amcl_request.add_done_callback(self._on_amcl_state)
         if not self._explore_enabled and not self._runtime_mode_enabled:
             return
-        # Polling lifecycle services before navigation is ready competes with
-        # Nav2's ordered configure and activate transitions.
+        # Nav2 creates its action endpoint while configuring BT Navigator.
+        # Poll only that lifecycle state until it is active; querying every
+        # managed node during ordered bringup can disrupt its transitions.
         if not self._navigate.server_is_ready():
             return
         now = time.monotonic()
-        for name, client in self._nav2_lifecycle_clients.items():
+        bt_active = (
+            self._nav2_lifecycle_states.get('bt_navigator') is True
+            and now - self._nav2_lifecycle_updated_at.get(
+                'bt_navigator', -math.inf,
+            ) <= 1.0
+        )
+        all_active = all(
+            self._nav2_lifecycle_states.get(name) is True
+            and now - self._nav2_lifecycle_updated_at.get(name, -math.inf) <= 1.0
+            for name in self._nav2_lifecycle_clients
+        )
+        if all_active:
+            poll_names = tuple(self._nav2_lifecycle_clients)
+        elif bt_active:
+            poll_names = tuple(
+                name for name in self._nav2_lifecycle_clients
+                if name != 'bt_navigator'
+            )
+        else:
+            poll_names = ('bt_navigator',)
+
+        for name in poll_names:
+            client = self._nav2_lifecycle_clients[name]
             pending = self._nav2_lifecycle_pending.get(name)
             if pending is not None and pending.done():
                 try:
@@ -4956,10 +4987,9 @@ def main(args: list[str] | None = None) -> None:
     executor: MultiThreadedExecutor | None = None
     try:
         node = DashboardGateway()
-        # Exact-stamp scan lookups can briefly wait for TF. The listener has a
-        # reentrant callback group, so give TF its own executor worker while
-        # the sensor callback waits.
-        executor = MultiThreadedExecutor(num_threads=2)
+        # A scan can wait for its exact-stamp transform. Keep that wait from
+        # blocking gateway readiness callbacks while TF and scan callbacks run.
+        executor = MultiThreadedExecutor(num_threads=3)
         executor.add_node(node)
         executor.spin()
     except KeyboardInterrupt:

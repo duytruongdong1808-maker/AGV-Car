@@ -142,3 +142,58 @@ def test_gateway_reports_lidar_rejection_reason_for_diagnostics():
     assert node._last_scan_rejection == (
         "unexpected frame_id 'mecanum_vehicle/lidar'"
     )
+
+
+def test_gateway_waits_for_exact_scan_transform_with_bounded_timeout():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('slam_toolbox.srv')
+    from builtin_interfaces.msg import Time as RosTime
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+
+    class TransformBuffer:
+        def lookup_transform(self, target, source, stamp, timeout):
+            assert target == 'map'
+            assert source == 'lidar_link'
+            assert stamp.nanoseconds == 8_200_000_000
+            assert timeout.nanoseconds >= 1_000_000_000
+            return _transform(1.0, 2.0, 0.0)
+
+    clock = SimpleNamespace(
+        now=lambda: SimpleNamespace(nanoseconds=8_300_000_000),
+    )
+    node = SimpleNamespace(
+        _lock=Lock(),
+        _last_seen={},
+        _lidar=[],
+        _last_scan_rejection='no valid LiDAR scan received',
+        _scan_receipt=0,
+        _scan_stamp_ns=None,
+        _map_extend_pending=None,
+        _max_lidar_points=1000,
+        _tf_buffer=TransformBuffer(),
+        get_clock=lambda: clock,
+    )
+    node._discard_scan = DashboardGateway._discard_scan.__get__(node)
+    node._on_scan = DashboardGateway._on_scan.__get__(node)
+    stamp = RosTime(sec=8, nanosec=200_000_000)
+    scan = SimpleNamespace(
+        header=SimpleNamespace(
+            frame_id='lidar_link',
+            stamp=stamp,
+        ),
+        scan_time=0.2,
+        time_increment=0.0,
+        angle_min=0.0,
+        angle_increment=0.1,
+        range_min=0.05,
+        range_max=6.0,
+        ranges=[1.0],
+    )
+
+    node._on_scan(scan)
+
+    assert node._scan_receipt == 1
+    assert node._scan_stamp_ns == 8_200_000_000
+    assert node._lidar == [{'x': 2.0, 'y': 2.0}]
+    assert 'scan' in node._last_seen
+    assert node._last_scan_rejection is None

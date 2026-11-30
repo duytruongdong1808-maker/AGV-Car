@@ -786,7 +786,44 @@ def test_gateway_does_not_poll_nav2_lifecycle_services_before_navigation_is_read
     assert calls == []
 
 
-def test_gateway_main_uses_two_executor_threads_for_exact_stamp_tf_waits():
+def test_gateway_polls_other_lifecycle_servers_only_after_bt_navigator_is_active(gateway):
+    calls = []
+    names = tuple(gateway._nav2_lifecycle_clients)
+
+    class ServiceClient:
+        def __init__(self, name):
+            self.name = name
+
+        def service_is_ready(self):
+            return True
+
+        def call_async(self, _request):
+            calls.append(self.name)
+            return Future()
+
+    gateway._controllers = SimpleNamespace(service_is_ready=lambda: False)
+    gateway._amcl_state = SimpleNamespace(service_is_ready=lambda: False)
+    gateway._nav2_lifecycle_clients = {
+        name: ServiceClient(name) for name in names
+    }
+    gateway._nav2_lifecycle_pending = {}
+    gateway._nav2_lifecycle_requested_at = {}
+    gateway._nav2_lifecycle_states = {name: False for name in names}
+    gateway._nav2_lifecycle_updated_at = {name: 100.0 for name in names}
+    gateway._navigate.server_is_ready = lambda: True
+
+    gateway._health_tick()
+
+    assert calls == ['bt_navigator']
+
+    gateway._nav2_lifecycle_pending.clear()
+    gateway._nav2_lifecycle_states['bt_navigator'] = True
+    gateway._health_tick()
+
+    assert set(calls[1:]) == set(names) - {'bt_navigator'}
+
+
+def test_gateway_main_uses_three_executor_threads_for_exact_stamp_tf_waits():
     tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
     main = next(
         node for node in tree.body
@@ -803,9 +840,34 @@ def test_gateway_main_uses_two_executor_threads_for_exact_stamp_tf_waits():
     assert any(
         keyword.arg == 'num_threads'
         and isinstance(keyword.value, ast.Constant)
-        and keyword.value.value == 2
+        and keyword.value.value == 3
         for keyword in calls[0].keywords
     )
+
+
+def test_transform_freshness_timer_uses_steady_clock():
+    tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
+    gateway = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == 'DashboardGateway'
+    )
+    init = next(
+        node for node in gateway.body
+        if isinstance(node, ast.FunctionDef) and node.name == '__init__'
+    )
+    timer = next(
+        node for node in ast.walk(init)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == 'create_timer'
+        and len(node.args) > 1
+        and isinstance(node.args[1], ast.Attribute)
+        and node.args[1].attr == '_transform_tick'
+    )
+
+    clock = next(keyword.value for keyword in timer.keywords if keyword.arg == 'clock')
+    assert isinstance(clock, ast.Call)
+    assert isinstance(clock.func, ast.Name) and clock.func.id == 'SteadyClock'
 
 
 def test_completed_exploration_saves_map_when_configured(gateway):

@@ -18,6 +18,17 @@ def _module():
     return module
 
 
+def test_scan_tf_wait_has_a_separate_callback_group_and_worker():
+    gateway = (
+        REPO_ROOT
+        / 'ros2_ws/src/vehicle_dashboard_gateway/vehicle_dashboard_gateway/gateway.py'
+    ).read_text(encoding='utf-8')
+
+    assert 'self._scan_callback_group = MutuallyExclusiveCallbackGroup()' in gateway
+    assert 'callback_group=self._scan_callback_group' in gateway
+    assert 'MultiThreadedExecutor(num_threads=3)' in gateway
+
+
 def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree():
     pytest.importorskip('launch')
     pytest.importorskip('launch_ros')
