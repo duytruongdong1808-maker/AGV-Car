@@ -13,18 +13,36 @@
 # limitations under the License.
 
 import os
+import shlex
 
 from ament_index_python.packages import get_package_share_directory
-from launch import LaunchDescription
+from launch import LaunchDescription, Substitution
 from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+class _QuotedPath(Substitution):
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+
+    def perform(self, context):
+        return shlex.quote(context.perform_substitution(self.path))
 
 
 def generate_launch_description():
     bringup_share = get_package_share_directory('vehicle_bringup')
+    description_share = get_package_share_directory('vehicle_description')
     domain_id = LaunchConfiguration('ros_domain_id')
     rviz_config = LaunchConfiguration('rviz_config')
+    robot_description = ParameterValue(Command([
+        'xacro ',
+        _QuotedPath(PathJoinSubstitution([
+            description_share, 'urdf', 'vehicle.urdf.xacro',
+        ])),
+    ]), value_type=str)
 
     return LaunchDescription([
         DeclareLaunchArgument(
@@ -40,9 +58,10 @@ def generate_launch_description():
         DeclareLaunchArgument('goal_result', default_value='accepted'),
         DeclareLaunchArgument(
             'rviz_config',
-            default_value=os.path.join(bringup_share, 'rviz', 'robot_mapping.rviz'),
+            default_value=os.path.join(bringup_share, 'rviz', 'rviz_operator_preview.rviz'),
         ),
         SetEnvironmentVariable('ROS_DOMAIN_ID', domain_id),
+        SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
         Node(
             package='vehicle_bringup',
             executable='rviz_operator_preview_mock.py',
@@ -51,6 +70,13 @@ def generate_launch_description():
                 'scenario': LaunchConfiguration('scenario'),
                 'goal_result': LaunchConfiguration('goal_result'),
             }],
+            output='screen',
+        ),
+        Node(
+            package='robot_state_publisher',
+            executable='robot_state_publisher',
+            name='offline_preview_robot_state_publisher',
+            parameters=[{'robot_description': robot_description}],
             output='screen',
         ),
         Node(

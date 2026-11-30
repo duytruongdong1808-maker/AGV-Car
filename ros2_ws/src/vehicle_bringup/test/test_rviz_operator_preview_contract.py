@@ -34,11 +34,14 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
             if keyword.arg == 'package' and isinstance(keyword.value, ast.Constant)
         }
 
-        self.assertEqual(node_packages, {'vehicle_bringup', 'rviz2'})
+        self.assertEqual(node_packages, {
+            'vehicle_bringup', 'robot_state_publisher', 'rviz2',
+        })
         self.assertIn('SetEnvironmentVariable', {
             call.func.id for call in calls if isinstance(call.func, ast.Name)
         })
         self.assertIn('ROS_DOMAIN_ID', LAUNCH.read_text(encoding='utf-8'))
+        self.assertIn('ROS_AUTOMATIC_DISCOVERY_RANGE', LAUNCH.read_text(encoding='utf-8'))
         self.assertIn('mock', LAUNCH.read_text(encoding='utf-8'))
 
     def test_mock_state_is_explicitly_offline_and_hardware_commands_reject(self):
@@ -47,6 +50,33 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('offline_preview', source)
         self.assertIn('OFFLINE PREVIEW', source)
         self.assertIn('hardware commands are disabled', source)
+
+    def test_navigation_goal_tool_routes_to_operator_and_preview_has_scene_fixtures(self):
+        root = Path(__file__).resolve().parents[4]
+        panel = (root / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text(
+            encoding='utf-8',
+        )
+        tool = (root / 'ros2_ws/src/vehicle_rviz_control/src/guarded_nav_goal_tool.cpp').read_text(
+            encoding='utf-8',
+        )
+        navigation_config = (
+            root / 'ros2_ws/src/vehicle_bringup/rviz/rviz_operator_preview.rviz'
+        ).read_text(encoding='utf-8')
+        mock = MOCK.read_text(encoding='utf-8')
+
+        self.assertIn('navigate_goal', panel)
+        self.assertIn('/operator/rviz_goal_candidate', panel)
+        self.assertIn('/operator/rviz_goal_candidate', tool)
+        self.assertIn('vehicle_rviz_control/GuardedNavGoalTool', navigation_config)
+        self.assertIn('OFFLINE PREVIEW', panel)
+        self.assertIn('set_control_source', panel)
+        self.assertIn('current_armed_', panel)
+        self.assertIn('button_motion_active_', panel)
+        self.assertIn('source_switch_status_ == QStringLiteral("pending")', panel)
+        self.assertIn('setProperty("requires_arm", true)', panel)
+        self.assertIn('Speed %1%', panel)
+        for fixture in ('OccupancyGrid', 'LaserScan', 'Path', 'robot_description'):
+            self.assertIn(fixture, mock + LAUNCH.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':
