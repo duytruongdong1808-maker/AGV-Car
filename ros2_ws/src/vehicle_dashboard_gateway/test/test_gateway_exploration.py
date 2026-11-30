@@ -75,6 +75,7 @@ def gateway():
         'GoalStatus': SimpleNamespace(
             STATUS_SUCCEEDED=4, STATUS_CANCELED=5, STATUS_ABORTED=6,
         ),
+        'GetState': SimpleNamespace(Request=lambda: SimpleNamespace()),
         'ExplorationRun': ExplorationRun,
         'GridSnapshot': GridSnapshot,
         'Viewpoint': Viewpoint,
@@ -182,6 +183,7 @@ def gateway():
         '_nav2_lifecycle_ready',
         '_invalidate_exploration', '_request_exploration_goal_cancel',
         '_on_exploration_cancel_response',
+        '_health_tick',
         '_complete_exploration', '_on_exploration_map_saved',
         '_on_exploration_map_saved_result',
         '_begin_auto_return_home', '_auto_return_home_preflight',
@@ -717,6 +719,20 @@ def test_exploration_start_waits_for_a_new_map_before_dispatching_a_goal(gateway
     assert gateway._extra_messages()[0]['payload']['waitingForMap'] is False
 
 
+def test_blocked_safe_frontier_requests_manual_mapping_without_dispatching_a_goal(gateway):
+    gateway._gateway_globals['select_viewpoint'] = lambda *_, **__: SimpleNamespace(
+        viewpoint=None, outcome='blocked', remaining_frontiers=0,
+    )
+
+    start_exploration(gateway)
+
+    payload = gateway._extra_messages()[0]['payload']
+    assert payload['state'] == 'blocked'
+    assert payload['reason'] == 'Manual mapping required before Auto Mapping'
+    assert payload['canStart'] is True
+    assert gateway.sent == []
+
+
 def test_exploration_state_reports_why_start_is_not_ready(gateway):
     gateway._exploration_readiness_error = lambda *_, **__: 'LiDAR scan is stale'
 
@@ -743,6 +759,53 @@ def test_exploration_readiness_includes_lidar_rejection_diagnostic(gateway):
     reason = gateway._exploration_readiness_error(100.0)
 
     assert reason == f'LiDAR scan is stale (unexpected frame_id {frame_id!r})'
+
+
+def test_gateway_does_not_poll_nav2_lifecycle_services_before_navigation_is_ready(gateway):
+    calls = []
+
+    class ServiceClient:
+        def service_is_ready(self):
+            return True
+
+        def call_async(self, _request):
+            calls.append(True)
+            return Future()
+
+    gateway._controllers = SimpleNamespace(service_is_ready=lambda: False)
+    gateway._amcl_state = SimpleNamespace(service_is_ready=lambda: False)
+    gateway._nav2_lifecycle_clients = {
+        name: ServiceClient() for name in gateway._nav2_lifecycle_clients
+    }
+    gateway._nav2_lifecycle_pending = {}
+    gateway._nav2_lifecycle_requested_at = {}
+    gateway._navigate.server_is_ready = lambda: False
+
+    gateway._health_tick()
+
+    assert calls == []
+
+
+def test_gateway_main_uses_two_executor_threads_for_exact_stamp_tf_waits():
+    tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
+    main = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == 'main'
+    )
+    calls = [
+        node for node in ast.walk(main)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == 'MultiThreadedExecutor'
+    ]
+
+    assert len(calls) == 1
+    assert any(
+        keyword.arg == 'num_threads'
+        and isinstance(keyword.value, ast.Constant)
+        and keyword.value.value == 2
+        for keyword in calls[0].keywords
+    )
 
 
 def test_completed_exploration_saves_map_when_configured(gateway):

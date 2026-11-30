@@ -26,6 +26,7 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.clock import Clock as SteadyClock, ClockType
 from rclpy.duration import Duration
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
@@ -2641,8 +2642,8 @@ class DashboardGateway(Node):
         )
         if selection.viewpoint is None:
             reason = {
-                'unsafe_start': 'robot pose has insufficient map clearance',
-                'blocked': 'no reachable safe frontier viewpoint remains',
+                'unsafe_start': 'Manual mapping required before Auto Mapping',
+                'blocked': 'Manual mapping required before Auto Mapping',
                 'invalid_map': 'map is invalid for frontier selection',
             }.get(selection.outcome, 'frontier selection failed')
             run.block(reason)
@@ -4520,6 +4521,10 @@ class DashboardGateway(Node):
             self._amcl_request.add_done_callback(self._on_amcl_state)
         if not self._explore_enabled and not self._runtime_mode_enabled:
             return
+        # Polling lifecycle services before navigation is ready competes with
+        # Nav2's ordered configure and activate transitions.
+        if not self._navigate.server_is_ready():
+            return
         now = time.monotonic()
         for name, client in self._nav2_lifecycle_clients.items():
             pending = self._nav2_lifecycle_pending.get(name)
@@ -4948,12 +4953,20 @@ class DashboardGateway(Node):
 def main(args: list[str] | None = None) -> None:
     rclpy.init(args=args)
     node: DashboardGateway | None = None
+    executor: MultiThreadedExecutor | None = None
     try:
         node = DashboardGateway()
-        rclpy.spin(node)
+        # Exact-stamp scan lookups can briefly wait for TF. The listener has a
+        # reentrant callback group, so give TF its own executor worker while
+        # the sensor callback waits.
+        executor = MultiThreadedExecutor(num_threads=2)
+        executor.add_node(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        if executor is not None:
+            executor.shutdown()
         if node is not None:
             node.destroy_node()
         if rclpy.ok():

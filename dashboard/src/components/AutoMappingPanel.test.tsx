@@ -90,7 +90,7 @@ it("reports measurements without presenting room coverage as a percentage", () =
     state: {
       ...base,
       state: "blocked",
-      reason: "no reachable safe frontier viewpoint remains",
+      reason: "Manual mapping required before Auto Mapping",
       currentGoal: { x: 1.25, y: -0.5, yaw: 0.2 },
       elapsedSeconds: 65,
       discoveredAreaM2: 8.45,
@@ -103,7 +103,7 @@ it("reports measurements without presenting room coverage as a percentage", () =
     onCommand: vi.fn(() => Promise.resolve(null)),
   });
   const markup = renderToStaticMarkup(tree);
-  expect(markup).toContain("no reachable safe frontier viewpoint remains");
+  expect(markup).toContain("Manual mapping required before Auto Mapping");
   expect(markup).toContain("Current exploration goal");
   expect(markup).toContain("Reachable frontiers");
   expect(markup).toContain("save service unavailable");
