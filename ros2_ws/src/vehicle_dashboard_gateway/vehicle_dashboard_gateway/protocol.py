@@ -67,6 +67,13 @@ def validate_command(message: Any) -> dict[str, Any]:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
 
+    if kind == 'set_control_source':
+        _exact_keys(message, {'type', 'requestId', 'source'})
+        source = message['source']
+        if not isinstance(source, str) or source not in {'rviz', 'ps4'}:
+            raise ProtocolError('source must be rviz or ps4')
+        return {'type': kind, 'requestId': request_id, 'source': source}
+
     if kind == 'load_map':
         _exact_keys(message, {'type', 'requestId', 'name'})
         name = message['name']

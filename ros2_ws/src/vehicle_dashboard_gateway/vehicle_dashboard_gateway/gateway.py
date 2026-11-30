@@ -55,6 +55,7 @@ from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
 from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
+from .safety import lidar_motor_stop_error
 from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .security import load_json_object
@@ -250,6 +251,8 @@ class DashboardGateway(Node):
         self._exploration_return_home_preparing = False
         self._exploration_return_home_plan_future: Any = None
         self._exploration_return_home_result_future: Any = None
+        self._source_switch: dict[str, Any] | None = None
+        self._last_source_switch_result = {'status': 'unavailable', 'reason': ''}
         self._exploration_return_home_plan_handle: Any = None
         self._exploration_return_home_started_at = -math.inf
         self._exploration_return_home_map_revision = -1
@@ -366,6 +369,9 @@ class DashboardGateway(Node):
             self.create_subscription(String, '/robot/drive_state', self._on_drive_state, 1)
             self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
             self._drive_control = self.create_client(SetBool, '/robot/drive/set_armed')
+            self._drive_source_control = self.create_client(
+                SetBool, '/robot/drive/set_control_source',
+            )
             self._home_services = {
                 'return_home': self.create_client(Trigger, '/robot/return_home/start'),
                 'prepare_managed_return_home': self.create_client(
@@ -1201,6 +1207,15 @@ class DashboardGateway(Node):
                 'map': dict(self._map),
                 'map_revision': self._map_revision,
                 'lidar': copy.deepcopy(self._lidar),
+                'drive_status': (
+                    self._drive_state.message(now)['payload']
+                    if self._mode == 'robot' and hasattr(self, '_drive_state') else None
+                ),
+                'hardware_status': (
+                    self._hardware_status.message(now)['payload']
+                    if self._mode == 'robot' and hasattr(self, '_hardware_status') else None
+                ),
+                'lidar_status': copy.deepcopy(getattr(self, '_lidar_state', None)),
                 'health': {
                     'ros': teleop_ready,
                     'controller': (
@@ -1218,8 +1233,184 @@ class DashboardGateway(Node):
                     can_start=self._exploration.can_start,
                 ),
                 'operator': self._operator_sessions.state(now=now),
+                'control_source': self._control_source_snapshot(now),
             }
         return payload
+
+    def _control_source_snapshot(self, now: float) -> dict[str, Any]:
+        drive = (
+            self._drive_state.message(now)['payload']
+            if self._mode == 'robot' and hasattr(self, '_drive_state') else None
+        )
+        actual = drive.get('control_source', 'unavailable') if drive is not None else 'unavailable'
+        transition = getattr(self, '_source_switch', None)
+        result = getattr(self, '_last_source_switch_result', {'status': 'unavailable', 'reason': ''})
+        status = 'pending' if transition is not None else (
+            result['status'] if result['status'] == 'rejected'
+            else 'confirmed' if actual != 'unavailable' else 'unavailable'
+        )
+        return {
+            'selected': transition['target'] if transition is not None else actual,
+            'actual': actual,
+            'status': status,
+            'reason': transition.get('reason', '') if transition is not None else result['reason'],
+            'ps4_receiver_available': (
+                drive.get('ps4_receiver_ready') if drive is not None else None
+            ),
+            'ps4_connected': drive.get('ps4_connected') if drive is not None else None,
+            'ps4_active': drive.get('ps4_active') if drive is not None else None,
+        }
+
+    def _begin_control_source_switch(
+        self,
+        command: dict[str, Any],
+        completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        if self._mode != 'robot':
+            return {'error': 'control source selection is available only on the real robot'}
+        if getattr(self, '_source_switch', None) is not None:
+            return {'error': 'a control source switch is already pending'}
+        now = time.monotonic()
+        drive = self._drive_state.message(now)['payload']
+        if drive is None or not drive['linked']:
+            return {'error': 'a fresh linked firmware status is required to switch control source'}
+        if drive['control_source'] == command['source']:
+            return {}
+
+        self._teleop.watchdog.stop(force=True)
+        self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
+        self._stop_robot_motion()
+        self._invalidate_mission('control source switch', terminal_state='canceled')
+        self._cancel_auto_return_home('control source switch')
+        self._invalidate_exploration('control source switch')
+        if self.drive_mode != 'manual':
+            self._change_drive_mode('manual')
+        self._source_switch = {
+            'target': command['source'],
+            'completion': completion,
+            'stage': 'request_disarm',
+            'deadline': now + 3.0,
+            'disarm_requested_at': None,
+            'source_requested_at': None,
+            'service_future': None,
+            'reason': '',
+        }
+        self._last_source_switch_result = {'status': 'pending', 'reason': ''}
+        return None
+
+    def _finish_control_source_switch(self, result: dict[str, Any]) -> None:
+        transition = self._source_switch
+        if transition is None:
+            return
+        self._source_switch = None
+        self._last_source_switch_result = {
+            'status': 'rejected' if 'error' in result else 'confirmed',
+            'reason': result.get('error', ''),
+        }
+        completion = transition['completion']
+        if not completion.done():
+            completion.set_result(result)
+
+    def _supervise_control_source_switch(self) -> None:
+        transition = getattr(self, '_source_switch', None)
+        if transition is None:
+            return
+        now = time.monotonic()
+        if now >= transition['deadline']:
+            drive = self._drive_state.message(now)['payload']
+            if transition['stage'] == 'awaiting_stop' and drive is not None and drive.get('ps4_active'):
+                reason = 'PS4 input is active; release the controls and retry the source switch'
+            elif transition['stage'] == 'awaiting_stop':
+                reason = 'firmware did not confirm stopped and disarmed before the source switch'
+            else:
+                reason = 'firmware did not confirm the requested control source before timeout'
+            self._finish_control_source_switch({'error': reason})
+            return
+
+        if transition['stage'] == 'request_disarm':
+            client = getattr(self, '_drive_control', None)
+            if client is None or not client.service_is_ready():
+                return
+            try:
+                transition['disarm_requested_at'] = now
+                transition['service_future'] = client.call_async(SetBool.Request(data=False))
+                transition['stage'] = 'disarming'
+            except Exception as exc:
+                self._finish_control_source_switch({'error': f'drive disarm failed: {exc}'})
+            return
+
+        if transition['stage'] == 'disarming':
+            future = transition['service_future']
+            if future is None or not future.done():
+                return
+            try:
+                response = future.result()
+            except Exception as exc:
+                self._finish_control_source_switch({'error': f'drive disarm failed: {exc}'})
+                return
+            if not response.success:
+                self._finish_control_source_switch({
+                    'error': response.message or 'firmware rejected drive disarm',
+                })
+                return
+            transition['stage'] = 'awaiting_stop'
+            transition['service_future'] = None
+            return
+
+        with self._lock:
+            drive_seen = self._last_seen.get('drive_state', -math.inf)
+        drive = self._drive_state.message(now)['payload']
+        if transition['stage'] == 'awaiting_stop':
+            if (
+                drive is None or not drive['linked']
+                or drive_seen < transition['disarm_requested_at']
+                or drive['armed'] or drive['motion_enabled'] or drive['ps4_active']
+            ):
+                return
+            client = getattr(self, '_drive_source_control', None)
+            if client is None or not client.service_is_ready():
+                return
+            try:
+                transition['source_requested_at'] = now
+                transition['service_future'] = client.call_async(SetBool.Request(
+                    data=transition['target'] == 'ps4',
+                ))
+                transition['stage'] = 'applying'
+            except Exception as exc:
+                self._finish_control_source_switch({'error': f'source request failed: {exc}'})
+            return
+
+        if transition['stage'] == 'applying':
+            future = transition['service_future']
+            if future is None or not future.done():
+                return
+            try:
+                response = future.result()
+            except Exception as exc:
+                self._finish_control_source_switch({'error': f'source request failed: {exc}'})
+                return
+            if not response.success:
+                self._finish_control_source_switch({
+                    'error': response.message or 'firmware source request was rejected',
+                })
+                return
+            transition['stage'] = 'awaiting_confirmation'
+            transition['service_future'] = None
+            transition['deadline'] = now + 3.0
+            return
+
+        if transition['stage'] == 'awaiting_confirmation':
+            if (
+                drive is not None and drive['linked']
+                and drive_seen >= transition['source_requested_at']
+            ):
+                if drive['control_source'] == transition['target']:
+                    self._finish_control_source_switch({})
+                    return
+                if drive['stop_reason'] == 'control_source_rejected':
+                    self._finish_control_source_switch({
+                        'error': 'firmware rejected source change; keep the robot stopped and check PS4 input',
+                    })
 
     def dispatch(self, command: dict[str, Any]) -> Future[dict[str, Any]]:
         result: Future[dict[str, Any]] = Future()
@@ -1276,6 +1467,7 @@ class DashboardGateway(Node):
             self._supervise_map_preview(time.monotonic())
         if getattr(self, '_map_extend_pending', None) is not None:
             self._supervise_map_extend(time.monotonic())
+        self._supervise_control_source_switch()
 
         with self._lock:
             freshness = dict(self._last_seen)
@@ -1293,6 +1485,24 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        source_switch = getattr(self, '_source_switch', None)
+        if source_switch is not None and kind not in {
+            'soft_stop', 'drive_disarm', 'lidar_motor', 'set_control_source',
+        }:
+            return {'error': 'control source switch is pending; motion controls are blocked'}
+        if kind == 'set_control_source':
+            return self._begin_control_source_switch(command, completion)
+        if self._mode == 'robot' and kind in {
+            'drive_arm', 'navigate_goal', 'return_home', 'start_exploration',
+            'set_drive_mode', 'teleop_heartbeat',
+        }:
+            drive_cache = getattr(self, '_drive_state', None)
+            drive = (
+                drive_cache.message(time.monotonic())['payload']
+                if drive_cache is not None else None
+            )
+            if drive is not None and drive.get('control_source') == 'ps4':
+                return {'error': 'PS4 is the selected motion source'}
         runtime_error = self._runtime_mode_command_error(kind)
         if runtime_error is not None:
             return {'error': runtime_error}
@@ -1488,6 +1698,14 @@ class DashboardGateway(Node):
         if kind == 'lidar_motor':
             if self._lidar_link is None:
                 return {'error': 'LiDAR motor control is not configured'}
+            if self._mode == 'robot' and command['action'] == 'stop':
+                drive = self._drive_state.message(time.monotonic())['payload']
+                error = lidar_motor_stop_error(
+                    drive, self.drive_mode,
+                    self._mission.state, self._exploration.state,
+                )
+                if error is not None:
+                    return {'error': error}
             with self._lock:
                 self._lidar_requests.append((command['action'], completion))
             self._lidar_wake.set()

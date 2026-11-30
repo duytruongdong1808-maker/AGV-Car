@@ -24,9 +24,10 @@ from vehicle_dashboard_gateway.safety import ROBOT_ROS_MAX_AGE, RosFreshnessGate
 
 
 STATE = {
-    'version': 2, 'linked': True, 'armed': True, 'auto_locked': True,
+    'version': 3, 'linked': True, 'armed': True, 'motion_enabled': True, 'auto_locked': True,
     'lease_age_ms': 0, 'stop_reason': 'none', 'rtt_ms_p95': None,
-    'loss': 0.0, 'state_age_s': 0.0, 'boot_id': 12,
+    'loss': 0.0, 'state_age_s': 0.0, 'boot_id': 12, 'control_source': 'rviz',
+    'ps4_receiver_ready': False, 'ps4_connected': False, 'ps4_active': False,
 }
 SOURCE = Path(__file__).resolve().parents[1] / 'vehicle_dashboard_gateway/gateway.py'
 

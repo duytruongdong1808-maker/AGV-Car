@@ -12,9 +12,10 @@ from vehicle_dashboard_gateway.safety import ROBOT_ROS_MAX_AGE, RosFreshnessGate
 
 
 STATE = {
-    'version': 2,
+    'version': 3,
     'linked': True,
     'armed': False,
+    'motion_enabled': False,
     'auto_locked': False,
     'lease_age_ms': 14,
     'stop_reason': 'not_armed',
@@ -22,6 +23,10 @@ STATE = {
     'loss': 0.1,
     'state_age_s': 0.02,
     'boot_id': 12,
+    'control_source': 'rviz',
+    'ps4_receiver_ready': False,
+    'ps4_connected': False,
+    'ps4_active': False,
 }
 
 
