@@ -90,6 +90,13 @@ OperatorPanel::OperatorPanel(QWidget * parent)
   scroll->setWidget(content);
   outer_layout->addWidget(scroll);
 
+  offline_preview_label_ = new QLabel(QStringLiteral("OFFLINE PREVIEW"), content);
+  offline_preview_label_->setStyleSheet(
+    QStringLiteral("background: #7a2600; color: white; font-weight: bold; padding: 6px;"));
+  offline_preview_label_->setAlignment(Qt::AlignCenter);
+  offline_preview_label_->setVisible(false);
+  layout->addWidget(offline_preview_label_);
+
   auto * ownership = new QGroupBox(QStringLiteral("Operator ownership"), content);
   auto * ownership_layout = new QVBoxLayout(ownership);
   ownership_label_ = new QLabel(QStringLiteral("Connecting to shared gateway…"), ownership);
@@ -699,6 +706,8 @@ void OperatorPanel::updateState(const QString & json)
   }
   current_mode_ = state.value(QStringLiteral("mode")).toString();
   current_drive_mode_ = state.value(QStringLiteral("drive_mode")).toString();
+  const auto offline_preview = state.value(QStringLiteral("offline_preview")).toBool();
+  offline_preview_label_->setVisible(offline_preview);
   if (current_drive_mode_ != QStringLiteral("manual")) {
     clearKeys();
   }
@@ -742,10 +751,10 @@ void OperatorPanel::updateState(const QString & json)
     ? status_text
     : QStringLiteral("%1\n%2").arg(status_text, mission_reason));
   const auto robot = current_mode_ == QStringLiteral("robot");
-  arm_button_->setVisible(robot);
-  disarm_button_->setVisible(robot);
-  lidar_start_button_->setVisible(robot);
-  lidar_stop_button_->setVisible(robot);
+  arm_button_->setVisible(robot || offline_preview);
+  disarm_button_->setVisible(robot || offline_preview);
+  lidar_start_button_->setVisible(robot || offline_preview);
+  lidar_stop_button_->setVisible(robot || offline_preview);
   set_home_button_->setVisible(robot);
   return_home_button_->setVisible(robot);
   cancel_home_button_->setVisible(robot);

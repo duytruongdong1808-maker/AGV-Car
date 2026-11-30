@@ -117,6 +117,7 @@ private:
   double alignment_yaw_{0.0};
 
   QLabel * ownership_label_{};
+  QLabel * offline_preview_label_{};
   QLabel * state_label_{};
   QLabel * status_label_{};
   QPushButton * claim_button_{};
