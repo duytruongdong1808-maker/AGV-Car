@@ -404,6 +404,9 @@ class RvizOperatorPreviewMock(Node):
                 'actual': source,
                 'status': self._source_status,
                 'reason': self._source_reason,
+                'ps4_receiver_available': scenario != 'ps4_disconnected',
+                'ps4_connected': ps4_connected,
+                'ps4_active': ps4_active,
             },
             'ps4': {
                 'receiver_available': scenario != 'ps4_disconnected',

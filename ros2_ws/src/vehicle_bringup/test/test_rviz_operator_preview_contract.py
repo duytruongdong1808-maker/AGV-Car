@@ -81,6 +81,9 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('offline_preview', source)
         self.assertIn('OFFLINE PREVIEW', source)
         self.assertIn('hardware commands are disabled', source)
+        self.assertIn("'ps4_receiver_available':", source)
+        self.assertIn("'ps4_connected': ps4_connected", source)
+        self.assertIn("'ps4_active': ps4_active", source)
 
     def test_navigation_goal_tool_routes_to_operator_and_preview_has_scene_fixtures(self):
         root = Path(__file__).resolve().parents[4]
