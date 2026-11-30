@@ -441,9 +441,11 @@ def test_auto_does_not_survive_disarm_or_session_reset(robot, event):
     assert robot.read(Kind.CMD).payload[12:] == bytes(4)
 
 
-def test_status_reports_v2_auto_lock_and_ps4_estop(robot):
-    assert robot.link.status()['version'] == 2
+def test_status_reports_v3_source_and_ps4_state(robot):
+    assert robot.link.status()['version'] == 3
     assert robot.link.status()['auto_locked'] is False
+    assert robot.link.status()['control_source'] == 'unavailable'
+    assert robot.link.status()['ps4_receiver_ready'] is None
     robot.start()
     robot.state(flags=19)
     robot.link.tick()

@@ -12,8 +12,11 @@ enum class RemoteReason : uint8_t {
     None = 0, Boot = 1, NotArmed = 2, LeaseStop = 3, LeaseDisarm = 4,
     Ps4Takeover = 5, OperatorStop = 6, SessionReplaced = 7, Interlock = 8,
     InvalidCommand = 9, Ps4EStop = 10, OdomFault = 11,
-    BatteryLow = 12, ProximityStop = 13
+    BatteryLow = 12, ProximityStop = 13, ControlSourceChanged = 14,
+    ControlSourceRejected = 15
 };
+
+enum class ControlSource : uint8_t { Rviz = 0, Ps4 = 1 };
 
 struct RemoteStatus {
     uint32_t session = 0;
@@ -22,6 +25,7 @@ struct RemoteStatus {
     bool armed = false;
     bool motion_enabled = false;
     bool auto_locked = false;
+    ControlSource selected_source = ControlSource::Rviz;
 };
 
 struct RemoteCommand {
@@ -50,6 +54,8 @@ struct RemoteInput {
     uint64_t arm_ms = 0;
     RemoteCommand before_arm{};
     RemoteCommand latest{};
+    bool set_source = false;
+    ControlSource source = ControlSource::Rviz;
 };
 
 class RemoteLease {
@@ -85,6 +91,17 @@ public:
             1000 / kControlLoopFrequencyHz) * 0.001f;
         last_tick_ms_ = now;
         status_.auto_locked = false;
+        bool source_changed = false;
+        if (in.set_source) {
+            if (status_.armed || status_.motion_enabled || ps4_active || output_.vx != 0 ||
+                output_.vy != 0 || output_.wz != 0) {
+                disarm(RemoteReason::ControlSourceRejected);
+            } else if (status_.selected_source != in.source) {
+                status_.selected_source = in.source;
+                source_changed = true;
+                disarm(RemoteReason::ControlSourceChanged);
+            }
+        }
         if (ps4_active) {
             have_ps4_ = true;
             last_ps4_ms_ = ps4_packet_ms;
@@ -96,7 +113,7 @@ public:
         }
         // An ARM queued after the last drain may precede a late motor,
         // deadline, watchdog or odometry fault. Require a new request after recovery.
-        const bool may_arm = !interlock_since_drain_;
+        const bool may_arm = !source_changed && !in.set_source && !interlock_since_drain_;
         interlock_since_drain_ = false;
         accept(in.before_arm);
         if (in.arm && may_arm && !status_.armed) {
@@ -124,7 +141,8 @@ public:
         else if (in.stop) disarm(RemoteReason::OperatorStop);
         else if (in.invalid) disarm(RemoteReason::InvalidCommand);
         else if (in.replaced) disarm(RemoteReason::SessionReplaced);
-        else if (ps4_active && !auto_requested) disarm(RemoteReason::Ps4Takeover);
+        else if (status_.selected_source == ControlSource::Ps4)
+            disarm(RemoteReason::ControlSourceChanged);
         else if (status_.armed && !battery_ok) disarm(RemoteReason::BatteryLow);
         else if (status_.armed) {
             if (age >= kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);

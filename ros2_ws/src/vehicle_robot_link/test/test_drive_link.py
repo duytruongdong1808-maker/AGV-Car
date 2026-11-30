@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Verify the v2 drive-link wire format and decoder checks."""
+"""Verify the authenticated drive-link v4 wire format and decoder checks."""
 
 import hmac
 import pytest
@@ -22,22 +22,22 @@ from vehicle_robot_link.drive_link import COMMAND, Kind, decode, encode, read_se
 
 SECRET = b'0123456789abcdef0123456789abcdef'
 HELLO_HEX = (
-    '4f52434403010000000000000100000010000000000102030405060708090a0b0c0d0e0f'
-    '6b90b082eb11e8c2dc105be12b0f2ecd7f7e109703760f9e53cb2a9f78538f49'
+    '4f52434404010000000000000100000010000000000102030405060708090a0b0c0d0e0f'
+    '76c23926fccc54fc95fc6f8bfc2f16c40d503c2c21400bd0a91c9da9fecb0c4c'
 )
 CHALLENGE_HEX = (
-    '4f52434403070000000000000100000020000000000102030405060708090a0b0c0d0e0f'
+    '4f52434404070000000000000100000020000000000102030405060708090a0b0c0d0e0f'
     '808182838485868788898a8b8c8d8e8f'
-    'b2b98886e27edf0d1c522b9f5ec48128c416db1f8fa6b8e842230bc1eb60de3d'
+    '3b9a4e88d5eae9c23bccee403b1082da47f25ef63b5c631ca062d334d41c45e0'
 )
 JOIN_HEX = (
-    '4f52434403080000000000000100000020000000000102030405060708090a0b0c0d0e0f'
+    '4f52434404080000000000000100000020000000000102030405060708090a0b0c0d0e0f'
     '808182838485868788898a8b8c8d8e8f'
-    'd815bc7cf0a1feb8405332b3f762740a9fe1c93786fdb85a9b463becf7d30888'
+    'd75a1725d172c98f8297f061bd4c71079b25c07f167463bb9bac216b8bb3ced8'
 )
 COMMAND_HEX = (
-    '4f52434403030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e01000000'
-    '896f4e54c7deb5f16d7abacc226dac43c33bdcb5c4e009ebefebb78eac8cada1'
+    '4f52434404030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e01000000'
+    '604f39e659e258fed89b0ced3aa38a8f29c4fea23a20c10cd0a9f11019c97e31'
 )
 
 
@@ -79,7 +79,7 @@ def test_decoder_rejects_bad_tag_session_replay_and_size():
 
 
 def test_decoder_rejects_authenticated_older_versions():
-    for version in (1, 2):
+    for version in (1, 2, 3):
         body = bytearray(bytes.fromhex(HELLO_HEX)[:-32])
         body[4] = version
         packet = bytes(body) + hmac.digest(SECRET, body, 'sha256')

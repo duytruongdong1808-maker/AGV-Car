@@ -82,9 +82,10 @@ def _hardware(**overrides):
 
 def _drive(**overrides):
     return {
-        'version': 2,
+        'version': 3,
         'linked': True,
         'armed': True,
+        'motion_enabled': True,
         'auto_locked': True,
         'lease_age_ms': 10,
         'stop_reason': 'none',
@@ -92,6 +93,10 @@ def _drive(**overrides):
         'loss': 0.0,
         'state_age_s': 0.05,
         'boot_id': 4,
+        'control_source': 'rviz',
+        'ps4_receiver_ready': True,
+        'ps4_connected': False,
+        'ps4_active': False,
         **overrides,
     }
 
@@ -126,6 +131,12 @@ def _ready(**overrides):
 
 def test_complete_fresh_robot_stack_is_ready_for_dashboard_navigation():
     assert _ready() == ()
+
+
+def test_ps4_selected_blocks_navigation_readiness():
+    assert _ready(drive=_drive(control_source='ps4')) == (
+        'RViz control source is not selected',
+    )
 
 
 def test_return_home_keeps_manual_recovery_policy_without_auto_lock_bypass():

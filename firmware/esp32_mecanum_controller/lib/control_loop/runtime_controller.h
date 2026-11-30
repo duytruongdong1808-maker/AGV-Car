@@ -198,11 +198,19 @@ private:
             ps4_stop_packet_us_ = sample.gamepad_packet_us;
         } else if (ps4_recovery_pending_ && health_.ps4_connected &&
                    sample.gamepad_packet_us != ps4_stop_packet_us_ &&
-                   !sample.gamepad.cross) {
+                   !sample.gamepad.active() && !sample.gamepad.cross) {
             ps4_recovery_pending_ = false;
         }
+        if (remote_.status().selected_source == ControlSource::Ps4 && !health_.ps4_connected) {
+            ps4_source_recovery_pending_ = true;
+        } else if (ps4_source_recovery_pending_ && health_.ps4_connected &&
+                   !sample.gamepad.active() && !sample.gamepad.cross) {
+            ps4_source_recovery_pending_ = false;
+        }
         const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected &&
+                              remote_.status().selected_source == ControlSource::Ps4 &&
                               !force_stop && !ps4_recovery_pending_ &&
+                              !ps4_source_recovery_pending_ &&
                               !remote_.status().auto_locked;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
@@ -420,6 +428,7 @@ private:
     uint32_t last_proximity_scan_sequence_ = 0;
     uint64_t last_proximity_scan_seen_ms_ = 0;
     bool ps4_recovery_pending_ = false;
+    bool ps4_source_recovery_pending_ = false;
     uint32_t ps4_stop_packet_us_ = 0;
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;

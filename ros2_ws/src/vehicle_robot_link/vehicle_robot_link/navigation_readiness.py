@@ -29,8 +29,9 @@ LOCALIZATION_GUARD_MAX_AGE_SECONDS = 2.0
 STAMP_FUTURE_TOLERANCE_SECONDS = 0.1
 
 DRIVE_STATE_FIELDS = {
-    'version', 'linked', 'armed', 'auto_locked', 'lease_age_ms', 'stop_reason',
-    'rtt_ms_p95', 'loss', 'state_age_s', 'boot_id',
+    'version', 'linked', 'armed', 'motion_enabled', 'auto_locked', 'lease_age_ms', 'stop_reason',
+    'rtt_ms_p95', 'loss', 'state_age_s', 'boot_id', 'control_source',
+    'ps4_receiver_ready', 'ps4_connected', 'ps4_active',
 }
 
 # These are lifecycle nodes configured by this repository's Nav2 bringup.
@@ -157,14 +158,19 @@ def usable_drive_status(sample: object) -> bool:
         return False
     if (
         type(sample.get('version')) is not int
-        or sample['version'] != 2
+        or sample['version'] != 3
         or type(sample.get('linked')) is not bool
         or not sample['linked']
         or type(sample.get('armed')) is not bool
+        or type(sample.get('motion_enabled')) is not bool
         or not sample['armed']
         or type(sample.get('auto_locked')) is not bool
+        or sample.get('control_source') != 'rviz'
     ):
         return False
+    for name in ('ps4_receiver_ready', 'ps4_connected', 'ps4_active'):
+        if sample.get(name) is not None and type(sample[name]) is not bool:
+            return False
     for name in ('boot_id', 'lease_age_ms'):
         value = sample.get(name)
         if value is not None and (type(value) is not int or not 0 <= value <= 0xffffffff):
@@ -250,7 +256,10 @@ def navigation_readiness_missing(
         and 0.0 <= drive['state_age_s'] + now - drive_at <= DRIVE_MAX_AGE_SECONDS
     )
     if not drive_fresh or not usable_drive_status(drive):
-        missing.append('fresh armed drive link')
+        if drive_fresh and isinstance(drive, Mapping) and drive.get('control_source') == 'ps4':
+            missing.append('RViz control source is not selected')
+        else:
+            missing.append('fresh armed drive link')
     elif require_auto_locked and drive['auto_locked'] is not True:
         missing.append('Auto lock is not active')
     if isinstance(drive, Mapping) and drive.get('stop_reason') != 'none':

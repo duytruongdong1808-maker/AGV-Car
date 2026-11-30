@@ -27,7 +27,7 @@ public:
 
 class RuntimeControllerTest : public ::testing::Test {
 protected:
-    RuntimeControllerTest()
+    explicit RuntimeControllerTest(bool select_ps4 = true)
         : motors(driver), kinematics(0.085f, 0.120f, 0.03f),
           control(motors, kinematics, orc_profile::kWheelDutyReferenceMps, true),
           odometry(OdometryCalibration{0.085f, 0.120f, 0.03f, 1498.0f,
@@ -41,6 +41,16 @@ protected:
         sample.encoder_sample_valid = true;
         sample.gyro_sample_valid = true;
         sample.battery_v = 12.0f;
+        if (select_ps4) {
+            sample.gamepad_live = true;
+            sample.gamepad_connected = true;
+            RemoteInput selected{};
+            selected.set_source = true;
+            selected.source = ControlSource::Ps4;
+            runtime.step(ControlCycleInput{100000, 101000, sample, hw, true, false,
+                                           nullptr, selected});
+            runtime.finish(ControlCycleEnd{102000, 0});
+        }
     }
     void tick(uint32_t now, bool ps4 = false) {
         sample.gamepad_live = ps4;
@@ -344,10 +354,23 @@ TEST_F(RuntimeControllerTest, OdometryDiscardsTickGapAfterMissingEncoderSample) 
 }
 class RuntimeRemoteTest : public RuntimeControllerTest {
 protected:
+    RuntimeRemoteTest()
+    : RuntimeControllerTest(false)
+    {
+    }
+
     RemoteMailbox<std::mutex> box;
     const proximity::Scan* scan = nullptr;
     proximity::Scan clear_scan{};
     bool scan_absent = false;
+    void select_ps4(uint32_t ms = 80) {
+        sample.gamepad_live = true;
+        sample.gamepad_connected = true;
+        sample.gamepad = {};
+        box.set_source(ControlSource::Ps4);
+        cycle(ms);
+        ASSERT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    }
     void cycle(uint32_t ms, bool watchdog = true, bool late = false) {
         const uint32_t us = ms * 1000;
         g_runtime_clock_ms = ms;
@@ -454,9 +477,8 @@ TEST_P(RuntimeOdomFaultTest, StopsRunningAutoBeforePs4CanReplaceItInTheFaultCycl
     odom_faulted();
     EXPECT_EQ(driver.writes, writes);
     cycle(180);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
-    EXPECT_LT(motors.get_commanded_duty(0), 0);
-    EXPECT_EQ(motors.get_commanded_percent(), 100);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Rviz);
+    expect_stopped();
 }
 
 TEST_P(RuntimeOdomFaultTest, ManualKeepsDrivingAndAllowsPs4TakeoverWithSensorFault) {
@@ -472,9 +494,9 @@ TEST_P(RuntimeOdomFaultTest, ManualKeepsDrivingAndAllowsPs4TakeoverWithSensorFau
     sample.gamepad.leftY = -100;
     sample.gamepad.rightTriggerAnalog = 1023;
     cycle(180);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
-    EXPECT_LT(motors.get_commanded_duty(0), 0);
-    EXPECT_EQ(motors.get_commanded_percent(), 100);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Rviz);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
 }
 
 TEST_F(RuntimeRemoteTest, HealthyOdometryAndFreshAutoCommandCannotRearmWithoutNewArm) {
@@ -695,34 +717,34 @@ TEST_F(RuntimeRemoteTest, RetainedScanStaysStaleAfterMicrosWrap) {
 }
 
 TEST_F(RuntimeRemoteTest, FreshScanBlocksPs4MotionTowardObstacle) {
-    drive();
+    select_ps4();
     const proximity::Scan near = obstacle_ahead(0.10f, 150000);
     scan = &near;
     sample.gamepad_live = true;
     sample.gamepad.leftY = 100;  // full forward, towards the obstacle
     cycle(160);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
     expect_stopped();
 }
 
 TEST_F(RuntimeRemoteTest, FreshScanAllowsPs4MotionAwayFromObstacle) {
-    drive();
+    select_ps4();
     const proximity::Scan near = obstacle_ahead(0.10f, 150000);
     scan = &near;
     sample.gamepad_live = true;
     sample.gamepad.leftY = -100;  // reversing away from the obstacle
     cycle(160);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
     EXPECT_LT(motors.get_commanded_duty(0), 0);
 }
 
 TEST_F(RuntimeRemoteTest, StaleScanAllowsPs4RecoveryInManualMode) {
-    drive();
+    select_ps4();
     scan_absent = true;
     sample.gamepad_live = true;
     sample.gamepad.leftY = 100;
     cycle(160);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
     EXPECT_GT(motors.get_commanded_duty(0), 0);
 }
 
@@ -782,9 +804,10 @@ TEST_F(RuntimeRemoteTest, IdlePadAllowsRemoteAndStickTakesOverOnFirstActiveCycle
     sample.gamepad.leftY = -13;
     cycle(160);
     EXPECT_TRUE(runtime.snapshot().ps4_active);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
-    EXPECT_FALSE(runtime.snapshot().remote.armed);
-    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Rviz);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
     sample.gamepad_live = false;
     box.command({5, 180, {.1f, 0, 0}});
     cycle(180);
@@ -792,17 +815,40 @@ TEST_F(RuntimeRemoteTest, IdlePadAllowsRemoteAndStickTakesOverOnFirstActiveCycle
     EXPECT_FALSE(runtime.snapshot().remote.armed);
 }
 
+TEST_F(RuntimeRemoteTest, Ps4SourceNeedsNeutralInputAfterConnectionLoss) {
+    select_ps4();
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(100);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+
+    sample.gamepad_live = false;
+    cycle(120);
+    expect_stopped();
+
+    sample.gamepad_live = true;
+    sample.gamepad_connected = true;
+    cycle(140);  // Reconnection with the stick held does not resume motion.
+    expect_stopped();
+
+    sample.gamepad.leftY = 0;
+    sample.gamepad.rightTriggerAnalog = 0;
+    cycle(160);  // A neutral report clears the recovery latch.
+    expect_stopped();
+
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(180);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+}
+
 TEST_F(RuntimeRemoteTest, RightStickYButtonsAndSmallTriggersCountAsActivity) {
+    select_ps4();
     for (unsigned i = 0; i < 5; ++i) {
         const uint32_t ms = 100 + i * 160;
         sample.gamepad_live = true;
         sample.gamepad = {};
-        box.replace_session(i + 1);
         cycle(ms);
-        box.command({2, ms + 10, {}});
-        box.arm(ms + 10);
-        cycle(ms + 10);
-        ASSERT_TRUE(runtime.snapshot().remote.armed);
         if (i == 0) sample.gamepad.rightY = 13;
         if (i == 1) sample.gamepad.other_button = true;
         if (i == 2) sample.gamepad.circle = true;
@@ -811,7 +857,7 @@ TEST_F(RuntimeRemoteTest, RightStickYButtonsAndSmallTriggersCountAsActivity) {
         cycle(ms + 20);
         EXPECT_TRUE(runtime.snapshot().ps4_active);
         EXPECT_FALSE(runtime.snapshot().remote.armed);
-        EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+        EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
         expect_stopped();
     }
 }
@@ -899,15 +945,25 @@ TEST_F(RuntimeRemoteTest, Ps4EStopRequiresNewPacketBeforeManualDrive) {
     EXPECT_EQ(motors.get_commanded_percent(), 0);
 
     sample.gamepad.cross = false;
-    cycle(200);  // a new non-Cross PS4 report may take over in Manual
+    cycle(200);  // A held stick is not a fresh motion action after STOP.
+    expect_stopped();
+    sample.gamepad.leftY = 0;
+    sample.gamepad.rightTriggerAnalog = 0;
+    cycle(220);  // Neutral PS4 input clears the recovery latch.
+    expect_stopped();
+    box.set_source(ControlSource::Ps4);
+    cycle(240);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(260);
     EXPECT_LT(motors.get_commanded_duty(0), 0);
     EXPECT_EQ(motors.get_commanded_percent(), 100);
 }
 
 TEST_F(RuntimeRemoteTest, DashboardStopRequiresNewPs4PacketBeforeManualDrive) {
+    select_ps4();
     sample.gamepad_live = true;
-    sample.gamepad_connected = true;
-    drive();
     sample.gamepad.leftY = -100;
     sample.gamepad.rightTriggerAnalog = 1023;
     box.stop();
@@ -921,7 +977,15 @@ TEST_F(RuntimeRemoteTest, DashboardStopRequiresNewPs4PacketBeforeManualDrive) {
     EXPECT_EQ(motors.get_commanded_percent(), 0);
 
     sample.gamepad_packet_us = 200000;
-    cycle(200);
+    cycle(200);  // A held stick cannot resume motion after the Dashboard STOP.
+    expect_stopped();
+    sample.gamepad.leftY = 0;
+    sample.gamepad.rightTriggerAnalog = 0;
+    cycle(220);
+    expect_stopped();
+    sample.gamepad.leftY = -100;
+    sample.gamepad.rightTriggerAnalog = 1023;
+    cycle(240);
     EXPECT_LT(motors.get_commanded_duty(0), 0);
     EXPECT_EQ(motors.get_commanded_percent(), 100);
 }
@@ -994,13 +1058,20 @@ TEST_F(RuntimeRemoteTest, BriefDisconnectInvalidatesCrossReleaseHistory) {
     expect_stopped();
 }
 
-TEST_F(RuntimeRemoteTest, CrossInManualKeepsExistingTakeoverAndStickBehavior) {
+TEST_F(RuntimeRemoteTest, Ps4CrossStopsManualAndRequiresNeutralBeforeNewMotion) {
+    select_ps4();
     sample.gamepad_live = true;
-    drive();
     sample.gamepad.cross = true;
     sample.gamepad.leftY = -100;
     cycle(160);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4EStop);
+    expect_stopped();
+    sample.gamepad.cross = false;
+    sample.gamepad.leftY = 0;
+    cycle(180);
+    expect_stopped();
+    sample.gamepad.leftY = -100;
+    cycle(200);
     EXPECT_LT(motors.get_commanded_duty(0), 0);
     EXPECT_TRUE(runtime.snapshot().ps4_active);
 }
@@ -1014,8 +1085,8 @@ TEST_F(RuntimeRemoteTest, StaleAutoCommandGivesThePs4BackAt200Ms) {
     EXPECT_GT(motors.get_commanded_duty(0), 0);
     cycle(340);
     EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
-    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
-    EXPECT_LT(motors.get_commanded_duty(0), 0);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Rviz);
+    expect_stopped();
 }
 
 TEST_F(RuntimeRemoteTest, LateFaultsClearTheAutoLockBeforePublication) {

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Encode and authenticate ORC drive link v3 datagrams."""
+"""Encode and authenticate ORC drive link v4 datagrams."""
 
 from enum import IntEnum
 import hmac
@@ -24,13 +24,14 @@ from typing import NamedTuple
 PORT = 8771
 MAX_DATAGRAM = 256
 TAG_SIZE = 32
-VERSION = 3
+VERSION = 4
 NONCE_SIZE = 16
 DEFAULT_SECRET_FILE = '~/.config/orc_k2/drive_link_secret'
 HEADER = Struct('<4sBBHIIHH')
 WELCOME = Struct('<16sIffHH')
 COMMAND = Struct('<fffB3x')
 STATE = Struct('<IIIBBHffffffHH')
+SOURCE = Struct('<B')
 
 
 class Kind(IntEnum):
@@ -44,6 +45,14 @@ class Kind(IntEnum):
     STATE = 6
     CHALLENGE = 7
     JOIN = 8
+    SET_SOURCE = 9
+
+
+class ControlSource(IntEnum):
+    """Motion authority selected by the firmware."""
+
+    RVIZ = 0
+    PS4 = 1
 
 
 PAYLOAD_SIZES = {
@@ -55,6 +64,7 @@ PAYLOAD_SIZES = {
     Kind.STATE: STATE.size,
     Kind.CHALLENGE: 2 * NONCE_SIZE,
     Kind.JOIN: 2 * NONCE_SIZE,
+    Kind.SET_SOURCE: SOURCE.size,
 }
 
 
@@ -99,6 +109,31 @@ class State(NamedTuple):
     def auto_locked(self) -> bool:
         """Return whether the robot enforced the Auto lock this cycle."""
         return bool(self.flags & 16)
+
+    @property
+    def motion_enabled(self) -> bool:
+        """Return whether the firmware currently permits remote motion."""
+        return bool(self.flags & 8)
+
+    @property
+    def ps4_selected(self) -> bool:
+        """Return the motion source confirmed by firmware."""
+        return bool(self.flags & 32)
+
+    @property
+    def ps4_active(self) -> bool:
+        """Return whether the connected PS4 currently has active input."""
+        return bool(self.flags & 4)
+
+    @property
+    def ps4_receiver_ready(self) -> bool:
+        """Return whether the firmware can read the PS4 receiver."""
+        return bool(self.flags & 64)
+
+    @property
+    def ps4_connected(self) -> bool:
+        """Return whether a fresh PS4 connection is present."""
+        return bool(self.flags & 128)
 
 
 def read_secret(path: str) -> bytes:
