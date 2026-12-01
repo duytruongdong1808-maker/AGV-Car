@@ -1,5 +1,7 @@
 import json
 import socket
+import socketserver
+import sys
 import threading
 import time
 import urllib.error
@@ -79,6 +81,247 @@ class FragmentedHub:
             return b""
 
 
+def wait_for(predicate, timeout=2):
+    deadline = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert predicate()
+
+
+@pytest.fixture
+def robot_server():
+    servers = []
+
+    def start(motor="STOP", control_source="wifi", drop_first=False, require_running=False):
+        class RobotHandler(socketserver.StreamRequestHandler):
+            def handle(self):
+                commands = []
+                self.server.connections.append(commands)
+                connection = len(self.server.connections)
+                try:
+                    while raw := self.rfile.readline():
+                        command = raw.decode("ascii").strip()
+                        commands.append(command)
+                        hello, status = identity()
+                        status.update(motor=self.server.motor, control_source=control_source)
+                        if command in ("hello", "status"):
+                            record = hello if command == "hello" else status
+                            self.wfile.write((json.dumps(record) + "\n").encode())
+                        elif command == "stream ros":
+                            if require_running and self.server.motor != "RUN":
+                                continue
+                            scan = make_scan()
+                            scan.update(target_board="ORC_K2", seq=connection)
+                            payload = (json.dumps(scan) + "\n").encode()
+                            if drop_first and connection == 1:
+                                self.wfile.write(payload[:100])
+                                # Let readline return a fragment before EOF.
+                                time.sleep(0.15)
+                                self.server.dropped.set()
+                                return
+                            self.wfile.write(payload)
+                except (ConnectionError, OSError):
+                    pass  # The bridge may close while a reply is being sent.
+
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), RobotHandler)
+        server.daemon_threads = True
+        server.connections = []
+        server.motor = motor
+        server.dropped = threading.Event()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        servers.append((server, thread))
+        return server
+
+    yield start
+    for server, thread in servers:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_robot_mode_validates_over_tcp_and_reports_wifi_link(robot_server, monkeypatch):
+    from vehicle_lidar import radar
+
+    def no_usb_ports():
+        pytest.fail("Robot mode must not enumerate USB ports")
+
+    monkeypatch.setattr(radar.list_ports, "comports", no_usb_ports)
+    robot = robot_server()
+    hub = ClientHub(0)
+    client = socket.create_connection(hub.server.getsockname(), timeout=2)
+    bridge = RadarBridge(hub)
+    try:
+        assert bridge.snapshot()["link"] == "none"
+        bridge.connect_robot(*robot.server_address)
+        wait_for(lambda: bridge.validated)
+        assert bridge.snapshot()["link"] == "wifi"
+        assert bridge.snapshot()["control_source"] == "wifi"
+        wait_for(lambda: bridge.frames == 1)
+        parser = JsonLineBuffer()
+        messages = []
+        while not messages:
+            chunk = client.recv(17)
+            assert chunk, "Local bridge disconnected before forwarding a scan"
+            messages.extend(parser.feed(chunk))
+        assert json.loads(messages[0])["capture_source"] == "live"
+        assert "stop" not in robot.connections[0]
+    finally:
+        bridge.disconnect()
+        client.close()
+        hub.close()
+    assert bridge.snapshot()["link"] == "none"
+
+
+def test_robot_stream_recovers_after_late_motor_start(robot_server):
+    robot = robot_server(control_source="ps4", require_running=True)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot(*robot.server_address)
+        wait_for(lambda: robot.connections and "stream ros" in robot.connections[0])
+        assert bridge.frames == 0
+        robot.motor = "RUN"
+        wait_for(lambda: bridge.frames == 1, timeout=4)
+        assert len(robot.connections) == 1
+        assert "start" not in robot.connections[0]
+    finally:
+        bridge.disconnect()
+
+
+def test_robot_reconnect_does_not_stop_ps4_owned_run(robot_server):
+    robot = robot_server(motor="RUN", control_source="ps4", drop_first=True)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot(*robot.server_address)
+        wait_for(lambda: len(robot.connections) == 2, timeout=3)
+        wait_for(lambda: bridge.validated and bridge.frames == 1)
+        for commands in robot.connections:
+            assert commands[:2] == ["hello", "status"]
+            assert "stop" not in commands
+        bridge.last_client = time.monotonic() - 5
+        time.sleep(0.2)
+        assert "stop" not in robot.connections[1]
+    finally:
+        bridge.disconnect()
+
+
+@pytest.mark.parametrize("control_source", ["usb", "wifi", "none"])
+def test_robot_reconnect_stops_unowned_run(robot_server, control_source):
+    robot = robot_server(motor="RUN", control_source=control_source, drop_first=True)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot(*robot.server_address)
+        wait_for(lambda: len(robot.connections) == 2, timeout=3)
+        wait_for(lambda: "stop" in robot.connections[1])
+        for commands in robot.connections:
+            assert commands[:2] == ["hello", "status"]
+            assert commands.count("stop") == 1
+    finally:
+        bridge.disconnect()
+
+
+def test_robot_link_drop_mid_line_reconnects(robot_server):
+    robot = robot_server(drop_first=True)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot(*robot.server_address)
+        assert robot.dropped.wait(2)
+        dropped_at = time.monotonic()
+        wait_for(lambda: bool(bridge.error))
+        assert "127.0.0.1" in bridge.error
+        assert not bridge.validated
+        wait_for(lambda: len(robot.connections) == 2, timeout=3)
+        assert time.monotonic() - dropped_at < 3
+        wait_for(lambda: bridge.frames == 1)
+        assert robot.connections[1][:2] == ["hello", "status"]
+        assert bridge.validated and not bridge.error
+        assert bridge.frame_seq == 2
+    finally:
+        bridge.disconnect()
+
+
+def test_unresolvable_robot_host_message(monkeypatch):
+    def unresolved(*_args, **_kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "Name does not resolve")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolved)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot("no-such-host.invalid")
+        wait_for(lambda: bool(bridge.error))
+        assert "no-such-host.invalid" in bridge.error
+        assert "IP address" in bridge.error
+        assert not bridge.connected and not bridge.validated
+    finally:
+        bridge.disconnect()
+
+
+def test_robot_retries_initial_dns_failure_and_recovers(robot_server, monkeypatch):
+    robot = robot_server()
+    resolve = socket.getaddrinfo
+    attempts = []
+
+    def resolve_robot(host, *args, **kwargs):
+        if host == "robot-test.invalid":
+            attempts.append(time.monotonic())
+            if len(attempts) == 1:
+                raise socket.gaierror(socket.EAI_NONAME, "Name does not resolve")
+            host = "127.0.0.1"
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve_robot)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot("robot-test.invalid", robot.server_address[1])
+        wait_for(lambda: bool(bridge.error))
+        wait_for(lambda: bridge.validated, timeout=3)
+        assert len(attempts) == 2
+        assert 1.9 <= attempts[1] - attempts[0] < 3
+        assert not bridge.error
+    finally:
+        bridge.disconnect()
+
+
+def test_robot_disconnect_cancels_reconnect(robot_server):
+    robot = robot_server(drop_first=True)
+    bridge = RadarBridge()
+    bridge.connect_robot(*robot.server_address)
+    assert robot.dropped.wait(2)
+    wait_for(lambda: bool(bridge.error))
+    bridge.disconnect()
+    assert not bridge.thread.is_alive()
+    time.sleep(2.1)
+    assert len(robot.connections) == 1
+
+
+@pytest.mark.parametrize("other", [["--port", "COM1"], ["--replay", "scan.jsonl"]])
+def test_robot_cli_rejects_other_transports(monkeypatch, capsys, other):
+    from vehicle_lidar import radar
+
+    monkeypatch.setattr(sys, "argv", ["radar", "--robot-host", "robot", *other])
+    with pytest.raises(SystemExit) as error:
+        radar.main()
+    assert error.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_robot_cli_connects_to_requested_host_and_port(robot_server, monkeypatch):
+    from vehicle_lidar import radar
+
+    robot = robot_server()
+
+    def serve_until_streaming(_server, poll_interval):
+        wait_for(lambda: robot.connections and "stream ros" in robot.connections[0])
+
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", serve_until_streaming)
+    monkeypatch.setattr(sys, "argv", [
+        "radar", "--robot-host", "127.0.0.1", "--robot-port", str(robot.server_address[1]),
+        "--http-port", "0", "--tcp-port", "0",
+    ])
+    assert radar.main() == 0
+    assert robot.connections[0][:2] == ["hello", "status"]
+
+
 def test_fragmented_v7_usb_handshake_allows_explicit_pid_5_6hz_bench_start(monkeypatch):
     from vehicle_lidar import radar
     device = FragmentedHub()
@@ -93,6 +336,7 @@ def test_fragmented_v7_usb_handshake_allows_explicit_pid_5_6hz_bench_start(monke
         while not bridge.validated and time.monotonic() < deadline:
             time.sleep(0.01)
         assert bridge.validated, bridge.error
+        assert bridge.snapshot()["link"] == "usb"
         assert bridge.snapshot()["last_scan_quality"] is None
         assert bridge.snapshot()["motor_locked"] is False
         assert bridge.snapshot()["target_hz"] == 5.0
@@ -139,7 +383,7 @@ def test_control_revision_lock_message_is_actionable_for_old_firmware(revision):
 
 @pytest.mark.parametrize(
     ("control_source", "legacy_status", "expected_stop_count"),
-    [("ps4", False, 1), ("usb", False, 2), ("none", False, 2),
+    [("ps4", False, 1), ("usb", False, 2), ("wifi", False, 2), ("none", False, 2),
      ("unknown", False, 2), (None, True, 2)],
 )
 def test_reader_idle_timeout_preserves_ps4_owner_but_stops_usb_or_legacy(
@@ -197,7 +441,7 @@ def test_reader_idle_timeout_preserves_ps4_owner_but_stops_usb_or_legacy(
     assert not device.is_open
 
 
-@pytest.mark.parametrize("control_source", ["ps4", "usb"])
+@pytest.mark.parametrize("control_source", ["ps4", "usb", "wifi"])
 def test_snapshot_forwards_control_source(control_source):
     bridge = RadarBridge()
     bridge.status = {"control_source": control_source}
@@ -758,6 +1002,7 @@ def test_replay_dashboard_and_ros_share_same_fanout_without_usb(tmp_path):
         assert all(len(m["ranges_mm"]) == 360 for m in messages)
         snapshot = bridge.snapshot()
         assert snapshot["capture_source"] == "replay"
+        assert snapshot["link"] == "replay"
         assert snapshot["motor_locked"] and snapshot["frames"] >= 3
         assert len(snapshot["points"]) == 359
         assert snapshot["last_scan_quality"] == {

@@ -25,11 +25,12 @@ development commands are documented in `dashboard/README.md`.
 - `test/acceptance_headless.sh` runs the complete static-world drivetrain,
   mapping, localization, navigation, and command-mux acceptance flow.
 - `test/acceptance_dynamic_obstacle.sh` runs the moving-obstacle scenario.
+- `test/acceptance_warehouse.sh` exercises yielding at the warehouse crossing.
+- `test/acceptance_challenge_worlds.sh` covers slalom, a right-angle aisle, and docking.
 - `test/validate_*.sh` and `test/validate_*.py` are focused validators used by
   the acceptance runners.
 - `test/run_*_series.sh` repeats a scenario and records comparable results.
 - `test/probe_runtime_stack.sh` captures ROS graph and runtime diagnostics.
 
 These scripts require Ubuntu 24.04 with ROS 2 Jazzy and a built `ros2_ws`.
-Simulation acceptance is intentionally a manual CI job because it is slower
-than the source, firmware, and package-test checks.
+Run simulation acceptance locally. See the [simulation acceptance matrix](../docs/simulation/mvp-acceptance.md).

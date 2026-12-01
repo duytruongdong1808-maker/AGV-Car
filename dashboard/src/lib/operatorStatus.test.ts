@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RobotTelemetry } from "../types/telemetry";
-import {
-  buildOperatorStatus,
-  describeControlSelection,
-} from "./operatorStatus";
+import { buildOperatorStatus } from "./operatorStatus";
 
 const NOW = 10_000;
 
@@ -37,8 +34,6 @@ function makeTelemetry(
       gyroSampleValid: true,
       heartbeatAlive: true,
     },
-    gesture: null,
-    activeControl: null,
     resources: null,
     motorDuty: [null, null, null, null],
     encoders: { e1Raw: null, e1Delta: null, e2Raw: null, e2Delta: null },
@@ -52,6 +47,7 @@ function makeTelemetry(
       amcl: null,
     },
     navigationState: null,
+    driveMode: null,
     ...overrides,
   };
 }
@@ -191,48 +187,5 @@ describe("buildOperatorStatus", () => {
     expect(moving.robot.label).toBe("Moving");
     expect(moving.robot.detail).toBe("Inferred from ROS odometry");
     expect(moving.robot.tone).toBe("info");
-  });
-
-  it("labels PS4 active only when fresh telemetry confirms the controller", () => {
-    const selectedOffline = describeControlSelection({
-      localControl: true,
-      controlMode: "ps4",
-      fresh: false,
-      ps4Connected: null,
-      armed: false,
-      firmwareConfirmed: false,
-    });
-    const selectedUnknown = describeControlSelection({
-      localControl: true,
-      controlMode: "ps4",
-      fresh: true,
-      ps4Connected: null,
-      armed: false,
-      firmwareConfirmed: false,
-    });
-    const disconnected = describeControlSelection({
-      localControl: true,
-      controlMode: "ps4",
-      fresh: true,
-      ps4Connected: false,
-      armed: false,
-      firmwareConfirmed: false,
-    });
-    const active = describeControlSelection({
-      localControl: true,
-      controlMode: "ps4",
-      fresh: true,
-      ps4Connected: true,
-      armed: false,
-      firmwareConfirmed: false,
-    });
-
-    expect(selectedOffline).toContain("selected");
-    expect(selectedOffline).not.toContain("active");
-    expect(selectedUnknown).toContain("status unknown");
-    expect(selectedUnknown).not.toContain("active");
-    expect(disconnected).toContain("controller not connected");
-    expect(disconnected).not.toContain("active");
-    expect(active).toBe("PS4 control active");
   });
 });

@@ -1,0 +1,87 @@
+name: ROS 2 Jazzy CI
+
+on:
+  push:
+    paths:
+      - 'ros2_ws/**'
+      - '.github/workflows/ros2-jazzy.yml'
+  pull_request:
+    paths:
+      - 'ros2_ws/**'
+      - '.github/workflows/ros2-jazzy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ros2-jazzy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test ROS workspace
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      image: ros:jazzy-ros-base
+      options: --cpus 2 --memory 6g
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install colcon and rosdep
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions python3-rosdep
+
+      - name: Resolve ROS dependencies
+        run: |
+          if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then
+            rosdep init
+          fi
+          rosdep update
+          cd ros2_ws
+          # ament_python is the colcon Python build type, not a rosdep/apt key.
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy \
+            --skip-keys=ament_python -r -y
+
+      - name: Report installed SLAM Toolbox version
+        run: |
+          dpkg-query --show --showformat='ros-jazzy-slam-toolbox: ${Version}\n' ros-jazzy-slam-toolbox
+
+      - name: Build workspace
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          colcon build --symlink-install --parallel-workers 2
+
+      - name: Run package tests
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          source install/setup.bash
+          colcon test --parallel-workers 2 --event-handlers console_direct+
+
+      - name: Report package test results
+        if: always()
+        run: |
+          cd ros2_ws
+          source /opt/ros/jazzy/setup.bash
+          colcon test-result --verbose
+
+      - name: Upload ROS logs and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ros2-jazzy-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ros2_ws/log/**
+            ros2_ws/build/**/test_results/**
+          if-no-files-found: ignore
+          retention-days: 7

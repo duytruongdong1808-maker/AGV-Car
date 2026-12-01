@@ -7,7 +7,7 @@
   margin: 0 auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--map-background);
+  background: var(--surface-solid);
 }
 
 .pose-plot-large {
@@ -61,7 +61,7 @@
 }
 
 .plot-empty-cross {
-  color: var(--line-strong);
+  color: var(--subtle);
   font-size: 22px;
   line-height: 1;
 }
@@ -69,11 +69,6 @@
 .odom-map-viewer {
   display: grid;
   gap: 8px;
-}
-
-.odometry-content {
-  display: grid;
-  gap: 10px;
 }
 
 .pose-detail-layout {
@@ -95,7 +90,7 @@
   height: 150px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  background: var(--surface-solid);
 }
 
 .trend-chart.is-stale {
@@ -131,7 +126,7 @@
   gap: 8px;
   color: var(--subtle);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 /* Motor duty */
@@ -271,7 +266,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  background: var(--surface-solid);
   cursor: grab;
   isolation: isolate;
   touch-action: none;
@@ -295,7 +290,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-solid);
 }
 
 .robot-model-fallback > img {
@@ -312,13 +307,13 @@
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-solid);
 }
 
 .robot-model-fallback-copy > span {
   color: var(--warn);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
 }
 
@@ -330,7 +325,7 @@
 
 .robot-model-fallback-copy small {
   color: var(--subtle);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .robot-model-3d:has(.robot-model-fallback) .robot-camera-controls,
@@ -350,11 +345,11 @@
   gap: 6px;
   padding: 3px 7px;
   border: 1px solid var(--line);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--muted);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: var(--surface-solid);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .robot-model-badge {
@@ -391,7 +386,7 @@
   place-items: center;
   padding: 0;
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--text);
   background: var(--surface-2);
   cursor: pointer;
@@ -399,7 +394,7 @@
   line-height: 1;
 }
 
-.robot-camera-button:hover {
+.robot-camera-button:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -411,7 +406,7 @@
 .robot-model-instructions {
   color: var(--subtle);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
 }
 
@@ -466,7 +461,7 @@
   min-width: 26px;
   padding: 0 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--text);
   background: var(--surface-2);
   cursor: pointer;
@@ -497,7 +492,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: var(--map-background);
+  background: var(--surface-solid);
   cursor: grab;
   touch-action: none;
 }
@@ -527,9 +522,9 @@
   left: 8px;
   padding: 3px 8px;
   border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--warn);
-  background: var(--surface);
+  background: var(--surface-solid);
   font-family: var(--mono);
   font-size: 11px;
 }
@@ -593,8 +588,11 @@
   background: var(--map-unknown);
 }
 
+.map-legend .legend-dot {
+  border-radius: 50%;
+}
+
 .legend-lidar {
-  border-radius: 50% !important;
   background: var(--map-lidar);
 }
 
@@ -608,7 +606,7 @@
   gap: 2px;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 .map-scale i {
@@ -621,7 +619,7 @@
 .map-frame-note {
   color: var(--subtle);
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
 }
 
 @media (max-width: 920px) {

@@ -62,11 +62,11 @@ TEST_F(MecanumKinematicsTest, LeftMotion) {
     TwistCmd twist{0.0f, 1.0f, 0.0f};  // 1 m/s left
     WheelVelocities wheels = kinematics_.inverse_kinematics(twist);
 
-    // Measured left strafe relative to each wheel's verified forward direction.
-    EXPECT_FLOAT_EQ(wheels.v0, 1.0f);
-    EXPECT_FLOAT_EQ(wheels.v1, -1.0f);
-    EXPECT_FLOAT_EQ(wheels.v2, -1.0f);
-    EXPECT_FLOAT_EQ(wheels.v3, 1.0f);
+    // Left strafe (verified 2026-11-20: +vy from the dashboard) is (-,+,+,-).
+    EXPECT_FLOAT_EQ(wheels.v0, -1.0f);
+    EXPECT_FLOAT_EQ(wheels.v1, 1.0f);
+    EXPECT_FLOAT_EQ(wheels.v2, 1.0f);
+    EXPECT_FLOAT_EQ(wheels.v3, -1.0f);
 }
 
 // Test 3: Counter-clockwise rotation (pure wz, no translation)
@@ -89,11 +89,11 @@ TEST_F(MecanumKinematicsTest, DiagonalForwardLeft) {
     TwistCmd twist{1.0f, 1.0f, 0.0f};  // 1 m/s forward-left
     WheelVelocities wheels = kinematics_.inverse_kinematics(twist);
 
-    // Forward-left uses the front-left/rear-right pair on this chassis.
-    EXPECT_FLOAT_EQ(wheels.v0, 2.0f);
-    EXPECT_FLOAT_EQ(wheels.v1, 0.0f);
-    EXPECT_FLOAT_EQ(wheels.v2, 0.0f);
-    EXPECT_FLOAT_EQ(wheels.v3, 2.0f);
+    // Forward-left uses the front-right/rear-left pair on this chassis.
+    EXPECT_FLOAT_EQ(wheels.v0, 0.0f);
+    EXPECT_FLOAT_EQ(wheels.v1, 2.0f);
+    EXPECT_FLOAT_EQ(wheels.v2, 2.0f);
+    EXPECT_FLOAT_EQ(wheels.v3, 0.0f);
 }
 
 // Test 5: Inverse of forward kinematics
@@ -170,23 +170,24 @@ TEST_F(MecanumKinematicsTest, OrcChassisSignPattern) {
         EXPECT_GT(w.v3, 0.0f);
     }
 
-    // Case 2: physical strafe left, vy=+0.30.
+    // Case 2: physical strafe left, vy=+0.30 (verified 2026-11-20 from the
+    // dashboard; the older bench result came through a mis-signed PS4 axis).
     {
         WheelVelocities w = kinematics_.inverse_kinematics({0.0f, 0.30f, 0.0f});
-        EXPECT_GT(w.v0, 0.0f);
-        EXPECT_LT(w.v1, 0.0f);
-        EXPECT_LT(w.v2, 0.0f);
-        EXPECT_GT(w.v3, 0.0f);
+        EXPECT_LT(w.v0, 0.0f);
+        EXPECT_GT(w.v1, 0.0f);
+        EXPECT_GT(w.v2, 0.0f);
+        EXPECT_LT(w.v3, 0.0f);
     }
 
     // Case 3: physical strafe right, vy=-0.30.
     // Exact sign mirror of case 2 -- catches inverted roller handedness.
     {
         WheelVelocities w = kinematics_.inverse_kinematics({0.0f, -0.30f, 0.0f});
-        EXPECT_LT(w.v0, 0.0f);
-        EXPECT_GT(w.v1, 0.0f);
-        EXPECT_GT(w.v2, 0.0f);
-        EXPECT_LT(w.v3, 0.0f);
+        EXPECT_GT(w.v0, 0.0f);
+        EXPECT_LT(w.v1, 0.0f);
+        EXPECT_LT(w.v2, 0.0f);
+        EXPECT_GT(w.v3, 0.0f);
     }
 
     // Case 4: yaw CCW, wz=+0.50. This real chassis uses the opposite
@@ -210,13 +211,13 @@ TEST_F(MecanumKinematicsTest, OrcChassisSignPattern) {
     }
 
     // Case 6: physical forward-left diagonal, vx=vy=0.20.
-    // Front-right/rear-left idle; front-left/rear-right move forward.
+    // Front-left/rear-right idle; front-right/rear-left move forward.
     {
         WheelVelocities w = kinematics_.inverse_kinematics({0.20f, 0.20f, 0.0f});
-        EXPECT_NEAR(w.v1, 0.0f, 1e-6f);
-        EXPECT_NEAR(w.v2, 0.0f, 1e-6f);
-        EXPECT_GT(w.v0, 0.0f);
-        EXPECT_GT(w.v3, 0.0f);
-        EXPECT_FLOAT_EQ(w.v0, w.v3);
+        EXPECT_NEAR(w.v0, 0.0f, 1e-6f);
+        EXPECT_NEAR(w.v3, 0.0f, 1e-6f);
+        EXPECT_GT(w.v1, 0.0f);
+        EXPECT_GT(w.v2, 0.0f);
+        EXPECT_FLOAT_EQ(w.v1, w.v2);
     }
 }

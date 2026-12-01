@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  describeMotion,
   describeMotionForSource,
   motionDirectionState,
   motionDisplayState,
@@ -27,7 +26,7 @@ describe("shared motion direction labels and indicators", () => {
     "classifies %o consistently as %s",
     (velocity, label, forward, reverse, left, right) => {
       const state = motionDirectionState(velocity);
-      expect(describeMotion(velocity)).toBe(label);
+      expect(state.label).toBe(label);
       expect(state).toMatchObject({ forward, reverse, left, right });
     },
   );
@@ -45,13 +44,19 @@ describe("shared motion direction labels and indicators", () => {
   });
 
   it("preserves the strict 0.01 display threshold and treats zero as stationary", () => {
-    expect(describeMotion({ vx: 0.01, vy: -0.01, wz: 0.01 })).toBe(
+    expect(motionDirectionState({ vx: 0.01, vy: -0.01, wz: 0.01 }).label).toBe(
       "Stationary",
     );
-    expect(describeMotion({ vx: 0.0101, vy: 0, wz: 0 })).toBe("Forward");
-    expect(describeMotion({ vx: -0.0101, vy: 0, wz: 0 })).toBe("Reverse");
-    expect(describeMotion({ vx: 0, vy: 0, wz: 0 })).toBe("Stationary");
-    expect(describeMotion(null)).toBe("-");
+    expect(motionDirectionState({ vx: 0.0101, vy: 0, wz: 0 }).label).toBe(
+      "Forward",
+    );
+    expect(motionDirectionState({ vx: -0.0101, vy: 0, wz: 0 }).label).toBe(
+      "Reverse",
+    );
+    expect(motionDirectionState({ vx: 0, vy: 0, wz: 0 }).label).toBe(
+      "Stationary",
+    );
+    expect(motionDirectionState(null).label).toBe("-");
     expect(motionDirectionState(null).available).toBe(false);
   });
 
@@ -63,9 +68,7 @@ describe("shared motion direction labels and indicators", () => {
       wz: -0.3,
     });
     expect(command.vy).toBe(0.4);
-    expect(
-      motionDisplayState(command, "esp32", "commanded"),
-    ).toMatchObject({
+    expect(motionDisplayState(command, "esp32", "commanded")).toMatchObject({
       forward: true,
       reverse: false,
       left: true,
@@ -79,21 +82,15 @@ describe("shared motion direction labels and indicators", () => {
 
   it("describes measured ESP32 lateral velocity as drift and keeps stale data clear", () => {
     expect(
-      motionDisplayState(
-        { vx: 0, vy: -0.2, wz: 0 },
-        "esp32",
-        "measured",
-      ),
+      motionDisplayState({ vx: 0, vy: -0.2, wz: 0 }, "esp32", "measured"),
     ).toMatchObject({
       right: true,
       label: "Lateral drift right (measured)",
       lateralLabel: "lateral drift",
     });
-    expect(
-      describeMotionForSource(null, "ros2", "measured"),
-    ).toBe("Waiting for motion data");
-    expect(
-      motionDisplayState(null, "ros2", "measured").available,
-    ).toBe(false);
+    expect(describeMotionForSource(null, "ros2", "measured")).toBe(
+      "Waiting for motion data",
+    );
+    expect(motionDisplayState(null, "ros2", "measured").available).toBe(false);
   });
 });

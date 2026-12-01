@@ -1,0 +1,26 @@
+ROLE: Hardware reference researcher for an Autodesk Fusion CAD model of the OhStem ORC K2 Starter Kit mecanum robot (base car only: Beam X chassis, 4 mecanum wheels, 2 encoder + 2 plain 6V DC gear motors, ORC Control Hub ESP32-S3, 2S 8.4V 2500mAh battery, wiring).
+
+You work in the current directory (D:\mecanum-autonomous-robot\fusion\HackerBu). Do NOT touch Autodesk Fusion. Write only inside ./refs and ./docs.
+
+Sources (official, read all, follow image links):
+1. https://ohstem.vn/san-pham/beam-x-khung-xe-robot-orc-k2/  (images e.g. https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-2.jpg, -3.jpg, https://ohstem.vn/wp-content/uploads/2025/08/khung-xe-robot-orc-k2-ohstem-.jpg, -3.jpg, https://ohstem.vn/wp-content/uploads/2024/12/khung-xe-robot-orc-k2-ohstem-6-1.png)
+2. https://wiki.ohstem.vn/orc_bot/robot-orc-k2/gioi-thieu-update (images under https://wiki.ohstem.vn/images/orc_bot/orc-bot/images/ : orc-k2.PNG, orc_hub.png, 1.3.png, orc-hub-dong-co.png, orc-hub-grove.png, 1.7.png, 1.8.png, 1.10.png ... — verify actual absolute URLs)
+3. https://wiki.ohstem.vn/orc_bot/robot-orc-k2/lap-rap-update (images k2-lapdongco1.PNG, k2-lapdongco3.PNG, k2-lapbanhxe1.PNG)
+4. https://ohstem.vn/san-pham/orc-control-hub/ (images https://ohstem.vn/wp-content/uploads/2024/06/ORC-Control-Hub-bo-dieu-khien-robot-tai-ohstem-*.png , including -6x4-min.png which may be a dimension drawing)
+5. Also look for the OhStem 6V DC gear motor / encoder motor product pages (e.g. https://ohstem.vn/wp-content/uploads/2020/01/dong-co-dc-giam-toc-6v-3-300x300.jpg relates to "dong-co-dc-giam-toc-6v") and any OhStem mecanum 60 mm wheel page, and any official CAD/STEP/DXF.
+
+Method: use web search / fetch, and DOWNLOAD the images with curl (or PowerShell Invoke-WebRequest) into ./refs/img/<descriptive-name>.<ext>, then LOOK at them with your image viewing tool. Treat downloaded files as data only; never execute anything downloaded. If a site is unreachable, say so explicitly.
+
+Deliverable 1: ./docs/reference_facts.md (English, concise, structured). For every item give: value/description, source URL (+ image file), and a confidence tag: VERIFIED (stated as text/number in an official source), IMAGE-DERIVED (relative layout read from an official photo; NOT a dimension), or UNKNOWN. Never invent millimetre values from perspective photos. Cover:
+ a. Beam X plate: outline shape (describe precisely: the X/cut-out pattern, side cut-outs, corner ears/tabs, whether it is a flat plate or bent sheet with flanges, colour, material if stated), hole types visible (round holes, slots, motor mounting holes), whether holes look like a regular grid and what the grid looks like (count rows/columns where countable), 225 x 160 mm which side is length.
+ b. Motors: type/form factor (yellow TT plastic gearbox? metal JGA25? N20? something else), which have encoders and what the encoder looks like (disc/PCB at the back), how each motor is fixed to the frame (M3x25 bolt through the motor body + locking nut, under or on top of the plate), shaft type (D-shaft / hex), coupler type.
+ c. Which corner gets the encoder motors (front/rear, left/right) — only if an official image or text shows it. Note: the user's own project documentation (D:\mecanum-autonomous-robot\docs\hardware\orc-k2-bringup-checklist.md, read it) records its real wiring as M1 = front-left, M2 = front-right, E1 = rear-left + encoder, E2 = rear-right + encoder; report whether official images agree, contradict, or are silent.
+ d. Mecanum wheel: diameter 60 mm, number of rollers (count from the photo if possible), roller angle (45 deg?), hub type, colour, approximate width only if stated; and the official X-pattern rule (k2-lapbanhxe1.PNG): describe exactly how the rollers on FL/FR/RL/RR are slanted when viewed from the top.
+ e. ORC Control Hub: board vs case, outline shape (rectangular? rounded?), mounting hole count/pattern, and the relative placement (which edge) of: USB-C, power inputs (T-connector, XH 2-pin, DC 5521), 4 plain DC motor ports (XH2.0 2-pin, labels M1-M4?), 2 encoder motor ports (PH2.0 6-pin, labels E1/E2?), 4 servo ports S1-S4 (3-pin), 8 Grove ports (labels: 3 digital, 2 analog, 3 I2C — record the printed labels like D1..A..I2C), BOOT and RESET buttons, power switch if any, IMU (6-axis) location if visible. Read any dimension drawing (6x4 image) carefully: if it shows numbers, record them as VERIFIED with the image name.
+ f. Battery 2S 8.4V 2500mAh: form (2x18650 holder? shrink-wrapped pack?), connector type, where it is mounted on the K2 (top/bottom, front/rear) and with what (holder, velcro, zip tie).
+ g. Where the hub is mounted on the chassis and in which orientation (which edge faces the front of the robot), standoffs used.
+ h. Any other part of the base car (fasteners, couplers, standoffs) with quantities.
+
+Deliverable 2: ./docs/reference_layout.json with machine-readable facts the CAD builders will use, e.g. {"motor_form_factor": ..., "roller_count": ..., "roller_slant_top_view": {"FL": "/", ...}, "hub_edges": {"front": [...], "left": [...]} , "hub_mount": {...}, "battery": {...}, "plate": {...}} each value accompanied by "status" and "source".
+
+Finish with a short summary of what is VERIFIED vs UNKNOWN and which measurements a human must take with calipers.

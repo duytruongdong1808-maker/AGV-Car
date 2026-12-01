@@ -1,0 +1,287 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import ast
+from concurrent.futures import Future
+import json
+import math
+from pathlib import Path
+import sys
+from threading import Lock
+import time
+from types import MethodType, SimpleNamespace
+import unittest
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from vehicle_dashboard_gateway.protocol import ProtocolError, validate_command
+from vehicle_dashboard_gateway.drive_state import DriveStateCache
+from vehicle_dashboard_gateway.operator_session import OperatorSession
+from vehicle_dashboard_gateway import safety
+
+
+GATEWAY_SOURCE = (
+    Path(__file__).resolve().parents[1] / 'vehicle_dashboard_gateway' / 'gateway.py'
+)
+
+
+def unlinked_drive_sample():
+    return {
+        'linked': False, 'armed': False, 'motion_enabled': False,
+        'boot_id': None, 'state_age_s': None,
+    }
+
+
+def stationary_hardware_sample():
+    return {'age_s': 0.1, 'status': {
+        'state': 'ready',
+        'control': {'snapshot_stale': False},
+        'command': {'vx': 0.0, 'vy': 0.0, 'wz': 0.0},
+        'motor_duty': [0.0] * 4,
+        'odometry': {'valid': True, 'vx': 0.0, 'vy': 0.0, 'wz': 0.0},
+    }}
+
+
+def gateway_method(name):
+    tree = ast.parse(GATEWAY_SOURCE.read_text(encoding='utf-8'))
+    gateway = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == 'DashboardGateway'
+    )
+    method = next(
+        node for node in gateway.body
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    )
+    module = ast.Module(
+        body=[ast.parse('from __future__ import annotations').body[0], method],
+        type_ignores=[],
+    )
+    namespace = {'math': math, 'time': time, 'Future': Future}
+    exec(compile(ast.fix_missing_locations(module), str(GATEWAY_SOURCE), 'exec'), namespace)
+    return namespace[name]
+
+
+class ControlSourceCommandTest(unittest.TestCase):
+    def test_source_switch_accepts_only_rviz_or_ps4(self):
+        for source in ('rviz', 'ps4'):
+            try:
+                result = validate_command({
+                    'type': 'set_control_source', 'requestId': 'source-1', 'source': source,
+                })
+            except ProtocolError as error:
+                self.fail(f'valid source request was rejected: {error}')
+            self.assertEqual(result['source'], source)
+        with self.assertRaises(ProtocolError):
+            validate_command({
+                'type': 'set_control_source', 'requestId': 'source-2', 'source': 'auto',
+            })
+
+    def test_drive_state_cache_keeps_actual_source_and_ps4_availability(self):
+        cache = DriveStateCache()
+        sample = {
+            'version': 3, 'linked': True, 'armed': False, 'motion_enabled': False,
+            'auto_locked': False, 'lease_age_ms': 0, 'stop_reason': 'none',
+            'rtt_ms_p95': None, 'loss': 0.0, 'state_age_s': 0.0, 'boot_id': 1,
+            'control_source': 'ps4', 'ps4_receiver_ready': True,
+            'ps4_connected': False, 'ps4_active': False,
+        }
+
+        self.assertTrue(cache.update(json.dumps(sample), 10.0))
+        self.assertEqual(
+            cache.message(10.0)['payload']['control_source'], 'ps4',
+        )
+        self.assertFalse(cache.update(json.dumps(dict(sample, control_source='auto')), 11.0))
+
+    def test_lidar_stop_requires_fresh_stopped_non_auto_state(self):
+        stop_error = getattr(safety, 'lidar_motor_stop_error', None)
+        self.assertTrue(callable(stop_error), 'safe LiDAR stop policy is missing')
+        drive = {
+            'linked': True, 'armed': False, 'motion_enabled': False, 'ps4_active': False,
+        }
+        self.assertIsNone(stop_error(drive, 'manual', 'idle', 'idle'))
+        self.assertTrue(stop_error(drive, 'auto', 'idle', 'idle'))
+        self.assertTrue(stop_error(drive, 'manual', 'navigating', 'idle'))
+        self.assertTrue(stop_error(
+            dict(drive, armed=True), 'manual', 'idle', 'idle',
+        ))
+        self.assertTrue(stop_error(
+            dict(drive, motion_enabled=True), 'manual', 'idle', 'idle',
+        ))
+        self.assertTrue(stop_error(
+            dict(drive, ps4_active=True), 'manual', 'idle', 'idle',
+        ))
+        self.assertTrue(stop_error(None, 'manual', 'idle', 'idle'))
+
+    def test_lidar_stop_uses_confirmed_idle_hardware_when_drive_never_linked(self):
+        stop_error = safety.lidar_motor_stop_error
+        drive = unlinked_drive_sample()
+        hardware = stationary_hardware_sample()
+        self.assertIsNone(stop_error(drive, 'manual', 'idle', 'idle', hardware))
+        self.assertTrue(stop_error(drive, 'auto', 'idle', 'idle', hardware))
+        self.assertTrue(stop_error(dict(drive, boot_id=7), 'manual', 'idle', 'idle', hardware))
+        self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', dict(hardware, age_s=1.0)))
+        hardware['status']['odometry']['vx'] = 0.1
+        self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', hardware))
+
+    def test_handoff_completes_when_drive_never_linked_and_hardware_confirms_idle(self):
+        advance = gateway_method('_advance_operator_release')
+        advance.__globals__['unlinked_drive_is_stationary'] = getattr(
+            safety, 'unlinked_drive_is_stationary', None,
+        )
+        sessions = OperatorSession()
+        lease = sessions.claim('rviz', now=10.0)
+        assert sessions.begin_release('rviz', lease['lease_id'], now=10.1)
+        completion = Future()
+        node = SimpleNamespace(
+            _mode='robot', _operator_sessions=sessions,
+            _operator_release_completion=completion, _operator_release_command_started=True,
+            _operator_release_disarm_ok=None, _operator_release_disarm=None,
+            _operator_release_retry_at=0.0,
+            _drive_state=SimpleNamespace(message=lambda _: {'payload': unlinked_drive_sample()}),
+            _hardware_status=SimpleNamespace(
+                message=lambda _: {'payload': stationary_hardware_sample()}),
+            _drive_control=SimpleNamespace(service_is_ready=lambda: False),
+            _stop_needed=True, _navigation=SimpleNamespace(state='idle'),
+            _goal_handle=None, _motion_pending=set(), _finish_operator_release=lambda _: None,
+        )
+        advance(node, 10.2)
+        assert not completion.done()
+        node._stop_needed = False
+        advance(node, 10.3)
+        assert completion.done() and completion.result() == {}
+        assert sessions.claim('rviz', now=10.4)['granted']
+
+    def test_source_switch_stops_before_canceling_and_disarming(self):
+        calls = []
+        node = SimpleNamespace(
+            _mode='robot',
+            _source_switch=None,
+            _last_source_switch_result={},
+            _drive_state=SimpleNamespace(message=lambda _now: {'payload': {
+                'linked': True, 'control_source': 'ps4',
+                'ps4_receiver_ready': True, 'ps4_connected': True, 'ps4_active': False,
+            }}),
+            drive_mode='auto',
+            _teleop=SimpleNamespace(watchdog=SimpleNamespace(
+                stop=lambda **_: calls.append('stop_watchdog'),
+            )),
+            _velocity_publisher=SimpleNamespace(publish=lambda _msg: calls.append('stop_zero')),
+            _twist=lambda vector: vector,
+            _stop_robot_motion=lambda: calls.append('stop_movement'),
+            _invalidate_mission=lambda *_args, **_kwargs: calls.append('cancel_mission'),
+            _cancel_auto_return_home=lambda *_args: calls.append('cancel_return_home'),
+            _invalidate_exploration=lambda *_args: calls.append('cancel_exploration'),
+            _change_drive_mode=lambda _mode: calls.append('set_manual'),
+        )
+
+        response = gateway_method('_begin_control_source_switch')(
+            node, {'source': 'rviz'}, Future(),
+        )
+
+        self.assertIsNone(response)
+        self.assertEqual(calls, [
+            'stop_watchdog', 'stop_zero', 'stop_movement', 'cancel_mission',
+            'cancel_return_home', 'cancel_exploration', 'set_manual',
+        ])
+
+    def test_source_switch_rejects_unavailable_ps4_telemetry(self):
+        node = SimpleNamespace(
+            _mode='robot',
+            _source_switch=None,
+            _drive_state=SimpleNamespace(message=lambda _now: {'payload': {
+                'linked': True, 'control_source': 'rviz',
+                'ps4_receiver_ready': None, 'ps4_connected': None, 'ps4_active': None,
+            }}),
+        )
+
+        response = gateway_method('_begin_control_source_switch')(
+            node, {'source': 'ps4'}, Future(),
+        )
+
+        self.assertEqual(
+            response['error'], 'fresh firmware PS4 receiver and connection status is required',
+        )
+
+    def test_gateway_waits_for_disarm_and_neutral_ps4_before_authoritative_confirmation(self):
+        disarm_future = Future()
+        source_future = Future()
+        disarm_requests = []
+        source_requests = []
+
+        class Client:
+            def __init__(self, requests, response):
+                self.requests = requests
+                self.response = response
+
+            def service_is_ready(self):
+                return True
+
+            def call_async(self, request):
+                self.requests.append(request)
+                return self.response
+
+        drive = {
+            'linked': True, 'armed': True, 'motion_enabled': True,
+            'ps4_active': True, 'control_source': 'rviz',
+            'stop_reason': 'none',
+        }
+        node = SimpleNamespace(
+            _source_switch={
+                'target': 'ps4', 'completion': Future(), 'stage': 'request_disarm',
+                'deadline': time.monotonic() + 10.0, 'disarm_requested_at': None,
+                'source_requested_at': None, 'service_future': None, 'reason': '',
+            },
+            _last_source_switch_result={'status': 'pending', 'reason': ''},
+            _drive_control=Client(disarm_requests, disarm_future),
+            _drive_source_control=Client(source_requests, source_future),
+            _drive_state=SimpleNamespace(message=lambda _now: {'payload': drive}),
+            _last_seen={'drive_state': time.monotonic()},
+            _lock=Lock(),
+        )
+        supervise = gateway_method('_supervise_control_source_switch')
+        supervise.__globals__['SetBool'] = SimpleNamespace(
+            Request=lambda data: SimpleNamespace(data=data),
+        )
+        node._finish_control_source_switch = MethodType(
+            gateway_method('_finish_control_source_switch'), node,
+        )
+
+        supervise(node)
+        self.assertFalse(disarm_requests[0].data)
+        self.assertEqual(source_requests, [])
+        disarm_future.set_result(SimpleNamespace(success=True, message=''))
+        supervise(node)
+        drive.update(armed=False, motion_enabled=False)
+        node._last_seen['drive_state'] = time.monotonic()
+        supervise(node)
+        self.assertEqual(source_requests, [])
+        drive['ps4_active'] = False
+        node._last_seen['drive_state'] = time.monotonic()
+        supervise(node)
+
+        self.assertTrue(source_requests[0].data)
+        source_future.set_result(SimpleNamespace(success=True, message=''))
+        supervise(node)
+        self.assertFalse(node._source_switch['completion'].done())
+        completion = node._source_switch['completion']
+        drive['control_source'] = 'ps4'
+        node._last_seen['drive_state'] = node._source_switch['source_requested_at'] + 0.1
+        supervise(node)
+        self.assertEqual(node._last_source_switch_result['status'], 'confirmed')
+        self.assertEqual(completion.result(), {})
+
+
+if __name__ == '__main__':
+    unittest.main()

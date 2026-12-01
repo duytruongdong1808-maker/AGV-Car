@@ -1,25 +1,22 @@
-/* Overview */
-.overview-main {
+/* Details */
+.details-group {
   display: grid;
-  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
   gap: var(--gap);
 }
 
-.overview-secondary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: var(--gap);
+.details-group h2 {
+  justify-self: start;
+  padding: 3px 8px;
+  color: var(--muted);
+  background: var(--glass-bg);
+  border-radius: var(--radius-xs);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
-/* Telemetry */
-.telemetry-readings {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--gap);
-}
-
-/* Hardware */
-.hardware-grid {
+.details-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--gap);
@@ -45,32 +42,9 @@
   background: var(--surface-2);
 }
 
-@media (max-width: 1160px) {
-  .overview-main {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 0.8fr);
-  }
-
-  .overview-secondary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .overview-secondary .trend-panel {
-    grid-column: 1 / -1;
-    order: 3;
-  }
-}
-
 @media (max-width: 920px) {
-  .overview-main,
-  .telemetry-readings,
-  .hardware-grid,
+  .details-grid,
   .settings-page {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 720px) {
-  .overview-secondary {
     grid-template-columns: minmax(0, 1fr);
   }
 }

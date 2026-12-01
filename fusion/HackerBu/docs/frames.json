@@ -1,0 +1,152 @@
+{
+  "schema_version": 1,
+  "coordinate_convention": "+X forward, +Y left, +Z up; world-aligned axes; origin at ground centre",
+  "wheel_radius": {
+    "mm": 30.0,
+    "m": 0.03,
+    "status": "VERIFIED",
+    "source": "OhStem nominal Wheel_Diameter / 2; not rolling calibration"
+  },
+  "wheelbase": {
+    "mm": 170.0,
+    "m": 0.17,
+    "status": "REPO_PROFILE",
+    "source": "config/robot/robot_params_real.yaml; not bench measured"
+  },
+  "wheel_track": {
+    "mm": 240.0,
+    "m": 0.24,
+    "status": "REPO_PROFILE",
+    "source": "config/robot/robot_params_real.yaml; not bench measured"
+  },
+  "wheel_axle_centres": {
+    "FL": {
+      "mm": [
+        85.0,
+        120.0,
+        30.0
+      ],
+      "m": [
+        0.085,
+        0.12,
+        0.03
+      ],
+      "status": "REPO_PROFILE",
+      "source": "WHEEL_CENTER anchor; UNVERIFIED_Wheelbase/Track; Wheel_Diameter/2",
+      "frame": "front_left_wheel",
+      "axis_status": {
+        "x": "REPO_PROFILE",
+        "y": "REPO_PROFILE",
+        "z": "VERIFIED"
+      },
+      "note": "Z uses nominal radius resting on ground; installed axle height is a convention."
+    },
+    "FR": {
+      "mm": [
+        85.0,
+        -120.0,
+        30.0
+      ],
+      "m": [
+        0.085,
+        -0.12,
+        0.03
+      ],
+      "status": "REPO_PROFILE",
+      "source": "WHEEL_CENTER anchor; UNVERIFIED_Wheelbase/Track; Wheel_Diameter/2",
+      "frame": "front_right_wheel",
+      "axis_status": {
+        "x": "REPO_PROFILE",
+        "y": "REPO_PROFILE",
+        "z": "VERIFIED"
+      },
+      "note": "Z uses nominal radius resting on ground; installed axle height is a convention."
+    },
+    "RL": {
+      "mm": [
+        -85.0,
+        120.0,
+        30.0
+      ],
+      "m": [
+        -0.085,
+        0.12,
+        0.03
+      ],
+      "status": "REPO_PROFILE",
+      "source": "WHEEL_CENTER anchor; UNVERIFIED_Wheelbase/Track; Wheel_Diameter/2",
+      "frame": "rear_left_wheel",
+      "axis_status": {
+        "x": "REPO_PROFILE",
+        "y": "REPO_PROFILE",
+        "z": "VERIFIED"
+      },
+      "note": "Z uses nominal radius resting on ground; installed axle height is a convention."
+    },
+    "RR": {
+      "mm": [
+        -85.0,
+        -120.0,
+        30.0
+      ],
+      "m": [
+        -0.085,
+        -0.12,
+        0.03
+      ],
+      "status": "REPO_PROFILE",
+      "source": "WHEEL_CENTER anchor; UNVERIFIED_Wheelbase/Track; Wheel_Diameter/2",
+      "frame": "rear_right_wheel",
+      "axis_status": {
+        "x": "REPO_PROFILE",
+        "y": "REPO_PROFILE",
+        "z": "VERIFIED"
+      },
+      "note": "Z uses nominal radius resting on ground; installed axle height is a convention."
+    }
+  },
+  "hub_centre": {
+    "mm": [
+      -10.0,
+      0.0,
+      64.0
+    ],
+    "m": [
+      -0.01,
+      0.0,
+      0.064
+    ],
+    "status": "UNVERIFIED",
+    "source": "params.hub_center (underside) + half hub height; geometric case centre"
+  },
+  "battery_centre": {
+    "mm": [
+      0.0,
+      0.0,
+      34.0
+    ],
+    "m": [
+      0.0,
+      0.0,
+      0.034
+    ],
+    "status": "UNVERIFIED",
+    "source": "params.battery_center; placeholder envelope and mount selection"
+  },
+  "imu": {
+    "mm": [
+      -10.0,
+      0.0,
+      64.0
+    ],
+    "m": [
+      -0.01,
+      0.0,
+      0.064
+    ],
+    "status": "UNVERIFIED",
+    "source": "IMU_CENTER anchor: UNVERIFIED: IMU hidden; hub geometric centre placeholder, not sensor location",
+    "frame": "imu_link",
+    "orientation_status": "UNVERIFIED"
+  }
+}

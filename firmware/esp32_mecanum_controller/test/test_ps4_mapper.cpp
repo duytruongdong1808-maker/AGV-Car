@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include "hardware_map.h"
 #include "teleop/ps4_mapper.h"
 
 namespace {
@@ -31,8 +32,9 @@ TEST_F(Ps4MapperTest, MapsIndependentAxesAndAllowsCombinedTranslationAndYaw) {
 }
 
 TEST_F(Ps4MapperTest, MapsLeftStickHorizontalToStrafing) {
-    const Ps4MapResult left = mapper_.map_with_details(-100, 0, 0);
-    const Ps4MapResult right = mapper_.map_with_details(100, 0, 0);
+    // The receiver reports leftX > 0 with the stick pushed left (2026-11-20).
+    const Ps4MapResult left = mapper_.map_with_details(100, 0, 0);
+    const Ps4MapResult right = mapper_.map_with_details(-100, 0, 0);
 
     EXPECT_EQ(left.direction, Ps4Direction::kStrafeLeft);
     EXPECT_EQ(right.direction, Ps4Direction::kStrafeRight);
@@ -42,7 +44,7 @@ TEST_F(Ps4MapperTest, MapsLeftStickHorizontalToStrafing) {
     const Ps4MapResult turning_right = mapper_.map_with_details(0, 0, 100);
     EXPECT_FLOAT_EQ(turning_left.twist.wz, kMaxYaw);
     EXPECT_FLOAT_EQ(turning_right.twist.wz, -kMaxYaw);
-    const Ps4MapResult combined = mapper_.map_with_details(-100, 100, -100);
+    const Ps4MapResult combined = mapper_.map_with_details(100, 100, -100);
     EXPECT_EQ(combined.direction, Ps4Direction::kMixed);
     EXPECT_NE(combined.twist.vx, 0.0f);
     EXPECT_NE(combined.twist.vy, 0.0f);
@@ -58,10 +60,10 @@ TEST(Ps4MapperDirectionTest, TurnDirectionCanBeInvertedWithOneConfigValue) {
 }
 
 TEST_F(Ps4MapperTest, CapsDiagonalTranslationVectorAtConfiguredLimit) {
-    const Ps4MapResult forward_left = mapper_.map_with_details(-100, 100, 0);
-    const Ps4MapResult forward_right = mapper_.map_with_details(100, 100, 0);
-    const Ps4MapResult rear_left = mapper_.map_with_details(-100, -100, 0);
-    const Ps4MapResult rear_right = mapper_.map_with_details(100, -100, 0);
+    const Ps4MapResult forward_left = mapper_.map_with_details(100, 100, 0);
+    const Ps4MapResult forward_right = mapper_.map_with_details(-100, 100, 0);
+    const Ps4MapResult rear_left = mapper_.map_with_details(100, -100, 0);
+    const Ps4MapResult rear_right = mapper_.map_with_details(-100, -100, 0);
     EXPECT_EQ(forward_left.direction, Ps4Direction::kForwardLeft);
     EXPECT_EQ(forward_right.direction, Ps4Direction::kForwardRight);
     EXPECT_EQ(rear_left.direction, Ps4Direction::kRearLeft);
@@ -100,10 +102,28 @@ TEST_F(Ps4MapperTest, DeadzoneAndSpeedRemainSmooth) {
 }
 
 TEST_F(Ps4MapperTest, ClampsOutOfRangeStickValues) {
-    const Ps4MapResult result = mapper_.map_with_details(-200, 200, -200);
+    const Ps4MapResult result = mapper_.map_with_details(200, 200, -200);
     EXPECT_FLOAT_EQ(result.twist.vx, kMaxLinear / std::sqrt(2.0f));
     EXPECT_FLOAT_EQ(result.twist.vy, kMaxLinear / std::sqrt(2.0f));
     EXPECT_FLOAT_EQ(result.twist.wz, kMaxYaw);
+}
+
+TEST(Ps4MapperBenchTest, HardwareProfileCapsTranslationIncludingDiagonalsAndYaw) {
+    Ps4Mapper mapper{Ps4MapperConfig{
+        static_cast<float>(orc_profile::kTeleopDeadzonePercent),
+        orc_profile::kTeleopMaxLinearMps, orc_profile::kTeleopMaxYawRadps,
+        orc_profile::kTeleopTurnDirection}};
+    for (int x : {-100, -50, 0, 50, 100}) {
+        for (int y : {-100, -50, 0, 50, 100}) {
+            for (int yaw : {-100, 0, 100}) {
+                const TwistCmd twist = mapper.map(x, y, yaw);
+                EXPECT_LE(std::hypot(twist.vx, twist.vy), 0.35f + 1e-6f);
+                EXPECT_LE(std::fabs(twist.wz), 1.20f + 1e-6f);
+            }
+        }
+    }
+    EXPECT_FLOAT_EQ(mapper.map(0, 100, 0).vx, 0.35f);
+    EXPECT_FLOAT_EQ(mapper.map(0, 0, -100).wz, 1.20f);
 }
 
 }  // namespace

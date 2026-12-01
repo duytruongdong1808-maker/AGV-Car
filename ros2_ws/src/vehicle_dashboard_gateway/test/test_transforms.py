@@ -180,9 +180,9 @@ def test_clamp_and_teleop_limits_cover_edges_and_reject_nonfinite() -> None:
     assert clamp(-2.0, -1.0, 1.0) == -1.0
     assert clamp(2.0, -1.0, 1.0) == 1.0
     assert clamp(0.25, -1.0, 1.0) == 0.25
-    assert clamp_teleop(9.0, -9.0, 4.0) == pytest.approx((0.5, -0.4, 1.0))
+    assert clamp_teleop(9.0, -9.0, 4.0) == pytest.approx((0.5, -0.4, 1.2))
     assert DEFAULT_TELEOP_LIMITS.apply(-9.0, 9.0, -4.0) == pytest.approx(
-        (-0.35, 0.4, -1.0)
+        (-0.35, 0.4, -1.2)
     )
     with pytest.raises(ValueError):
         clamp(math.nan, -1.0, 1.0)

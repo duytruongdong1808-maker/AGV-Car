@@ -42,6 +42,7 @@ export DEBIAN_FRONTEND=noninteractive
 "${SUDO[@]}" apt-get install -y \
   ca-certificates \
   curl \
+  gawk \
   git \
   gnupg \
   lsb-release \

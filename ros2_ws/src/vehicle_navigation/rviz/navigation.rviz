@@ -21,8 +21,8 @@ Panels:
         - /LiDAR1
       Splitter Ratio: 0.5
     Tree Height: 620
-  - Class: nav2_rviz_plugins/Navigation 2
-    Name: Navigation 2
+  - Class: vehicle_rviz_control/OperatorPanel
+    Name: ORC K2 Control Center
 Visualization Manager:
   Class: ""
   Name: root
@@ -49,7 +49,7 @@ Visualization Manager:
       Alpha: 1
     - Class: rviz_default_plugins/TF
       Name: TF
-      Enabled: false
+      Enabled: true
       Show Names: true
       Marker Scale: 0.4
     - Class: rviz_default_plugins/LaserScan
@@ -74,6 +74,16 @@ Visualization Manager:
         Durability Policy: Transient Local
         Reliability Policy: Reliable
       Alpha: 0.7
+      Color Scheme: map
+    - Class: rviz_default_plugins/Map
+      Name: Saved Map Preview
+      Enabled: true
+      Topic:
+        Value: /operator/saved_map
+        Depth: 1
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+      Alpha: 0.5
       Color Scheme: map
     - Class: rviz_default_plugins/Map
       Name: Global Costmap
@@ -144,20 +154,23 @@ Visualization Manager:
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Select
     - Class: rviz_default_plugins/SetInitialPose
-      Topic:
-        Value: /initialpose
-    - Class: nav2_rviz_plugins/GoalTool
+      Covariance x: 0.25
+      Covariance y: 0.25
+      Covariance yaw: 0.0685
+      Topic: /operator/map_alignment_pose
+    - Class: vehicle_rviz_control/GuardedNavGoalTool
   Views:
     Current:
-      Class: rviz_default_plugins/Orbit
+      Angle: 0
+      Class: rviz_default_plugins/TopDownOrtho
+      Invert Z Axis: false
       Name: Current View
-      Distance: 12
-      Pitch: 1.0
-      Yaw: 3.14
-      Focal Point:
-        X: 0
-        Y: 0
-        Z: 0
+      Near Clip Distance: 0.01
+      Scale: 20
+      Target Frame: <Fixed Frame>
+      Value: TopDownOrtho (rviz_default_plugins)
+      X: 0
+      Y: 0
     Saved: ~
 Window Geometry:
   Height: 900

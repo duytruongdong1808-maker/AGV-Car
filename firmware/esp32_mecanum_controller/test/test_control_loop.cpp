@@ -18,7 +18,8 @@
 #include <limits>
 
 #include "control_loop/control_loop.h"
-#include "interfaces.h"
+#include "drivers/interfaces.h"
+#include "hardware_map.h"
 #include "mecanum/mecanum.h"
 #include "teleop/ps4_mapper.h"
 
@@ -111,12 +112,14 @@ TEST_F(ControlLoopTest, Ps4DirectionsMatchBenchFeedbackRelativeToForward) {
     const DirectionCase cases[] = {
         {"forward", 0, 100, 0, {1, 1, 1, 1}},
         {"reverse", 0, -100, 0, {-1, -1, -1, -1}},
-        {"left", -100, 0, 0, {1, -1, -1, 1}},
-        {"right", 100, 0, 0, {-1, 1, 1, -1}},
-        {"forward-left", -100, 100, 0, {1, 0, 0, 1}},
-        {"forward-right", 100, 100, 0, {0, 1, 1, 0}},
-        {"reverse-left", -100, -100, 0, {0, -1, -1, 0}},
-        {"reverse-right", 100, -100, 0, {-1, 0, 0, -1}},
+        // The receiver reports leftX > 0 with the stick pushed left. These
+        // duties are unchanged by the 2026-11-20 lateral sign correction.
+        {"right", -100, 0, 0, {1, -1, -1, 1}},
+        {"left", 100, 0, 0, {-1, 1, 1, -1}},
+        {"forward-right", -100, 100, 0, {1, 0, 0, 1}},
+        {"forward-left", 100, 100, 0, {0, 1, 1, 0}},
+        {"reverse-right", -100, -100, 0, {0, -1, -1, 0}},
+        {"reverse-left", 100, -100, 0, {-1, 0, 0, -1}},
         {"yaw-left", 0, 0, -100, {-1, 1, -1, 1}},
         {"yaw-right", 0, 0, 100, {1, -1, 1, -1}},
     };
@@ -166,6 +169,29 @@ TEST_F(ControlLoopTest, FollowsCombinedPs4CommandWithinWheelDutyLimits) {
     EXPECT_NEAR(recovered.vx, mapped.vx * scale, 1e-6f);
     EXPECT_NEAR(recovered.vy, mapped.vy * scale, 1e-6f);
     EXPECT_NEAR(recovered.wz, mapped.wz * scale, 1e-6f);
+}
+
+TEST_F(ControlLoopTest, BenchProfilePreservesRemoteDutyAndCombinedTwistDesaturation) {
+    struct DutyCase {
+        TwistCmd twist;
+        float duties[4];
+    };
+    // Hand-calculated using Lx + Ly = 0.45 and the original 0.35 reference.
+    const DutyCase cases[] = {
+        {{.10f, 0, 0}, {.285714286f, .285714286f, .285714286f, .285714286f}},
+        {{.06f, .08f, .30f}, {-.442857143f, .785714286f, .014285714f, .328571429f}},
+        {{.40f, .30f, 1.20f}, {-.354838710f, 1.0f, .129032258f, .516129032f}},
+    };
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics_, orc_profile::kWheelDutyReferenceMps, true);
+    loop.set_agent_connected(true);
+    for (const auto& input : cases) {
+        loop.on_command(input.twist, 1000);
+        ASSERT_EQ(loop.update(1000), StopReason::kNone);
+        for (int i = 0; i < 4; ++i) {
+            EXPECT_NEAR(motors.get_commanded_duty(i), input.duties[i], 1e-6f);
+        }
+    }
 }
 
 TEST_F(ControlLoopTest, HoldsCommandJustInsideTheLease) {
@@ -437,6 +463,127 @@ TEST(ControlLoopIoFailureTest, FailedFailsafeStopBecomesMotorIoFailure) {
 
     EXPECT_EQ(loop.update(1000), StopReason::kMotorIoFailure);
     EXPECT_EQ(motors.stop_calls, 1);
+}
+
+}  // namespace
+
+namespace {
+
+class DriveTuningTest : public ::testing::Test {
+protected:
+    MecanumKinematics kinematics{0.085f, 0.120f, 0.03f};
+};
+
+TEST(MotorFeedforwardTest, DisabledIsIdentity) {
+    MotorFeedforward ff;
+    EXPECT_FLOAT_EQ(ff.apply(0, 0.29f), 0.29f);
+    EXPECT_FLOAT_EQ(ff.apply(3, -0.5f), -0.5f);
+}
+
+TEST(MotorFeedforwardTest, LiftsSmallDutiesOutOfTheDeadbandAndScalesPerWheel) {
+    MotorFeedforward ff;
+    ff.enabled = true;
+    ff.deadband[0] = 0.2f;
+    ff.gain[1] = 1.1f;
+    EXPECT_FLOAT_EQ(ff.apply(0, 0.0f), 0.0f);           // stop stays stop
+    EXPECT_NEAR(ff.apply(0, 0.25f), 0.2f + 0.8f * 0.25f, 1e-6f);
+    EXPECT_NEAR(ff.apply(0, -0.25f), -(0.2f + 0.8f * 0.25f), 1e-6f);
+    EXPECT_NEAR(ff.apply(1, 0.5f), 0.55f, 1e-6f);
+    EXPECT_FLOAT_EQ(ff.apply(1, 1.0f), 1.0f);           // clamped
+}
+
+TEST(MotorFeedforwardTest, EffectiveSlopeGainCompensatesDifferentDeadbands) {
+    const float slope[4] = {1.0f, 1.5f, 0.8f, 1.2f};
+    const float deadband[4] = {0.10f, 0.20f, 0.05f, 0.15f};
+    float effective_slope[4] = {};
+    float slowest = 1e9f;
+    for (int i = 0; i < 4; ++i) {
+        effective_slope[i] = slope[i] * (1.0f - deadband[i]);
+        if (effective_slope[i] < slowest) slowest = effective_slope[i];
+    }
+
+    MotorFeedforward ff;
+    ff.enabled = true;
+    for (int i = 0; i < 4; ++i) {
+        ff.deadband[i] = deadband[i];
+        ff.gain[i] = slowest / effective_slope[i];
+    }
+    constexpr float command = 0.5f;
+    for (int i = 0; i < 4; ++i) {
+        const float measured_speed = slope[i] * (ff.apply(i, command) - deadband[i]);
+        EXPECT_NEAR(measured_speed, slowest * command, 1e-6f);
+    }
+}
+
+TEST_F(DriveTuningTest, FeedforwardChangesOnlyTheWrittenDuty) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    MotorFeedforward ff;
+    ff.enabled = true;
+    ff.deadband[0] = ff.deadband[1] = ff.deadband[2] = ff.deadband[3] = 0.1f;
+    loop.set_feedforward(ff);
+    loop.set_agent_connected(true);
+    loop.on_command({0.1f, 0, 0}, 1000);
+    ASSERT_EQ(loop.update(1000), StopReason::kNone);
+    const float plain = 0.1f / 0.35f;
+    EXPECT_NEAR(motors.get_commanded_duty(0), 0.1f + 0.9f * plain, 1e-5f);
+}
+
+TEST_F(DriveTuningTest, YawLoopDisabledIgnoresTheGyro) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(0.5f, true);
+    loop.on_command({0.1f, 0, 0}, 1000);
+    loop.update(1000);
+    loop.on_command({0.1f, 0, 0}, 21000);
+    loop.update(21000);
+    EXPECT_NEAR(motors.get_commanded_duty(0), motors.get_commanded_duty(1), 1e-6f);
+}
+
+TEST_F(DriveTuningTest, YawLoopCountersMeasuredDriftWhileDrivingStraight) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_yaw_rate_loop({true, 1.0f, 0.0f, 0.0f, 0.3f});
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(0.1f, true);  // drifting CCW
+    loop.on_command({0.1f, 0, 0}, 1000);
+    loop.update(1000);                        // first cycle: no dt yet
+    loop.on_command({0.1f, 0, 0}, 21000);
+    loop.update(21000);
+    // A CW correction (wz < 0) speeds the left wheels up: v0 = vx - s*wz.
+    EXPECT_GT(motors.get_commanded_duty(0), motors.get_commanded_duty(1));
+}
+
+TEST_F(DriveTuningTest, YawLoopPausesOnInvalidGyroAndWhenStopped) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_yaw_rate_loop({true, 1.0f, 0.0f, 0.0f, 0.3f});
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(0.1f, false);
+    loop.on_command({0.1f, 0, 0}, 1000);
+    loop.update(1000);
+    loop.on_command({0.1f, 0, 0}, 21000);
+    loop.update(21000);
+    EXPECT_NEAR(motors.get_commanded_duty(0), motors.get_commanded_duty(1), 1e-6f);
+    loop.set_measured_yaw_rate(0.1f, true);
+    loop.on_command({0, 0, 0}, 41000);
+    loop.update(41000);
+    EXPECT_FLOAT_EQ(motors.get_commanded_duty(0), 0.0f);  // zero command stays zero
+}
+
+TEST_F(DriveTuningTest, YawCorrectionIsClamped) {
+    FakeMotors motors;
+    ControlLoop loop(motors, kinematics, 0.35f, true);
+    loop.set_yaw_rate_loop({true, 100.0f, 0.0f, 0.0f, 0.3f});
+    loop.set_agent_connected(true);
+    loop.set_measured_yaw_rate(1.0f, true);
+    loop.on_command({0, 0, 0.0001f}, 1000);
+    loop.update(1000);
+    loop.on_command({0, 0, 0.0001f}, 21000);
+    loop.update(21000);
+    const float scale = 0.085f + 0.120f;
+    EXPECT_NEAR(motors.get_commanded_duty(1), scale * (0.0001f - 0.3f) / 0.35f, 1e-4f);
 }
 
 }  // namespace

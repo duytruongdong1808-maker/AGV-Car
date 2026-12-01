@@ -1,0 +1,131 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <world name="mecanum_slalom">
+    <physics name="1ms" type="gz-physics-dartsim">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <scene>
+      <ambient>0.55 0.58 0.62 1</ambient>
+      <grid>false</grid>
+    </scene>
+    <light type="directional" name="sun">
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.95 0.94 0.90 1</diffuse>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <model name="floor">
+      <static>true</static>
+      <link name="floor">
+        <collision name="plane">
+          <geometry><plane><normal>0 0 1</normal><size>30 30</size></plane></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="concrete">
+          <geometry><plane><normal>0 0 1</normal><size>30 30</size></plane></geometry>
+          <material><ambient>0.24 0.29 0.35 1</ambient><diffuse>0.24 0.29 0.35 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="wall_west">
+      <static>true</static>
+      <pose>-1.35 -0.8 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.14 3.34 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.14 3.34 0.76</size></box></geometry>
+          <material><ambient>0.32 0.41 0.50 1</ambient><diffuse>0.32 0.41 0.50 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_east">
+      <static>true</static>
+      <pose>5.65 -0.8 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.14 3.34 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.14 3.34 0.76</size></box></geometry>
+          <material><ambient>0.32 0.41 0.50 1</ambient><diffuse>0.32 0.41 0.50 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_south">
+      <static>true</static>
+      <pose>2.15 -2.4 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>7.14 0.14 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>7.14 0.14 0.76</size></box></geometry>
+          <material><ambient>0.32 0.41 0.50 1</ambient><diffuse>0.32 0.41 0.50 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="wall_north">
+      <static>true</static>
+      <pose>2.15 0.8 0.38 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>7.14 0.14 0.76</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>7.14 0.14 0.76</size></box></geometry>
+          <material><ambient>0.32 0.41 0.50 1</ambient><diffuse>0.32 0.41 0.50 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- The center ray reaches the finish while the robot must weave around each baffle. -->
+    <model name="baffle_south_entry">
+      <static>true</static>
+      <pose>1.25 -1.77 0.35 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.20 1.26 0.70</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.20 1.26 0.70</size></box></geometry>
+          <material><ambient>0.92 0.34 0.10 1</ambient><diffuse>0.92 0.34 0.10 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="baffle_north_middle">
+      <static>true</static>
+      <pose>2.70 0.005 0.35 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.20 1.59 0.70</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.20 1.59 0.70</size></box></geometry>
+          <material><ambient>0.92 0.34 0.10 1</ambient><diffuse>0.92 0.34 0.10 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="baffle_south_exit">
+      <static>true</static>
+      <pose>4.05 -1.77 0.35 0 0 0</pose>
+      <link name="body">
+        <collision name="body"><geometry><box><size>0.20 1.26 0.70</size></box></geometry></collision>
+        <visual name="surface">
+          <geometry><box><size>0.20 1.26 0.70</size></box></geometry>
+          <material><ambient>0.92 0.34 0.10 1</ambient><diffuse>0.92 0.34 0.10 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="finish_marker">
+      <static>true</static>
+      <pose>4.95 -1 0.003 0 0 0</pose>
+      <link name="body">
+        <visual name="surface">
+          <geometry><box><size>0.50 0.70 0.006</size></box></geometry>
+          <material><ambient>0.42 0.76 0.31 1</ambient><diffuse>0.42 0.76 0.31 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

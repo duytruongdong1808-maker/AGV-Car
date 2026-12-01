@@ -30,35 +30,7 @@ export interface OperatorStatusInput {
   now: number;
 }
 
-export interface ControlSelectionInput {
-  localControl: boolean;
-  controlMode: "ps4" | "camera";
-  fresh: boolean;
-  ps4Connected: boolean | null | undefined;
-  armed: boolean;
-  firmwareConfirmed: boolean;
-}
-
 const STALE_AFTER_MS = 1_600;
-
-export function describeControlSelection({
-  localControl,
-  controlMode,
-  fresh,
-  ps4Connected,
-  armed,
-  firmwareConfirmed,
-}: ControlSelectionInput): string {
-  if (!localControl) return "ROS session is read-only";
-  if (controlMode === "camera")
-    return armed && firmwareConfirmed
-      ? "Camera lease active"
-      : "Camera selected · disarmed";
-  if (fresh && ps4Connected === true) return "PS4 control active";
-  if (!fresh) return "PS4 selected · awaiting live confirmation";
-  if (ps4Connected === false) return "PS4 selected · controller not connected";
-  return "PS4 selected · controller status unknown";
-}
 
 function pretty(value: string): string {
   return value

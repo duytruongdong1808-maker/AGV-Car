@@ -22,6 +22,10 @@ constexpr uint8_t kMpu6050Address1 = 0x69;
 constexpr int kM3In1Pin = 5;  // Yolo Uno D2
 constexpr int kM3In2Pin = 4;  // Yolo Uno A3
 
+// M4 follows the LiDAR motor: IN1 HIGH/IN2 LOW while LiDAR runs, both LOW otherwise.
+constexpr int kM4In1Pin = 14;  // Yolo Uno A7
+constexpr int kM4In2Pin = 13;  // Yolo Uno A6
+
 // On this hub the D3/D4 port did not carry GPIO6 (yellow stayed at 0 V while
 // GPIO6 was HIGH); a probe confirmed both D5/D6 wires are live GPIOs.
 constexpr int kLidarRxPin = 9;  // Grove D5/D6 white (D6), UART1 RX; TX is not connected
@@ -39,11 +43,40 @@ constexpr uint8_t kConveyorPort = 0x04;
 constexpr int8_t kConveyorDirection = 1;
 
 constexpr uint32_t kControlLoopFrequencyHz = 50;
+// Hold yaw and re-learn the gyro bias (bounded +/-0.05 rad/s) while both rear
+// encoders are still; see lib/odometry/odometry.h.
+constexpr bool kStandstillGyroCorrection = true;
+// 2S Li-ion/LiPo pack (8.4 V full). Below kBatteryLowV for 2 s: no Auto or
+// return home. Below kBatteryCriticalV for 2 s: remote motion disarms; the PS4
+// operator can still drive.
+constexpr float kBatteryLowV = 7.2f;
+constexpr float kBatteryCriticalV = 6.8f;
+
+// Drive tuning, off until measured on the bench (docs/hardware/drive-tuning.md).
+// Wheel order: front-left, front-right, rear-left, rear-right.
+constexpr bool kMotorFeedforwardEnabled = false;
+constexpr float kMotorFeedforwardGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+constexpr float kMotorFeedforwardDeadband[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+constexpr bool kYawRateLoopEnabled = false;
+constexpr float kYawRateKp = 0.0f;
+constexpr float kYawRateKi = 0.0f;
+constexpr float kYawRateKd = 0.0f;
+constexpr float kYawRateMaxCorrectionRadps = 0.3f;
+// Open-loop wheel duty normalization reference, not a speed limit.
+constexpr float kWheelDutyReferenceMps = 0.35f;
+// Full speed (100 % duty at kWheelDutyReferenceMps); 0.10 m/s stalled the motors.
 constexpr float kTeleopMaxLinearMps = 0.35f;
 constexpr float kTeleopMaxYawRadps = 1.20f;
 constexpr int kTeleopDeadzonePercent = 12;
 // PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
 constexpr int8_t kTeleopTurnDirection = -1;
+
+constexpr float kRemoteMaxLinearMps = 0.35f;
+constexpr float kRemoteMaxYawRadps = 1.20f;
+constexpr float kRemoteMaxLinearAccelMps2 = 0.5f;
+constexpr float kRemoteMaxYawAccelRadps2 = 1.5f;
+constexpr uint16_t kRemoteLeaseStopMs = 200;
+constexpr uint16_t kRemoteLeaseDisarmMs = 1000;
 
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,
 // not vehicle measurements and never unlock the drivetrain or odometry.

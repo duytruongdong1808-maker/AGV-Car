@@ -1,0 +1,38 @@
+[
+  {
+    "src": "/images/logoohstem.png",
+    "alt": "OhStem",
+    "style": "height:32px"
+  },
+  {
+    "src": "/images/orc_bot/orc-bot/images/k2-lapdongco1.PNG",
+    "alt": "Lắp động cơ encoder cho ORC K2",
+    "width": "600",
+    "height": "600",
+    "style": "width:100%;max-width:600px;height:auto;object-fit:contain;border:1px solid #ddd;border-radius:8px;background:#fff;padding:6px"
+  },
+  {
+    "src": "/images/orc_bot/orc-bot/images/k2-lapdongco3.PNG",
+    "alt": "Hoàn thiện cụm động cơ trên khung ORC K2",
+    "width": "600",
+    "height": "600",
+    "style": "width:100%;max-width:600px;height:auto;object-fit:contain;border:1px solid #ddd;border-radius:8px;background:#fff;padding:6px"
+  },
+  {
+    "src": "/images/orc_bot/orc-bot/images/k2-lapbanhxe1.PNG",
+    "alt": "Lưu ý chiều lắp bánh Mecanum ORC K2",
+    "width": "600",
+    "height": "600",
+    "style": "width:100%;max-width:600px;height:auto;object-fit:contain;border:1px solid #ddd;border-radius:8px;background:#fff;padding:6px"
+  },
+  {
+    "src": "/images/logoohstem.png",
+    "alt": "OhStem",
+    "style": "height:28px"
+  },
+  {
+    "src": "/images/logoohstem.png",
+    "alt": "OhStem",
+    "style": "height:48px"
+  }
+]

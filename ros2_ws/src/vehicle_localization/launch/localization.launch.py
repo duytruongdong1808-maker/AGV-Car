@@ -74,6 +74,9 @@ def _start_localization(context, *args, **kwargs):
         LaunchConfiguration('autostart')
     ).lower() == 'true'
     remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+    use_sim_time = context.perform_substitution(
+        LaunchConfiguration('use_sim_time')
+    ).lower() == 'true'
 
     return [
         Node(
@@ -95,6 +98,13 @@ def _start_localization(context, *args, **kwargs):
             name='amcl',
             parameters=[configured_params],
             remappings=remappings,
+            output='screen',
+        ),
+        Node(
+            package='vehicle_localization',
+            executable='localization_guard.py',
+            name='localization_guard',
+            parameters=[{'use_sim_time': use_sim_time}],
             output='screen',
         ),
         Node(

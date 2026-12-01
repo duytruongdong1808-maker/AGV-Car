@@ -50,22 +50,17 @@ export function TelemetryCard({
   );
 }
 
+/** ESP32 only: the ROS gateway reports odometry, not input commands. */
 export function CommandCard({
-  source,
   telemetry,
 }: {
-  source: DataSource;
   telemetry: RobotTelemetry | null;
 }) {
   const command = telemetry?.command;
   return (
     <Panel
-      title={source === "ros2" ? "Control command" : "PS4 command"}
-      subtitle={
-        source === "ros2"
-          ? "The ROS gateway reports measured odometry, not input commands"
-          : "Requested velocity · only when the receiver is live"
-      }
+      title="PS4 command"
+      subtitle="Requested velocity · only when the receiver is live"
       icon="gamepad"
       className="command-panel"
     >

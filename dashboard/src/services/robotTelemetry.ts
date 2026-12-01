@@ -1,6 +1,4 @@
 import type {
-  ActiveControlState,
-  GestureDriveState,
   HardwareResources,
   MemoryPoolResourceUsage,
   OccupancyGrid,
@@ -136,32 +134,6 @@ function lidarFrom(value: unknown): Point2D[] | null {
   return points;
 }
 
-function gestureFrom(value: unknown): GestureDriveState | null {
-  const source = record(value);
-  if (!source) return null;
-  const mode = string(source.mode);
-  return {
-    available: boolean(source.available),
-    mode: mode === "ps4" || mode === "camera" ? mode : null,
-    armed: boolean(source.armed),
-    fingerCount: finite(source.finger_count),
-    vx: finite(source.vx),
-    speedLimitMps: finite(source.speed_limit_mps),
-    leaseMs: finite(source.lease_ms),
-  };
-}
-
-function activeControlFrom(value: unknown): ActiveControlState | null {
-  const source = record(value);
-  if (!source) return null;
-  const name = string(source.source);
-  return {
-    source:
-      name === "ps4" || name === "gesture" || name === "none" ? name : null,
-    vx: finite(source.vx),
-  };
-}
-
 function memoryPoolFrom(value: unknown): MemoryPoolResourceUsage | null {
   const source = record(value);
   if (!source) return null;
@@ -214,8 +186,6 @@ export function normalizeFirmwareStatus(
   const hardwareSource = record(payload.hardware) ?? {};
   const calibration = record(payload.calibration) ?? {};
   const commandSource = record(payload.command) ?? {};
-  const gestureSource = record(payload.gesture);
-  const activeControlSource = record(payload.active_control);
   const odometry = record(payload.odometry) ?? {};
   const encoders = record(payload.encoders) ?? {};
   const imu = record(payload.imu) ?? {};
@@ -245,8 +215,6 @@ export function normalizeFirmwareStatus(
         : null,
     velocity: odomVelocity,
     command,
-    gesture: gestureFrom(gestureSource),
-    activeControl: activeControlFrom(activeControlSource),
     resources: resourcesFrom(payload.resources),
     pose,
     occupancyGrid: null,
@@ -281,6 +249,7 @@ export function normalizeFirmwareStatus(
     },
     rosHealth: emptyRosHealth(),
     navigationState: null,
+    driveMode: null,
   };
 }
 
@@ -331,8 +300,6 @@ export function normalizeRosSnapshot(
     batteryV: null,
     velocity,
     command: null,
-    gesture: null,
-    activeControl: null,
     resources: null,
     pose,
     occupancyGrid,
@@ -368,23 +335,11 @@ export function normalizeRosSnapshot(
       amcl: boolean(health.amcl),
     },
     navigationState: string(navigation.state),
+    driveMode:
+      payload.drive_mode === "manual" || payload.drive_mode === "auto"
+        ? payload.drive_mode
+        : null,
   };
-}
-
-export async function fetchFirmwareStatus(
-  signal: AbortSignal,
-): Promise<RobotTelemetry> {
-  const response = await fetch("/api/robot/status", {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    cache: "no-store",
-    signal,
-  });
-  if (!response.ok) throw new Error(`Robot returned HTTP ${response.status}`);
-  const payload: unknown = await response.json();
-  if (!isFirmwareStatusEnvelope(payload))
-    throw new Error("Robot response is not a firmware status document");
-  return normalizeFirmwareStatus(payload);
 }
 
 /**

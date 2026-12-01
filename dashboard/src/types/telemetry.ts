@@ -1,3 +1,7 @@
+import type { LidarMotorState } from "../lib/lidarMotor";
+import type { DriveState } from "../lib/robotDrive";
+import type { ExplorationState } from "../lib/exploration";
+import type { MapManagerState } from "../lib/mapManager";
 export type DataSource = "esp32" | "ros2";
 
 export interface Velocity {
@@ -36,21 +40,6 @@ export interface HardwareState {
   imuReady: boolean | null;
   gyroSampleValid: boolean | null;
   heartbeatAlive: boolean | null;
-}
-
-export interface GestureDriveState {
-  available: boolean | null;
-  mode: "ps4" | "camera" | null;
-  armed: boolean | null;
-  fingerCount: number | null;
-  vx: number | null;
-  speedLimitMps: number | null;
-  leaseMs: number | null;
-}
-
-export interface ActiveControlState {
-  source: "ps4" | "gesture" | "none" | null;
-  vx: number | null;
 }
 
 export interface RosHealth {
@@ -106,8 +95,6 @@ export interface RobotTelemetry {
   lidarStatus: RosDataStatus;
   odometryStatus: string | null;
   hardware: HardwareState;
-  gesture: GestureDriveState | null;
-  activeControl: ActiveControlState | null;
   resources: HardwareResources | null;
   motorDuty: Array<number | null>;
   encoders: {
@@ -122,6 +109,7 @@ export interface RobotTelemetry {
   };
   rosHealth: RosHealth;
   navigationState: string | null;
+  driveMode: "manual" | "auto" | null;
 }
 
 export interface TrendSample extends Velocity {
@@ -131,11 +119,29 @@ export interface TrendSample extends Velocity {
 export type ConnectionState =
   "connecting" | "connected" | "disconnected" | "stale";
 
+export interface OperatorSessionState {
+  clientId: string;
+  ownerClientId: string | null;
+  ownerPresent: boolean;
+  handoffPending: boolean;
+  ownsControl: boolean;
+}
+
+export type RosSessionMode = "simulation" | "robot";
+
 export interface TelemetryState {
   connection: ConnectionState;
   source: DataSource;
   telemetry: RobotTelemetry | null;
+  hardware?: RobotTelemetry | null;
+  mode?: RosSessionMode;
   history: TrendSample[];
   lastPacketAt: number | null;
   error: string | null;
+  /** ROS sessions only: LiDAR motor state relayed by the gateway. */
+  lidarMotor?: LidarMotorState | null;
+  driveState?: DriveState | null;
+  explorationState?: ExplorationState | null;
+  mapManager?: MapManagerState | null;
+  operatorSession?: OperatorSessionState | null;
 }

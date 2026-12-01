@@ -21,7 +21,7 @@ export interface ModelCameraPose {
 const INITIAL_CAMERA: ModelCameraPose = {
   yaw: 0.62,
   pitch: 0.94,
-  distance: 9,
+  distance: 12,
 };
 
 interface DragState {
@@ -45,7 +45,7 @@ function boundedCamera(camera: ModelCameraPose): ModelCameraPose {
   return {
     yaw: camera.yaw,
     pitch: Math.max(0.45, Math.min(1.36, camera.pitch)),
-    distance: Math.max(7.2, Math.min(13, camera.distance)),
+    distance: Math.max(9.6, Math.min(17, camera.distance)),
   };
 }
 

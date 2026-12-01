@@ -22,8 +22,10 @@ def test_real_laserscan_replay_and_tcp_reconnect(monkeypatch):
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen(2)
-    server.settimeout(8)
+    startup_timeout = 30
+    server.settimeout(startup_timeout)
     port = server.getsockname()[1]
+    connected, reconnected = threading.Event(), threading.Event()
     ready, stop = threading.Event(), threading.Event()
     errors = []
 
@@ -32,8 +34,13 @@ def test_real_laserscan_replay_and_tcp_reconnect(monkeypatch):
             sequence = 1
             for connection in range(2):
                 client, _ = server.accept()
+                if connection == 0:
+                    connected.set()
+                    server.settimeout(8)
+                else:
+                    reconnected.set()
                 with client:
-                    if not ready.wait(6):
+                    if not ready.wait(startup_timeout):
                         return
                     # Old frames must not appear as current scans.
                     stale = prepare_replay_frame(make_scan(), 4242, sequence, 1,
@@ -62,14 +69,22 @@ def test_real_laserscan_replay_and_tcp_reconnect(monkeypatch):
     messages = []
     subscription = node.create_subscription(LaserScan, "/scan", messages.append, qos_profile_sensor_data)
     try:
-        deadline = time.monotonic() + 12
-        while time.monotonic() < deadline:
+        # Finish cold launch and discovery before timing the replay itself.
+        startup_deadline = time.monotonic() + startup_timeout
+        while time.monotonic() < startup_deadline and process.poll() is None:
             rclpy.spin_once(node, timeout_sec=0.05)
-            if node.count_publishers("/scan"):
+            if connected.is_set() and node.count_publishers("/scan"):
                 ready.set()
-            if len(messages) >= 40:
+                break
+        assert ready.is_set(), "LiDAR launch did not connect and advertise /scan"
+
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and not errors:
+            rclpy.spin_once(node, timeout_sec=0.05)
+            if reconnected.is_set() and len(messages) >= 40:
                 break
         assert not errors
+        assert reconnected.is_set(), "LiDAR client did not reconnect"
         assert len(messages) >= 40, "Frames must continue after TCP reconnect"
         for message in messages:
             assert message.header.frame_id == "lidar_link"

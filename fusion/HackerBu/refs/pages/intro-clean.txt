@@ -1,0 +1,1243 @@
+1. Giới thiệu về kit ORC K2 - OhStem Wiki
+Skip to Content
+Wiki
+Trang chủ
+BOARD LẬP TRÌNH
+Yolo:Bit
+LÀM QUEN
+1. Giới thiệu về Yolo:Bit
+2. Hướng dẫn cập nhật firmware (dành cho phiên bản Yolo:Bit version 5)
+3. Thiết lập và cài đặt Driver
+4. Hiển thị thông tin
+5. Làm việc với nút nhấn
+6. Làm việc với loa phát nhạc
+7. Các cảm biến tích hợp
+8. Chân cắm mở rộng
+9. Động cơ Servo
+10. Cài đặt thư viện cho Yolo:Bit
+11. Cài đặt Arduino và Yolo:Bit
+ROVER
+1. Giới thiệu về robot Rover
+2. Hướng dẫn lắp ráp
+3. Cài đặt thư viện
+4. Bài 1: Cùng di chuyển nào
+4. Các chế độ mặc định
+5. Bài 2: Chú ý từng bước đi
+6. Bài 3: Thắp sáng
+7. Bài 4: Trở thành cảnh sát
+8. Bài 5: Đôi mắt tinh tường
+9. Bài 6: Vượt chướng ngại vật
+10. Bài 7: Bám sát mục tiêu
+11. Bài 8: Vết tích để lại
+12. Bài 9: Lần theo dấu vết
+13. Bài 10: Né tránh nguy hiểm
+14. Bài 11: Hoàn trả vật phẩm
+15. Bài 12: Hạ gục tội phạm
+16. Bài 13: Hỗ trợ từ xa
+17. Bài 14: Chỉ huy từ xa
+18. Bài 15: Giao tiếp cùng đồng đội
+19. Bài 16: Lập trình AI - Điều khiển bằng giọng nói
+20. Bài 17: Lập trình AI - Điều khiển bằng cử chỉ
+21 Bài 18: Điều khiển và giám sát robot qua IoT
+Yolo Uno
+LẬP TRÌNH Yolo UNO VỚI OHSTEM APP
+1. Giới thiệu về Yolo UNO
+2. Hướng dẫn cập nhật firmware
+3. Các thao tác với Yolo UNO trên OhStem App
+4. Bật tắt đèn LED trên board
+5. Cài đặt thư viện với Yolo UNO
+AI IOT
+1. Nhận diện hình ảnh bằng OhStem App
+2. Nhận diện hình ảnh bằng Camera AI
+3. Nhận và gửi thông tin lên server IoT
+4. Yolo UNO với nền tảng E-RA IoT-EoH
+CẢM BIẾN
+1. Đèn thông minh
+2. Máy đo nhiệt độ độ ẩm
+3. Vườn thông minh
+4. Thùng rác thông minh
+5. Bật/tắt đèn (tiny RGB) bằng nút nhấn đôi
+6. Cảm biến nước
+7. Cảm biến âm thanh
+8. Relay
+9. Keypad - Bàn phím cảm ứng điện dung
+10. Mắt đọc IR và Remote
+11. Cảm biến lửa
+12. Cảm biến góc MPU6050
+13. Cảm biến góc xoay
+14. Còi báo
+15. Mạch định vị GPS BDS ATGM336H
+16. Module thời gian thực RTC PCF8563 (Real-Time Clock)
+17. Module cảm biến môi trường BMP280
+18. Module IR Blaster (Hồng ngoại phát tín hiệu)
+19. Module truyền nhận không dây LoRa E32 (SX1278)
+20. SHT30 - Cảm biến nhiệt độ và độ ẩm
+21. GUVA-S12SD - Module cảm biến ánh sáng UV
+22. ACD1100 - Module cảm biến CO₂ Nồng Độ Cao
+23. DC01 - Module cảm biến bụi PM2.5 hồng ngoại (UART)
+ĐỘNG CƠ
+1. Quạt thông minh
+2. Servo SG90S 180 độ
+3. Động cơ bước
+4. Mở rộng động cơ DC
+5. Mạch mở rộng Motion Kit
+6. Module servo 8 kênh I2C
+HIỂN THỊ
+1. Đổi màu đèn Tiny RGB
+2. Hiển thị chữ \
+3. Màn hình 4 số LED 7 đoạn
+4. Đèn LED đơn
+5. LED 16x8
+LẬP TRÌNH ARDUINO VỚI Yolo UNO
+1. Hướng Dẫn Cài Đặt Arduino và Yolo UNO
+2. Upload code trong Arduino IDE
+3. Cách thêm thư viện cho Arduino IDE
+4. Cảm biến ánh sáng
+5. Đèn LED tự động
+6. Lập trình PWM với module quạt mini
+7. Đổi màu đèn LED RGB
+8. Đèn thông minh dùng LED RGB
+9. Hiển thị lên màn hình LCD1602
+10. Giám sát và hiển thị nhiệt độ
+11. Quạt tự động
+12. Vườn thông minh
+13. Thùng rác thông minh
+14. Yolo UNO với IoT
+KIT ROBOT
+KIT Robot Giáo dục ORC
+Làm quen với Control Hub
+1. Chương trình đầu tiên
+2. Làm việc với động cơ
+3. Robot di chuyển
+4. Robot điều khiển từ xa bằng Gamepad
+5. Cảm biến góc
+6. Cảm biến khoảng cách
+7. Robot dò line
+Robot ORC K1
+1. Hướng dẫn lắp ráp
+2. Hướng dẫn lập trình
+Robot ORC K2
+1. Giới thiệu về kit ORC K2
+2. Hướng dẫn lắp ráp
+3. Hướng dẫn lập trình
+4. Nâng cấp mở rộng
+Robot ORC K3
+1. Giới thiệu về kit ORC K3
+2. Hướng dẫn lắp ráp
+3. Hướng dẫn lập trình
+4. Nâng cấp mở rộng
+LẬP TRÌNH ORC HUB VỚI PLATFORMIO / ARDUINO
+1. Giới thiệu
+2. Cài đặt môi trường
+3. Cấu hình project
+4. Cấu hình AppConfig
+5. Điều khiển động cơ
+6. Điều khiển servo
+7. Điều khiển bằng tay cầm PS4
+8. Các ví dụ mở rộng
+Robot Rover
+ROVER - KIT LẬP TRÌNH ROBOT ROVER
+1. Giới thiệu về robot Rover
+2. Hướng dẫn lắp ráp
+3. Cài đặt thư viện
+4. Bài 1: Cùng di chuyển nào
+5. Bài 2: Chú ý từng bước đi
+6. Bài 3: Thắp sáng
+7. Bài 4: Trở thành cảnh sát
+8. Bài 5: Đôi mắt tinh tường
+9. Bài 6: Vượt chướng ngại vật
+10. Bài 7: Bám sát mục tiêu
+11. Bài 8: Vết tích để lại
+12. Bài 9: Lần theo dấu vết
+13. Bài 10: Né tránh nguy hiểm
+14. Bài 11: Hoàn trả vật phẩm
+15. Bài 12: Hạ gục tội phạm
+16. Bài 13: Hỗ trợ từ xa
+17. Bài 14: Chỉ huy từ xa
+18. Bài 15: Giao tiếp cùng đồng đội
+19. Bài 16: Lập trình AI - Điều khiển bằng giọng nói
+20. Bài 17: Lập trình AI - Điều khiển bằng cử chỉ
+21. Bài 18: Điều khiển và giám sát robot qua IoT
+ROVER ORC JUNIOR
+1. Hướng dẫn lắp ráp
+2. Hướng dẫn lập trình
+3. Nâng cấp mở rộng
+TAY CẦM ĐIỀU KHIỂN ROBOT
+TAY GẮP 2 BẬC
+MẠCH MỞ RỘNG MOTION KIT
+KIT BẮN BÓNG
+CAMERA AI V2
+CAMERA AI
+ĐẦU NÂNG ROBOT ROVER
+KIT XE TĂNG
+SERVO PACK
+1. Giới thiệu Rover - Servo Pack
+2. Bài 1: Robot Mèo dò đường
+3. Bài 2: Robot Chó vẫy đuôi
+4. Bài 3: Robot nhảy múa
+5. Bài 4: Robot xe ủi
+6. Bài 5: Robot trực thăng
+TAY GẮP ROBOT GRIPPER
+Robot xBot
+XBOT
+1. Làm quen với xBot
+2. Hướng dẫn lắp ráp
+3. Làm quen với phần mềm OhStem App
+4. Hướng dẫn viết chương trình
+5. Bài 1: Cùng di chuyển nào
+6. Bài 2: Nhảy múa cùng xBot
+7. Bài 3: Xử lý thông tin
+8. Bài 4: Robot dò đường
+9. Bài 5: Robot né vật cản
+10. Bài 6: Thử thách nâng cao
+11. Bài 7: Điều khiển từ xa
+12. Nâng cao - Lập trình thi đấu với xBot
+TAY CẦM ĐIỀU KHIỂN ROBOT
+TAY GẮP 2 BẬC
+MẠCH MỞ RỘNG MOTION KIT
+ĐẦU NÂNG FORKLIFT
+BỘ DUMP TRUCK
+ĐẦU GẮP GRIPPER
+INVENTOR
+1. Giới thiệu xBot Inventor Kit
+2. Robot Ếch
+3. Robot bọ ngựa
+4. Robot nhện
+5. Chó vẫy đuôi
+6. Chó lắc đầu
+7. Xe gắp
+8. Xe xúc
+9. Xe nâng
+10. Xe tải
+11. Xe cứu hộ
+BỘ BẮN BÓNG
+Robot xBot Evo
+1. Làm quen với xBot Evo
+2. Hướng dẫn lắp ráp
+3. Kết nối và chương trình đầu tiên
+4. Bài 1: Cùng di chuyển nào
+5. Bài 2: Di chuyển chính xác với cảm biến góc
+6. Bài 3: Robot né vật cản
+7. Bài 4: Robot dò đường
+8. Bài 5: Điều khiển từ xa
+Robot Rio
+1. Giới thiệu Robot Rio
+2. Hướng dẫn sử dụng robot
+3. Kết nối & lập trình với App
+Gamekit
+Gamekit
+1. Giới thiệu GameKit
+2. Hướng dẫn sử dụng GameLab
+3. Nạp code cho GameKit
+4. Đưa nhân vật vào trò chơi
+5. Thiết lập vị trí của nhân vật
+6. Điều khiển hoạt động nhân vật
+7. Bật nảy khi nhân vật gặp tường
+8. Tạo hiệu ứng tuyết rơi
+9. Tạo kỹ năng cho nhân vật
+10. Tạo hiệu ứng xe chạy
+11. Thao tác với nút nhấn
+12. Tạo hiệu ứng chữ chạy trên màn hình
+13. Game: Trò chơi ăn bánh
+14. Game: Bông hoa hạnh phúc
+15. Game: Quả chanh mọng nước
+16. Game: Bắn máy bay
+17. Game: Phá giải mê cung
+18. Game: Bóng rổ
+19. Game: Nhảy thùng
+20. Tiện ích mở rộng
+Các khái niệm trong Game
+KIT LẬP TRÌNH AIoT
+AIoT KIT
+LÀM QUEN VỚI AIOT KIT
+1. Giới thiệu về bộ KIT AIoT
+2. Tìm hiểu mạch mở rộng Yolo:Bit
+3. Trái tim nhấp nháy
+4. Bật tắt đèn bằng nút nhấn trên Yolo:Bit
+5. Đèn thông minh
+6. Điều khiển đèn và quạt từ xa
+7. Hiển thị thông tin lên màn hình LCD
+8. Máy đo nhiệt độ phòng
+9. Quạt thông minh
+10. Hệ thống chống trộm
+11. Mở cửa bằng mật khẩu
+12. Vườn thông minh
+13. Máy rửa tay không chạm
+14. Máy chơi nhạc
+15. Thùng rác thông minh
+16. Bật tắt Relay
+STEM Starter Kit
+CÁC CHỦ ĐỀ
+1. Giới thiệu về Stem Starter Kit
+2. Cài đặt thư viện STEM KIT
+3. Đèn giao thông
+4. Máy rửa tay không chạm
+5. Bãi đậu xe thông minh
+6. Gậy thông minh cho người khiếm thị
+7. Máy cảnh báo khí gas
+8. Đèn học thông minh
+9. Thùng rác thông minh
+10. Cánh cửa thông minh
+11. Chậu cây thông minh
+12. Trò chơi luồn dây
+13. Vòng quay may mắn
+14. Máy bắn đá
+15. Cáp treo
+16. Cuộc đua robot cào cào
+17. Robot điều khiển từ xa
+18. Robot né vật
+19. Robot gắp vật
+20. Thuyền điện
+21. Robot sâu đo
+22. Bàn tay mô phỏng
+23. Robot dò đường
+CityBit - Thành phố Thông minh
+1. Giới thiệu thành phố thông minh City:Bit
+2. Cài đặt thư viện City:Bit
+3. Bài 1: Đèn công cộng thông minh
+4. Bài 2: Bãi đậu xe thông minh
+5. Bài 3: Thùng rác thông minh
+6. Bài 4: Hệ thống cảnh báo tiếng ồn
+7. Bài 5: Hệ thống cảnh báo tốc độ
+8. Bài 6: Đèn giao thông
+9. Bài 7: Hệ thống theo dõi thời tiết và chất lượng không khí
+10. Bài 8: Hệ thống phát hiện ngập nước
+CityBit V2 - Thành phố Thông minh
+1. Giới thiệu thành phố thông minh City:Bit V2
+2. Cài đặt thư viện STEM KIT
+3. Bài 1: Đèn công cộng thông minh
+4. Bài 2: Thùng rác thông minh
+5. Bài 3: Hệ thống cảnh báo tiếng ồn
+6. Bài 4: Hệ thống phát hiện ngập nước
+7. Bài 5: Hệ thống tưới cây tự động
+8. Bài 6: Hệ thống theo dõi thời tiết
+9. Bài 7: Bãi đậu xe thông minh
+10. Bài 8: Đèn giao thông
+HomeBit - Nhà Thông minh
+1. Giới thiệu nhà thông minh Home:Bit
+2. Hướng dẫn lắp ráp Home:Bit
+3. Cài đặt thư viện Home:Bit V3
+4. Bài 1: Điều khiển đèn bằng Remote
+5. Bài 2: Điều chỉnh độ sáng đèn
+6. Bài 3: Hiển thị nhiệt độ
+7. Bài 4: Quạt thông minh
+8. Bài 5: Cảnh báo trộm
+9. Bài 6: Đèn cổng thông minh
+10. Bài 7: Khóa cửa thông minh
+11. Bài 8: Cảnh báo cháy
+12. Bài 9: Cảnh báo động đất
+PlantBit - Nông nghiệp Thông minh
+1. Giới thiệu mô hình trồng cây thông minh Plant:Bit
+2. Hướng dẫn lắp ráp Plant:Bit
+3. Cài đặt thư viện Plant:Bit V2
+4. Bài 1: Hiển thị độ ẩm đất
+5. Bài 2: Cảnh báo khi thiếu nước
+6. Bài 3: Bật tắt máy bơm
+7. Bài 4: Tưới nước tự động
+8. Bài 5: Hiển thị thông tin
+9. Bài 6: Bật tắt đèn LED
+10. Bài 7: Hiển thị độ sáng
+11. Bài 8: Bật tắt đèn tự động
+12. Bài 9: Hiển thị mực nước
+13. Bài 10: Cảnh báo mực nước
+Kit Nhà kính Thông minh
+1. Giới thiệu
+2. Đo nhiệt độ và độ ẩm bên trong nhà kính
+3. Bật quạt tự động dựa trên nhiệt độ
+4. Đo và hiển thị độ sáng của ngôi nhà
+5. Bật tắt đèn tự động dựa trên ánh sáng
+6. Đo và hiển thị độ ẩm của đất
+7. Bật tắt máy bơm tự động
+8. Tổng hợp dự án
+9. Câu hỏi thường gặp
+Kit Nhà Thông minh (Yolo Uno)
+1. Giới thiệu
+2. Bật/Tắt đèn với nút nhấn đôi
+3. Đèn thông minh
+4. Đo và hiển thị nhiệt độ & độ ẩm
+4. Khóa mật khẩu
+5. Quạt thông minh
+6. Cửa thông minh đóng mở bằng thẻ từ
+7. Nhận và gửi thông tin lên server IoT
+7. Cảnh báo khí gas
+8. Đồng hồ thời gian thực
+9. Tổng kết
+10. Câu hỏi thường gặp
+Kit Thành phố Thông minh
+1. Giới thiệu thành phố thông minh với Yolo UNO
+2. Bài 1: Đèn công cộng thông minh
+3. Bài 2: Bãi đậu xe thông minh
+4. Bài 3: Thùng rác thông minh
+5. Bài 4: Hệ thống cảnh báo tốc độ
+6. Bài 5: Đèn giao thông
+7. Bài 6: Hệ thống theo dõi chất lượng không khí và tiếng ồn
+Kit Thùng rác Thông minh
+1. Giới thiệu dự án phân loại rác thải với Yolo UNO
+2. Cấu hình cho camera AI
+3. Thiết lập phát nhạc cho module Sound Player
+4. Thực hiện dự án
+5. Câu hỏi thường gặp
+Kit Trạm giám sát Thông minh
+1. Giới thiệu trạm giám sát thành phố thông minh
+2. Cảm biến áp suất & nhiệt độ BMP280
+3. Cảm biến nhiệt độ & độ ẩm DHT20
+4. Cảm biến tia UV GUVA-S12SD
+5. Cảm biến khí CO2 ACD1100
+6. Cảm biến bụi mịn DC01
+7. Đo tốc độ gió
+8. Tổng hợp trạm giám sát hoàn chỉnh
+THIẾT BỊ MỞ RỘNG
+Cảm biến
+1. Cảm biến nhiệt độ độ ẩm DHT20
+2. Cảm biến nhiệt độ độ ẩm DHT11
+3. Cảm biến độ ẩm đất
+4. Cảm biến độ ẩm đất điện dung
+5. Cảm biến vật cản hồng ngoại
+6. Cảm biến khí gas MQ2
+7. Cảm biến nồng độ cồn MQ3
+8. Cảm biến chất lượng không khí MQ135
+9. Mắt đọc hồng ngoại IR
+10. Cảm biến dò đường 4 mắt
+11. Cảm biến dò đường 2 mắt
+12. Cảm biến màu sắc
+13. Cảm biến siêu âm
+14. Cảm biến âm thanh
+15. Cảm biến góc xoay
+16. Cảm biến ánh sáng
+17. Cảm biến lửa
+18. Cảm biến PIR
+20. Cảm biến chạm
+20. Cảm biến nước
+20. Keypad - Bàn phím cảm ứng điện dung
+22. Cảm biến góc xoay - Rotary Encoder
+23. Mạch Chuyển Đổi ADC 24bit Loadcell HX711
+23. Cảm biến vân tay AS608
+24. Mạch định vị GPS BDS ATGM336H
+25. Mạch thu phát LoRa E32
+26. Cảm biến nhịp tim và oxy trong máu MAX30102:
+27. Cảm biến nhiệt độ DS18B20
+28. Cảm biến nhiệt độ hồng ngoại không tiếp xúc
+29. Cảm biến góc MPU6050
+30. Cảm biến dòng điện INA219
+31. Module RFID NFC 13.56MHz RC522 I2C
+32. Module thời gian thực RTC PCF8563 (Real-Time Clock)
+33. Module IR Blaster (Hồng ngoại phát tín hiệu)
+34. Module cảm biến màu VEML6040
+35. Module cảm biến môi trường BMP280
+Hiển thị
+1. Màn hình 4 số LED 7 đoạn
+2. LED ma trận 16x8
+3. Màn hình LCD 1602
+4. Màn hình Oled 0.96”
+5. Module 4 LED RGB
+6. Đèn LED đơn
+7. LED dây NeoPixel RGB WS2812
+8. Màn hình TFT LCD
+Động cơ
+1. Geek Servo 270 tương thích với Lego
+2. Động cơ Servo SG90S
+3. Động cơ Servo MG90S
+4. Động cơ Servo MG996R
+5. Động cơ quạt mini
+6. Module điều khiển động cơ
+Điều khiển & Đóng ngắt
+1. Máy bơm mini
+2. Module đóng ngắt 2 kênh
+3. Đèn LED màu kích thích cây trồng
+4. Nút nhấn đơn
+5. Công tắc điện tử Relay
+6. Module phát nhạc - Sound Player
+6. Relay 4 kênh
+Board Mở rộng
+1. Bộ điều khiển robot xController
+2. Grove shield - Mạch mở rộng cho Yolo:Bit
+3. Mạch mở rộng cho Arduino UNO
+4. Mạch mở rộng Motion Kit
+5. Module servo 8 kênh I2C
+AI Camera
+1. Camera AI
+2. Camera AI với OhStem App
+3. AI Vision Camera
+1. Giới thiệu & Kết nối
+2. Nhận dạng khuôn mặt
+3. Theo dõi đối tượng
+4. Nhận dạng đối tượng
+5. Theo dõi đường thẳng
+6. Nhận dạng màu sắc
+7. Nhận dạng thẻ (April Tag)
+8. Đọc mã QR
+THI ĐẤU & SỰ KIỆN
+Sa bàn Thi đấu
+ĐỐI KHÁNG
+5. Sa bàn điều khiển robot đối kháng
+GIẢNG DẠY
+1. Giới thiệu
+2. Các nhiệm vụ gợi ý và hướng dẫn
+2. 1. Robot di chuyển và tự dừng trước vạch đen
+2. 5. Robot tự đậu xe vào bãi xe số 3
+2. 3. Robot dò đường
+2. 4. Robot dò đường kết hợp né vật cản
+2. 2. Robot qua đường và tự dừng lại
+2. 6. Robot tìm chỗ trống để đậu xe
+6. Bản đồ dò line phiên bản giảng dạy khổ A0
+KHÁM PHÁ ĐỘNG PHONG NHA
+1. Giới thiệu
+2. Nhiệm vụ 1 - Khám phá động Phong Nha
+3. Sa bàn “Khám phá động Phong Nha”
+3. Nhiệm vụ 2 -  Chinh phục động hang Sơn Đoòng
+4. Nhiệm vụ 3 - Dâng hoa Bác Giáp
+MÊ CUNG
+1. Giới thiệu
+2. Hướng dẫn lập trình
+7. Sa bàn mê cung
+ROBOT BẮN BÓNG
+1. Giới thiệu
+2. Lập trình robot 1 - Tạo bảng điều khiển
+4. Sa bàn robot bắn bóng
+ROBOT CƠ BẢN
+1. Giới thiệu
+2. Nhiệm vụ 1 và 2 - Giao và nhận hàng
+2. Sa bàn robot cơ bản
+3. Nhiệm vụ 3 - Robot tự né vật cản
+Hướng dẫn sử dụng các sa bàn thi đấu
+THÀNH PHỐ XANH
+1. Sa bàn \
+Thi Dau
+Bai Thi 1
+2. 1. Giới thiệu bài thi đấu robot số 1
+2. 2. Sa bàn thi đấu & yêu cầu
+2. 3. Các đối tượng khác trên sa bàn
+2. 4. Thuật toán và chương trình mẫu
+Bai Thi 2
+3. 1. Giới thiệu bài thi đấu robot số 2
+3. 2. Sa bàn thi đấu & yêu cầu
+3. 3. Thuật toán và chương trình mẫu
+Bai Thi 3
+4. 1. Giới thiệu bài thi đấu robot số 3
+4. 2. Sa bàn thi đấu & yêu cầu
+4. 3. Thuật toán và chương trình mẫu
+Bai Thi 4
+5. 1. Giới thiệu bài thi đấu robot số 4
+5. 2. Sa bàn thi đấu & yêu cầu
+5. 3. Thuật toán và chương trình mẫu
+Bai Thi 5
+6. 1. Giới thiệu bài thi đấu robot số 5
+6. 2. Sa bàn thi đấu & yêu cầu
+6. 3. Thuật toán và chương trình mẫu
+Doi Khang
+7. 1. Lập trình tay cầm điều khiển
+7. 2. Lập trình robot xBot với tay cầm điều khiển
+Gioi Thieu
+1. 1. Giới thiệu về thi đấu robot
+1. 2. Các dụng cụ cần thiết
+1. 3. Giới thiệu về chủ đề và các bài thi đấu
+Open Robotics Challenge (ORC)
+Bảng Junior (Dành cho học sinh cấp Tiểu học)
+Bảng Explorer (Dành cho học sinh cấp THCS và THPT)
+Bảng Master (Dành cho học sinh từ cấp THPT và Sinh viên đại học)
+TÀI LIỆU & HỖ TRỢ
+Tài liệu STEM
+1. GIÁO TRÌNH 100+ DỰ ÁN STEM CÙNG YOLO:BIT
+2. GIÁO TRÌNH STEM NÔNG NGHIỆP THÔNG MINH CÙNG YOLO:BIT
+3. GIÁO TRÌNH AI VÀ IOT CHO NHÀ THÔNG MINH
+4. TÀI LIỆU SÁNG CHẾ VÀ LẬP TRÌNH ROBOT VỚI PYTHON
+5. TÀI LIỆU THỰC HÀNH MẠCH ĐIỆN VỚI PHYS:BIT V2
+FAQs
+1. Robot Rover
+1. Rover bật lên nhưng không có tín hiệu hoạt động
+2. Rover tự chạy động cơ khi bật nguồn
+3. Rover không dò được đường line
+4. Ghép nối tay cầm với robot
+5. Chỉnh khớp nâng của tay gắp 2 bậc
+6. Chỉnh đầu gắp robot Rover
+7. Lỗi khi dùng Rover với Motion Kit
+8. Lỗi kết nối đến Yolo:Bit
+9. Lỗi trong quá trình chạy chương trình
+10. Lỗi đơ khi cắm kết nối thiết bị mở rộng
+2. Robot ORC
+1. Mở link chương trình mẫu nhưng không thấy khối lệnh
+2. Robot chạy ngược chiều hoặc 4 bánh không cùng hướng
+3. Báo lỗi ZeroDivisionError: divide by zero
+4. Robot di chuyển bị lệch, không quay được góc chính xác
+5. Các lỗi di chuyển
+6. Các lỗi driver của ORC Hub
+7. Ghép nối tay cầm với robot
+8. Chỉnh đầu gắp robot ORC
+9. Chỉnh đầu nâng robot ORC K2/K3
+10. Lỗi khi dùng ORC với module 8 kênh servo
+11. Báo lỗi IndexError
+3. Yolo:Bit và Module
+1. Máy tính không kết nối với Yolo:Bit
+2. Nạp chương trình nhưng thiết bị không hoạt động
+3. Các mã lỗi thường gặp và cách xử lý
+4. Thao tác OhStem App
+Các thao tác cơ bản với OhStem App
+5. Robot xBot
+1. Lỗi kết nối thiết bị và Remote
+2. Lỗi trong khi hoạt động và di chuyển
+Cửa hàng
+ĐI TỚI CỬA HÀNG
+Light
+Trang chủ
+BOARD LẬP TRÌNH
+Yolo:Bit
+LÀM QUEN
+1. Giới thiệu về Yolo:Bit
+2. Hướng dẫn cập nhật firmware (dành cho phiên bản Yolo:Bit version 5)
+3. Thiết lập và cài đặt Driver
+4. Hiển thị thông tin
+5. Làm việc với nút nhấn
+6. Làm việc với loa phát nhạc
+7. Các cảm biến tích hợp
+8. Chân cắm mở rộng
+9. Động cơ Servo
+10. Cài đặt thư viện cho Yolo:Bit
+11. Cài đặt Arduino và Yolo:Bit
+ROVER
+1. Giới thiệu về robot Rover
+2. Hướng dẫn lắp ráp
+3. Cài đặt thư viện
+4. Bài 1: Cùng di chuyển nào
+4. Các chế độ mặc định
+5. Bài 2: Chú ý từng bước đi
+6. Bài 3: Thắp sáng
+7. Bài 4: Trở thành cảnh sát
+8. Bài 5: Đôi mắt tinh tường
+9. Bài 6: Vượt chướng ngại vật
+10. Bài 7: Bám sát mục tiêu
+11. Bài 8: Vết tích để lại
+12. Bài 9: Lần theo dấu vết
+13. Bài 10: Né tránh nguy hiểm
+14. Bài 11: Hoàn trả vật phẩm
+15. Bài 12: Hạ gục tội phạm
+16. Bài 13: Hỗ trợ từ xa
+17. Bài 14: Chỉ huy từ xa
+18. Bài 15: Giao tiếp cùng đồng đội
+19. Bài 16: Lập trình AI - Điều khiển bằng giọng nói
+20. Bài 17: Lập trình AI - Điều khiển bằng cử chỉ
+21 Bài 18: Điều khiển và giám sát robot qua IoT
+Yolo Uno
+LẬP TRÌNH Yolo UNO VỚI OHSTEM APP
+1. Giới thiệu về Yolo UNO
+2. Hướng dẫn cập nhật firmware
+3. Các thao tác với Yolo UNO trên OhStem App
+4. Bật tắt đèn LED trên board
+5. Cài đặt thư viện với Yolo UNO
+AI IOT
+1. Nhận diện hình ảnh bằng OhStem App
+2. Nhận diện hình ảnh bằng Camera AI
+3. Nhận và gửi thông tin lên server IoT
+4. Yolo UNO với nền tảng E-RA IoT-EoH
+CẢM BIẾN
+1. Đèn thông minh
+2. Máy đo nhiệt độ độ ẩm
+3. Vườn thông minh
+4. Thùng rác thông minh
+5. Bật/tắt đèn (tiny RGB) bằng nút nhấn đôi
+6. Cảm biến nước
+7. Cảm biến âm thanh
+8. Relay
+9. Keypad - Bàn phím cảm ứng điện dung
+10. Mắt đọc IR và Remote
+11. Cảm biến lửa
+12. Cảm biến góc MPU6050
+13. Cảm biến góc xoay
+14. Còi báo
+15. Mạch định vị GPS BDS ATGM336H
+16. Module thời gian thực RTC PCF8563 (Real-Time Clock)
+17. Module cảm biến môi trường BMP280
+18. Module IR Blaster (Hồng ngoại phát tín hiệu)
+19. Module truyền nhận không dây LoRa E32 (SX1278)
+20. SHT30 - Cảm biến nhiệt độ và độ ẩm
+21. GUVA-S12SD - Module cảm biến ánh sáng UV
+22. ACD1100 - Module cảm biến CO₂ Nồng Độ Cao
+23. DC01 - Module cảm biến bụi PM2.5 hồng ngoại (UART)
+ĐỘNG CƠ
+1. Quạt thông minh
+2. Servo SG90S 180 độ
+3. Động cơ bước
+4. Mở rộng động cơ DC
+5. Mạch mở rộng Motion Kit
+6. Module servo 8 kênh I2C
+HIỂN THỊ
+1. Đổi màu đèn Tiny RGB
+2. Hiển thị chữ \
+3. Màn hình 4 số LED 7 đoạn
+4. Đèn LED đơn
+5. LED 16x8
+LẬP TRÌNH ARDUINO VỚI Yolo UNO
+1. Hướng Dẫn Cài Đặt Arduino và Yolo UNO
+2. Upload code trong Arduino IDE
+3. Cách thêm thư viện cho Arduino IDE
+4. Cảm biến ánh sáng
+5. Đèn LED tự động
+6. Lập trình PWM với module quạt mini
+7. Đổi màu đèn LED RGB
+8. Đèn thông minh dùng LED RGB
+9. Hiển thị lên màn hình LCD1602
+10. Giám sát và hiển thị nhiệt độ
+11. Quạt tự động
+12. Vườn thông minh
+13. Thùng rác thông minh
+14. Yolo UNO với IoT
+KIT ROBOT
+KIT Robot Giáo dục ORC
+Làm quen với Control Hub
+1. Chương trình đầu tiên
+2. Làm việc với động cơ
+3. Robot di chuyển
+4. Robot điều khiển từ xa bằng Gamepad
+5. Cảm biến góc
+6. Cảm biến khoảng cách
+7. Robot dò line
+Robot ORC K1
+1. Hướng dẫn lắp ráp
+2. Hướng dẫn lập trình
+Robot ORC K2
+1. Giới thiệu về kit ORC K2
+2. Hướng dẫn lắp ráp
+3. Hướng dẫn lập trình
+4. Nâng cấp mở rộng
+Robot ORC K3
+1. Giới thiệu về kit ORC K3
+2. Hướng dẫn lắp ráp
+3. Hướng dẫn lập trình
+4. Nâng cấp mở rộng
+LẬP TRÌNH ORC HUB VỚI PLATFORMIO / ARDUINO
+1. Giới thiệu
+2. Cài đặt môi trường
+3. Cấu hình project
+4. Cấu hình AppConfig
+5. Điều khiển động cơ
+6. Điều khiển servo
+7. Điều khiển bằng tay cầm PS4
+8. Các ví dụ mở rộng
+Robot Rover
+ROVER - KIT LẬP TRÌNH ROBOT ROVER
+1. Giới thiệu về robot Rover
+2. Hướng dẫn lắp ráp
+3. Cài đặt thư viện
+4. Bài 1: Cùng di chuyển nào
+5. Bài 2: Chú ý từng bước đi
+6. Bài 3: Thắp sáng
+7. Bài 4: Trở thành cảnh sát
+8. Bài 5: Đôi mắt tinh tường
+9. Bài 6: Vượt chướng ngại vật
+10. Bài 7: Bám sát mục tiêu
+11. Bài 8: Vết tích để lại
+12. Bài 9: Lần theo dấu vết
+13. Bài 10: Né tránh nguy hiểm
+14. Bài 11: Hoàn trả vật phẩm
+15. Bài 12: Hạ gục tội phạm
+16. Bài 13: Hỗ trợ từ xa
+17. Bài 14: Chỉ huy từ xa
+18. Bài 15: Giao tiếp cùng đồng đội
+19. Bài 16: Lập trình AI - Điều khiển bằng giọng nói
+20. Bài 17: Lập trình AI - Điều khiển bằng cử chỉ
+21. Bài 18: Điều khiển và giám sát robot qua IoT
+ROVER ORC JUNIOR
+1. Hướng dẫn lắp ráp
+2. Hướng dẫn lập trình
+3. Nâng cấp mở rộng
+TAY CẦM ĐIỀU KHIỂN ROBOT
+TAY GẮP 2 BẬC
+MẠCH MỞ RỘNG MOTION KIT
+KIT BẮN BÓNG
+CAMERA AI V2
+CAMERA AI
+ĐẦU NÂNG ROBOT ROVER
+KIT XE TĂNG
+SERVO PACK
+1. Giới thiệu Rover - Servo Pack
+2. Bài 1: Robot Mèo dò đường
+3. Bài 2: Robot Chó vẫy đuôi
+4. Bài 3: Robot nhảy múa
+5. Bài 4: Robot xe ủi
+6. Bài 5: Robot trực thăng
+TAY GẮP ROBOT GRIPPER
+Robot xBot
+XBOT
+1. Làm quen với xBot
+2. Hướng dẫn lắp ráp
+3. Làm quen với phần mềm OhStem App
+4. Hướng dẫn viết chương trình
+5. Bài 1: Cùng di chuyển nào
+6. Bài 2: Nhảy múa cùng xBot
+7. Bài 3: Xử lý thông tin
+8. Bài 4: Robot dò đường
+9. Bài 5: Robot né vật cản
+10. Bài 6: Thử thách nâng cao
+11. Bài 7: Điều khiển từ xa
+12. Nâng cao - Lập trình thi đấu với xBot
+TAY CẦM ĐIỀU KHIỂN ROBOT
+TAY GẮP 2 BẬC
+MẠCH MỞ RỘNG MOTION KIT
+ĐẦU NÂNG FORKLIFT
+BỘ DUMP TRUCK
+ĐẦU GẮP GRIPPER
+INVENTOR
+1. Giới thiệu xBot Inventor Kit
+2. Robot Ếch
+3. Robot bọ ngựa
+4. Robot nhện
+5. Chó vẫy đuôi
+6. Chó lắc đầu
+7. Xe gắp
+8. Xe xúc
+9. Xe nâng
+10. Xe tải
+11. Xe cứu hộ
+BỘ BẮN BÓNG
+Robot xBot Evo
+1. Làm quen với xBot Evo
+2. Hướng dẫn lắp ráp
+3. Kết nối và chương trình đầu tiên
+4. Bài 1: Cùng di chuyển nào
+5. Bài 2: Di chuyển chính xác với cảm biến góc
+6. Bài 3: Robot né vật cản
+7. Bài 4: Robot dò đường
+8. Bài 5: Điều khiển từ xa
+Robot Rio
+1. Giới thiệu Robot Rio
+2. Hướng dẫn sử dụng robot
+3. Kết nối & lập trình với App
+Gamekit
+Gamekit
+1. Giới thiệu GameKit
+2. Hướng dẫn sử dụng GameLab
+3. Nạp code cho GameKit
+4. Đưa nhân vật vào trò chơi
+5. Thiết lập vị trí của nhân vật
+6. Điều khiển hoạt động nhân vật
+7. Bật nảy khi nhân vật gặp tường
+8. Tạo hiệu ứng tuyết rơi
+9. Tạo kỹ năng cho nhân vật
+10. Tạo hiệu ứng xe chạy
+11. Thao tác với nút nhấn
+12. Tạo hiệu ứng chữ chạy trên màn hình
+13. Game: Trò chơi ăn bánh
+14. Game: Bông hoa hạnh phúc
+15. Game: Quả chanh mọng nước
+16. Game: Bắn máy bay
+17. Game: Phá giải mê cung
+18. Game: Bóng rổ
+19. Game: Nhảy thùng
+20. Tiện ích mở rộng
+Các khái niệm trong Game
+KIT LẬP TRÌNH AIoT
+AIoT KIT
+LÀM QUEN VỚI AIOT KIT
+1. Giới thiệu về bộ KIT AIoT
+2. Tìm hiểu mạch mở rộng Yolo:Bit
+3. Trái tim nhấp nháy
+4. Bật tắt đèn bằng nút nhấn trên Yolo:Bit
+5. Đèn thông minh
+6. Điều khiển đèn và quạt từ xa
+7. Hiển thị thông tin lên màn hình LCD
+8. Máy đo nhiệt độ phòng
+9. Quạt thông minh
+10. Hệ thống chống trộm
+11. Mở cửa bằng mật khẩu
+12. Vườn thông minh
+13. Máy rửa tay không chạm
+14. Máy chơi nhạc
+15. Thùng rác thông minh
+16. Bật tắt Relay
+STEM Starter Kit
+CÁC CHỦ ĐỀ
+1. Giới thiệu về Stem Starter Kit
+2. Cài đặt thư viện STEM KIT
+3. Đèn giao thông
+4. Máy rửa tay không chạm
+5. Bãi đậu xe thông minh
+6. Gậy thông minh cho người khiếm thị
+7. Máy cảnh báo khí gas
+8. Đèn học thông minh
+9. Thùng rác thông minh
+10. Cánh cửa thông minh
+11. Chậu cây thông minh
+12. Trò chơi luồn dây
+13. Vòng quay may mắn
+14. Máy bắn đá
+15. Cáp treo
+16. Cuộc đua robot cào cào
+17. Robot điều khiển từ xa
+18. Robot né vật
+19. Robot gắp vật
+20. Thuyền điện
+21. Robot sâu đo
+22. Bàn tay mô phỏng
+23. Robot dò đường
+CityBit - Thành phố Thông minh
+1. Giới thiệu thành phố thông minh City:Bit
+2. Cài đặt thư viện City:Bit
+3. Bài 1: Đèn công cộng thông minh
+4. Bài 2: Bãi đậu xe thông minh
+5. Bài 3: Thùng rác thông minh
+6. Bài 4: Hệ thống cảnh báo tiếng ồn
+7. Bài 5: Hệ thống cảnh báo tốc độ
+8. Bài 6: Đèn giao thông
+9. Bài 7: Hệ thống theo dõi thời tiết và chất lượng không khí
+10. Bài 8: Hệ thống phát hiện ngập nước
+CityBit V2 - Thành phố Thông minh
+1. Giới thiệu thành phố thông minh City:Bit V2
+2. Cài đặt thư viện STEM KIT
+3. Bài 1: Đèn công cộng thông minh
+4. Bài 2: Thùng rác thông minh
+5. Bài 3: Hệ thống cảnh báo tiếng ồn
+6. Bài 4: Hệ thống phát hiện ngập nước
+7. Bài 5: Hệ thống tưới cây tự động
+8. Bài 6: Hệ thống theo dõi thời tiết
+9. Bài 7: Bãi đậu xe thông minh
+10. Bài 8: Đèn giao thông
+HomeBit - Nhà Thông minh
+1. Giới thiệu nhà thông minh Home:Bit
+2. Hướng dẫn lắp ráp Home:Bit
+3. Cài đặt thư viện Home:Bit V3
+4. Bài 1: Điều khiển đèn bằng Remote
+5. Bài 2: Điều chỉnh độ sáng đèn
+6. Bài 3: Hiển thị nhiệt độ
+7. Bài 4: Quạt thông minh
+8. Bài 5: Cảnh báo trộm
+9. Bài 6: Đèn cổng thông minh
+10. Bài 7: Khóa cửa thông minh
+11. Bài 8: Cảnh báo cháy
+12. Bài 9: Cảnh báo động đất
+PlantBit - Nông nghiệp Thông minh
+1. Giới thiệu mô hình trồng cây thông minh Plant:Bit
+2. Hướng dẫn lắp ráp Plant:Bit
+3. Cài đặt thư viện Plant:Bit V2
+4. Bài 1: Hiển thị độ ẩm đất
+5. Bài 2: Cảnh báo khi thiếu nước
+6. Bài 3: Bật tắt máy bơm
+7. Bài 4: Tưới nước tự động
+8. Bài 5: Hiển thị thông tin
+9. Bài 6: Bật tắt đèn LED
+10. Bài 7: Hiển thị độ sáng
+11. Bài 8: Bật tắt đèn tự động
+12. Bài 9: Hiển thị mực nước
+13. Bài 10: Cảnh báo mực nước
+Kit Nhà kính Thông minh
+1. Giới thiệu
+2. Đo nhiệt độ và độ ẩm bên trong nhà kính
+3. Bật quạt tự động dựa trên nhiệt độ
+4. Đo và hiển thị độ sáng của ngôi nhà
+5. Bật tắt đèn tự động dựa trên ánh sáng
+6. Đo và hiển thị độ ẩm của đất
+7. Bật tắt máy bơm tự động
+8. Tổng hợp dự án
+9. Câu hỏi thường gặp
+Kit Nhà Thông minh (Yolo Uno)
+1. Giới thiệu
+2. Bật/Tắt đèn với nút nhấn đôi
+3. Đèn thông minh
+4. Đo và hiển thị nhiệt độ & độ ẩm
+4. Khóa mật khẩu
+5. Quạt thông minh
+6. Cửa thông minh đóng mở bằng thẻ từ
+7. Nhận và gửi thông tin lên server IoT
+7. Cảnh báo khí gas
+8. Đồng hồ thời gian thực
+9. Tổng kết
+10. Câu hỏi thường gặp
+Kit Thành phố Thông minh
+1. Giới thiệu thành phố thông minh với Yolo UNO
+2. Bài 1: Đèn công cộng thông minh
+3. Bài 2: Bãi đậu xe thông minh
+4. Bài 3: Thùng rác thông minh
+5. Bài 4: Hệ thống cảnh báo tốc độ
+6. Bài 5: Đèn giao thông
+7. Bài 6: Hệ thống theo dõi chất lượng không khí và tiếng ồn
+Kit Thùng rác Thông minh
+1. Giới thiệu dự án phân loại rác thải với Yolo UNO
+2. Cấu hình cho camera AI
+3. Thiết lập phát nhạc cho module Sound Player
+4. Thực hiện dự án
+5. Câu hỏi thường gặp
+Kit Trạm giám sát Thông minh
+1. Giới thiệu trạm giám sát thành phố thông minh
+2. Cảm biến áp suất & nhiệt độ BMP280
+3. Cảm biến nhiệt độ & độ ẩm DHT20
+4. Cảm biến tia UV GUVA-S12SD
+5. Cảm biến khí CO2 ACD1100
+6. Cảm biến bụi mịn DC01
+7. Đo tốc độ gió
+8. Tổng hợp trạm giám sát hoàn chỉnh
+THIẾT BỊ MỞ RỘNG
+Cảm biến
+1. Cảm biến nhiệt độ độ ẩm DHT20
+2. Cảm biến nhiệt độ độ ẩm DHT11
+3. Cảm biến độ ẩm đất
+4. Cảm biến độ ẩm đất điện dung
+5. Cảm biến vật cản hồng ngoại
+6. Cảm biến khí gas MQ2
+7. Cảm biến nồng độ cồn MQ3
+8. Cảm biến chất lượng không khí MQ135
+9. Mắt đọc hồng ngoại IR
+10. Cảm biến dò đường 4 mắt
+11. Cảm biến dò đường 2 mắt
+12. Cảm biến màu sắc
+13. Cảm biến siêu âm
+14. Cảm biến âm thanh
+15. Cảm biến góc xoay
+16. Cảm biến ánh sáng
+17. Cảm biến lửa
+18. Cảm biến PIR
+20. Cảm biến chạm
+20. Cảm biến nước
+20. Keypad - Bàn phím cảm ứng điện dung
+22. Cảm biến góc xoay - Rotary Encoder
+23. Mạch Chuyển Đổi ADC 24bit Loadcell HX711
+23. Cảm biến vân tay AS608
+24. Mạch định vị GPS BDS ATGM336H
+25. Mạch thu phát LoRa E32
+26. Cảm biến nhịp tim và oxy trong máu MAX30102:
+27. Cảm biến nhiệt độ DS18B20
+28. Cảm biến nhiệt độ hồng ngoại không tiếp xúc
+29. Cảm biến góc MPU6050
+30. Cảm biến dòng điện INA219
+31. Module RFID NFC 13.56MHz RC522 I2C
+32. Module thời gian thực RTC PCF8563 (Real-Time Clock)
+33. Module IR Blaster (Hồng ngoại phát tín hiệu)
+34. Module cảm biến màu VEML6040
+35. Module cảm biến môi trường BMP280
+Hiển thị
+1. Màn hình 4 số LED 7 đoạn
+2. LED ma trận 16x8
+3. Màn hình LCD 1602
+4. Màn hình Oled 0.96”
+5. Module 4 LED RGB
+6. Đèn LED đơn
+7. LED dây NeoPixel RGB WS2812
+8. Màn hình TFT LCD
+Động cơ
+1. Geek Servo 270 tương thích với Lego
+2. Động cơ Servo SG90S
+3. Động cơ Servo MG90S
+4. Động cơ Servo MG996R
+5. Động cơ quạt mini
+6. Module điều khiển động cơ
+Điều khiển & Đóng ngắt
+1. Máy bơm mini
+2. Module đóng ngắt 2 kênh
+3. Đèn LED màu kích thích cây trồng
+4. Nút nhấn đơn
+5. Công tắc điện tử Relay
+6. Module phát nhạc - Sound Player
+6. Relay 4 kênh
+Board Mở rộng
+1. Bộ điều khiển robot xController
+2. Grove shield - Mạch mở rộng cho Yolo:Bit
+3. Mạch mở rộng cho Arduino UNO
+4. Mạch mở rộng Motion Kit
+5. Module servo 8 kênh I2C
+AI Camera
+1. Camera AI
+2. Camera AI với OhStem App
+3. AI Vision Camera
+1. Giới thiệu & Kết nối
+2. Nhận dạng khuôn mặt
+3. Theo dõi đối tượng
+4. Nhận dạng đối tượng
+5. Theo dõi đường thẳng
+6. Nhận dạng màu sắc
+7. Nhận dạng thẻ (April Tag)
+8. Đọc mã QR
+THI ĐẤU & SỰ KIỆN
+Sa bàn Thi đấu
+ĐỐI KHÁNG
+5. Sa bàn điều khiển robot đối kháng
+GIẢNG DẠY
+1. Giới thiệu
+2. Các nhiệm vụ gợi ý và hướng dẫn
+2. 1. Robot di chuyển và tự dừng trước vạch đen
+2. 5. Robot tự đậu xe vào bãi xe số 3
+2. 3. Robot dò đường
+2. 4. Robot dò đường kết hợp né vật cản
+2. 2. Robot qua đường và tự dừng lại
+2. 6. Robot tìm chỗ trống để đậu xe
+6. Bản đồ dò line phiên bản giảng dạy khổ A0
+KHÁM PHÁ ĐỘNG PHONG NHA
+1. Giới thiệu
+2. Nhiệm vụ 1 - Khám phá động Phong Nha
+3. Sa bàn “Khám phá động Phong Nha”
+3. Nhiệm vụ 2 -  Chinh phục động hang Sơn Đoòng
+4. Nhiệm vụ 3 - Dâng hoa Bác Giáp
+MÊ CUNG
+1. Giới thiệu
+2. Hướng dẫn lập trình
+7. Sa bàn mê cung
+ROBOT BẮN BÓNG
+1. Giới thiệu
+2. Lập trình robot 1 - Tạo bảng điều khiển
+4. Sa bàn robot bắn bóng
+ROBOT CƠ BẢN
+1. Giới thiệu
+2. Nhiệm vụ 1 và 2 - Giao và nhận hàng
+2. Sa bàn robot cơ bản
+3. Nhiệm vụ 3 - Robot tự né vật cản
+Hướng dẫn sử dụng các sa bàn thi đấu
+THÀNH PHỐ XANH
+1. Sa bàn \
+Thi Dau
+Bai Thi 1
+2. 1. Giới thiệu bài thi đấu robot số 1
+2. 2. Sa bàn thi đấu & yêu cầu
+2. 3. Các đối tượng khác trên sa bàn
+2. 4. Thuật toán và chương trình mẫu
+Bai Thi 2
+3. 1. Giới thiệu bài thi đấu robot số 2
+3. 2. Sa bàn thi đấu & yêu cầu
+3. 3. Thuật toán và chương trình mẫu
+Bai Thi 3
+4. 1. Giới thiệu bài thi đấu robot số 3
+4. 2. Sa bàn thi đấu & yêu cầu
+4. 3. Thuật toán và chương trình mẫu
+Bai Thi 4
+5. 1. Giới thiệu bài thi đấu robot số 4
+5. 2. Sa bàn thi đấu & yêu cầu
+5. 3. Thuật toán và chương trình mẫu
+Bai Thi 5
+6. 1. Giới thiệu bài thi đấu robot số 5
+6. 2. Sa bàn thi đấu & yêu cầu
+6. 3. Thuật toán và chương trình mẫu
+Doi Khang
+7. 1. Lập trình tay cầm điều khiển
+7. 2. Lập trình robot xBot với tay cầm điều khiển
+Gioi Thieu
+1. 1. Giới thiệu về thi đấu robot
+1. 2. Các dụng cụ cần thiết
+1. 3. Giới thiệu về chủ đề và các bài thi đấu
+Open Robotics Challenge (ORC)
+Bảng Junior (Dành cho học sinh cấp Tiểu học)
+Bảng Explorer (Dành cho học sinh cấp THCS và THPT)
+Bảng Master (Dành cho học sinh từ cấp THPT và Sinh viên đại học)
+TÀI LIỆU & HỖ TRỢ
+Tài liệu STEM
+1. GIÁO TRÌNH 100+ DỰ ÁN STEM CÙNG YOLO:BIT
+2. GIÁO TRÌNH STEM NÔNG NGHIỆP THÔNG MINH CÙNG YOLO:BIT
+3. GIÁO TRÌNH AI VÀ IOT CHO NHÀ THÔNG MINH
+4. TÀI LIỆU SÁNG CHẾ VÀ LẬP TRÌNH ROBOT VỚI PYTHON
+5. TÀI LIỆU THỰC HÀNH MẠCH ĐIỆN VỚI PHYS:BIT V2
+FAQs
+1. Robot Rover
+1. Rover bật lên nhưng không có tín hiệu hoạt động
+2. Rover tự chạy động cơ khi bật nguồn
+3. Rover không dò được đường line
+4. Ghép nối tay cầm với robot
+5. Chỉnh khớp nâng của tay gắp 2 bậc
+6. Chỉnh đầu gắp robot Rover
+7. Lỗi khi dùng Rover với Motion Kit
+8. Lỗi kết nối đến Yolo:Bit
+9. Lỗi trong quá trình chạy chương trình
+10. Lỗi đơ khi cắm kết nối thiết bị mở rộng
+2. Robot ORC
+1. Mở link chương trình mẫu nhưng không thấy khối lệnh
+2. Robot chạy ngược chiều hoặc 4 bánh không cùng hướng
+3. Báo lỗi ZeroDivisionError: divide by zero
+4. Robot di chuyển bị lệch, không quay được góc chính xác
+5. Các lỗi di chuyển
+6. Các lỗi driver của ORC Hub
+7. Ghép nối tay cầm với robot
+8. Chỉnh đầu gắp robot ORC
+9. Chỉnh đầu nâng robot ORC K2/K3
+10. Lỗi khi dùng ORC với module 8 kênh servo
+11. Báo lỗi IndexError
+3. Yolo:Bit và Module
+1. Máy tính không kết nối với Yolo:Bit
+2. Nạp chương trình nhưng thiết bị không hoạt động
+3. Các mã lỗi thường gặp và cách xử lý
+4. Thao tác OhStem App
+Các thao tác cơ bản với OhStem App
+5. Robot xBot
+1. Lỗi kết nối thiết bị và Remote
+2. Lỗi trong khi hoạt động và di chuyển
+Cửa hàng
+ĐI TỚI CỬA HÀNG
+Light
+Mục lục
+1. Bộ kit Robot ORC K2
+2. Thành phần chính của robot
+2.1. Mạch điều khiển
+2.2. Cơ khí và động cơ
+2.3. Cảm biến
+2.4. Nguồn điện
+3. Thư viện Robotics Open Platform
+Scroll to top
+KIT Robot Giáo dục ORC
+Robot ORC K2
+1. Giới thiệu về kit ORC K2
+Copy page
+1. Giới thiệu về kit ORC K2
+Tài liệu này là chuỗi bài hướng dẫn giúp bạn làm quen, lắp ráp và lập trình robot ORC. Toàn bộ các bài phía sau vẫn giữ cùng lộ trình thực hành như bộ tài liệu ORC gốc, để bạn có thể bắt đầu nhanh với khối lệnh, Python hoặc Arduino C rồi tiếp tục mở rộng robot theo nhu cầu học tập và thi đấu.
+1. Bộ kit Robot ORC K2
+Robot ORC K2
+là phiên bản phù hợp cho học sinh từ THCS trở lên, phục vụ dạy học và thi đấu Robotics. Với kích thước gọn gàng, cách lắp ráp đơn giản và bộ động cơ DC, servo được tối ưu riêng, K2 giúp người học nhanh chóng làm quen với robot, dễ triển khai bài học và vẫn đủ linh hoạt cho nhiều nhiệm vụ thực hành, sáng tạo và thi đấu.
+Điểm mạnh của ORC K2 là giúp người học tiếp cận Robotics theo hướng thực hành: tự lắp ráp khung kim loại chuẩn hóa, làm quen với cơ cấu di chuyển đa hướng, lập trình cảm biến và phát triển các bài toán điều khiển robot từ cơ bản đến nâng cao.
+Sau khi lắp ráp theo hướng dẫn, bạn sẽ có một robot 4 bánh Mecanum có thể di chuyển đa hướng, gắp thả vật thể và tiếp tục nâng cấp thêm các cơ cấu khác.
+2. Thành phần chính của robot
+2.1. Mạch điều khiển
+Robot ORC K2 sử dụng
+ORC Control Hub
+làm bộ điều khiển trung tâm. Đây là bo mạch do OhStem thiết kế cho giáo dục Robotics, hỗ trợ lập trình bằng khối lệnh, Python và Arduino C, đồng thời hỗ trợ cả kết nối USB lẫn Bluetooth.
+Bo mạch dùng vi điều khiển ESP32-S3, cho hiệu năng xử lý tốt, tích hợp Wi-Fi 2.4 GHz và Bluetooth LE. ORC Control Hub hỗ trợ nhiều cổng kết nối để bạn dễ dàng gắn thêm cảm biến, động cơ và các cơ cấu mở rộng.
+Trên ORC Control Hub có
+8 cổng Grove
+và khả năng điều khiển tối đa
+10 động cơ
+, phù hợp cho cả robot cơ bản lẫn những mô hình thi đấu cần thêm cơ cấu nâng cao.
+2 động cơ DC có encoder
+4 động cơ DC thường
+4 động cơ servo
+Các cổng Grove giúp việc kết nối cảm biến trở nên nhanh và an toàn hơn, giảm lỗi cắm nhầm dây trong quá trình học và thử nghiệm.
+2.2. Cơ khí và động cơ
+ORC K2 được lắp từ các thanh kim loại chuẩn hóa nên dễ lắp, dễ thay đổi thiết kế và phù hợp để học sinh sáng tạo nhiều cơ cấu robot khác nhau. Bộ kit đi kèm các động cơ phù hợp với kích thước nhỏ gọn của robot, giúp cân bằng giữa độ bền, khả năng điều khiển và mức độ dễ tiếp cận cho người mới.
+Trong các bài học của bộ tài liệu này, robot sử dụng chủ yếu hai nhóm động cơ:
+Động cơ DC
+cho hệ di chuyển
+Động cơ servo
+cho các cơ cấu gắp, nâng hoặc thao tác chính xác
+ORC K2 đi kèm:
+2 động cơ DC 6V có encoder
+2 động cơ DC 6V không encoder
+2 động cơ servo công suất cao
+4 bánh Mecanum đa hướng cỡ 60 mm
+Nhờ cấu hình này, ORC K2 rất phù hợp để học cách điều khiển robot di chuyển chính xác, gắp vật và thực hiện các nhiệm vụ thi đấu ở quy mô vừa.
+2.3. Cảm biến
+Robot ORC K2 tích hợp và hỗ trợ nhiều cảm biến quen thuộc trong Robotics để bạn xây dựng các bài toán điều khiển thực tế:
+Cảm biến dò line 4 kênh
+Cảm biến góc xoay 6 trục
+Cảm biến khoảng cách
+Module nút nhấn đôi
+Các cảm biến này giúp robot nhận biết môi trường, giữ hướng di chuyển, phát hiện vật cản và phản hồi theo chương trình bạn lập trình.
+2.4. Nguồn điện
+ORC K2 sử dụng
+pin sạc 2S 8.4V 2500mAh
+. Mức điện áp này phù hợp với kích thước và hệ động cơ của K2, giúp robot hoạt động ổn định trong quá trình học tập và thi đấu.
+Khi sử dụng pin cho robot, bạn vẫn nên chú ý:
+Sạc đúng bộ sạc đi kèm
+Kiểm tra dây nguồn trước khi vận hành
+Ngắt nguồn khi không sử dụng
+Tránh để pin cạn quá sâu hoặc va đập mạnh
+3. Thư viện Robotics Open Platform
+Khi làm các dự án Robotics, chúng ta thường phải xử lý nhiều bài toán nền tảng như điều khiển động cơ, đọc cảm biến, điều khiển từ xa, giữ hướng hoặc tổ chức chương trình theo từng cơ cấu của robot.
+Thư viện
+Robotics Open Platform
+giúp đơn giản hóa các tác vụ đó để bạn tập trung hơn vào ý tưởng, chiến thuật thi đấu và cách mở rộng robot theo mục tiêu của mình.
+Last updated on
+August 15, 2026
+2. Hướng dẫn lập trình
+2. Hướng dẫn lắp ráp
+©
+2026
+OhStem Education. All rights reserved.
+💬
+OhStem AI Assistant
+Hỏi bằng văn bản hoặc gửi kèm hình ảnh
+🗑️
+Xin chào!
+Bạn có thể hỏi về tài liệu OhStem bằng chữ, hoặc gửi kèm hình ảnh lỗi, robot, màn hình code để được hỗ trợ nhanh hơn.
+Yolo:Bit là gì?
+Cách lập trình xBot?
+Robot của em báo lỗi này là gì?
+📎

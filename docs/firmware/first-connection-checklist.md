@@ -24,7 +24,7 @@ identity check passed against stable, clean firmware production inputs.
 acceptance claim. If dashboard checks are explicitly skipped, the manifest
 records the skip and `offline_ready` remains false.
 
-## Before connecting the vehicle
+## Passive discovery: before connecting the vehicle
 
 - Confirm the offline preflight manifest reports `offline_ready: true`. Keep
   the manifest and its `artifacts/` directory together. Record the expected
@@ -58,13 +58,21 @@ configured image layout. Do not guess flash offsets.
    `source_dirty_known`, `build_environment`, and `source_fingerprint` against
    the selected manifest. The image must report the expected environment.
 2. Confirm the board reports STOP and `duty_raw=0`. Check the LiDAR mapping:
-   UART RX GPIO2, M4 PWM GPIO14, and M4 direction GPIO13. For the diagnostic
-   image, confirm it remains read-only.
+   UART RX GPIO9, PWM GPIO8, external TB6612 on Grove D5/D6, and no direction
+   GPIO (`firmware/esp32_mecanum_controller/include/hardware_map.h`). For the
+   diagnostic image, confirm it remains read-only.
 3. Send only passive `hello` or `status` requests while checking identity and
    STOP. Do not send `probe`, `start`, a target change, or wheel-test commands.
 4. If the identity, pin mapping, or stopped state differs from the manifest,
    stop the session and save the readback for diagnosis. Do not energize motor
    power.
+
+## Later authorized flashing
+
+After passive discovery, use the separately authorized flashing stage in the
+[Wi-Fi bench checklist](../hardware/2026-11-19-wifi-drive-bench-checklist.md).
+Use PlatformIO's configured image layout, then repeat the identity readback
+described in [build identity](build-identity.md) before any motion.
 
 ## Physical checks before any motor test
 
@@ -74,6 +82,14 @@ configured image layout. Do not guess flash offsets.
 - Keep the vehicle secured and make sure the operator can reach the physical
   power disconnect. Confirm the expected STOP path and current
   `control_source` lease behavior before considering a manual START.
+- Use regulated external 5 V for the LiDAR/TB6612 supply, never the battery
+  rail; follow the [electrical interface](../../firmware/esp32_mecanum_controller/docs/hardware/lidar-specification.md#electrical-interface).
+- Before the first LiDAR START, identify and verify the rating of whatever load
+  is on M4, and guard it. M4 GPIO14 IN1 is HIGH / GPIO13 IN2 LOW (full on)
+  while LiDAR runs, independently of the LiDAR PWM ceiling; both are LOW at
+  boot and on LiDAR emergency stop
+  (`firmware/esp32_mecanum_controller/src/drivers/local_motor_pwm.h`,
+  `firmware/esp32_mecanum_controller/src/lidar_io/lidar_runtime.cpp`).
 - START remains a deliberate operator action. Only issue it when the operator
   is physically ready and the motor power path has been checked.
 - Keep the default 5 Hz target for the first controlled observation. Consider

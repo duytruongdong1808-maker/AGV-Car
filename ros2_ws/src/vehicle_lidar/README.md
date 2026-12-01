@@ -47,7 +47,7 @@ and a 5–6 Hz target. Calibrated PID has a maximum ceiling of 80%. If PID reach
 its ceiling without reaching 5 Hz, update `kBenchMaxDuty` in
 `lib/lidar/lidar_policy.h` and the host `ORC_K2_BENCH_MAX_DUTY` constant together.
 
-Boot and reconnect always STOP; operation requires an explicit START. To restore
+Boot and USB reconnect always STOP; operation requires an explicit START. To restore
 the lock, set `kLidarMotorBenchOverride=false`, rebuild, and flash. No dashboard
 or serial command can raise the ceiling, change calibration, or enable the
 override. Motor polarity and current require hardware verification. The watchdog
@@ -59,13 +59,12 @@ Do not connect the power bank's +5 V to the hub or power LiDAR VCC from the
 robot's 7.4 V battery. Check Grove wire colors using the firmware command before
 connecting LiDAR.
 
-## Run the dashboard on Windows
+## Standalone radar on Windows (USB bench tool)
 
-The main dashboard in `dashboard/` automatically starts the radar bridge with
-`npm run dev` if the configured port is available. It does not automatically
-connect to a COM port or start the motor. The LiDAR tab confirms that the radar
-UI loaded and provides recovery instructions if loading fails. For static or
-preview builds, run the bridge separately using the command below.
+The operator dashboard no longer embeds this radar; it shows the LiDAR through
+ROS (gateway page on port 8765). The standalone radar remains a bench tool for
+checking the LiDAR over USB without ROS. Stop it before running
+`robot_mapping.launch.py`: the firmware streams scans to one host only.
 
 From the repository root:
 
@@ -86,7 +85,7 @@ Windows mode is intended for standalone radar. To use radar and ROS together
 in WSL, run the entire backend in WSL as below. Do not connect the Windows
 bridge to WSL over TCP: freshness checks require the same monotonic clock domain.
 
-## Share USB between the dashboard and RViz in Ubuntu/WSL
+## Share USB between the radar and RViz in Ubuntu/WSL
 
 Use Ubuntu 24.04, ROS 2 Jazzy, `python3-serial`, and `ros-jazzy-rviz2` in WSL.
 Attach the correct hub USB device to WSL using
@@ -159,9 +158,79 @@ Firmware commands: `hello`, `status`, `ping`, `start`, `stop`, `target 5..6`,
 Host `probe` reads hello only. The default profile is `ORC_K2`; the older N16R8
 profile remains available when explicitly selecting `--expected-board S3_N16R8`.
 
+## Wi-Fi robot link
+
+With TCP-capable firmware on the hub, run radar on the ROS machine over Wi-Fi:
+
+```bash
+ros2 run vehicle_lidar radar --robot-host orc-k2.local
+# If mDNS does not resolve (for example under WSL), use the robot's IP address:
+ros2 run vehicle_lidar radar --robot-host 192.168.1.50 --robot-port 8770
+```
+
+The robot listens on TCP **8770** and uses the same JSON-line protocol and
+ORC_K2 identity checks as USB. Radar continues forwarding scans locally on
+`127.0.0.1:8769`; `scan_node` and the ROS launch need no transport changes.
+`--robot-host` is mutually exclusive with `--port` and `--replay`. The state API
+reports `link` as `wifi`, `usb`, `replay`, or `none` when disconnected.
+
+Radar retries a lost or unavailable robot link every 2 seconds. A partial scan
+at disconnect is discarded, and scans resume after hello/status validation.
+On each connection, radar asks for hello/status first and requests STOP only
+for a running motor whose owner is not PS4. A Wi-Fi drop and reconnect therefore
+preserve a PS4-owned run. Start/stop that run with the PS4 Circle button; radar
+can run headless without an open browser. Runs started over Wi-Fi still receive
+the existing STOP request after 4 seconds without a UI client. Explicit STOP or
+disconnect also requests STOP. Reconnecting never sends START.
+
+On the firmware side the TCP link accepts one client at a time and never blocks
+USB or LiDAR service: a frame that arrives while the previous line is still
+being sent is dropped and counted in status `wifi_dropped`. A reply waits up to
+0.5 s for the link, then is dropped and counted too, so a stalled Wi-Fi client
+cannot hold up USB replies. Scan frames go to the link that sent the latest
+`stream ros`. A run started over
+Wi-Fi is owned by `control_source: "wifi"` and stops with
+`wifi_heartbeat_timeout` after 10 s without `ping`; USB and PS4 keep 4 s. A TCP
+disconnect on its own does not stop the motor.
+
+## Map a room over Wi-Fi
+
+The LiDAR mount defaults to `robot_params_real.yaml`. To override it, pass both
+`lidar_xyz:="x y z"` and `lidar_rpy:="r p y"` relative to `base_footprint`
+(in metres and radians). On the ROS machine:
+
+```bash
+ros2 launch vehicle_bringup robot_mapping.launch.py \
+  robot_host:=<robot IP> \
+  static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
+  drive:=true nav2:=true rviz:=false
+```
+
+Build the dashboard first (`npm run build` in `dashboard/`); without
+`static_directory` the gateway answers 503. Use the robot's IP for
+`robot_host` on networks that do not deliver mDNS. Open
+`http://127.0.0.1:8765/`; only one tab can be connected at a time. Stop the standalone USB radar before mapping: the firmware sends scans to
+one host only. `drive:=true` needs the drive-link secret (see
+`vehicle_robot_link/README.md`); omit `drive`/`nav2` to map with the PS4 only.
+
+This starts radar (robot link, headless; its control token is shared with the
+gateway so the dashboard can start/stop the LiDAR motor), `scan_node` (on
+`/scan_raw`), `footprint_filter` (to `/scan`, using the measured mount),
+`odom_node`, the mount TF, `slam_toolbox` on wall-clock time, the dashboard
+gateway and optionally RViz. With `drive:=true` the drive bridge owns `/odom`
+and TF and `odom_node` only publishes `/robot/hardware_status`. Start the LiDAR
+with **Start LiDAR** on the dashboard Map tab or the PS4 **Circle** button,
+drive the room, and press **Save map** (writes pgm/yaml and a pose graph under
+`maps_directory`, default `~/maps`). A dashboard-started LiDAR motor stops a
+few seconds after the dashboard closes unless the robot is returning home; a
+PS4-started one keeps running.
+
 ## Geometry and timing
 
-- `/scan`: `sensor_msgs/LaserScan`, sensor data / Best Effort QoS; frame `lidar_link`.
+- `scan_node` publishes `/scan_raw`; `footprint_filter` republishes it as `/scan`
+  with returns inside the footprint rectangle (`robot_params_real.yaml` + 0.02 m,
+  or the measured `lidar_xyz`/`lidar_rpy` mount) set to NaN, removing the rear
+  support bars. Both: `sensor_msgs/LaserScan`, sensor data / Best Effort QoS; frame `lidar_link`.
 - 360 bins follow LDS02RR driver callbacks (`cw=true`), without a second angle reversal.
 - mm → m; zero/unknown → NaN. `16.383 m` is the encoding ceiling, not a verified range.
 - `header.stamp` is estimated from receipt time, queue delay, and scan span;
@@ -171,7 +240,16 @@ profile remains available when explicitly selecting `--expected-board S3_N16R8`.
 - The node publishes only the latest scan, drops duplicate/stale scans, stops
   publishing on TCP loss, and reconnects automatically. Reconnect does not START the motor.
 
-## ORC odometry in RViz
+## ORC odometry and hardware health
+
+`odom_node` polls the ESP32 `GET /status` once per period and, from that single
+response, publishes `/robot/hardware_status` (`std_msgs/String`, JSON
+`{"version":1,"age_s":…,"status":{…}}` with an allowlisted subset of `/status`,
+at most 16 KiB) even when the odometry in it is invalid. With
+`publish_odometry:=false` (used by `robot_mapping.launch.py drive:=true`) it
+publishes only that health message and no `/odom` or TF.
+
+### ORC odometry in RViz
 
 The ORC controller exposes measured encoder/gyro odometry through its Wi-Fi
 `GET /status` endpoint. Enable the ROS bridge with the endpoint reachable from

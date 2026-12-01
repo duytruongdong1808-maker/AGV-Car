@@ -25,7 +25,7 @@ enum class RuntimeFault : uint8_t {
 struct RuntimeHealth {
     bool motor_driver_ready = false;
     bool ps4_connected = false;
-    bool gesture_armed = false;
+    bool remote_enabled = false;
     bool imu_ready = false;
     bool odometry_degraded = false;
     bool heartbeat_alive = true;
@@ -63,7 +63,7 @@ inline const char* runtime_fault_name(RuntimeFault fault) {
 }
 
 // Pure state derivation keeps the observable lifecycle testable without
-// Arduino, timers or hardware objects. A live PS4 or gesture source is ready,
+// Arduino, timers or hardware objects. A live PS4 source is ready,
 // while a non-zero live command is driving. StopReason remains the detailed
 // safety explanation printed alongside this coarse lifecycle state.
 class RuntimeStateMachine {
@@ -85,7 +85,7 @@ public:
         } else if (!health.control_deadline_ok) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kControlDeadlineMissed;
-        } else if (!health.ps4_connected && !health.gesture_armed) {
+        } else if (!health.ps4_connected && !health.remote_enabled) {
             state_ = RuntimeState::kFaultDisconnected;
             fault_ = RuntimeFault::kCommandSourceUnavailable;
         } else if (!health.heartbeat_alive) {

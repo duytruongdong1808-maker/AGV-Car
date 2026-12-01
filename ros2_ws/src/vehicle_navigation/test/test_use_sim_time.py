@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import pytest
 import yaml
@@ -299,6 +300,8 @@ def test_direct_launch_nodes_receive_selected_sim_time(
         'map': '/tmp/test-map.yaml',
         'autostart': 'true',
         'params_file': '/tmp/test-nav2-params.yaml',
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+        'real_robot': 'false',
     })
 
     bringup_actions = (
@@ -308,7 +311,7 @@ def test_direct_launch_nodes_receive_selected_sim_time(
         launch_modules['simulation'].generate_launch_description().entities
     )
     navigation_actions = (
-        launch_modules['navigation'].generate_launch_description().entities
+        launch_modules['navigation']._navigation_actions(context)
     )
     slam_actions = launch_modules['slam'].generate_launch_description().entities
     localization_actions = launch_modules['localization']._start_localization(
@@ -354,3 +357,253 @@ def test_direct_launch_nodes_receive_selected_sim_time(
     )
     assert _include_use_sim_time(navigation_include, context) == requested_value
     assert _include_use_sim_time(slam_include, context) == requested_value
+
+
+def test_stop_box_is_footprint_plus_margin(launch_modules):
+    params = {'footprint_half_length': 0.273, 'footprint_half_width': 0.161}
+    stop_box = launch_modules['navigation']._format_stop_box(params)
+    assert yaml.safe_load(stop_box) == [
+        [0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211],
+    ]
+
+
+def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
+    """Inspect the final live-SLAM Nav2 parameters for the real robot."""
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'false', 'autostart': 'true', 'real_robot': 'true',
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params_real.yaml'),
+    })
+    group, = launch_modules['navigation']._navigation_actions(context)
+    include = next(a for a in group.get_sub_entities() if hasattr(a, 'launch_arguments'))
+    source = include.launch_description_source
+    source.get_launch_description(context)
+    assert Path(source.location).name == 'navigation_launch.py'
+    arguments = dict(include.launch_arguments)
+    path = Path(arguments['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    for name in ('local_costmap', 'global_costmap'):
+        costmap = params[name][name]['ros__parameters']
+        assert costmap['use_sim_time'] is False
+        assert yaml.safe_load(costmap['footprint']) == [
+            [0.273, 0.161], [0.273, -0.161], [-0.273, -0.161], [-0.273, 0.161],
+        ]
+    mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert mppi['motion_model'] == 'Omni'
+    assert [mppi[key] for key in ('vx_max', 'vx_min', 'vy_max', 'wz_max')] == [
+        0.35, -0.35, 0.35, 1.20,
+    ]
+    smoother = params['velocity_smoother']['ros__parameters']
+    assert smoother['max_velocity'] == [0.35, 0.35, 1.20]
+    assert smoother['min_velocity'] == [-0.35, -0.35, -1.20]
+    behavior = params['behavior_server']['ros__parameters']
+    assert behavior['max_rotational_vel'] == 1.20
+    monitor = params['collision_monitor']['ros__parameters']
+    assert monitor['cmd_vel_in_topic'] == '/robot/nav2/cmd_vel_limited'
+    assert monitor['cmd_vel_out_topic'] == '/cmd_vel_navigation'
+    assert monitor['polygons'] == ['PolygonStop', 'FootprintApproach']
+    assert monitor['PolygonStop']['action_type'] == 'stop'
+    assert monitor['PolygonStop']['min_points'] == 3
+    assert yaml.safe_load(monitor['PolygonStop']['points']) == [
+        [0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211],
+    ]
+    navigator = params['bt_navigator']['ros__parameters']
+    assert navigator['navigators'] == ['navigate_to_pose']
+    assert navigator['navigate_to_pose']['plugin'] == 'nav2_bt_navigator::NavigateToPoseNavigator'
+
+
+def test_stop_box_uses_selected_robot_profile(launch_modules, tmp_path):
+    from launch import LaunchContext
+
+    profile = tmp_path / 'robot_params.yaml'
+    profile.write_text(
+        'footprint_half_length: 0.3\nfootprint_half_width: 0.2\n', encoding='utf-8',
+    )
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false',
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(profile),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    stop = params['collision_monitor']['ros__parameters']['PolygonStop']
+    assert yaml.safe_load(stop['points']) == [
+        [0.35, 0.25], [0.35, -0.25], [-0.35, -0.25], [-0.35, 0.25],
+    ]
+
+
+@pytest.mark.parametrize('slam, rolling', [('true', True), ('false', False)])
+def test_global_costmap_rolls_only_while_mapping(launch_modules, slam, rolling):
+    """AMCL plans over the whole saved map; SLAM keeps the robot-centred window."""
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false', 'slam': slam,
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    costmap = params['global_costmap']['global_costmap']['ros__parameters']
+    assert costmap['rolling_window'] is rolling
+
+
+def test_simulation_navigation_defaults_to_omni():
+    """The default mecanum simulation can command lateral motion."""
+    path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'
+    params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert mppi['motion_model'] == 'Omni'
+    assert mppi['vy_max'] == 0.25
+    smoother = params['velocity_smoother']['ros__parameters']
+    assert smoother['min_velocity'][1] == -0.25
+    assert smoother['max_velocity'][1] == 0.25
+
+
+@pytest.mark.parametrize(('motion_model', 'lateral_limit'), [('DiffDrive', 0.0), ('Omni', 0.25)])
+def test_simulation_can_select_motion_model(launch_modules, motion_model, lateral_limit):
+    """The smoother and MPPI use the same lateral limit in each profile."""
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false',
+        'nav_motion_model': motion_model,
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        params = yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+    mppi = params['controller_server']['ros__parameters']['FollowPath']
+    assert mppi['motion_model'] == motion_model
+    assert mppi['vy_max'] == lateral_limit
+    smoother = params['velocity_smoother']['ros__parameters']
+    assert smoother['min_velocity'] == [-0.25, -lateral_limit, -0.7]
+    assert smoother['max_velocity'] == [0.3, lateral_limit, 0.7]
+
+
+def _navigation_params(launch_module, **overrides):
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true',
+        'autostart': 'true',
+        'real_robot': 'false',
+        'slam': 'true',
+        'explore': 'false',
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+        **overrides,
+    })
+    action, = launch_module._navigation_actions(context)
+    include = action if hasattr(action, 'launch_arguments') else next(
+        child for child in action.get_sub_entities() if hasattr(child, 'launch_arguments')
+    )
+    path = Path(dict(include.launch_arguments)['params_file'].perform(context))
+    try:
+        return yaml.safe_load(path.read_text(encoding='utf-8'))
+    finally:
+        path.unlink()
+
+
+def test_exploration_planner_is_opt_in_and_rejects_unknown(launch_modules):
+    source = yaml.safe_load(
+        (REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml')
+        .read_text(encoding='utf-8')
+    )
+    default_planners = source['planner_server']['ros__parameters']['planner_plugins']
+    assert default_planners == ['GridBased']
+
+    params = _navigation_params(launch_modules['navigation'], explore='true')
+    planner = params['planner_server']['ros__parameters']
+    assert planner['planner_plugins'] == ['GridBased', 'ExploreGridBased']
+    assert planner['ExploreGridBased'] == {
+        'plugin': 'nav2_navfn_planner::NavfnPlanner',
+        'tolerance': 0.0,
+        'use_astar': False,
+        'allow_unknown': False,
+    }
+
+
+@pytest.mark.parametrize(
+    ('real_robot', 'nav_motion_model'),
+    [('false', 'default'), ('false', 'Omni'), ('true', 'default')],
+)
+def test_exploration_planner_id_array_stays_typed_across_nav_profiles(
+    launch_modules, real_robot, nav_motion_model,
+):
+    params = _navigation_params(
+        launch_modules['navigation'],
+        explore='true',
+        real_robot=real_robot,
+        nav_motion_model=nav_motion_model,
+    )
+
+    assert params['planner_server']['ros__parameters']['planner_plugins'] == [
+        'GridBased', 'ExploreGridBased',
+    ]
+
+
+def test_navigation_exploration_argument_defaults_off(launch_modules):
+    from launch import LaunchContext
+
+    description = launch_modules['navigation'].generate_launch_description()
+    argument = next(
+        entity for entity in description.entities
+        if getattr(entity, 'name', None) == 'explore'
+    )
+
+    assert _perform_substitutions(LaunchContext(), argument.default_value) == 'false'
+
+
+def test_exploration_behavior_tree_is_installed_and_has_no_recovery_motion():
+    path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/exploration_nav.xml'
+    assert path.is_file()
+    root = ET.parse(path).getroot()
+    tree = path.read_text(encoding='utf-8')
+    assert root.tag == 'root'
+    assert 'planner_id="ExploreGridBased"' in tree
+    assert 'controller_id="FollowPath"' in tree
+    assert 'RateController' not in tree
+    assert 'PipelineSequence' not in tree
+    assert not any(tag in tree for tag in ('<Spin', '<BackUp', 'ClearEntireCostmap'))
+
+
+def test_default_navigation_uses_installed_no_recovery_tree(launch_modules):
+    navigation = launch_modules['navigation']
+    params = _navigation_params(navigation)
+    tree_path = Path(
+        params['bt_navigator']['ros__parameters']['default_nav_to_pose_bt_xml']
+    )
+
+    assert tree_path.name == 'navigation_no_recovery.xml'
+    assert tree_path.is_file()
+    tree = ET.parse(tree_path).getroot()
+    tree_text = tree_path.read_text(encoding='utf-8')
+    assert tree.tag == 'root'
+    assert 'planner_id="GridBased"' in tree_text
+    assert 'controller_id="FollowPath"' in tree_text
+    assert not any(tag in tree_text for tag in (
+        '<Spin', '<BackUp', 'ClearEntireCostmap', 'ClearCostmap',
+    ))

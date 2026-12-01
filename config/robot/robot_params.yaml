@@ -12,48 +12,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Single-source robot geometry and mass parameters.
-#
-# All lengths are metres, angles are radians where applicable, and masses are
-# kilograms. Keep this file flat and numeric: the ESP32 firmware will consume
-# the same values when it generates robot_config.h.
-wheel_radius: 0.075
+# ORC K2 simulation profile: dimensions from the saved Fusion model and photo
+# estimates, UNVERIFIED on hardware. Lengths are metres and masses kilograms.
+# Keep this flat numeric schema identical to robot_params_real.yaml; the real
+# profile is the source for the generated firmware header.
+wheel_radius: 0.030
 wheel_width: 0.040
 
-# Half the front-to-rear axle distance and half the left-to-right wheel-track
-# distance, respectively. The mecanum controller uses their sum.
-wheel_base_x: 0.22
-wheel_base_y: 0.23
+# Half axle spacing and half wheel track; wheel centres are at Z = 0.030.
+wheel_base_x: 0.085
+wheel_base_y: 0.120
 
-chassis_length: 0.55
-chassis_width: 0.42
-chassis_height: 0.14
+# Fusion chassis plate: Z = 0.023..0.047, base_link at its centre.
+chassis_length: 0.225
+chassis_width: 0.160
+chassis_height: 0.024
+chassis_center_z: 0.035
 
-# Conveyor geometry is a simulation-only estimate traced from the supplied CAD
-# reference. It is deliberately kept here so URDF, collision footprint and
-# Gazebo inertia cannot drift apart; remeasure it before real-vehicle use.
-conveyor_length: 0.72
-conveyor_width: 0.34
-conveyor_height: 0.10
-conveyor_offset_x: 0.04
-conveyor_offset_z: 0.27
-conveyor_support_height: 0.23
+# Fusion belt envelope: X = -0.227..0.273, Y = +/-0.1225,
+# Z = 0.123..0.207. Offsets are relative to base_link.
+conveyor_length: 0.500
+conveyor_width: 0.245
+conveyor_height: 0.084
+conveyor_offset_x: 0.023
+conveyor_offset_z: 0.130
+conveyor_support_height: 0.152
 
-# Full collision envelope: wheel rollers plus the conveyor's forward overhang.
-footprint_half_length: 0.42
-footprint_half_width: 0.28
+# Symmetric envelope includes the front overhang and belt motor at Y = +/-0.161.
+footprint_half_length: 0.273
+footprint_half_width: 0.161
 
-# Scanner is above and behind the belt's rear roller, keeping its scan plane
-# clear of the static conveyor structure.
-lidar_offset_x: -0.32
+# LDS02RR optical scan plane: world (0.190, 0, 0.1005).
+# Offsets are relative to the chassis plate centre, not the floor.
+lidar_offset_x: 0.190
 lidar_offset_y: 0.0
-lidar_offset_z: 0.38
+lidar_offset_z: 0.0655
+lidar_offset_yaw: 0.0
 
-mass_base_link: 12.0
-mass_wheel_link: 0.45
-mass_lidar_link: 0.18
-# Simulation estimate for the unloaded static deck. The earlier 3.50 kg
-# placeholder was not based on a CAD mass property and saturated the existing
-# velocity-controlled wheel/contact model; 0.50 kg is an explicit estimate,
-# not a real-vehicle measurement.
-mass_conveyor_link: 0.50
+# Simulation mass estimates from the model/photos, UNVERIFIED by weighing.
+mass_base_link: 1.0
+mass_wheel_link: 0.06
+mass_lidar_link: 0.19
+mass_conveyor_link: 0.8

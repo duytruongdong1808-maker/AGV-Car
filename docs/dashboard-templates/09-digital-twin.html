@@ -1,0 +1,263 @@
+<!--
+Template 09 · Digital twin (designed by Claude)
+Status is shown where it physically lives: a top-down drawing of the mecanum robot with a numbered
+marker on each part (LiDAR, IMU, driver board, wheels, battery, e-stop, antenna). The operator sees
+not just that LiDAR is stale but that it is the front sensor. Glass panels sit over a faint
+blueprint grid with a soft light behind the robot, so the transparency reads as an engineering
+drawing table. Map and motion are a compact right column.
+-->
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital twin — Robot Overview</title>
+<style>
+*{box-sizing:border-box}
+html{color-scheme:dark}html[data-theme=light]{color-scheme:light}
+body{margin:0;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.ico{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+.mono{font-family:"Cascadia Code","Cascadia Mono",Consolas,ui-monospace,monospace}
+.tone-good{--tone:var(--good)}.tone-warn{--tone:var(--warn)}.tone-info{--tone:var(--info)}.tone-bad{--tone:var(--bad)}
+.badge{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none;color:var(--tone);
+  background:color-mix(in srgb,var(--tone) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tone) 42%,transparent),0 0 16px color-mix(in srgb,var(--tone) 22%,transparent)}
+.badge .ico{width:15px;height:15px;stroke-width:2}
+.age{position:relative;height:5px;border-radius:99px;background:color-mix(in srgb,var(--warn) 18%,transparent);margin-top:9px}
+.age-fill{position:absolute;inset:0 auto 0 0;border-radius:inherit;background:linear-gradient(90deg,color-mix(in srgb,var(--warn) 55%,transparent),var(--warn))}
+.age-mark{position:absolute;top:-3px;width:2px;height:11px;margin-left:-2px;border-radius:2px;background:var(--warn)}
+.live-dot{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 0 var(--good);animation:live 2s ease-out infinite;flex:none}
+@keyframes live{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--good) 60%,transparent)}100%{box-shadow:0 0 0 8px transparent}}
+.theme-btn{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:999px;transition:background-color .2s,box-shadow .2s}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.map-svg{display:block;width:100%;height:100%}
+.m-halo polygon,.m-halo rect{fill:none;stroke:var(--map-halo);stroke-width:22;stroke-linejoin:round}
+.m-halo-2 polygon,.m-halo-2 rect{stroke-width:10}
+.m-wall polygon,.m-wall rect{fill:none;stroke:var(--map-wall);stroke-width:4.5;stroke-linejoin:round}
+.m-obst rect{fill:var(--map-obst)}
+.m-rays path{stroke:var(--scan);stroke-opacity:.07;stroke-width:1}
+.m-scan circle{fill:var(--scan);fill-opacity:.7}
+.r-ring{fill:none;stroke:var(--robot);stroke-opacity:.35;stroke-width:1.2}
+.r-pulse{fill:none;stroke:var(--robot);stroke-width:1.5;transform-origin:0 0;animation:pulse 2.4s ease-out infinite}
+.r-body{fill:var(--robot-body);stroke:var(--robot);stroke-width:1.6}
+.r-wheel{fill:var(--robot-wheel);stroke:var(--robot);stroke-opacity:.55;stroke-width:.8}
+.r-roller{stroke:var(--robot);stroke-opacity:.7;stroke-width:.9;fill:none}
+.r-lidar{fill:var(--robot-body);stroke:var(--scan);stroke-width:1.6}
+.r-front{fill:var(--robot)}
+@keyframes pulse{0%{transform:scale(.7);opacity:.7}100%{transform:scale(1.6);opacity:0}}
+.map-overlay{position:absolute;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);pointer-events:none}
+.scale{display:grid;gap:4px;justify-items:center}
+.scale i{display:block;height:6px;border:1.5px solid var(--muted);border-top:0}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.k-robot{background:var(--robot)}.k-scan{background:var(--scan)}.k-wall{background:var(--map-wall);border-radius:2px!important}
+
+html{--bg:#05080d;--text:#eef3fa;--muted:#b4bfcf;--accent:#7cb4ff;--good:#5fdc9f;--warn:#f8c15b;--bad:#ff9d96;--info:#b9c2ff;
+ --glass:rgba(16,22,33,.62);--glass-2:rgba(10,14,22,.72);--solid:#111723;--edge:rgba(255,255,255,.13);--spec:rgba(255,255,255,.12);--line:rgba(255,255,255,.09);
+ --shadow:0 20px 50px rgba(0,0,0,.45);--grid:rgba(124,180,255,.07);--glow:rgba(124,180,255,.20);--glow-2:rgba(248,193,91,.10);
+ --plate-a:#1c2635;--plate-b:#121a26;--part:#26324a;--part-edge:rgba(180,200,235,.35);--wheel:#0d131d;--roller:rgba(180,200,235,.45);
+ --map-unknown:#090d14;--map-hatch:rgba(255,255,255,.03);--map-free:#151d2a;--map-cell:rgba(255,255,255,.04);--map-cell-2:rgba(124,180,255,.05);--map-grid:rgba(124,180,255,.10);
+ --map-wall:#d7e3f5;--map-halo:rgba(124,180,255,.10);--map-obst:#0c1119;--robot:#7cb4ff;--robot-body:#0e1522;--robot-wheel:#1b2537;--scan:#f8c15b}
+html[data-theme=light]{--bg:#eaeff6;--text:#0f1a2c;--muted:#3b4960;--accent:#1f5fbf;--good:#12734a;--warn:#8a5300;--bad:#b42330;--info:#4338ca;
+ --glass:rgba(255,255,255,.66);--glass-2:rgba(255,255,255,.74);--solid:#f7f9fc;--edge:rgba(255,255,255,.95);--spec:rgba(255,255,255,.9);--line:rgba(20,40,80,.10);
+ --shadow:0 20px 50px rgba(30,50,90,.14);--grid:rgba(31,95,191,.08);--glow:rgba(31,95,191,.16);--glow-2:rgba(167,97,0,.10);
+ --plate-a:#f4f7fb;--plate-b:#dfe6f0;--part:#cfd9e7;--part-edge:rgba(40,60,100,.35);--wheel:#3a465c;--roller:rgba(255,255,255,.55);
+ --map-unknown:#dbe1eb;--map-hatch:rgba(20,40,80,.05);--map-free:#f7f9fc;--map-cell:rgba(20,40,80,.045);--map-cell-2:rgba(31,95,191,.05);--map-grid:rgba(31,95,191,.10);
+ --map-wall:#24304a;--map-halo:rgba(31,95,191,.09);--map-obst:#c6cede;--robot:#1f5fbf;--robot-body:#eaf1fd;--robot-wheel:#c3d0e6;--scan:#a76100}
+body{background:
+ radial-gradient(40% 50% at 42% 45%,var(--glow),transparent 70%),
+ radial-gradient(22% 26% at 47% 22%,var(--glow-2),transparent 70%),
+ linear-gradient(var(--grid) 1px,transparent 1px) 0 0/32px 32px,
+ linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/32px 32px,var(--bg);background-attachment:fixed}
+.glass{background:linear-gradient(180deg,var(--glass),var(--glass-2));-webkit-backdrop-filter:blur(20px) saturate(150%);backdrop-filter:blur(20px) saturate(150%);
+ border-radius:22px;box-shadow:var(--shadow),inset 0 0 0 1px var(--edge),inset 0 1px 0 var(--spec)}
+.shell{display:grid;grid-template-columns:216px minmax(0,1fr);height:100vh}
+.side{display:flex;flex-direction:column;padding:22px 14px;border-radius:0;box-shadow:inset -1px 0 0 var(--line)}
+.brand{display:flex;align-items:center;gap:11px;padding:0 8px 24px}.brand .ico{width:26px;height:26px;color:var(--accent)}
+.brand b{display:block;font-size:16px}.brand small{font-size:12px;color:var(--muted)}
+.nav{display:grid;gap:3px}
+.nav-item{display:flex;align-items:center;gap:11px;min-height:42px;padding:0 12px;border-radius:12px;color:var(--muted);font-weight:500;transition:background-color .2s,color .2s}
+.nav-item:hover{background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text)}
+.nav-item[aria-current]{color:var(--text);background:color-mix(in srgb,var(--accent) 14%,transparent);box-shadow:inset 2px 0 0 var(--accent)}
+.nav-item[aria-current] .ico{color:var(--accent)}
+.side-foot{margin-top:auto;padding:0 8px;font-size:12px;color:var(--muted)}
+.main{display:grid;grid-template-rows:auto minmax(0,1fr);min-width:0;min-height:0;padding:16px 18px 18px;gap:16px}
+.top{display:flex;align-items:center;gap:14px}
+.top h1{margin:0 8px 0 4px;font-size:22px;font-weight:650;letter-spacing:-.4px}
+.pill{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 13px;border-radius:999px;color:var(--warn);font-weight:600;font-size:13px;
+ background:color-mix(in srgb,var(--warn) 14%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 40%,transparent)}
+.pill .ico{width:16px;height:16px}
+.source{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.theme-btn{margin-left:auto;background:var(--glass);box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 var(--spec)}
+.theme-btn:hover{background:var(--glass-2)}
+.content{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;min-height:0}
+.twin{display:grid;grid-template-rows:auto minmax(0,1fr);padding:22px 24px;min-height:0}
+.twin-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding-bottom:6px}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.headline{margin:6px 0 0;font-size:32px;font-weight:650;letter-spacing:-.9px;line-height:1.1}.headline em{font-style:normal;color:var(--warn)}
+.twin-sum{color:var(--muted);font-size:13px;text-align:right}
+.twin-sum b{color:var(--good);font-weight:600}
+.twin-body{display:grid;grid-template-columns:1fr minmax(240px,320px) 1fr;align-items:center;gap:8px;min-height:0}
+.callouts{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.co{position:relative;display:flex;align-items:flex-start;gap:11px;padding:11px 12px;border-radius:16px;
+ background:color-mix(in srgb,var(--text) 4%,transparent);box-shadow:inset 0 0 0 1px var(--line)}
+.co .num-tag{position:absolute;top:-8px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--bg);background:var(--tone)}
+.left .co .num-tag{right:-8px}.right .co .num-tag{left:-8px}
+.left .co::after,.right .co::after{content:"";position:absolute;top:50%;width:26px;height:1px;background:linear-gradient(90deg,var(--tone),transparent)}
+.left .co::after{right:-30px;transform:scaleX(-1)}.right .co::after{left:-30px}
+.co-main{flex:1;min-width:0}.co-main b{display:block;font-weight:600}.co-main span{display:block;color:var(--muted);font-size:13px}.co-main small{display:block;color:var(--muted);font-size:12px}
+.co.tone-warn{background:color-mix(in srgb,var(--warn) 11%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 36%,transparent)}
+.co.tone-warn b,.co.tone-warn .co-main span{color:var(--warn)}
+.robot-wrap{position:relative;display:grid;place-items:center;height:100%;min-height:0}
+.robot{width:100%;height:100%;max-height:560px}
+.r-plate{fill:url(#plate);stroke:var(--part-edge);stroke-width:1.5}
+.r-part{fill:var(--part);stroke:var(--part-edge);stroke-width:1.2}
+.r-wheel2{fill:var(--wheel);stroke:var(--part-edge);stroke-width:1.2}
+.r-roll{stroke:var(--roller);stroke-width:2.4;stroke-linecap:round}
+.r-pin{fill:var(--part-edge)}
+.mk circle.dot{fill:var(--tone);stroke:var(--bg);stroke-width:2.5}
+.mk text{font:700 14px "Segoe UI",system-ui,sans-serif;fill:var(--bg);text-anchor:middle;dominant-baseline:central}
+.mk .halo{fill:var(--tone);opacity:.18}
+.mk.tone-warn .halo{animation:mk 1.8s ease-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes mk{0%{transform:scale(.8);opacity:.45}100%{transform:scale(2.2);opacity:0}}
+.lidar-ring{fill:none;stroke:var(--warn);stroke-width:2;stroke-dasharray:4 5}
+.side-col{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:16px;min-height:0}
+.map-card{display:flex;flex-direction:column;padding:16px;min-height:0}
+.card-head{display:flex;justify-content:space-between;align-items:center;padding:0 4px 12px}.card-head h2{margin:0;font-size:15px;font-weight:600}.card-head span{font-size:12px;color:var(--muted)}
+.map-frame{position:relative;flex:1;min-height:0;border-radius:14px;overflow:hidden;background:var(--map-unknown);box-shadow:inset 0 0 0 1px var(--line)}
+.map-frame .scale{position:absolute;right:12px;bottom:10px}
+.map-frame .legend{position:absolute;left:12px;bottom:10px;gap:10px}
+.motion{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px}
+.m-cell{padding:12px 14px;border-radius:16px;background:color-mix(in srgb,var(--text) 4%,transparent);box-shadow:inset 0 0 0 1px var(--line)}
+.m-cell.state{grid-column:1/-1;display:flex;align-items:center;gap:12px}
+.m-glyph{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 36%,transparent)}
+.m-cell.state b{font-size:19px;display:block}.m-cell.state small{color:var(--muted);font-size:12px}
+.m-label{font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.m-value{font-size:26px;font-weight:600;letter-spacing:-.6px;line-height:1.2}.m-value small{font-size:12px;color:var(--muted);margin-left:4px;letter-spacing:0;font-weight:500}
+.arc{width:100%;height:28px;display:block;margin-top:4px}
+.arc .bg{stroke:color-mix(in srgb,var(--text) 12%,transparent)}.arc .fg{stroke:var(--accent)}
+@media (max-width:1240px){.content{grid-template-columns:minmax(0,1fr) 340px}.twin-body{grid-template-columns:1fr minmax(200px,260px) 1fr}}
+@media (max-width:760px){.shell{display:block;height:auto}.side{border-radius:0;padding:14px}.brand{padding:0 4px 12px}.nav{grid-template-columns:repeat(3,1fr)}.side-foot{display:none}
+ .main{padding:12px}.top{flex-wrap:wrap}.source{order:3;width:100%}.content{display:block}.twin{margin-bottom:12px;padding:18px 16px}
+ .twin-head{flex-direction:column;align-items:flex-start}.twin-sum{text-align:left}
+ .twin-body{display:flex;flex-direction:column;align-items:stretch}.robot-wrap{order:-1;height:340px}
+ .callouts{gap:10px}.left .co::after,.right .co::after{display:none}.map-card{height:340px;margin-bottom:12px}}
+
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glass{background:var(--solid)!important}}
+@media (prefers-reduced-transparency:reduce){.glass{background:var(--solid)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side glass">
+    <div class="brand"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8M12 3v4M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM8.5 13h.01M15.5 13h.01M9 17h6"/></svg><div><b>Mecanum</b><small>Robot dashboard</small></div></div>
+    <nav class="nav" aria-label="Main"><a href="#" class="nav-item" aria-current="page"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v4h-7zM14 10h7v11h-7zM3 14h7v7H3z"/></svg><span>Overview</span></a><a href="#" class="nav-item"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01M3 8.5A3.5 3.5 0 0 1 6.5 5h11A3.5 3.5 0 0 1 21 8.5v5.8a3.7 3.7 0 0 1-6.6 2.3L13 15h-2l-1.4 1.6A3.7 3.7 0 0 1 3 14.3z"/></svg><span>Manual control</span></a><a href="#" class="nav-item"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Details</span></a><a href="#" class="nav-item"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12l7-7M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5M12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg><span>LiDAR</span></a><a href="#" class="nav-item"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4"/></svg><span>Settings</span></a></nav>
+    <p class="side-foot">ROS 2 + ESP32 · design study 09</p>
+  </aside>
+  <div class="main">
+    <header class="top"><h1>Overview</h1><span class="pill"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.8 19.5h18.4zM12 9.5v4.5M12 16.8h.01"/></svg><span>1 needs attention</span></span><span class="source"><span class="live-dot" aria-hidden="true"></span><span>ROS gateway · Connected · Updated 0.3 s ago</span></span><button class="theme-btn" type="button" data-theme-toggle aria-pressed="false" aria-label="Toggle colour theme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"/></svg><span>Light theme</span></button></header>
+    <div class="content">
+      <section class="twin glass" aria-labelledby="h09">
+        <div class="twin-head">
+          <div><span class="eyebrow" id="h09">System health · robot view</span><p class="headline"><em>1 of 7</em> need attention</p></div>
+          <p class="twin-sum">Front LiDAR scan is stale<br><b>6 checks passing</b> · Battery 72%</p>
+        </div>
+        <div class="twin-body">
+          <ul class="callouts left"><li class="co tone-good"><span class="num-tag" aria-hidden="true">5</span><span class="badge tone-good"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4 4 9-9"/></svg></span><div class="co-main"><b>Motor driver</b><span>4/4 enabled</span><small>ESP32 + drivers</small></div></li><li class="co tone-good"><span class="num-tag" aria-hidden="true">6</span><span class="badge tone-good"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4 4 9-9"/></svg></span><div class="co-main"><b>Odometry</b><span>Live</span><small>Wheel encoders</small></div></li><li class="co tone-good"><span class="num-tag" aria-hidden="true">7</span><span class="badge tone-good"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4 4 9-9"/></svg></span><div class="co-main"><b>E-stop</b><span>Released</span><small>Top-rear button</small></div></li><li class="co tone-good"><span class="num-tag" aria-hidden="true">8</span><span class="badge tone-good"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4 4 9-9"/></svg></span><div class="co-main"><b>Link</b><span>Connected</span><small>127.0.0.1:8765</small></div></li></ul>
+          <div class="robot-wrap"><svg class="robot" viewBox="22 6 256 388" role="img" aria-label="Top-down view of the mecanum robot, front at the top. Marker 1 on the LiDAR is amber; all other markers are green or neutral.">
+  <defs><linearGradient id="plate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--plate-a)"/><stop offset="1" stop-color="var(--plate-b)"/></linearGradient>
+  <radialGradient id="shadow"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs>
+  <ellipse cx="150" cy="222" rx="150" ry="190" fill="url(#shadow)"/>
+  <path d="M138 30 150 14 162 30Z" fill="var(--accent)"/>
+  <rect x="34" y="74" width="34" height="92" rx="11" class="r-wheel2"/><g clip-path="url(#wc3474)"><path class="r-roll" d="M41 92l20 -8"/><path class="r-roll" d="M41 106l20 -8"/><path class="r-roll" d="M41 120l20 -8"/><path class="r-roll" d="M41 134l20 -8"/><path class="r-roll" d="M41 148l20 -8"/><path class="r-roll" d="M41 162l20 -8"/></g><clipPath id="wc3474"><rect x="37" y="78" width="28" height="84" rx="9"/></clipPath><rect x="232" y="74" width="34" height="92" rx="11" class="r-wheel2"/><g clip-path="url(#wc23274)"><path class="r-roll" d="M239 78l20 8"/><path class="r-roll" d="M239 92l20 8"/><path class="r-roll" d="M239 106l20 8"/><path class="r-roll" d="M239 120l20 8"/><path class="r-roll" d="M239 134l20 8"/><path class="r-roll" d="M239 148l20 8"/></g><clipPath id="wc23274"><rect x="235" y="78" width="28" height="84" rx="9"/></clipPath><rect x="34" y="250" width="34" height="92" rx="11" class="r-wheel2"/><g clip-path="url(#wc34250)"><path class="r-roll" d="M41 254l20 8"/><path class="r-roll" d="M41 268l20 8"/><path class="r-roll" d="M41 282l20 8"/><path class="r-roll" d="M41 296l20 8"/><path class="r-roll" d="M41 310l20 8"/><path class="r-roll" d="M41 324l20 8"/></g><clipPath id="wc34250"><rect x="37" y="254" width="28" height="84" rx="9"/></clipPath><rect x="232" y="250" width="34" height="92" rx="11" class="r-wheel2"/><g clip-path="url(#wc232250)"><path class="r-roll" d="M239 268l20 -8"/><path class="r-roll" d="M239 282l20 -8"/><path class="r-roll" d="M239 296l20 -8"/><path class="r-roll" d="M239 310l20 -8"/><path class="r-roll" d="M239 324l20 -8"/><path class="r-roll" d="M239 338l20 -8"/></g><clipPath id="wc232250"><rect x="235" y="254" width="28" height="84" rx="9"/></clipPath>
+  <rect x="68" y="52" width="164" height="316" rx="24" class="r-plate"/>
+  <rect x="80" y="64" width="140" height="292" rx="16" fill="none" stroke="var(--part-edge)" stroke-opacity=".5" stroke-dasharray="2 6"/>
+  <circle cx="150" cy="96" r="30" class="r-part"/><circle cx="150" cy="96" r="19" fill="var(--plate-b)" stroke="var(--part-edge)"/>
+  <circle cx="150" cy="96" r="38" class="lidar-ring"/>
+  <rect x="98" y="146" width="104" height="44" rx="6" class="r-part"/>
+  <rect x="104" y="150" width="4" height="4" class="r-pin"/><rect x="104" y="182" width="4" height="4" class="r-pin"/><rect x="116" y="150" width="4" height="4" class="r-pin"/><rect x="116" y="182" width="4" height="4" class="r-pin"/><rect x="128" y="150" width="4" height="4" class="r-pin"/><rect x="128" y="182" width="4" height="4" class="r-pin"/><rect x="140" y="150" width="4" height="4" class="r-pin"/><rect x="140" y="182" width="4" height="4" class="r-pin"/><rect x="152" y="150" width="4" height="4" class="r-pin"/><rect x="152" y="182" width="4" height="4" class="r-pin"/><rect x="164" y="150" width="4" height="4" class="r-pin"/><rect x="164" y="182" width="4" height="4" class="r-pin"/><rect x="176" y="150" width="4" height="4" class="r-pin"/><rect x="176" y="182" width="4" height="4" class="r-pin"/><rect x="188" y="150" width="4" height="4" class="r-pin"/><rect x="188" y="182" width="4" height="4" class="r-pin"/>
+  <rect x="134" y="202" width="32" height="24" rx="4" class="r-part"/>
+  <rect x="100" y="262" width="100" height="62" rx="9" class="r-part"/>
+  <path d="M125 270v46M150 270v46M175 270v46" stroke="var(--part-edge)" stroke-opacity=".6"/>
+  <circle cx="206" cy="336" r="14" class="r-part"/><circle cx="206" cy="336" r="8" fill="var(--plate-b)" stroke="var(--part-edge)"/>
+  <path d="M88 352V372" stroke="var(--part-edge)" stroke-width="2.5" stroke-linecap="round"/><circle cx="88" cy="374" r="3.5" fill="var(--part-edge)"/>
+  <g class="mk tone-warn"><circle class="halo" cx="150" cy="96" r="13"/><circle class="dot" cx="150" cy="96" r="13"/><text x="150" y="96">1</text></g><g class="mk tone-good"><circle class="halo" cx="150" cy="214" r="13"/><circle class="dot" cx="150" cy="214" r="13"/><text x="150" y="214">2</text></g><g class="mk tone-good"><circle class="halo" cx="150" cy="36" r="13"/><circle class="dot" cx="150" cy="36" r="13"/><text x="150" y="36">3</text></g><g class="mk tone-info"><circle class="halo" cx="150" cy="300" r="13"/><circle class="dot" cx="150" cy="300" r="13"/><text x="150" y="300">4</text></g><g class="mk tone-good"><circle class="halo" cx="112" cy="166" r="13"/><circle class="dot" cx="112" cy="166" r="13"/><text x="112" y="166">5</text></g><g class="mk tone-good"><circle class="halo" cx="53" cy="300" r="13"/><circle class="dot" cx="53" cy="300" r="13"/><text x="53" y="300">6</text></g><g class="mk tone-good"><circle class="halo" cx="206" cy="336" r="13"/><circle class="dot" cx="206" cy="336" r="13"/><text x="206" y="336">7</text></g><g class="mk tone-good"><circle class="halo" cx="88" cy="352" r="13"/><circle class="dot" cx="88" cy="352" r="13"/><text x="88" y="352">8</text></g>
+</svg></div>
+          <ul class="callouts right"><li class="co tone-warn"><span class="num-tag" aria-hidden="true">1</span><span class="badge tone-warn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.8 19.5h18.4zM12 9.5v4.5M12 16.8h.01"/></svg></span><div class="co-main"><b>LiDAR</b><span>Scan stale (1.8 s)</span><small>Front sensor · RPLIDAR</small><div class="age" role="img" aria-label="Last scan 1.8 s ago; stale after 2.5 s">
+  <span class="age-fill" style="width:72%"></span><span class="age-mark" style="left:100%"></span></div></div></li><li class="co tone-good"><span class="num-tag" aria-hidden="true">2</span><span class="badge tone-good"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4 4 9-9"/></svg></span><div class="co-main"><b>IMU</b><span>Ready</span><small>Centre of chassis</small></div></li><li class="co tone-good"><span class="num-tag" aria-hidden="true">3</span><span class="badge tone-good"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.5l4 4 9-9"/></svg></span><div class="co-main"><b>Localization</b><span>Live</span><small>Map → base_link TF</small></div></li><li class="co tone-info"><span class="num-tag" aria-hidden="true">4</span><span class="badge tone-info"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16v-4.5M12 8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/></svg></span><div class="co-main"><b>Battery</b><span>11.8 V · 72%</span><small>Rear pack · 3S</small></div></li></ul>
+        </div>
+      </section>
+      <div class="side-col">
+        <section class="map-card glass" aria-labelledby="m09">
+          <div class="card-head"><h2 id="m09">Map &amp; location</h2><span>Occupancy grid</span></div>
+          <div class="map-frame"><svg id="map09" class="map-svg" viewBox="60 40 680 440" preserveAspectRatio="xMidYMid meet" role="img"
+  aria-label="Occupancy map of a room with two obstacles. The robot faces 87 degrees and is strafing left; its trail comes from the east. Amber dots are the last LiDAR scan, 1.8 seconds old.">
+  <defs>
+    <pattern id="map09-cells" width="10" height="10" patternUnits="userSpaceOnUse">
+      <rect width="10" height="10" fill="var(--map-free)"/>
+      <rect x="1" y="2" width="3" height="3" fill="var(--map-cell)"/><rect x="6" y="6" width="2" height="2" fill="var(--map-cell)"/>
+      <rect x="6" y="1" width="2" height="2" fill="var(--map-cell-2)"/>
+    </pattern>
+    <pattern id="map09-grid" width="50" height="50" patternUnits="userSpaceOnUse" x="120" y="80">
+      <path d="M50 0H0V50" fill="none" stroke="var(--map-grid)" stroke-width="1"/>
+    </pattern>
+    <pattern id="map09-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M0 0V8" stroke="var(--map-hatch)" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="map09-trail" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0" stop-color="var(--robot)" stop-opacity="0"/><stop offset="1" stop-color="var(--robot)" stop-opacity=".9"/>
+    </linearGradient>
+    <radialGradient id="map09-cone" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="scale(95)">
+      <stop offset="0" stop-color="var(--robot)" stop-opacity=".38"/><stop offset="1" stop-color="var(--robot)" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="800" height="500" fill="var(--map-unknown)"/>
+  <rect x="-600" y="-400" width="2000" height="1400" fill="url(#map09-hatch)"/>
+  <polygon points="120,80 680,80 680,400 420,400 420,440 120,440" fill="url(#map09-cells)"/>
+  <polygon points="120,80 680,80 680,400 420,400 420,440 120,440" fill="url(#map09-grid)"/>
+  <g class="m-halo"><polygon points="120,80 680,80 680,400 420,400 420,440 120,440"/><rect x="200" y="140" width="110" height="70" rx="2"/><rect x="520" y="290" width="90" height="60" rx="2"/></g>
+  <g class="m-halo m-halo-2"><polygon points="120,80 680,80 680,400 420,400 420,440 120,440"/><rect x="200" y="140" width="110" height="70" rx="2"/><rect x="520" y="290" width="90" height="60" rx="2"/></g>
+  <g class="m-wall"><polygon points="120,80 680,80 680,400 420,400 420,440 120,440"/><rect x="200" y="140" width="110" height="70" rx="2"/><rect x="520" y="290" width="90" height="60" rx="2"/></g>
+  <g class="m-obst"><rect x="200" y="140" width="110" height="70" rx="2"/><rect x="520" y="290" width="90" height="60" rx="2"/></g>
+  <g class="m-rays"><path d="M470.0 250.0L680.0 244.5"/><path d="M470.0 250.0L680.0 149.8"/><path d="M470.0 250.0L615.2 80.0"/><path d="M470.0 250.0L520.4 80.0"/><path d="M470.0 250.0L447.6 80.0"/><path d="M470.0 250.0L365.8 80.0"/><path d="M470.0 250.0L310.0 140.0"/><path d="M470.0 250.0L254.2 210.0"/><path d="M470.0 250.0L120.0 334.0"/><path d="M470.0 250.0L222.4 440.0"/><path d="M470.0 250.0L366.8 440.0"/><path d="M470.0 250.0L458.2 400.0"/><path d="M470.0 250.0L523.1 400.0"/><path d="M470.0 250.0L520.0 302.7"/><path d="M470.0 250.0L566.6 290.0"/></g>
+  <g class="m-scan"><circle cx="680.0" cy="244.5" r="2.3"/><circle cx="680.0" cy="229.8" r="2.3"/><circle cx="680.0" cy="214.9" r="2.3"/><circle cx="680.0" cy="199.6" r="2.3"/><circle cx="680.0" cy="149.8" r="2.3"/><circle cx="680.0" cy="131.2" r="2.3"/><circle cx="680.0" cy="111.0" r="2.3"/><circle cx="680.0" cy="88.9" r="2.3"/><circle cx="662.2" cy="80.0" r="2.3"/><circle cx="637.1" cy="80.0" r="2.3"/><circle cx="615.2" cy="80.0" r="2.3"/><circle cx="562.3" cy="80.0" r="2.3"/><circle cx="547.5" cy="80.0" r="2.3"/><circle cx="533.6" cy="80.0" r="2.3"/><circle cx="520.4" cy="80.0" r="2.3"/><circle cx="507.7" cy="80.0" r="2.3"/><circle cx="495.4" cy="80.0" r="2.3"/><circle cx="483.4" cy="80.0" r="2.3"/><circle cx="447.6" cy="80.0" r="2.3"/><circle cx="435.4" cy="80.0" r="2.3"/><circle cx="422.9" cy="80.0" r="2.3"/><circle cx="409.8" cy="80.0" r="2.3"/><circle cx="396.1" cy="80.0" r="2.3"/><circle cx="381.5" cy="80.0" r="2.3"/><circle cx="365.8" cy="80.0" r="2.3"/><circle cx="308.7" cy="80.0" r="2.3"/><circle cx="284.5" cy="80.0" r="2.3"/><circle cx="256.3" cy="80.0" r="2.3"/><circle cx="310.0" cy="140.0" r="2.3"/><circle cx="310.0" cy="155.8" r="2.3"/><circle cx="310.0" cy="170.2" r="2.3"/><circle cx="310.0" cy="183.7" r="2.3"/><circle cx="254.2" cy="210.0" r="2.3"/><circle cx="120.0" cy="210.1" r="2.3"/><circle cx="120.0" cy="234.7" r="2.3"/><circle cx="120.0" cy="259.2" r="2.3"/><circle cx="120.0" cy="283.7" r="2.3"/><circle cx="120.0" cy="308.6" r="2.3"/><circle cx="120.0" cy="334.0" r="2.3"/><circle cx="120.0" cy="416.9" r="2.3"/><circle cx="134.2" cy="440.0" r="2.3"/><circle cx="182.9" cy="440.0" r="2.3"/><circle cx="222.4" cy="440.0" r="2.3"/><circle cx="255.2" cy="440.0" r="2.3"/><circle cx="283.3" cy="440.0" r="2.3"/><circle cx="307.7" cy="440.0" r="2.3"/><circle cx="366.8" cy="440.0" r="2.3"/><circle cx="383.4" cy="440.0" r="2.3"/><circle cx="399.0" cy="440.0" r="2.3"/><circle cx="425.6" cy="400.0" r="2.3"/><circle cx="436.7" cy="400.0" r="2.3"/><circle cx="447.6" cy="400.0" r="2.3"/><circle cx="458.2" cy="400.0" r="2.3"/><circle cx="489.7" cy="400.0" r="2.3"/><circle cx="500.5" cy="400.0" r="2.3"/><circle cx="511.6" cy="400.0" r="2.3"/><circle cx="523.1" cy="400.0" r="2.3"/><circle cx="535.2" cy="400.0" r="2.3"/><circle cx="520.0" cy="346.0" r="2.3"/><circle cx="520.0" cy="331.6" r="2.3"/><circle cx="520.0" cy="302.7" r="2.3"/><circle cx="520.0" cy="295.8" r="2.3"/><circle cx="520.3" cy="290.0" r="2.3"/><circle cx="528.2" cy="290.0" r="2.3"/><circle cx="537.9" cy="290.0" r="2.3"/><circle cx="550.2" cy="290.0" r="2.3"/><circle cx="566.6" cy="290.0" r="2.3"/><circle cx="680.0" cy="288.9" r="2.3"/><circle cx="680.0" cy="273.9" r="2.3"/><circle cx="680.0" cy="259.2" r="2.3"/></g>
+  <path d="M652 270C610 270 560 262 520 256S482 250 470 250" fill="none" stroke="url(#map09-trail)" stroke-width="3" stroke-linecap="round"/>
+  <g transform="translate(470 250) rotate(3)">
+    <path d="M0 0L-36 -88A95 95 0 0 1 36 -88Z" fill="url(#map09-cone)"/>
+    <circle r="34" class="r-ring"/><circle r="34" class="r-pulse"/>
+    <rect x="-21" y="-19" width="6" height="12" rx="1.6" class="r-wheel"/><path class="r-roller" d="M-20 -17l2 3M-20 -13l2 3"/><rect x="15" y="-19" width="6" height="12" rx="1.6" class="r-wheel"/><path class="r-roller" d="M20 -17l-2 3M20 -13l-2 3"/><rect x="-21" y="7" width="6" height="12" rx="1.6" class="r-wheel"/><path class="r-roller" d="M-16 9l-2 3M-16 13l-2 3"/><rect x="15" y="7" width="6" height="12" rx="1.6" class="r-wheel"/><path class="r-roller" d="M16 9l2 3M16 13l2 3"/>
+    <rect x="-15" y="-21" width="30" height="42" rx="6" class="r-body"/>
+    <circle cy="-8" r="5.5" class="r-lidar"/>
+    <path d="M-6 -21L0 -28L6 -21Z" class="r-front"/>
+  </g>
+</svg><div class="legend"><span><i class="k-robot"></i>Robot</span><span><i class="k-scan"></i>LiDAR · stale</span></div>
+            <div class="scale" data-scale-for="map09"><span class="mono">1 m</span><i></i></div></div>
+        </section>
+        <section class="motion glass" aria-label="Motion">
+          <div class="m-cell state"><span class="m-glyph"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></span><div><b>Strafe left</b><small>Measured motion</small></div></div>
+          <div class="m-cell"><span class="m-label">Speed</span><div class="m-value num">0.32<small>m/s</small></div><svg class="arc" viewBox="0 0 160 28" aria-hidden="true"><path class="bg" d="M6 22Q80 -6 154 22" fill="none" stroke-width="4" stroke-linecap="round"/><path class="fg" d="M6 22Q80 -6 154 22" fill="none" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="53 100"/></svg></div>
+          <div class="m-cell"><span class="m-label">Turn rate</span><div class="m-value num">0.05<small>rad/s</small></div><svg class="arc" viewBox="0 0 160 28" aria-hidden="true"><path class="bg" d="M6 22Q80 -6 154 22" fill="none" stroke-width="4" stroke-linecap="round"/><path d="M80 2v14" stroke="var(--muted)" stroke-width="1.5"/><circle cx="76" cy="8.4" r="4.5" fill="var(--accent)"/></svg></div>
+          <div class="m-cell" style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between"><div><span class="m-label">Heading</span><div class="m-value num">87&deg;<small>from +X</small></div></div>
+            <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24" fill="none" stroke="var(--line)" stroke-width="2"/>
+            <path d="M28 6v5M50 28h-5M28 50v-5M6 28h5" stroke="var(--muted)" stroke-width="1.5"/><g transform="rotate(3 28 28)"><path d="M28 10l6 18-6-3-6 3z" fill="var(--accent)"/></g></svg></div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(()=>{const root=document.documentElement,btn=document.querySelector('[data-theme-toggle]');
+btn.addEventListener('click',()=>{const light=root.dataset.theme!=='light';root.dataset.theme=light?'light':'dark';
+btn.setAttribute('aria-pressed',String(light));btn.querySelector('span').textContent=light?'Dark theme':'Light theme';fit();});
+function fit(){document.querySelectorAll('[data-scale-for]').forEach(el=>{const svg=document.getElementById(el.dataset.scaleFor);if(!svg)return;
+const vb=svg.viewBox.baseVal,r=svg.getBoundingClientRect(),slice=svg.getAttribute('preserveAspectRatio').includes('slice');
+const s=(slice?Math.max:Math.min)(r.width/vb.width,r.height/vb.height);el.querySelector('i').style.width=(50*s).toFixed(1)+'px';});}
+addEventListener('resize',fit);fit();})();
+</script>
+</body>
+</html>

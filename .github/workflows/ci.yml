@@ -5,10 +5,12 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
+      - 'ros2_ws/**'
   pull_request:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
+      - 'ros2_ws/**'
   workflow_dispatch:
 
 permissions:

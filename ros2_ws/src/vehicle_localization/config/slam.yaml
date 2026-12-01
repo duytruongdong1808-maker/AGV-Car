@@ -37,6 +37,10 @@ slam_toolbox:
     # Stamp TF from the ROS clock instead of the last received scan.
     restamp_tf: true
     map_update_interval: 1.0
+    # The 360-ray, 1-degree simulator scan first hits surfaces at about 2.8 m,
+    # spacing adjacent rays by about 0.049 m. A 3 cm grid left unknown gaps
+    # between repeated stationary rays; 5 cm cells align to that observed
+    # near-range sampling while the selector still blocks unknown cells.
     resolution: 0.05
     # the lidar reaches 12.0 m; stay under it so edge returns are not trusted
     max_laser_range: 11.5

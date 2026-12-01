@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeMotion, formatValue } from "../lib/format";
+import { formatValue, motionDirectionState } from "../lib/format";
 import {
   isFirmwareStatusEnvelope,
   normalizeFirmwareStatus,
@@ -17,8 +17,10 @@ describe("missing-value formatting", () => {
   });
 
   it("describes a measured zero as stationary, not missing", () => {
-    expect(describeMotion(null)).toBe("-");
-    expect(describeMotion({ vx: 0, vy: 0, wz: 0 })).toBe("Stationary");
+    expect(motionDirectionState(null).label).toBe("-");
+    expect(motionDirectionState({ vx: 0, vy: 0, wz: 0 }).label).toBe(
+      "Stationary",
+    );
   });
 });
 
@@ -58,37 +60,6 @@ describe("firmware status normalization", () => {
       battery_v: 22.8,
     });
     expect(telemetry.batteryV).toBe(22.8);
-  });
-
-  it("normalizes the gesture lease and active drive source", () => {
-    const telemetry = normalizeFirmwareStatus({
-      hardware: { motor_driver: true, motor_driver_io_ok: true },
-      gesture: {
-        available: true,
-        mode: "camera",
-        armed: true,
-        finger_count: 2,
-        vx: -0.175,
-        speed_limit_mps: 0.175,
-        lease_ms: 500,
-      },
-      active_control: { source: "gesture", vx: -0.175 },
-    });
-
-    expect(telemetry.hardware.motorDriverIoOk).toBe(true);
-    expect(telemetry.gesture).toEqual({
-      available: true,
-      mode: "camera",
-      armed: true,
-      fingerCount: 2,
-      vx: -0.175,
-      speedLimitMps: 0.175,
-      leaseMs: 500,
-    });
-    expect(telemetry.activeControl).toEqual({
-      source: "gesture",
-      vx: -0.175,
-    });
   });
 
   it("normalizes CPU and split memory resources, preserving measured zeros", () => {

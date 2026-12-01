@@ -5,8 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import field
 
+from .drive_state import DRIVE_STATE_MAX_AGE
+
 
 DASHBOARD_CMD_TOPIC = '/cmd_vel_dashboard'
+ACTIVE_NAVIGATION_STATES = frozenset({
+    'planning', 'navigating', 'waiting_for_obstacle', 'verifying_clearance',
+    'resuming', 'paused',
+})
 REQUIRED_ROS_MAX_AGE = {
     # The control timer runs at 20 Hz. A 0.45 s threshold leaves one complete
     # timer interval to publish zero within 0.5 s of the final required input.
@@ -14,6 +20,69 @@ REQUIRED_ROS_MAX_AGE = {
     'map_to_base': 0.45,
     'controller': 0.45,
 }
+ROBOT_ROS_MAX_AGE = {
+    'odom': REQUIRED_ROS_MAX_AGE['odom'],
+    'map_to_base': REQUIRED_ROS_MAX_AGE['map_to_base'],
+    'drive_state': DRIVE_STATE_MAX_AGE,
+    'scan': 1.5,
+}
+
+
+def unlinked_drive_is_stationary(
+    drive_status: dict | None, hardware_status: dict | None,
+) -> bool:
+    """Confirm a robot with no established drive session is stationary over HTTP."""
+    if (
+        drive_status is None or drive_status.get('linked') is not False
+        or drive_status.get('boot_id', False) is not None
+        or drive_status.get('state_age_s', False) is not None
+        or drive_status.get('armed') is not False
+        or drive_status.get('motion_enabled') is not False
+        or hardware_status is None
+    ):
+        return False
+    age = hardware_status.get('age_s')
+    status = hardware_status.get('status')
+    if type(age) not in (int, float) or not 0.0 <= age <= 0.5 or not isinstance(status, dict):
+        return False
+    control = status.get('control')
+    command = status.get('command')
+    odometry = status.get('odometry')
+    duty = status.get('motor_duty')
+    if (
+        status.get('state') not in ('ready', 'diagnostic', 'calibration-locked', 'fault/disconnected')
+        or not isinstance(control, dict) or control.get('snapshot_stale') is not False
+        or not isinstance(command, dict)
+        or not isinstance(odometry, dict) or odometry.get('valid') is not True
+        or not isinstance(duty, list) or len(duty) != 4
+    ):
+        return False
+    velocities = [sample.get(axis) for sample in (command, odometry) for axis in ('vx', 'vy', 'wz')]
+    return all(type(value) in (int, float) and value == 0 for value in [*duty, *velocities])
+
+
+def lidar_motor_stop_error(
+    drive_status: dict | None,
+    drive_mode: str,
+    mission_state: str,
+    exploration_state: str,
+    hardware_status: dict | None = None,
+) -> str | None:
+    """Block LiDAR stop until motion is disarmed and no autonomous work remains."""
+    if drive_mode == 'auto' or mission_state in ACTIVE_NAVIGATION_STATES or (
+        exploration_state in {'running', 'stopping', 'paused', 'waiting_for_obstacle'}
+    ):
+        return 'LiDAR Stop is blocked while autonomous motion is active'
+    if drive_status is None or not drive_status.get('linked'):
+        if unlinked_drive_is_stationary(drive_status, hardware_status):
+            return None
+        return 'LiDAR Stop needs linked drive status or fresh confirmation the robot is stationary'
+    if (
+        drive_status.get('armed') or drive_status.get('motion_enabled')
+        or drive_status.get('ps4_active')
+    ):
+        return 'LiDAR Stop is blocked while motion is active; stop and disarm first'
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,9 +95,10 @@ class RosFreshnessGate:
 
     def is_fresh(self, source: str, now: float, last_seen: dict[str, float]) -> bool:
         maximum_age = self.max_age.get(source)
-        return maximum_age is not None and (
-            now - last_seen.get(source, float('-inf')) < maximum_age
-        )
+        if maximum_age is None:
+            return False
+        age = now - last_seen.get(source, float('-inf'))
+        return age <= maximum_age if source == 'drive_state' else age < maximum_age
 
     def missing(self, now: float, last_seen: dict[str, float]) -> tuple[str, ...]:
         return tuple(

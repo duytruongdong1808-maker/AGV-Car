@@ -1,4 +1,4 @@
-"""Local USB LiDAR bridge. Uses Python stdlib + the installed pyserial."""
+"""Local USB/Wi-Fi LiDAR bridge. Uses Python stdlib + the installed pyserial."""
 import argparse
 import copy
 import os
@@ -71,6 +71,7 @@ class RadarBridge:
         self.writer = writer
         self.hello = None
         self.replay_mode = False
+        self.robot_address = None
         self.last_boot = None
         self.lock = threading.RLock()
         self.lifecycle_lock = threading.RLock()
@@ -149,6 +150,55 @@ class RadarBridge:
         except serial.SerialException as error:
             raise ValueError("Unable to open " + port +
                              ". Close the serial monitor with Ctrl+C, then try again.") from error
+        self.exit.clear()
+        self._set_connection(device, port)
+        self.thread = threading.Thread(target=self._reader, daemon=True)
+        self.thread.start()
+        self._write("stop")
+        self._write("hello")
+        self._write("status")
+
+    def connect_robot(self, host: str, port: int = 8770) -> None:
+        with self.lifecycle_lock:
+            if self.replay_mode:
+                raise ValueError("Replay does not open a robot link or control the motor.")
+            if not isinstance(host, str) or not host.strip():
+                raise ValueError("Invalid robot host.")
+            if type(port) is not int or not 1 <= port <= 65535:
+                raise ValueError("Invalid robot TCP port.")
+            if self.robot_address == (host, port) and self.thread and self.thread.is_alive():
+                return
+            self.disconnect()
+            self.robot_address = (host, port)
+            self.port = f"{host}:{port}"
+            self.error = ""
+            self.connecting = True
+            self.exit.clear()
+            self.thread = threading.Thread(target=self._robot_reader, daemon=True)
+            self.thread.start()
+
+    def _robot_reader(self):
+        host, port = self.robot_address
+        while not self.exit.is_set():
+            with self.lock:
+                self.connecting = True
+            try:
+                device = serial.serial_for_url(
+                    f"socket://{host}:{port}", timeout=0.08, write_timeout=0.5)
+                if self.exit.is_set():
+                    device.close()
+                    return
+                self._set_connection(device, f"{host}:{port}")
+                self._reader()
+            except (OSError, serial.SerialException) as error:
+                with self.lock:
+                    self.error = (f"Unable to connect to robot {host}:{port}: {error}. "
+                                  "If the host does not resolve, use an IP address. Retrying in 2 s.")
+                    self.connected = self.validated = self.connecting = False
+            if self.exit.wait(2):
+                return
+
+    def _set_connection(self, device, port):
         with self.lock:
             self.serial = device
             self.port = port
@@ -170,13 +220,7 @@ class RadarBridge:
             self.stop_reason = ""
             self.message = "Checking the LiDAR board..."
             self.rates.clear()
-            self.exit.clear()
             self.touch()
-        self.thread = threading.Thread(target=self._reader, daemon=True)
-        self.thread.start()
-        self._write("stop")
-        self._write("hello")
-        self._write("status")
 
     def _write(self, command):
         with self.write_lock:
@@ -356,7 +400,8 @@ class RadarBridge:
         self.exit.set()
         thread = self.thread
         if thread and thread is not threading.current_thread():
-            thread.join(timeout=1.5)
+            # pyserial's socket open can take up to five seconds.
+            thread.join(timeout=6 if self.robot_address else 1.5)
         if device and device.is_open:
             device.close()
         if thread and thread is not threading.current_thread() and thread.is_alive():
@@ -370,6 +415,7 @@ class RadarBridge:
             self.connected = False
             self.validated = False
             self.connecting = False
+            self.robot_address = None
             self.message = "USB disconnected; STOP requested, with no confirmation after disconnect."
 
     def _accept_scan(self, scan, source):
@@ -440,10 +486,14 @@ class RadarBridge:
         heartbeat.start()
         began = time.monotonic()
         heartbeat_at = 0
-        stream_requested = False
+        last_stream_activity = None
+        robot_stop_checked = False
         timeout_stop_sent = False
         pending = bytearray()
         try:
+            if self.robot_address:
+                self._write("hello")
+                self._write("status")
             while not self.exit.is_set():
                 heartbeat.check()
                 now = time.monotonic()
@@ -509,6 +559,11 @@ class RadarBridge:
                         raise ValueError("Status does not match the ORC_K2 v8 profile, D6/GPIO9 RX, "
                                          "D5/GPIO8 PWM, TB6612FNG.")
                     status_at = time.monotonic()
+                    if self.robot_address and self.hello and not robot_stop_checked:
+                        if (status.get("motor") == "RUN" and
+                                status.get("control_source") != "ps4"):
+                            self._write("stop")
+                        robot_stop_checked = True
                     with self.lock:
                         self.status = status
                         self.last_status_at = status_at
@@ -532,20 +587,33 @@ class RadarBridge:
                                 self.message = motor_status_message(status)
                 elif kind == "scan" and self.validated:
                     self._accept_scan(obj, "live")
+                    last_stream_activity = now
                 elif kind == "ack":
                     self._handle_command_ack(obj)
-                if self.validated and not stream_requested:
+                # STOP can flush queued commands. Renew the stream request if
+                # a running motor reports status but no scan arrives.
+                if self.validated and (
+                    last_stream_activity is None or
+                    (self.status.get("motor") == "RUN" and now - last_stream_activity >= 2.0)
+                ):
                     self._write("stream ros")
-                    stream_requested = True
+                    last_stream_activity = now
         except (OSError, ValueError, ProtocolError, UsbError, serial.SerialException) as error:
             with self.lock:
-                self.error = str(error)
+                self.error = (f"Robot {self.port}: {error}. Retrying in 2 s."
+                              if self.robot_address else str(error))
+                if self.robot_address:
+                    self.connected = self.validated = self.connecting = False
+                    self.last_status_at = None
                 self.message = "Connection lost; STOP state has not been confirmed."
         finally:
             heartbeat.stop()
             try:
-                self._write("stop")
-                self._write("stream off")
+                # A transport failure must not stop a PS4-owned mapping run.
+                # Explicit disconnect and the UI watchdog still request STOP.
+                if not self.robot_address:
+                    self._write("stop")
+                    self._write("stream off")
             except (OSError, serial.SerialException):
                 pass
             if device and device.is_open:
@@ -586,6 +654,8 @@ class RadarBridge:
                                 scan_quality.get("out_of_order_packets") == 0)
             return dict(
                 app="lds02rr-radar", connected=self.connected,
+                link=("replay" if self.replay_mode else
+                      "wifi" if self.robot_address else "usb") if self.connected else "none",
                 session_id=self.session_id,
                 capture_source="replay" if self.replay_mode else "live",
                 capture_dropped_scans=capture["dropped_scans"],
@@ -738,19 +808,21 @@ def make_handler(bridge, token):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--http-port", type=int, default=8768)
-    parser.add_argument("--port", default="")
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--port", default="")
+    transport.add_argument("--robot-host", help="Robot hostname or IP address")
+    transport.add_argument("--replay", help="Replay JSONL, never opens USB")
+    parser.add_argument("--robot-port", type=int, default=8770)
     parser.add_argument("--open-browser", action="store_true")
     parser.add_argument("--tcp-port", type=int, default=8769)
-    parser.add_argument("--replay", help="Replay JSONL, never opens USB")
     parser.add_argument("--record-jsonl")
     parser.add_argument("--record-csv")
     parser.add_argument("--parent-stdin", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.replay and args.port:
-        parser.error("--replay and --port cannot be used together")
     hub = ClientHub(args.tcp_port)
     bridge = RadarBridge(hub)
-    token = secrets.token_urlsafe(24)
+    # A launch file may share the token with the ROS dashboard gateway.
+    token = os.environ.get("LIDAR_RADAR_TOKEN") or secrets.token_urlsafe(24)
     server = ThreadingHTTPServer(("127.0.0.1", args.http_port),
                                 make_handler(bridge, token))
     server.daemon_threads = True
@@ -761,6 +833,8 @@ def main():
     try:
         if args.replay:
             bridge.replay(args.replay)
+        if args.robot_host:
+            bridge.connect_robot(args.robot_host, args.robot_port)
         if args.port:
             try:
                 bridge.connect(args.port)

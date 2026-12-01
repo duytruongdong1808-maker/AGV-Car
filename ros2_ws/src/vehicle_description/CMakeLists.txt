@@ -24,7 +24,7 @@ set_property(
     "${CMAKE_CURRENT_SOURCE_DIR}/../../../config/robot/mecanum_wheels.yaml"
 )
 install(
-  DIRECTORY urdf
+  DIRECTORY urdf meshes
   DESTINATION share/${PROJECT_NAME}
 )
 install(

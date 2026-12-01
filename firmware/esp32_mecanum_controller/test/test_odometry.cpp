@@ -43,18 +43,19 @@ TEST_F(OdometryTest, StartsAtOriginAndNeedsABaseline) {
 
 TEST_F(OdometryTest, RearWheelEquationsRecoverForwardLateralAndYaw) {
     // Choose wheel velocities for vx=1.0, vy=0.2, wz=0.5.  With Lx+Ly=.5:
-    // E1 = .55 m/s, E2 = 1.45 m/s. One tick is exactly .01 m here.
+    // E1 = vx + vy - .5 wz = .95 m/s, E2 = vx - vy + .5 wz = 1.05 m/s.
+    // One tick is exactly .01 m here.
     ASSERT_FALSE(odometry_.update_from_ticks(0, 0, 0.0f, 0.0f));
-    ASSERT_TRUE(odometry_.update_from_ticks(55, 145, 0.5f, 1.0f));
+    ASSERT_TRUE(odometry_.update_from_ticks(95, 105, 0.5f, 1.0f));
 
     const OdometryTelemetry& telemetry = odometry_.telemetry();
-    EXPECT_NEAR(telemetry.rear_left_velocity_mps, 0.55f, 1e-6f);
-    EXPECT_NEAR(telemetry.rear_right_velocity_mps, 1.45f, 1e-6f);
+    EXPECT_NEAR(telemetry.rear_left_velocity_mps, 0.95f, 1e-6f);
+    EXPECT_NEAR(telemetry.rear_right_velocity_mps, 1.05f, 1e-6f);
     EXPECT_NEAR(telemetry.body_velocity.vx, 1.0f, 1e-6f);
     EXPECT_NEAR(telemetry.body_velocity.vy, 0.2f, 1e-6f);
     EXPECT_NEAR(telemetry.body_velocity.wz, 0.5f, 1e-6f);
-    EXPECT_EQ(telemetry.delta_e1_ticks, 55);
-    EXPECT_EQ(telemetry.delta_e2_ticks, 145);
+    EXPECT_EQ(telemetry.delta_e1_ticks, 95);
+    EXPECT_EQ(telemetry.delta_e2_ticks, 105);
 }
 
 TEST_F(OdometryTest, DirectForwardIntegration) {
@@ -68,7 +69,8 @@ TEST_F(OdometryTest, DirectForwardIntegration) {
 }
 
 TEST_F(OdometryTest, DirectLateralIntegrationUsesRearWheelDifference) {
-    ASSERT_TRUE(odometry_.update(-1.0f, 1.0f, 0.0f, 1.0f));
+    // Left strafe (+vy) drives rear-left forward and rear-right backward.
+    ASSERT_TRUE(odometry_.update(1.0f, -1.0f, 0.0f, 1.0f));
 
     EXPECT_NEAR(odometry_.get_velocity().vx, 0.0f, 1e-6f);
     EXPECT_NEAR(odometry_.get_velocity().vy, 1.0f, 1e-6f);
@@ -98,7 +100,7 @@ TEST_F(OdometryTest, EncoderPolarityIsAppliedBeforeKinematics) {
     EXPECT_EQ(odometry.telemetry().delta_e1_ticks, -100);
     EXPECT_EQ(odometry.telemetry().delta_e2_ticks, 100);
     EXPECT_NEAR(odometry.get_velocity().vx, 0.0f, 1e-6f);
-    EXPECT_NEAR(odometry.get_velocity().vy, 1.0f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().vy, -1.0f, 1e-6f);
 }
 
 TEST_F(OdometryTest, GyroBiasAndPolarityAreApplied) {
@@ -108,7 +110,64 @@ TEST_F(OdometryTest, GyroBiasAndPolarityAreApplied) {
 
     EXPECT_NEAR(odometry.telemetry().gyro_z_radps, -0.2f, 1e-6f);
     EXPECT_NEAR(odometry.get_velocity().wz, -0.2f, 1e-6f);
-    EXPECT_NEAR(odometry.get_velocity().vy, 0.1f, 1e-6f);
+    EXPECT_NEAR(odometry.get_velocity().vy, -0.1f, 1e-6f);
+}
+
+OdometryCalibration standstill_calibration(float bias = 0.0f) {
+    OdometryCalibration calibration = valid_calibration(1, 1, 1, bias);
+    calibration.standstill_gyro_correction = true;
+    return calibration;
+}
+
+TEST(OdometryStandstillTest, DisabledByDefaultKeepsIntegratingStillGyro) {
+    Odometry odometry(valid_calibration());
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.02f));
+    for (int i = 0; i < 100; ++i) odometry.update_from_ticks(0, 0, 0.01f, 0.02f);
+    EXPECT_NEAR(odometry.get_pose().theta, 0.02f, 1e-4f);
+    EXPECT_FLOAT_EQ(odometry.gyro_bias_estimate(), 0.0f);
+}
+
+TEST(OdometryStandstillTest, HoldsYawAndLearnsBiasOnceEncodersStayStill) {
+    Odometry odometry(standstill_calibration());
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.02f));
+    for (int i = 0; i < 25; ++i) odometry.update_from_ticks(0, 0, 0.01f, 0.02f);
+    const float theta_before_hold = odometry.get_pose().theta;
+    EXPECT_GT(theta_before_hold, 0.0f);  // 0.5 s grace: still integrating
+    for (int i = 0; i < 500; ++i) odometry.update_from_ticks(0, 0, 0.01f, 0.02f);
+    EXPECT_FLOAT_EQ(odometry.get_pose().theta, theta_before_hold);
+    EXPECT_FLOAT_EQ(odometry.get_velocity().wz, 0.0f);
+    EXPECT_NEAR(odometry.gyro_bias_estimate(), 0.01f, 1e-4f);
+}
+
+TEST(OdometryStandstillTest, LearnedBiasCorrectsTheNextMotion) {
+    Odometry odometry(standstill_calibration());
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.02f));
+    for (int i = 0; i < 600; ++i) odometry.update_from_ticks(0, 0, 0.02f, 0.02f);
+    ASSERT_TRUE(odometry.update_from_ticks(1, 1, 0.02f, 0.02f));
+    EXPECT_NEAR(odometry.get_velocity().wz, 0.0f, 1e-3f);
+}
+
+TEST(OdometryStandstillTest, BiasEstimateStaysWithinLimitOfCalibration) {
+    Odometry odometry(standstill_calibration(0.1f));
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.02f));
+    // A slow real turn (robot carried) creeps the estimate but cannot drag it
+    // more than 0.05 rad/s from the calibrated bias.
+    float gyro = 0.1f;
+    for (int i = 0; i < 4000; ++i) {
+        gyro += 0.0002f;
+        odometry.update_from_ticks(0, 0, gyro, 0.02f);
+    }
+    EXPECT_LE(odometry.gyro_bias_estimate(), 0.15f + 1e-6f);
+}
+
+TEST(OdometryStandstillTest, WheelMotionResetsTheStandstillTimer) {
+    Odometry odometry(standstill_calibration());
+    ASSERT_FALSE(odometry.update_from_ticks(0, 0, 0.0f, 0.02f));
+    for (int i = 0; i < 30; ++i) odometry.update_from_ticks(0, 0, 0.0f, 0.02f);
+    ASSERT_TRUE(odometry.update_from_ticks(5, -5, 0.5f, 0.02f));  // turning in place
+    EXPECT_NEAR(odometry.get_velocity().wz, 0.5f, 1e-6f);
+    ASSERT_TRUE(odometry.update_from_ticks(5, -5, 0.5f, 0.02f));  // wheels stop, gyro still reads
+    EXPECT_NEAR(odometry.get_velocity().wz, 0.5f, 1e-6f);  // not yet stationary
 }
 
 TEST_F(OdometryTest, CumulativeTicksHandleOneSignedWrap) {

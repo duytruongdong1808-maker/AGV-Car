@@ -1,50 +1,91 @@
-/* Design tokens. Dark control-room theme is the default; light overrides the same names. */
+/* Design tokens. Dark glass theme is the default; light overrides the same names.
+   --surface is the glass fill; --surface-2/3 are tints for elements nested in a
+   glass panel (never blurred); --surface-solid is for continuously painted areas. */
 :root,
 :root[data-theme="dark"] {
   --font-sans: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 
-  --bg: #0b0f14;
-  --surface: #11161d;
-  --surface-2: #161c25;
-  --surface-3: #1c2430;
-  --line: #232b36;
-  --line-strong: #313b48;
-  --text: #d7dee8;
-  --text-strong: #f1f5f9;
-  --muted: #8592a3;
-  --subtle: #5d6978;
+  --bg: #05080d;
+  /* Engineering-drawing table: a faint blueprint grid under a soft light. */
+  --backdrop:
+    radial-gradient(42% 52% at 40% 46%, rgba(124, 180, 255, 0.14), transparent 70%),
+    linear-gradient(rgba(124, 180, 255, 0.06) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(124, 180, 255, 0.06) 1px, transparent 1px) 0 0 / 32px 32px,
+    #05080d;
+  --glass-bg: rgba(16, 22, 33, 0.78);
+  --glass-border: rgba(190, 210, 245, 0.14);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), 0 12px 32px rgba(0, 0, 0, 0.32);
+  --glass-blur: blur(18px);
+  --surface: var(--glass-bg);
+  --surface-2: rgba(255, 255, 255, 0.04);
+  --surface-3: rgba(255, 255, 255, 0.07);
+  --surface-solid: #111723;
+  --line: rgba(190, 210, 245, 0.10);
+  --line-strong: rgba(190, 210, 245, 0.24);
+  --text: #e6ecf5;
+  --text-strong: #f5f8fc;
+  --muted: #b6c0d0;
+  --subtle: #a9b4c5;
 
-  --accent: #3fb8d8;
-  --accent-soft: rgba(63, 184, 216, 0.12);
+  --accent: #7cb4ff;
+  --accent-soft: rgba(124, 180, 255, 0.12);
   --accent-ink: #061218;
-  --good: #3ccf8e;
-  --good-soft: rgba(60, 207, 142, 0.12);
-  --warn: #f2b23e;
-  --warn-soft: rgba(242, 178, 62, 0.13);
-  --bad: #f0564a;
-  --bad-soft: rgba(240, 86, 74, 0.13);
-  --info: #7aa7ff;
-  --info-soft: rgba(122, 167, 255, 0.12);
-  --focus: #6fd3ee;
+  --good: #52d69a;
+  --good-soft: rgba(82, 214, 154, 0.10);
+  --warn: #f2bb55;
+  --warn-soft: rgba(242, 187, 85, 0.10);
+  --bad: #ffa39c;
+  --bad-soft: rgba(255, 163, 156, 0.10);
+  --info: #a5bfff;
+  --info-soft: rgba(165, 191, 255, 0.10);
+  --focus: #a8cbff;
 
-  --series-1: #3ccf8e;
-  --series-2: #3fb8d8;
-  --series-3: #c08cff;
-  --series-4: #f2b23e;
+  --series-1: var(--good);
+  --series-2: var(--accent);
+  --series-3: #cbb5f5;
+  --series-4: var(--warn);
 
-  --map-background: #0e141a;
+  --map-background: var(--surface-solid);
   --map-occupied: #e0614f;
-  --map-free: #52636a;
-  --map-unknown: #1b242c;
-  --map-grid: rgba(215, 222, 232, 0.12);
-  --map-border: #4a5866;
-  --map-lidar: #f2c14e;
-  --map-robot: #3fb8d8;
-  --map-robot-outline: #0b0f14;
+  --map-free: #535c6b;
+  --map-unknown: #1a1f29;
+  --map-grid: rgba(255, 255, 255, 0.10);
+  --map-border: #50565e;
+  --map-lidar: var(--warn);
+  --map-robot: var(--accent);
+  --map-robot-outline: #0c0d0f;
 
-  --radius: 6px;
-  --radius-sm: 4px;
+  --control-hover-shadow: inset 0 0 0 1px var(--line-strong);
+  --control-active-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.32);
+  --drawer-shadow: 8px 0 32px rgba(0, 0, 0, 0.4);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --scrollbar: #6a7078;
+  --scrollbar-hover: #8d939b;
+
+  /* Camera text stays legible against any video frame in either theme. */
+  --camera-surface: rgba(12, 13, 15, 0.94);
+  --camera-text: #e6e8eb;
+  --camera-text-strong: #f7f8f9;
+  --camera-muted: #bcc1c8;
+  --camera-line: rgba(255, 255, 255, 0.24);
+  --camera-bad: #f99b96;
+
+  /* Robot drawing on Overview. */
+  --twin-plate-a: #1c2635;
+  --twin-plate-b: #121a26;
+  --twin-part: #26324a;
+  --twin-edge: rgba(180, 200, 235, 0.38);
+  --twin-wheel: #0d131d;
+  --twin-roller: rgba(180, 200, 235, 0.45);
+
+  --duration-fast: 140ms;
+  --duration-normal: 200ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --radius-xs: 4px;
+  --radius: 16px;
+  --radius-sm: 10px;
   --gap: 10px;
   --pad: 14px;
   --sidebar-width: 208px;
@@ -54,44 +95,87 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #eef1f5;
-  --surface: #ffffff;
-  --surface-2: #f6f8fa;
-  --surface-3: #eceff3;
-  --line: #dde2e8;
-  --line-strong: #c7ced7;
-  --text: #1f2933;
-  --text-strong: #0d151d;
-  --muted: #5c6977;
-  --subtle: #8994a1;
+  --bg: #eaeff6;
+  --backdrop:
+    radial-gradient(42% 52% at 40% 46%, rgba(31, 95, 191, 0.10), transparent 70%),
+    linear-gradient(rgba(31, 95, 191, 0.07) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, rgba(31, 95, 191, 0.07) 1px, transparent 1px) 0 0 / 32px 32px,
+    #eaeff6;
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(0, 0, 0, 0.10);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.07);
+  --glass-blur: blur(18px);
+  --surface: var(--glass-bg);
+  --surface-2: rgba(255, 255, 255, 0.5);
+  --surface-3: rgba(0, 0, 0, 0.05);
+  --surface-solid: #f7f9fc;
+  --line: rgba(20, 40, 80, 0.11);
+  --line-strong: rgba(20, 40, 80, 0.24);
+  --text: #253043;
+  --text-strong: #101a2c;
+  --muted: #3f4b60;
+  --subtle: #465267;
 
-  --accent: #0f7fa0;
-  --accent-soft: rgba(15, 127, 160, 0.1);
+  --accent: #1b56ae;
+  --accent-soft: rgba(27, 86, 174, 0.09);
   --accent-ink: #ffffff;
-  --good: #11804f;
-  --good-soft: rgba(17, 128, 79, 0.1);
-  --warn: #9a6400;
-  --warn-soft: rgba(196, 128, 0, 0.12);
-  --bad: #c0352b;
-  --bad-soft: rgba(192, 53, 43, 0.1);
-  --info: #2f5fc4;
-  --info-soft: rgba(47, 95, 196, 0.1);
-  --focus: #0f7fa0;
+  --good: #12613f;
+  --good-soft: rgba(18, 97, 63, 0.08);
+  --warn: #744b0a;
+  --warn-soft: rgba(116, 75, 10, 0.08);
+  --bad: #a32f37;
+  --bad-soft: rgba(163, 47, 55, 0.08);
+  --info: #3155a0;
+  --info-soft: rgba(49, 85, 160, 0.08);
+  --focus: #1b56ae;
 
-  --series-1: #11804f;
-  --series-2: #0f7fa0;
-  --series-3: #7b4bcc;
-  --series-4: #b9770e;
+  --series-1: var(--good);
+  --series-2: var(--accent);
+  --series-3: #6843a6;
+  --series-4: var(--warn);
 
-  --map-background: #f4f6f7;
+  --map-background: var(--surface-solid);
   --map-occupied: #c84d43;
-  --map-free: #d6dfdc;
-  --map-unknown: #e6ebee;
+  --map-free: #d9dcdf;
+  --map-unknown: #e8eaec;
   --map-grid: rgba(31, 41, 51, 0.1);
-  --map-border: #8a98a3;
-  --map-lidar: #d89a00;
-  --map-robot: #0f7fa0;
+  --map-border: #8f959c;
+  --map-lidar: var(--warn);
+  --map-robot: var(--accent);
   --map-robot-outline: #ffffff;
 
+  --control-hover-shadow: inset 0 0 0 1px var(--line-strong);
+  --control-active-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.1);
+  --drawer-shadow: 8px 0 32px rgba(0, 0, 0, 0.14);
+  --scrim: rgba(0, 0, 0, 0.3);
+  --scrollbar: #7d838b;
+  --scrollbar-hover: #575d65;
+
+  --twin-plate-a: #f4f7fb;
+  --twin-plate-b: #dfe6f0;
+  --twin-part: #cfd9e7;
+  --twin-edge: rgba(40, 60, 100, 0.38);
+  --twin-wheel: #3a465c;
+  --twin-roller: rgba(255, 255, 255, 0.55);
+
   color-scheme: light;
+}
+
+/* Opaque fallback when glass cannot or should not be drawn. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    --glass-bg: var(--surface-solid);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme="dark"],
+  :root[data-theme="light"] {
+    --glass-bg: var(--surface-solid);
+    --glass-blur: none;
+  }
 }

@@ -8,9 +8,12 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  canvasRobotHeading,
   gridToScreen,
+  MIRROR_MAP_X,
   niceDistance,
   robotGridHeading,
+  screenToMapPoint,
   worldToGrid,
 } from "../lib/rosMap";
 import type {
@@ -27,6 +30,9 @@ interface RosMapCanvasProps {
   lidarStatus: RosDataStatus;
   stale: boolean;
   theme: string;
+  home?: Pose | null;
+  goal?: Pose | null;
+  onPickGoal?: (goal: Pose) => void;
 }
 
 interface CameraState {
@@ -41,9 +47,12 @@ interface DragState {
   startY: number;
   offsetX: number;
   offsetY: number;
+  moved: boolean;
+  canPickGoal: boolean;
 }
 
 const INITIAL_CAMERA: CameraState = { zoom: 1, offsetX: 0, offsetY: 0 };
+const GOAL_CLICK_THRESHOLD_PX = 5;
 const occupancyRasterCache = new WeakMap<
   OccupancyGrid,
   Map<string, HTMLCanvasElement>
@@ -95,7 +104,8 @@ function occupancyRaster(
   for (let row = 0; row < map.height; row += 1) {
     const sourceY = map.height - row - 1;
     for (let x = 0; x < map.width; x += 1) {
-      const value = map.data[sourceY * map.width + x] ?? -1;
+      const sourceX = MIRROR_MAP_X ? map.width - x - 1 : x;
+      const value = map.data[sourceY * map.width + sourceX] ?? -1;
       const color =
         rgb[value < 0 ? "unknown" : value >= 65 ? "occupied" : "free"];
       const offset = (row * map.width + x) * 4;
@@ -127,6 +137,9 @@ export function RosMapCanvas({
   lidarStatus,
   stale,
   theme,
+  home,
+  goal,
+  onPickGoal,
 }: RosMapCanvasProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const mapCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -257,6 +270,26 @@ export function RosMapCanvas({
       }
     }
 
+    for (const marker of [
+      { point: home, label: "H", color: "#08735f" },
+      { point: goal, label: "G", color: "#6d3ac7" },
+    ]) {
+      if (!marker.point) continue;
+      const screen = gridToScreen(worldToGrid(marker.point, map), map, view);
+      context.beginPath();
+      context.arc(screen.x, screen.y, 10, 0, Math.PI * 2);
+      context.fillStyle = marker.color;
+      context.fill();
+      context.strokeStyle = "#fff";
+      context.lineWidth = 2;
+      context.stroke();
+      context.fillStyle = "#fff";
+      context.font = "bold 11px sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillText(marker.label, screen.x, screen.y);
+    }
+
     let poseOnMap = false;
     if (pose) {
       const grid = worldToGrid(pose, map);
@@ -270,7 +303,7 @@ export function RosMapCanvas({
         const size = Math.max(8, Math.min(17, view.pixelsPerCell * 0.42));
         context.save();
         context.translate(screen.x, screen.y);
-        context.rotate(-robotGridHeading(pose, map));
+        context.rotate(canvasRobotHeading(robotGridHeading(pose, map)));
         context.fillStyle = cssColor("--map-robot", "#2563eb");
         context.strokeStyle = cssColor("--map-robot-outline", "#ffffff");
         context.lineWidth = 2;
@@ -287,6 +320,8 @@ export function RosMapCanvas({
     context.restore();
     setPoseOnMap(poseOnMap);
   }, [
+    goal,
+    home,
     lidarAvailable,
     lidarPoints,
     map,
@@ -307,16 +342,6 @@ export function RosMapCanvas({
     : map
       ? "Map live"
       : "Map unavailable";
-  const lidarLabel =
-    lidarStatus === "ready" && !stale
-      ? showLidar
-        ? "LiDAR on"
-        : "LiDAR off"
-      : lidarStatus === "stale" || stale
-        ? "LiDAR stale"
-        : lidarStatus === "invalid"
-          ? "LiDAR invalid"
-          : "LiDAR unavailable";
 
   const fitMap = () => setCamera(INITIAL_CAMERA);
   const centerRobot = () => {
@@ -326,7 +351,7 @@ export function RosMapCanvas({
       const scaleNow = view.pixelsPerCell;
       return {
         ...current,
-        offsetX: -(grid.x - map.width / 2) * scaleNow,
+        offsetX: (MIRROR_MAP_X ? 1 : -1) * (grid.x - map.width / 2) * scaleNow,
         offsetY: (grid.y - map.height / 2) * scaleNow,
       };
     });
@@ -364,6 +389,7 @@ export function RosMapCanvas({
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!map) return;
+    if (onPickGoal && (!event.isPrimary || event.button !== 0)) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       pointerId: event.pointerId,
@@ -371,18 +397,53 @@ export function RosMapCanvas({
       startY: event.clientY,
       offsetX: camera.offsetX,
       offsetY: camera.offsetY,
+      moved: false,
+      canPickGoal: !!onPickGoal,
     };
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (
+      drag.canPickGoal &&
+      !drag.moved &&
+      Math.hypot(dx, dy) <= GOAL_CLICK_THRESHOLD_PX
+    ) return;
+    drag.moved = true;
     setCamera((current) => ({
       ...current,
-      offsetX: drag.offsetX + event.clientX - drag.startX,
-      offsetY: drag.offsetY + event.clientY - drag.startY,
+      offsetX: drag.offsetX + dx,
+      offsetY: drag.offsetY + dy,
     }));
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (
+      !drag.canPickGoal ||
+      !onPickGoal ||
+      !map ||
+      !view ||
+      !pose ||
+      drag.moved ||
+      Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) >
+        GOAL_CLICK_THRESHOLD_PX
+    ) return;
+    const { left, top } = event.currentTarget.getBoundingClientRect();
+    const point = screenToMapPoint(
+      {
+        x: event.clientX - left - event.currentTarget.clientLeft,
+        y: event.clientY - top - event.currentTarget.clientTop,
+      },
+      map,
+      view,
+    );
+    if (point) onPickGoal({ ...point, yaw: pose.yaw });
+  };
+  const cancelDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -428,6 +489,9 @@ export function RosMapCanvas({
             className={`map-live-mark ${stale ? "is-stale" : map ? "is-live" : ""}`}
           />
           {mapState}
+          {!lidarAvailable && (
+            <span className="tag tone-warn">No LiDAR signal</span>
+          )}
         </div>
         <div className="map-toolbar-actions">
           <button
@@ -469,27 +533,29 @@ export function RosMapCanvas({
           >
             Center robot
           </button>
-          <button
-            type="button"
-            data-map-lidar-toggle
-            aria-pressed={showLidar && lidarAvailable}
-            disabled={!lidarAvailable}
-            onClick={() => setShowLidar((current) => !current)}
-          >
-            {lidarLabel}
-          </button>
+          {lidarAvailable && (
+            <button
+              type="button"
+              data-map-lidar-toggle
+              aria-pressed={showLidar}
+              onClick={() => setShowLidar((current) => !current)}
+            >
+              {showLidar ? "LiDAR on" : "LiDAR off"}
+            </button>
+          )}
         </div>
       </div>
 
       <div
         ref={viewportRef}
-        className={`map-canvas-viewport ${map ? "has-map" : "is-empty"}`}
+        className={`map-canvas-viewport ${map ? "has-map" : "is-empty"}${onPickGoal ? " can-pick-goal" : ""}`}
         tabIndex={map ? 0 : -1}
         aria-label="Occupancy map. Drag to pan. Use arrow keys to pan and plus or minus to zoom."
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={cancelDrag}
+        onLostPointerCapture={cancelDrag}
         onKeyDown={onKeyDown}
       >
         {map ? (
@@ -542,13 +608,15 @@ export function RosMapCanvas({
             Unknown
           </span>
           <span>
-            <i className="legend-lidar" />
-            LiDAR
+            <i className="legend-lidar legend-dot" />
+            LiDAR scan (live)
           </span>
           <span>
             <i className="legend-robot" />
             Robot
           </span>
+          {home && <span>H · Home</span>}
+          {goal && <span>G · Pending goal</span>}
         </div>
         {map && view ? (
           <div

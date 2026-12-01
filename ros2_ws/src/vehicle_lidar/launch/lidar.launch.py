@@ -7,6 +7,7 @@ from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from vehicle_lidar.footprint_filter import footprint_parameters
 
 
 def _telemetry_and_rviz(context):
@@ -27,6 +28,15 @@ def _telemetry_and_rviz(context):
                 "--frame-id", "base_footprint", "--child-frame-id", "lidar_link",
             ],
         ))
+    share = Path(get_package_share_directory("vehicle_lidar"))
+    box = footprint_parameters(str(share / "config" / "robot" / "robot_params_real.yaml"))
+    if xyz:
+        # base_footprint and base_link share x/y, so the measured mount wins.
+        box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
+    actions.append(Node(
+        package="vehicle_lidar", executable="footprint_filter", output="screen",
+        parameters=[dict(box, use_sim_time=False)],
+    ))
     if url:
         actions.append(Node(
             package="vehicle_lidar", executable="odom_node", output="screen",
@@ -38,7 +48,6 @@ def _telemetry_and_rviz(context):
             "[vehicle_lidar] /odom is disabled because telemetry_url is empty. "
             "Enable it with telemetry_url:=http://ORC_IP/status."
         )))
-    share = Path(get_package_share_directory("vehicle_lidar"))
     config = "lidar_odom.rviz" if url else "lidar.rviz"
     actions.append(Node(
         package="rviz2", executable="rviz2", condition=IfCondition(LaunchConfiguration("rviz")),
@@ -64,6 +73,6 @@ def generate_launch_description():
             "host": LaunchConfiguration("host"),
             "port": ParameterValue(LaunchConfiguration("port"), value_type=int),
             "frame_id": "lidar_link", "use_sim_time": False,
-        }]),
+        }], remappings=[("/scan", "/scan_raw")]),
         OpaqueFunction(function=_telemetry_and_rviz),
     ])

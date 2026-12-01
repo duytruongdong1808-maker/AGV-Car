@@ -1,7 +1,6 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DiagnosticsCard } from "../components/cards";
+import { buildHealthPanel } from "./healthPanel";
+import { buildOperatorStatus } from "./operatorStatus";
 import {
   normalizeFirmwareStatus,
   normalizeRosSnapshot,
@@ -90,17 +89,30 @@ describe("robot health model", () => {
     expect(summary.failing).toEqual(["Odometry"]);
   });
 
-  it("shows a driver I/O fault in Diagnostics instead of 'All systems nominal'", () => {
-    const markup = renderToStaticMarkup(
-      createElement(DiagnosticsCard, {
-        source: "esp32",
-        telemetry: firmwareStatus({ hardware: { motor_driver_io_ok: false } }),
-        connection: "connected",
-      }),
-    );
-    expect(markup).not.toContain("All systems nominal");
-    expect(markup).toContain("Attention required");
-    expect(markup).toContain("Needs attention: Driver I/O.");
-    expect(markup).toContain("Driver I/O");
+  it("shows a driver I/O fault in system health", () => {
+    const telemetry = firmwareStatus({
+      hardware: { motor_driver_io_ok: false },
+    });
+    const status = buildOperatorStatus({
+      source: "esp32",
+      telemetry,
+      connection: "connected",
+      endpoint: "orc-k2.local",
+      lastPacketAt: 1000,
+      now: 1000,
+    });
+    const model = buildHealthPanel({
+      source: "esp32",
+      telemetry,
+      connection: "connected",
+      status,
+    });
+    expect(model.headline).not.toBe("All systems OK");
+    expect(model.tone).toBe("warn");
+    expect(model.rows.filter((row) => row.group === "check")[0]).toMatchObject({
+      label: "Driver I/O",
+      value: "Fault",
+      tone: "warn",
+    });
   });
 });

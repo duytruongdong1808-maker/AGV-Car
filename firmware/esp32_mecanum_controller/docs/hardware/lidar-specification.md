@@ -38,7 +38,7 @@ The laptop powers the hub through USB. Do not parallel the external 5 V supply w
 
 The D5/D6 mapping was established by project-specific GPIO measurements. Earlier D3/D4 experiments did not produce the expected signal on the yellow lead; board labels and generic Yolo Uno pin assignments must not substitute for verification on the actual hub.
 
-The current profile does not initialize the former M4 GPIO14/13 motor outputs, listen on A0/GPIO1 or A1/GPIO2, or issue LiDAR START/STOP commands through the M4 I2C interface. M3 retains GPIO5/4 and LEDC timer0/channel0/1; drive wheels retain M1/M2/E1/E2.
+M4 is initialized and follows LiDAR operation: GPIO14 IN1 HIGH / GPIO13 IN2 LOW (full on) while LiDAR runs, independently of the LiDAR PWM ceiling. Both pins are LOW at boot and on LiDAR emergency stop. Before the first START, identify the M4 load, verify its rating, and guard it (`include/hardware_map.h`, `src/drivers/local_motor_pwm.h`, `src/lidar_io/lidar_runtime.cpp`). The LiDAR uses RX GPIO9 and PWM GPIO8, not M4 or the former A1 UART input (`include/hardware_map.h`). M3 retains GPIO5/4 and LEDC timer0/channel0/1; drive wheels retain M1/M2/E1/E2.
 
 ## Motor startup and speed regulation
 

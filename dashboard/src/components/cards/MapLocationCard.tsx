@@ -1,6 +1,7 @@
 import type {
   ConnectionState,
   DataSource,
+  Pose,
   RobotTelemetry,
 } from "../../types/telemetry";
 import { PosePlot } from "../RobotVisuals";
@@ -12,11 +13,17 @@ export function MapLocationCard({
   telemetry,
   connection,
   theme,
+  home,
+  goal,
+  onPickGoal,
 }: {
   source: DataSource;
   telemetry: RobotTelemetry | null;
   connection: ConnectionState;
   theme: string;
+  home?: Pose | null;
+  goal?: Pose | null;
+  onPickGoal?: (goal: Pose) => void;
 }) {
   const live = connection === "connected";
   const pose = live ? (telemetry?.pose ?? null) : null;
@@ -45,6 +52,9 @@ export function MapLocationCard({
           lidarStatus={live ? (telemetry?.lidarStatus ?? "missing") : "stale"}
           stale={!live}
           theme={theme}
+          home={home}
+          goal={goal}
+          onPickGoal={onPickGoal}
         />
       ) : (
         <div className="odom-map-viewer">

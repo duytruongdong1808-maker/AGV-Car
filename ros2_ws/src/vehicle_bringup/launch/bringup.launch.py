@@ -35,22 +35,36 @@ from launch_ros.actions import Node
 
 def _validate_mode(context, *args, **kwargs):
     del args, kwargs
+    sim_value = context.perform_substitution(LaunchConfiguration('sim')).lower()
     nav2_value = context.perform_substitution(LaunchConfiguration('nav2')).lower()
     slam_value = context.perform_substitution(LaunchConfiguration('slam')).lower()
+    explore_value = context.perform_substitution(LaunchConfiguration('explore')).lower()
     map_value = context.perform_substitution(LaunchConfiguration('map')).strip()
     timeout_value = context.perform_substitution(
         LaunchConfiguration('readiness_timeout')
     ).strip()
 
+    if sim_value not in ('true', 'false'):
+        raise RuntimeError("sim must be 'true' or 'false'")
     if nav2_value not in ('true', 'false'):
         raise RuntimeError("nav2 must be 'true' or 'false'")
     if slam_value not in ('true', 'false'):
         raise RuntimeError("slam must be 'true' or 'false'")
+    if explore_value not in ('true', 'false'):
+        raise RuntimeError("explore must be 'true' or 'false'")
     try:
         if float(timeout_value) <= 0.0:
             raise ValueError
     except ValueError as exc:
         raise RuntimeError('readiness_timeout must be a positive number') from exc
+
+    if explore_value == 'true':
+        if sim_value != 'true':
+            raise RuntimeError('explore:=true requires sim:=true')
+        if nav2_value != 'true':
+            raise RuntimeError('explore:=true requires nav2:=true')
+        if slam_value != 'true':
+            raise RuntimeError('explore:=true requires slam:=true mapping mode')
 
     if nav2_value == 'true' and slam_value == 'false':
         if not map_value:
@@ -104,6 +118,7 @@ def generate_launch_description():
     sim = LaunchConfiguration('sim')
     slam = LaunchConfiguration('slam')
     nav2 = LaunchConfiguration('nav2')
+    explore = LaunchConfiguration('explore')
     rviz = LaunchConfiguration('rviz')
     headless = LaunchConfiguration('headless')
     world = LaunchConfiguration('world')
@@ -125,6 +140,17 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('nav2', default_value='true'),
+        DeclareLaunchArgument(
+            'explore',
+            default_value='false',
+            description='Enable known-space planning for a supervised Auto Mapping session.',
+        ),
+        DeclareLaunchArgument(
+            'nav_motion_model',
+            default_value='default',
+            choices=['default', 'Omni', 'DiffDrive'],
+            description='Override the Nav2 motion model in simulation.',
+        ),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false'),
         DeclareLaunchArgument(
@@ -210,6 +236,19 @@ def generate_launch_description():
         ),
     )
 
+    saved_map_preview = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            os.path.join(loc_share, 'launch', 'map_preview.launch.py')
+        ),
+        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        condition=IfCondition(
+            PythonExpression([
+                "'", slam, "'.lower() == 'true' and '", nav2,
+                "'.lower() == 'true'",
+            ])
+        ),
+    )
+
     localization = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(loc_share, 'launch', 'localization.launch.py')
@@ -233,7 +272,12 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(nav_share, 'launch', 'navigation.launch.py')
         ),
-        launch_arguments={'use_sim_time': use_sim_time}.items(),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'slam': slam,
+            'explore': explore,
+            'nav_motion_model': LaunchConfiguration('nav_motion_model'),
+        }.items(),
     )
 
     readiness_mode = PythonExpression(
@@ -293,6 +337,7 @@ def generate_launch_description():
             mux,
             adapter,
             mapping,
+            saved_map_preview,
             localization,
             readiness_gate,
             RegisterEventHandler(

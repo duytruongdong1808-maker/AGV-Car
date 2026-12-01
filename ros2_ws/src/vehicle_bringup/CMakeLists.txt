@@ -17,11 +17,13 @@ project(vehicle_bringup)
 find_package(ament_cmake REQUIRED)
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY rviz DESTINATION share/${PROJECT_NAME})
 install(
   PROGRAMS
     scripts/readiness_gate.py
     scripts/twist_to_stamped.py
     scripts/validate_twist_mux.py
+    scripts/rviz_operator_preview_mock.py
   DESTINATION lib/${PROJECT_NAME}
 )
 install(
@@ -33,6 +35,22 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
+  ament_add_pytest_test(
+    test_robot_mapping_launch
+    test/test_robot_mapping_launch.py
+  )
+  ament_add_pytest_test(
+    test_runtime_topology_launch
+    test/test_runtime_topology_launch.py
+  )
+  ament_add_pytest_test(
+    test_runtime_control_center_launch
+    test/test_runtime_control_center_launch.py
+  )
+  ament_add_pytest_test(
+    test_rviz_operator_preview_contract
+    test/test_rviz_operator_preview_contract.py
+  )
   ament_add_pytest_test(
     test_bringup_validation
     test/test_bringup_validation.py

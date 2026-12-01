@@ -1,16 +1,44 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MotionCard, PoseDetailCard, TelemetryCard } from "../components/cards";
+import { RobotTwinPanel } from "../components/RobotTwinPanel";
+import { buildHealthPanel } from "../lib/healthPanel";
+import { buildOperatorStatus } from "../lib/operatorStatus";
 import {
-  DiagnosticsCard,
-  MotionCard,
-  OdometryCard,
-  StatusCards,
-  TelemetryCard,
-} from "../components/cards";
-import { markRosTelemetryStale } from "./useRobotTelemetry";
+  applyHardwareMessage,
+  markRosTelemetryStale,
+  MISSING_GATEWAY_URL,
+  useRobotTelemetry,
+} from "./useRobotTelemetry";
 import { normalizeRosSnapshot } from "../services/robotTelemetry";
 import type { TelemetryState } from "../types/telemetry";
+
+it("clears hardware when the gateway sends null", () => {
+  const state: TelemetryState = {
+    source: "ros2",
+    mode: "robot",
+    connection: "connected",
+    telemetry: null,
+    history: [],
+    lastPacketAt: null,
+    error: null,
+  };
+  const live = applyHardwareMessage(
+    state,
+    { age_s: 0.2, status: { hardware: { imu: false } } },
+    1_000,
+  );
+  expect(live.hardware).toMatchObject({
+    source: "esp32",
+    receivedAt: 1_000,
+    hardware: { imuReady: false },
+  });
+  expect(applyHardwareMessage(live, null, 2_500)).toEqual({
+    ...state,
+    hardware: null,
+  });
+});
 
 describe("ROS stale-data transition", () => {
   it("clears a previously live pose and map when the next message is malformed", () => {
@@ -55,11 +83,18 @@ describe("ROS stale-data transition", () => {
 
     const cards = [
       renderToStaticMarkup(
-        createElement(StatusCards, {
+        createElement(RobotTwinPanel, {
           source: stale.source,
-          telemetry: stale.telemetry,
-          connection: stale.connection,
-          endpoint: "orc-k2.local",
+          health: buildHealthPanel({
+            status: buildOperatorStatus({
+              ...stale,
+              endpoint: "orc-k2.local",
+              now: 1234,
+            }),
+            source: stale.source,
+            telemetry: stale.telemetry,
+            connection: stale.connection,
+          }),
         }),
       ),
       renderToStaticMarkup(
@@ -75,27 +110,38 @@ describe("ROS stale-data transition", () => {
         }),
       ),
       renderToStaticMarkup(
-        createElement(OdometryCard, {
+        createElement(PoseDetailCard, {
           source: stale.source,
           telemetry: stale.telemetry,
-        }),
-      ),
-      renderToStaticMarkup(
-        createElement(DiagnosticsCard, {
-          source: stale.source,
-          telemetry: stale.telemetry,
-          connection: stale.connection,
         }),
       ),
     ].join(" ");
 
-    expect(cards).toContain("ROS gateway");
+    expect(cards).toContain("Data stale");
     expect(cards).toContain("Waiting for valid ROS motion data");
     expect(cards).toContain("Current motion · Waiting for motion data");
     expect(cards).toContain('src="/models/orc-k2-poster.png"');
     expect(cards).toContain("ROS odometry · body velocity");
-    expect(cards).toContain("ROS map frame");
+    expect(cards).toContain("ROS map-frame pose");
     expect(cards).not.toContain("Wi-Fi link");
     expect(cards).not.toContain("ESP32 odometry frame");
   });
+});
+
+it("never calls a robot or radar API", () => {
+  const fetchSpy = vi.fn();
+  vi.stubGlobal("fetch", fetchSpy);
+  vi.stubGlobal("window", { location: { port: "5173", hash: "" } });
+  let error: string | null = null;
+  function Probe() {
+    error = useRobotTelemetry().error;
+    return null;
+  }
+  try {
+    renderToStaticMarkup(createElement(Probe));
+    expect(error).toBe(MISSING_GATEWAY_URL);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -1,0 +1,165 @@
+Động cơ DC giảm tốc 6V Encoder, đầu 6P 2.0mm cho ORC K2 - Thiết bị giáo dục STEM
+Sản phẩm
+Thư viện
+Sách & Giáo trình STEM
+Tập huấn STEM
+Cộng đồng STEM
+Khóa học online
+Giảng dạy STEM
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Tin tức
+Robocon ORC
+Giải đấu ORC
+Chương trình hỗ trợ CLB
+Dự án STEM
+Về OhStem
+Search
+0
+Chưa có sản phẩm trong giỏ hàng.
+Home
+Robotics
+Động cơ
+Động cơ DC giảm tốc 6V Encoder, đầu 6P 2.0mm cho ORC K2
+Previous
+Next
+Động cơ DC giảm tốc 6V Encoder, đầu 6P 2.0mm cho ORC K2
+Động cơ DC giảm tốc 6V Encoder thường được dùng trong các dự án robot tự động và điều khiển chính xác, thông qua khả năng giảm tốc kết hợp với Encoder được tích hợp sẵn. Tính năng này được ứng dụng trong các tác vụ di chuyển chính xác của phần thi tự động trong bài thi đấu robot ORC.
+Giá bán đã bao gồm thuế GTGT.
+SKU:
+OHA0338
+Danh mục:
+Đang khuyến mãi
+,
+Động cơ
+,
+Robotics
+Share
+Facebook
+Twitter
+Pinterest
+Copy Link
+Threads
+Bluesky
+Email
+Mô tả
+Động cơ DC giảm tốc 6V Encoder với tỉ số truyền 1:48, thường được dùng trong các dự án robot tự động và điều khiển chính xác, thông qua khả năng giảm tốc kết hợp với Encoder được tích hợp sẵn. Tính năng này được ứng dụng trong các tác vụ di chuyển chính xác của phần thi tự động trong bài thi đấu robot ORC.
+Thông số kỹ thuật:
+Điện áp hoạt động tốt nhất: 6VDC
+Dòng tiêu thụ: 200mA Max
+Tốc độ không tải: 6VDC 200RPM ±10%Rpm
+Encoder: Cảm biến từ trường Hall, có 2 kênh AB lệch nhau giúp xác định chiều quay và vận tốc của động cơ
+Số xung Encoder mỗi kênh trên 1 vòng quay trục chính: 13 x 48 x 4 = 2496 xung.
+Điện áp cấp cho Encoder: 3~5VDC (lưu ý không cấp quá áp, vì sẽ làm cháy Encoder ngay lập tức).
+Sơ đồ chân Encoder:
+M-: chân cấp nguồn âm của Motor.
+G: chân cấp nguồn GND (Mass 0VDC) của Encoder.
+A: chân phát xung kênh A của Encoder.
+B: chân phát xung kênh B của Encoder.
+VCC: chân cấp nguồn VCC (3.3~5VDC) của Encoder.
+M+: chân cấp nguồn dương của Motor.
+Thông tin bổ sung
+Sản phẩm
+Robot ORC
+Chủ đề
+Phụ kiện
+Sản phẩm liên quan
+Đọc tiếp
+Hộp bảo vệ xController
+Đọc tiếp
+Tay cầm điều khiển GamePad V2 (Kèm module nhận tín hiệu)
+Đọc tiếp
+Bánh xe kèm lốp 65*25mm
+Đọc tiếp
+LED ma trận 16×8 (Kèm dây tín hiệu 20cm)
+Được xếp hạng
+5.00
+5 sao
+Động cơ DC giảm tốc 6V Encoder, đầu 6P 2.0mm cho ORC K2
+Bộ lọc sản phẩm
+Close
+Danh mục
+Mới ra mắt
+Robotics
+Kit Robot
+Pin và sạc
+Mạch điện tử
+Động cơ
+Phụ kiện
+Sân và sa bàn
+Thành phần lắp ráp
+STEM mầm non – tiểu học
+Bản đồ robot Rio
+STEM THCS-THPT
+Kit và module AI/IoT
+Kit và mạch lập trình
+Module cảm biến
+Module điều khiển
+Module giao tiếp
+Module hiển thị
+Thiết bị thí nghiệm
+Thiết bị dạy học tối thiểu
+Phụ kiện
+Danh mục thiết bị phòng STEM
+Đang khuyến mãi
+Lọc sản phẩm
+Đóng
+Bộ lọc
+Giá
+Đánh giá
+Đánh giá
+Trạng thái
+Trạng thái
+Còn hàng
+Áp dụng
+Close
+Tài liệu và phần mềm
+Sách và giáo trình
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Cập nhật firmware
+Thông tin
+Về OhStem
+Về ORC
+Tin tức
+Khuyến mãi
+Đối tác
+Liên hệ
+Chính sách bán hàng
+Thanh toán - Vận chuyển
+Bảo hành - đổi trả
+Bảo mật thông tin
+Chính sách chung
+Kết nối với OhStem
+Facebook
+Youtube
+Github
+Thông tin liên hệ
+Công ty TNHH OhStem Education
+44 Đường 2 KDC Vạn Phúc, phường Hiệp Bình, TP HCM
+Điện thoại: 08.6666.8168
+Email: contact@ohstem.vn
+© 2026: Bản quyền thuộc về
+OhStem Education
+Sản phẩm
+Thư viện
+Sách & Giáo trình STEM
+Tập huấn STEM
+Cộng đồng STEM
+Khóa học online
+Giảng dạy STEM
+Tài liệu hướng dẫn
+Phần mềm OhStem App
+Tin tức
+Robocon ORC
+Giải đấu ORC
+Chương trình hỗ trợ CLB
+Dự án STEM
+Về OhStem
+Thông báo
+Gọi 08.6666.8168
+Chat Zalo
+Zalo
+Messenger
+contact@ohstem.vn
+Liên hệ

@@ -10,113 +10,84 @@
 -->
 <!-- Parametric Gazebo model. The conveyor is a static load, not an actuator. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" xmlns:gz="http://gazebosim.org/schema" name="mecanum_vehicle">
-  <xacro:property name="robot_params_path" value="$(find vehicle_description)/config/robot/robot_params.yaml"/>
+  <xacro:arg name="robot_params_file" default="$(find vehicle_description)/config/robot/robot_params.yaml"/>
+  <xacro:property name="robot_params_path" value="$(arg robot_params_file)"/>
   <xacro:property name="p" value="${xacro.load_yaml(robot_params_path)}"/>
-  <xacro:property name="roller_params_path" value="$(find vehicle_description)/config/robot/mecanum_wheels.yaml"/>
-  <xacro:property name="roller_params" value="${xacro.load_yaml(roller_params_path)}"/>
   <xacro:property name="wheel_r" value="${p['wheel_radius']}"/><xacro:property name="wheel_w" value="${p['wheel_width']}"/>
-  <xacro:property name="roller_count" value="${int(roller_params['wheel_roller_count'])}"/>
-  <xacro:property name="roller_r" value="${roller_params['wheel_roller_radius']}"/>
-  <xacro:property name="roller_orbit" value="${wheel_r - roller_r}"/>
-  <xacro:property name="roller_body_length" value="${wheel_w * sqrt(2) - 4 * roller_r}"/>
-  <xacro:property name="roller_mass" value="${p['mass_wheel_link'] / (2 * roller_count)}"/>
   <xacro:property name="wheel_base_x" value="${p['wheel_base_x']}"/><xacro:property name="wheel_base_y" value="${p['wheel_base_y']}"/>
   <xacro:property name="chassis_length" value="${p['chassis_length']}"/><xacro:property name="chassis_width" value="${p['chassis_width']}"/><xacro:property name="chassis_height" value="${p['chassis_height']}"/>
   <xacro:property name="conveyor_length" value="${p['conveyor_length']}"/><xacro:property name="conveyor_width" value="${p['conveyor_width']}"/><xacro:property name="conveyor_height" value="${p['conveyor_height']}"/>
-  <xacro:property name="conveyor_offset_x" value="${p['conveyor_offset_x']}"/><xacro:property name="conveyor_offset_z" value="${p['conveyor_offset_z']}"/><xacro:property name="conveyor_support_height" value="${p['conveyor_support_height']}"/>
+  <xacro:property name="conveyor_offset_x" value="${p['conveyor_offset_x']}"/><xacro:property name="conveyor_offset_z" value="${p['conveyor_offset_z']}"/>
   <xacro:property name="lidar_offset_x" value="${p['lidar_offset_x']}"/><xacro:property name="lidar_offset_y" value="${p['lidar_offset_y']}"/><xacro:property name="lidar_offset_z" value="${p['lidar_offset_z']}"/>
+  <xacro:property name="lidar_offset_yaw" value="${p['lidar_offset_yaw']}"/>
   <xacro:property name="base_mass" value="${p['mass_base_link']}"/><xacro:property name="wheel_mass" value="${p['mass_wheel_link']}"/><xacro:property name="lidar_mass" value="${p['mass_lidar_link']}"/><xacro:property name="conveyor_mass" value="${p['mass_conveyor_link']}"/>
-  <xacro:property name="wheel_z" value="-0.045"/>
-  <material name="chassis_blue"><color rgba="0.08 0.24 0.65 1"/></material><material name="rubber"><color rgba="0.04 0.04 0.04 1"/></material><material name="roller"><color rgba="0.22 0.22 0.24 1"/></material><material name="belt_yellow"><color rgba="0.95 0.74 0.08 1"/></material><material name="frame_gray"><color rgba="0.48 0.50 0.53 1"/></material>
+  <!-- base_link sits base_height above base_footprint; the wheel axle must be
+       wheel_r above the floor, so wheel_z follows the wheel radius instead of
+       being pinned to the 0.075 m wheel. -->
+  <xacro:property name="base_height" value="${p['chassis_center_z']}"/>
+  <xacro:property name="wheel_z" value="${wheel_r - base_height}"/>
+  <material name="chassis_black"><color rgba="0.04 0.04 0.04 1"/></material><material name="electronics_gray"><color rgba="0.20 0.21 0.23 1"/></material><material name="lidar_blue"><color rgba="0.08 0.24 0.65 1"/></material><material name="orange"><color rgba="0.85 0.25 0.06 1"/></material><material name="belt_yellow"><color rgba="0.95 0.74 0.08 1"/></material><material name="frame_white"><color rgba="0.88 0.88 0.85 1"/></material><material name="wheel_red"><color rgba="0.60 0.06 0.08 1"/></material>
+  <!-- Fusion meshes are millimetres in base_footprint/world coordinates.
+       Subtract each link's world position; do not rotate or re-centre the STL. -->
+  <xacro:macro name="mesh_visual" params="file material x y z">
+    <visual><origin xyz="${x} ${y} ${z}" rpy="0 0 0"/><geometry><mesh filename="package://vehicle_description/meshes/orc_k2/${file}.stl" scale="0.001 0.001 0.001"/></geometry><material name="${material}"/></visual>
+  </xacro:macro>
   <link name="base_footprint"/>
-  <link name="base_link"><inertial><origin xyz="0 0 0"/><mass value="${base_mass}"/><inertia ixx="0.18" iyy="0.22" izz="0.35" ixy="0" ixz="0" iyz="0"/></inertial><visual><geometry><box size="${chassis_length} ${chassis_width} ${chassis_height}"/></geometry><material name="chassis_blue"/></visual><collision><geometry><box size="${chassis_length} ${chassis_width} ${chassis_height}"/></geometry></collision></link>
-  <joint name="base_footprint_joint" type="fixed"><parent link="base_footprint"/><child link="base_link"/><origin xyz="0 0 0.12"/></joint>
-  <!-- Ground contact belongs to passive rollers, not a full-radius tire.
-       A capsule approximates each rubber roller and avoids sharp end contacts.
-       Opposite diagonals share handedness, giving the mecanum X arrangement. -->
-  <xacro:macro name="mecanum_rollers" params="wheel roller_sign index:=0">
-    <xacro:if value="${index &lt; roller_count}">
-      <xacro:property name="angle" value="${2 * pi * index / roller_count}"/>
-      <xacro:property name="roller_name" value="${wheel}_roller_${index}"/>
-      <link name="${roller_name}_link">
-        <inertial>
-          <origin rpy="0 ${pi / 2} ${roller_sign * pi / 4}"/>
-          <mass value="${roller_mass}"/>
-          <inertia ixx="${roller_mass * (3 * roller_r**2 + (roller_body_length + 2 * roller_r)**2) / 12}"
-                   iyy="${roller_mass * (3 * roller_r**2 + (roller_body_length + 2 * roller_r)**2) / 12}"
-                   izz="${roller_mass * roller_r**2 / 2}" ixy="0" ixz="0" iyz="0"/>
-        </inertial>
-        <visual>
-          <origin rpy="0 ${pi / 2} ${roller_sign * pi / 4}"/>
-          <geometry><cylinder radius="${roller_r}" length="${roller_body_length}"/></geometry>
-          <material name="roller"/>
-        </visual>
-        <collision name="body">
-          <origin rpy="0 ${pi / 2} ${roller_sign * pi / 4}"/>
-          <geometry><cylinder radius="${roller_r}" length="${roller_body_length}"/></geometry>
-        </collision>
-        <xacro:roller_cap sign="1" roller_sign="${roller_sign}"/>
-        <xacro:roller_cap sign="-1" roller_sign="${roller_sign}"/>
-      </link>
-      <joint name="${roller_name}_joint" type="continuous">
-        <parent link="${wheel}_wheel_link"/><child link="${roller_name}_link"/>
-        <origin xyz="${roller_orbit * sin(angle)} 0 ${roller_orbit * cos(angle)}" rpy="0 ${angle} 0"/>
-        <axis xyz="${sqrt(0.5)} ${roller_sign * sqrt(0.5)} 0"/>
-        <limit effort="1" velocity="200"/>
-        <dynamics damping="0.00001" friction="0"/>
-      </joint>
-      <gazebo reference="${roller_name}_link"><mu1>1.0</mu1><mu2>1.0</mu2></gazebo>
-      <xacro:mecanum_rollers wheel="${wheel}" roller_sign="${roller_sign}" index="${index + 1}"/>
-    </xacro:if>
-  </xacro:macro>
-  <xacro:macro name="roller_cap" params="sign roller_sign">
-    <visual>
-      <origin xyz="${sign * roller_body_length * sqrt(0.5) / 2} ${sign * roller_sign * roller_body_length * sqrt(0.5) / 2} 0"/>
-      <geometry><sphere radius="${roller_r}"/></geometry><material name="roller"/>
-    </visual>
-    <collision name="cap_${sign}">
-      <origin xyz="${sign * roller_body_length * sqrt(0.5) / 2} ${sign * roller_sign * roller_body_length * sqrt(0.5) / 2} 0"/>
-      <geometry><sphere radius="${roller_r}"/></geometry>
-    </collision>
-  </xacro:macro>
-  <xacro:macro name="wheel" params="name x y roller_sign">
+  <link name="base_link">
+    <inertial><origin xyz="0 0 0"/><mass value="${base_mass}"/><inertia ixx="${base_mass * (chassis_width * chassis_width + chassis_height * chassis_height) / 12}" iyy="${base_mass * (chassis_length * chassis_length + chassis_height * chassis_height) / 12}" izz="${base_mass * (chassis_length * chassis_length + chassis_width * chassis_width) / 12}" ixy="0" ixz="0" iyz="0"/></inertial>
+    <xacro:mesh_visual file="chassis" material="chassis_black" x="0" y="0" z="${-base_height}"/>
+    <xacro:mesh_visual file="motors" material="chassis_black" x="0" y="0" z="${-base_height}"/>
+    <xacro:mesh_visual file="electronics" material="electronics_gray" x="0" y="0" z="${-base_height}"/>
+    <xacro:mesh_visual file="lidar_box" material="lidar_blue" x="0" y="0" z="${-base_height}"/>
+    <xacro:mesh_visual file="lidar_rails" material="chassis_black" x="0" y="0" z="${-base_height}"/>
+    <collision><geometry><box size="${chassis_length} ${chassis_width} ${chassis_height}"/></geometry></collision>
+  </link>
+  <joint name="base_footprint_joint" type="fixed"><parent link="base_footprint"/><child link="base_link"/><origin xyz="0 0 ${base_height}"/></joint>
+  <!-- Preserve the cylindrical contact body and anisotropic friction. The
+       solid-cylinder inertia is expressed about the wheel's Y axle. -->
+  <xacro:macro name="wheel" params="name mesh x y">
     <link name="${name}_wheel_link">
-      <inertial><mass value="${wheel_mass / 2}"/>
-        <inertia ixx="${wheel_mass * (3 * (wheel_r * 0.62)**2 + wheel_w**2) / 24}"
-                 iyy="${wheel_mass * (wheel_r * 0.62)**2 / 4}"
-                 izz="${wheel_mass * (3 * (wheel_r * 0.62)**2 + wheel_w**2) / 24}"
-                 ixy="0" ixz="0" iyz="0"/>
-      </inertial>
-      <visual><origin rpy="${pi / 2} 0 0"/><geometry><cylinder radius="${wheel_r * 0.62}" length="${wheel_w}"/></geometry><material name="rubber"/></visual>
-      <visual name="hub"><origin rpy="${pi / 2} 0 0"/><geometry><cylinder radius="${wheel_r * 0.34}" length="${wheel_w + 0.004}"/></geometry><material name="chassis_blue"/></visual>
-      <collision><origin rpy="${pi / 2} 0 0"/><geometry><cylinder radius="${wheel_r * 0.62}" length="${wheel_w}"/></geometry></collision>
+      <inertial><origin xyz="0 0 0"/><mass value="${wheel_mass}"/><inertia ixx="${wheel_mass * (3 * wheel_r * wheel_r + wheel_w * wheel_w) / 12}" iyy="${wheel_mass * wheel_r * wheel_r / 2}" izz="${wheel_mass * (3 * wheel_r * wheel_r + wheel_w * wheel_w) / 12}" ixy="0" ixz="0" iyz="0"/></inertial>
+      <xacro:mesh_visual file="${mesh}" material="wheel_red" x="${-x}" y="${-y}" z="${-wheel_r}"/>
+      <collision><origin rpy="1.5708 0 0"/><geometry><cylinder radius="${wheel_r}" length="${wheel_w}"/></geometry></collision>
     </link>
     <joint name="${name}_wheel_joint" type="continuous"><parent link="base_link"/><child link="${name}_wheel_link"/><origin xyz="${x} ${y} ${wheel_z}"/><axis xyz="0 1 0"/><limit effort="15" velocity="20"/><dynamics damping="0.05" friction="0.0"/></joint>
-    <xacro:mecanum_rollers wheel="${name}" roller_sign="${roller_sign}"/>
   </xacro:macro>
-  <xacro:wheel name="front_left" x="${wheel_base_x}" y="${wheel_base_y}" roller_sign="1"/><xacro:wheel name="front_right" x="${wheel_base_x}" y="${-wheel_base_y}" roller_sign="-1"/><xacro:wheel name="rear_left" x="${-wheel_base_x}" y="${wheel_base_y}" roller_sign="-1"/><xacro:wheel name="rear_right" x="${-wheel_base_x}" y="${-wheel_base_y}" roller_sign="1"/>
-  <!-- The solid collision deck includes both static belt rollers. -->
-  <link name="conveyor_link"><inertial><mass value="${conveyor_mass}"/><inertia ixx="${conveyor_mass * (conveyor_width * conveyor_width + conveyor_height * conveyor_height) / 12}" iyy="${conveyor_mass * (conveyor_length * conveyor_length + conveyor_height * conveyor_height) / 12}" izz="${conveyor_mass * (conveyor_length * conveyor_length + conveyor_width * conveyor_width) / 12}" ixy="0" ixz="0" iyz="0"/></inertial><visual><geometry><box size="${conveyor_length} ${conveyor_width} ${conveyor_height}"/></geometry><material name="belt_yellow"/></visual><visual name="left_side_rail"><origin xyz="0 ${conveyor_width / 2} 0"/><geometry><box size="${conveyor_length} 0.018 ${conveyor_height + 0.035}"/></geometry><material name="frame_gray"/></visual><visual name="right_side_rail"><origin xyz="0 ${-conveyor_width / 2} 0"/><geometry><box size="${conveyor_length} 0.018 ${conveyor_height + 0.035}"/></geometry><material name="frame_gray"/></visual><visual name="front_roller"><origin xyz="${conveyor_length / 2} 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="${conveyor_height / 2}" length="${conveyor_width}"/></geometry><material name="roller"/></visual><visual name="rear_roller"><origin xyz="${-conveyor_length / 2} 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="${conveyor_height / 2}" length="${conveyor_width}"/></geometry><material name="roller"/></visual><collision><geometry><box size="${conveyor_length} ${conveyor_width} ${conveyor_height}"/></geometry></collision></link>
+  <xacro:wheel name="front_left" mesh="wheel_fl" x="${wheel_base_x}" y="${wheel_base_y}"/><xacro:wheel name="front_right" mesh="wheel_fr" x="${wheel_base_x}" y="${-wheel_base_y}"/><xacro:wheel name="rear_left" mesh="wheel_rl" x="${-wheel_base_x}" y="${wheel_base_y}"/><xacro:wheel name="rear_right" mesh="wheel_rr" x="${-wheel_base_x}" y="${-wheel_base_y}"/>
+  <!-- Keep the existing validated anisotropic mecanum model: fdir1 is pinned
+       to the non-rotating root while roller-axis traction exceeds transverse
+       traction. Mass and deck geometry must not silently alter it. -->
+  <xacro:macro name="mecanum_surface" params="link fdir"><gazebo reference="${link}"><collision><surface><friction><ode><mu>1.0</mu><mu2>0.08</mu2><fdir1 gz:expressed_in="base_footprint">${fdir}</fdir1><slip1>0.0</slip1><slip2>0.02</slip2></ode></friction></surface></collision></gazebo></xacro:macro>
+  <xacro:mecanum_surface link="front_left_wheel_link" fdir="1 -1 0"/><xacro:mecanum_surface link="front_right_wheel_link" fdir="1 1 0"/><xacro:mecanum_surface link="rear_left_wheel_link" fdir="1 1 0"/><xacro:mecanum_surface link="rear_right_wheel_link" fdir="1 -1 0"/>
+  <!-- The solid collision deck includes both static belt rollers. The
+       orange supports remain visual meshes so gpu_lidar sees their surfaces. -->
+  <link name="conveyor_link">
+    <inertial><mass value="${conveyor_mass}"/><inertia ixx="${conveyor_mass * (conveyor_width * conveyor_width + conveyor_height * conveyor_height) / 12}" iyy="${conveyor_mass * (conveyor_length * conveyor_length + conveyor_height * conveyor_height) / 12}" izz="${conveyor_mass * (conveyor_length * conveyor_length + conveyor_width * conveyor_width) / 12}" ixy="0" ixz="0" iyz="0"/></inertial>
+    <xacro:mesh_visual file="conveyor_belt" material="belt_yellow" x="${-conveyor_offset_x}" y="0" z="${-base_height - conveyor_offset_z}"/>
+    <xacro:mesh_visual file="conveyor_frame" material="frame_white" x="${-conveyor_offset_x}" y="0" z="${-base_height - conveyor_offset_z}"/>
+    <xacro:mesh_visual file="conveyor_rollers" material="frame_white" x="${-conveyor_offset_x}" y="0" z="${-base_height - conveyor_offset_z}"/>
+    <xacro:mesh_visual file="conveyor_supports" material="orange" x="${-conveyor_offset_x}" y="0" z="${-base_height - conveyor_offset_z}"/>
+    <xacro:mesh_visual file="conveyor_hardware" material="orange" x="${-conveyor_offset_x}" y="0" z="${-base_height - conveyor_offset_z}"/>
+    <collision><geometry><box size="${conveyor_length} ${conveyor_width} ${conveyor_height}"/></geometry></collision>
+  </link>
   <joint name="conveyor_joint" type="fixed"><parent link="base_link"/><child link="conveyor_link"/><origin xyz="${conveyor_offset_x} 0 ${conveyor_offset_z}"/></joint>
-  <xacro:macro name="conveyor_support" params="name x y"><link name="${name}"><inertial><mass value="${conveyor_mass * 0.025}"/><inertia ixx="0.003" iyy="0.003" izz="0.001" ixy="0" ixz="0" iyz="0"/></inertial><visual><geometry><box size="0.055 0.030 ${conveyor_support_height}"/></geometry><material name="frame_gray"/></visual><collision><geometry><box size="0.055 0.030 ${conveyor_support_height}"/></geometry></collision></link><joint name="${name}_joint" type="fixed"><parent link="base_link"/><child link="${name}"/><origin xyz="${x} ${y} ${chassis_height / 2 + conveyor_support_height / 2}"/></joint></xacro:macro>
-  <xacro:conveyor_support name="front_left_conveyor_support" x="0.20" y="${conveyor_width / 2 + 0.015}"/><xacro:conveyor_support name="front_right_conveyor_support" x="0.20" y="${-conveyor_width / 2 - 0.015}"/><xacro:conveyor_support name="rear_left_conveyor_support" x="-0.16" y="${conveyor_width / 2 + 0.015}"/><xacro:conveyor_support name="rear_right_conveyor_support" x="-0.16" y="${-conveyor_width / 2 - 0.015}"/>
-  <link name="lidar_link"><inertial><mass value="${lidar_mass}"/><inertia ixx="0.0002" iyy="0.0002" izz="0.0002" ixy="0" ixz="0" iyz="0"/></inertial><visual><geometry><cylinder radius="0.045" length="0.035"/></geometry><material name="rubber"/></visual><collision><geometry><cylinder radius="0.045" length="0.035"/></geometry></collision></link><joint name="lidar_joint" type="fixed"><parent link="base_link"/><child link="lidar_link"/><origin xyz="${lidar_offset_x} ${lidar_offset_y} ${lidar_offset_z}"/></joint>
-  <xacro:macro name="roller_states" params="wheel index:=0">
-    <xacro:if value="${index &lt; roller_count}">
-      <joint name="${wheel}_roller_${index}_joint"><state_interface name="position"/><state_interface name="velocity"/></joint>
-      <xacro:roller_states wheel="${wheel}" index="${index + 1}"/>
-    </xacro:if>
-  </xacro:macro>
-  <ros2_control name="GazeboSimSystem" type="system">
-    <hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware>
-    <joint name="front_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
-    <joint name="front_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
-    <joint name="rear_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
-    <joint name="rear_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint>
-    <xacro:roller_states wheel="front_left"/><xacro:roller_states wheel="front_right"/>
-    <xacro:roller_states wheel="rear_left"/><xacro:roller_states wheel="rear_right"/>
-  </ros2_control>
-  <gazebo reference="base_link"><material>Gazebo/Blue</material></gazebo><gazebo reference="lidar_link"><sensor name="lidar" type="gpu_lidar"><always_on>1</always_on><update_rate>12</update_rate><topic>scan</topic><gz_frame_id>lidar_link</gz_frame_id><lidar><scan><horizontal><samples>720</samples><resolution>1</resolution><min_angle>-3.14159</min_angle><max_angle>3.14159</max_angle></horizontal></scan><range><min>0.12</min><max>12.0</max><resolution>0.01</resolution></range></lidar></sensor></gazebo>
+  <link name="lidar_link">
+    <inertial><mass value="${lidar_mass}"/><inertia ixx="${lidar_mass * (3 * 0.035 * 0.035 + 0.026 * 0.026) / 12}" iyy="${lidar_mass * (3 * 0.035 * 0.035 + 0.026 * 0.026) / 12}" izz="${lidar_mass * 0.035 * 0.035 / 2}" ixy="0" ixz="0" iyz="0"/></inertial>
+    <xacro:mesh_visual file="lds02rr" material="orange" x="${-lidar_offset_x}" y="${-lidar_offset_y}" z="${-base_height - lidar_offset_z}"/>
+    <collision><geometry><cylinder radius="0.035" length="0.026"/></geometry></collision>
+  </link>
+  <joint name="lidar_joint" type="fixed"><parent link="base_link"/><child link="lidar_link"/><origin xyz="${lidar_offset_x} ${lidar_offset_y} ${lidar_offset_z}" rpy="0 0 ${lidar_offset_yaw}"/></joint>
+  <!-- The exact physical IMU mount and sensor noise are not measured. The
+       simulated sensor is provisionally aligned at the chassis frame origin;
+       its gyro Z interface is used by the sensor-derived odometry node. -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed"><parent link="base_link"/><child link="imu_link"/><origin xyz="0 0 0" rpy="0 0 0"/></joint>
+  <gazebo reference="imu_link"><sensor name="imu_sensor" type="imu"><always_on>true</always_on><update_rate>100</update_rate><visualize>false</visualize><topic>/imu/data</topic><gz_frame_id>imu_link</gz_frame_id></sensor></gazebo>
+  <ros2_control name="GazeboSimSystem" type="system"><hardware><plugin>gz_ros2_control/GazeboSimSystem</plugin></hardware><joint name="front_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="front_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="rear_left_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint><joint name="rear_right_wheel_joint"><command_interface name="velocity"/><state_interface name="position"/><state_interface name="velocity"/></joint></ros2_control>
+  <!-- Cross-bars are about 0.11 m away and are reported by the real driver.
+       A 0.05 m minimum retains them; the 0.035 m turret stays inside that
+       minimum range, so the sensor never sees itself. -->
+  <gazebo reference="lidar_link"><sensor name="lidar" type="gpu_lidar"><always_on>1</always_on><update_rate>5</update_rate><topic>scan</topic><gz_frame_id>lidar_link</gz_frame_id><lidar><scan><horizontal><samples>360</samples><resolution>1</resolution><min_angle>0.0</min_angle><max_angle>6.265732</max_angle></horizontal></scan><range><min>0.05</min><max>6.0</max><resolution>0.01</resolution></range><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></lidar></sensor></gazebo>
   <!-- Ground truth is for acceptance only, and intentionally publishes no TF. -->
   <gazebo><plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher"><odom_frame>world</odom_frame><robot_base_frame>base_footprint</robot_base_frame><odom_topic>ground_truth/odom</odom_topic><dimensions>3</dimensions><odom_publish_frequency>50</odom_publish_frequency></plugin></gazebo><gazebo><plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin"><parameters>$(find vehicle_control)/config/mecanum_controllers.yaml</parameters></plugin></gazebo>
 </robot>

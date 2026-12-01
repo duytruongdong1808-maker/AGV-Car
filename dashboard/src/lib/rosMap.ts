@@ -1,5 +1,7 @@
 import type { OccupancyGrid, Point2D, Pose } from "../types/telemetry";
 
+export const MIRROR_MAP_X = true;
+
 export interface GridPoint {
   x: number;
   y: number;
@@ -45,32 +47,29 @@ export function gridToScreen(
   view: MapViewTransform,
 ): Point2D {
   return {
-    x: view.left + point.x * view.pixelsPerCell,
+    x: view.left + (MIRROR_MAP_X ? map.width - point.x : point.x) * view.pixelsPerCell,
     y: view.top + (map.height - point.y) * view.pixelsPerCell,
   };
 }
 
-export function screenToGrid(
-  point: Point2D,
-  map: Pick<OccupancyGrid, "width" | "height">,
-  view: MapViewTransform,
-): GridPoint {
-  return {
-    x: (point.x - view.left) / view.pixelsPerCell,
-    y: map.height - (point.y - view.top) / view.pixelsPerCell,
-  };
-}
-
-export function screenToWorld(
+export function screenToMapPoint(
   point: Point2D,
   map: OccupancyGrid,
   view: MapViewTransform,
-): Point2D {
-  return gridToWorld(screenToGrid(point, map, view), map);
+): Point2D | null {
+  const screenX = (point.x - view.left) / view.pixelsPerCell;
+  const x = MIRROR_MAP_X ? map.width - screenX : screenX;
+  const y = map.height - (point.y - view.top) / view.pixelsPerCell;
+  if (x < 0 || x >= map.width || y < 0 || y >= map.height) return null;
+  return gridToWorld({ x, y }, map);
 }
 
 export function robotGridHeading(pose: Pose, map: OccupancyGrid): number {
   return pose.yaw - map.origin.yaw;
+}
+
+export function canvasRobotHeading(heading: number): number {
+  return MIRROR_MAP_X ? Math.PI + heading : -heading;
 }
 
 export function niceDistance(meters: number): number {

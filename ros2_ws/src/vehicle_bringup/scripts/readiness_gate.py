@@ -14,7 +14,7 @@
 # limitations under the License.
 
 """
-Fail-fast readiness gate for the simulated robot stack.
+Fail-fast readiness gate for the simulated and Wi-Fi connected robot stacks.
 
 The gate exits zero only after the drivetrain, lidar and transform chain are
 usable. In localization mode it also publishes the configured initial pose so
@@ -47,6 +47,9 @@ from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformListener
 
 
+CONTROLLER_QUERY_TIMEOUT_SECONDS = 1.0
+
+
 class ReadinessGate(Node):
     """Observe startup dependencies and terminate with a useful status."""
 
@@ -57,10 +60,15 @@ class ReadinessGate(Node):
         initial_pose_x: float,
         initial_pose_y: float,
         initial_pose_yaw: float,
+        wait_for_initial_pose: bool = False,
     ) -> None:
         super().__init__('readiness_gate')
         self.mode = mode
-        self.deadline = time.monotonic() + timeout
+        self.require_controllers = not mode.startswith('real_')
+        self.wait_for_initial_pose = wait_for_initial_pose
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError('readiness timeout must be finite and non-negative')
+        self.deadline = time.monotonic() + timeout if timeout else None
         self.initial_pose = (
             initial_pose_x,
             initial_pose_y,
@@ -69,9 +77,10 @@ class ReadinessGate(Node):
         self.exit_code: int | None = None
         self.scan_freshness = ScanFreshness()
         self.map_received = False
-        self.controllers_active = False
+        self.controllers_active = not self.require_controllers
         self.amcl_active = False
         self._controller_future = None
+        self._controller_requested_at: float | None = None
         self._amcl_future = None
         self._last_missing: tuple[str, ...] = ()
         self._last_pose_publish = 0.0
@@ -126,26 +135,34 @@ class ReadinessGate(Node):
         self.map_received = True
 
     def _check_controller(self) -> None:
+        now = time.monotonic()
         if self._controller_future is not None:
             if not self._controller_future.done():
-                return
-            try:
-                response = self._controller_future.result()
-                active = {
-                    controller.name
-                    for controller in response.controller
-                    if controller.state == 'active'
-                }
-                required = {'joint_state_broadcaster', 'mecanum_drive_controller'}
-                self.controllers_active = required.issubset(active)
-            except Exception as exc:  # pragma: no cover - middleware failure path
-                self.get_logger().warning(f'controller query failed: {exc}')
+                requested_at = self._controller_requested_at
+                if (requested_at is None
+                        or now - requested_at < CONTROLLER_QUERY_TIMEOUT_SECONDS):
+                    return
+                self.controller_client.remove_pending_request(self._controller_future)
+            else:
+                try:
+                    response = self._controller_future.result()
+                    active = {
+                        controller.name
+                        for controller in response.controller
+                        if controller.state == 'active'
+                    }
+                    required = {'joint_state_broadcaster', 'mecanum_drive_controller'}
+                    self.controllers_active = required.issubset(active)
+                except Exception as exc:  # pragma: no cover - middleware failure path
+                    self.get_logger().warning(f'controller query failed: {exc}')
             self._controller_future = None
+            self._controller_requested_at = None
 
         if self._controller_future is None and self.controller_client.service_is_ready():
             self._controller_future = self.controller_client.call_async(
                 ListControllers.Request()
             )
+            self._controller_requested_at = now
 
     def _check_amcl(self) -> None:
         if self._amcl_future is not None:
@@ -178,10 +195,16 @@ class ReadinessGate(Node):
         now = time.monotonic()
         if now - self._last_pose_publish < 0.5:
             return
+        try:
+            odom_transform = self.tf_buffer.lookup_transform(
+                'odom', 'base_footprint', Time(),
+            )
+        except Exception:  # TF may briefly lag the simulation clock.
+            return
         self._last_pose_publish = now
         x, y, yaw = self.initial_pose
         message = PoseWithCovarianceStamped()
-        message.header.stamp = self.get_clock().now().to_msg()
+        message.header.stamp = odom_transform.header.stamp
         message.header.frame_id = 'map'
         message.pose.pose.position.x = x
         message.pose.pose.position.y = y
@@ -194,11 +217,13 @@ class ReadinessGate(Node):
 
     def _missing_requirements(self) -> list[str]:
         missing: list[str] = []
-        if not self.controllers_active:
+        if self.require_controllers and not self.controllers_active:
             missing.append('active controllers')
         if not self.scan_freshness.is_fresh(time.monotonic()):
             missing.append('/scan data (missing, stale, or unusable)')
-        if not self._can_transform('base_footprint', 'base_link'):
+        if self.require_controllers and not self._can_transform(
+            'base_footprint', 'base_link'
+        ):
             missing.append('TF base_footprint -> base_link')
         if not self._can_transform('base_footprint', 'lidar_link'):
             missing.append('TF base_footprint -> lidar_link')
@@ -206,10 +231,11 @@ class ReadinessGate(Node):
             missing.append('TF odom -> base_footprint')
         if not self.map_received:
             missing.append('/map data')
-        if self.mode == 'localization':
+        if self.mode in ('localization', 'real_localization'):
             if not self.amcl_active:
                 missing.append('AMCL active lifecycle state')
-            if self.map_received and self.amcl_active:
+            if (self.mode == 'localization' and not self.wait_for_initial_pose
+                    and self.map_received and self.amcl_active):
                 self._publish_initial_pose()
         if not self._can_transform('map', 'odom'):
             missing.append('TF map -> odom')
@@ -218,8 +244,9 @@ class ReadinessGate(Node):
     def _check(self) -> None:
         if self.exit_code is not None:
             return
-        self._check_controller()
-        if self.mode == 'localization':
+        if self.require_controllers:
+            self._check_controller()
+        if self.mode in ('localization', 'real_localization'):
             self._check_amcl()
 
         missing = self._missing_requirements()
@@ -235,7 +262,7 @@ class ReadinessGate(Node):
             rclpy.shutdown()
             return
 
-        if time.monotonic() >= self.deadline:
+        if self.deadline is not None and time.monotonic() >= self.deadline:
             self.exit_code = 1
             self.get_logger().error(
                 'Readiness gate timed out. Missing: ' + ', '.join(missing)
@@ -245,11 +272,17 @@ class ReadinessGate(Node):
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--mode', choices=('mapping', 'localization'), required=True)
+    parser.add_argument('--mode', choices=(
+        'mapping', 'localization', 'real_mapping', 'real_localization',
+    ), required=True)
     parser.add_argument('--timeout', type=float, default=60.0)
     parser.add_argument('--initial-pose-x', type=float, default=0.0)
     parser.add_argument('--initial-pose-y', type=float, default=-1.0)
     parser.add_argument('--initial-pose-yaw', type=float, default=0.0)
+    parser.add_argument(
+        '--wait-for-initial-pose', action='store_true',
+        help='do not publish a default pose; wait for a pose estimate from RViz or a client',
+    )
     parsed, _unknown = parser.parse_known_args(argv)
     return parsed
 
@@ -263,6 +296,7 @@ def main(argv: list[str] | None = None) -> int:
         options.initial_pose_x,
         options.initial_pose_y,
         options.initial_pose_yaw,
+        wait_for_initial_pose=options.wait_for_initial_pose,
     )
     try:
         rclpy.spin(node)

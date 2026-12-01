@@ -1,51 +1,27 @@
-import {
-  DiagnosticsCard,
-  MapLocationCard,
-  MotionCard,
-  SpeedTrendCard,
-  StatusCards,
-  TelemetryCard,
-} from "../components/cards";
+import { DriveStatusLine } from "../components/DriveStatusLine";
+import { MotionStrip } from "../components/MotionStrip";
+import { RobotTwinPanel } from "../components/RobotTwinPanel";
 import type { PageProps } from "./types";
 
 export function OverviewPage({
   source,
   telemetry,
-  connection,
-  endpoint,
-  history,
-  theme,
+  mode,
+  health,
+  driveState,
+  onOpenMap,
 }: PageProps) {
   return (
     <div className="page overview-page">
-      <StatusCards
-        source={source}
-        telemetry={telemetry}
-        connection={connection}
-        endpoint={endpoint}
-      />
-      <div className="overview-main">
-        <MapLocationCard
-          source={source}
-          telemetry={telemetry}
-          connection={connection}
-          theme={theme}
-        />
-        <MotionCard source={source} telemetry={telemetry} />
-      </div>
-      <div className="overview-secondary">
-        <TelemetryCard source={source} telemetry={telemetry} />
-        <SpeedTrendCard
-          source={source}
-          history={history}
-          connection={connection}
-          telemetry={telemetry}
-        />
-        <DiagnosticsCard
-          source={source}
-          telemetry={telemetry}
-          connection={connection}
-        />
+      <RobotTwinPanel health={health} source={source} />
+      <div className="overview-summary">
+        {source === "ros2" && mode === "robot" && (
+          <DriveStatusLine
+            driveState={driveState ?? null}
+            onOpenMap={onOpenMap}
+          />
+        )}
+        <MotionStrip source={source} telemetry={telemetry} />
       </div>
     </div>
   );

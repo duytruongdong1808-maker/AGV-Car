@@ -20,11 +20,11 @@
 # can validate that no field is accidentally omitted.
 #
 # All lengths are metres, angles are radians, masses are kilograms.
-# Sentinel values (0.0) indicate "not measured yet" — Phase 3 must fill these.
+# Mass sentinel values (0.0) remain unmeasured; geometry estimates need measurement.
 #
 # CẦN ĐO = "Must measure" — see docs/hardware/orc-k2-bringup-checklist.md for
 # the bench procedure. PlatformIO generates the firmware geometry header from
-# this file; its sentinel values must remain until each measurement is verified.
+# this file; Fusion/photo geometry estimates below still require measurement.
 
 # Mecanum wheel: OhStem kit includes 60 mm wheels.
 # NOMINAL bán kính hình học = 30 mm.
@@ -47,34 +47,32 @@ wheel_width: 0.040  # [m] nominal from OhStem kit
 chassis_length: 0.170  # [m] Initial centre-to-centre front/rear wheel distance.
 chassis_width: 0.240   # [m] Initial centre-to-centre left/right wheel distance.
 chassis_height: 0.14  # [m] Conservative estimate (wheel diameter ~0.06 + motor height ~0.08)
+chassis_center_z: 0.035  # [m] Fusion/photo estimate, measure
 
 wheel_base_x: 0.085  # [m] Restored user-confirmed profile; = chassis_length / 2.
 wheel_base_y: 0.120  # [m] Restored user-confirmed profile; = chassis_width / 2.
 
-# Footprint: collision envelope for Nav2 planners. More conservative than chassis box.
-# Phase 3: after measuring chassis, set these to include wheel protrusion.
-footprint_half_length: 0.0  # [m] CẦN ĐO; ~chassis_length/2 + wheel radius
-footprint_half_width: 0.0   # [m] CẦN ĐO; ~chassis_width/2 + wheel radius
+# Symmetric footprint includes the conveyor overhang and belt motor.
+footprint_half_length: 0.273  # [m] Fusion/photo estimate, measure
+footprint_half_width: 0.161  # [m] Fusion/photo estimate, measure
 
-# Conveyor geometry remains sentinel-only until the physical conveyor, its
-# overhang, and centre of mass are measured. Simulation values imply nothing
-# about the real hardware.
-conveyor_length: 0.0  # [m] CẦN ĐO
-conveyor_width: 0.0  # [m] CẦN ĐO
-conveyor_height: 0.0  # [m] CẦN ĐO
-conveyor_offset_x: 0.0  # [m] CẦN ĐO
-conveyor_offset_z: 0.0  # [m] CẦN ĐO
-conveyor_support_height: 0.0  # [m] CẦN ĐO
+# Conveyor geometry and offsets relative to base_link (chassis plate centre).
+conveyor_length: 0.500  # [m] Fusion/photo estimate, measure
+conveyor_width: 0.245  # [m] Fusion/photo estimate, measure
+conveyor_height: 0.084  # [m] Fusion/photo estimate, measure
+conveyor_offset_x: 0.023  # [m] Fusion/photo estimate, measure
+conveyor_offset_z: 0.154  # [m] Fusion: belt underside 47 mm above the scan plane (user measurement 2026-11-19)
+conveyor_support_height: 0.176  # [m] Fusion, follows the raised belt; measure
 
-# LiDAR mounting: LD19/LD06 module can be mounted on top of ORC hub.
-# Phase 3: measure from hub center (x, y) and height (z) above ground.
-lidar_offset_x: 0.0  # [m] CẦN ĐO
-lidar_offset_y: 0.0  # [m] CẦN ĐO
-lidar_offset_z: 0.0  # [m] CẦN ĐO (typically ~0.12-0.15 from base link to LiDAR lens)
+# LDS02RR scan plane at world Z = 0.1005; offsets relative to base_link.
+lidar_offset_x: 0.200  # [m] User measurement 2026-11-19 (axis 200 mm ahead of chassis centre)
+lidar_offset_y: 0.0  # [m] User measurement 2026-11-19
+lidar_offset_z: 0.0655  # [m] Fusion/photo estimate, measure
+lidar_offset_yaw: 0.06  # [rad] about Z, owner-tuned on the real robot using a forward target
 
 # Mass estimates (for URDF <inertial>, affects dynamics sim if ever added).
 # Phase 3: use scale to measure total mass, then estimate component breakdown.
 mass_base_link: 0.0  # [kg] CẦN ĐO; ORC hub + frame + battery, expect ~0.8-1.2 kg
 mass_wheel_link: 0.0  # [kg] CẦN ĐO; one wheel + motor, expect ~0.05-0.08 kg
-mass_lidar_link: 0.0  # [kg] CẦN ĐO; LD19 module, spec ~0.18 kg
+mass_lidar_link: 0.0  # [kg] CẦN ĐO; LDS02RR module, spec ~0.18 kg
 mass_conveyor_link: 0.0  # [kg] CẦN ĐO
