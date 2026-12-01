@@ -28,6 +28,7 @@ from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.substitutions import ExecutableInPackage
 from vehicle_lidar.footprint_filter import footprint_parameters
 import yaml
 
@@ -166,9 +167,11 @@ def _mapping_actions(context):
     exploration_clearance = str(
         _exploration_clearance(profile, navigation / 'config' / 'nav2_mecanum.yaml')
     )
-    odom_parameters = {'telemetry_url': f'http://{host}/status', 'use_sim_time': False}
+    telemetry_url = value('telemetry_url').strip()
+    odom_parameters = {'telemetry_url': telemetry_url or f'http://{host}/status',
+                       'use_sim_time': False}
     if drive:
-        odom_parameters['publish_odometry'] = False
+        odom_parameters['publish_odometry'] = bool(telemetry_url)
     rviz_config = (
         navigation / 'rviz' / 'navigation.rviz' if nav2
         or runtime_mode_manager
@@ -176,8 +179,9 @@ def _mapping_actions(context):
     )
     actions = [
         ExecuteProcess(
-            cmd=['ros2', 'run', 'vehicle_lidar', 'radar', '--robot-host', host,
-                 '--robot-port', value('robot_port')], output='screen',
+            cmd=[ExecutableInPackage(package='vehicle_lidar', executable='radar'),
+                 '--robot-host', host, '--robot-port', value('robot_port')], output='screen',
+            sigterm_timeout='12',
             additional_env={'LIDAR_RADAR_TOKEN': radar_token},
         ),
         Node(package='vehicle_lidar', executable='scan_node', output='screen',
@@ -257,7 +261,7 @@ def _mapping_actions(context):
                  remappings=[('cmd_vel_out', '/cmd_vel')]),
             Node(package='vehicle_robot_link', executable='drive_bridge', output='screen',
                  parameters=[{'robot_host': host, 'secret_file': value('secret_file'),
-                              'use_sim_time': False}]),
+                              'publish_odometry': not telemetry_url, 'use_sim_time': False}]),
             Node(package='vehicle_robot_link', executable='return_home', output='screen',
                  condition=UnlessCondition(LaunchConfiguration('runtime_mode_manager')),
                  parameters=[{'use_sim_time': False, 'nav2': nav2,
@@ -320,7 +324,10 @@ def generate_launch_description():
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('map', default_value='',
                               description='Saved map YAML when slam:=false'),
-        DeclareLaunchArgument('readiness_timeout', default_value='60.0'),
+        DeclareLaunchArgument('readiness_timeout', default_value='0',
+                              description='Nav2 readiness timeout in seconds; 0 waits indefinitely'),
+        DeclareLaunchArgument('telemetry_url', default_value='',
+                              description='HTTP odometry source, e.g. http://ROBOT_IP/status'),
         DeclareLaunchArgument('secret_file', default_value='~/.config/orc_k2/drive_link_secret'),
         DeclareLaunchArgument('lidar_xyz', default_value='',
                               description='Override mount xyz in metres from base_footprint '

@@ -122,7 +122,8 @@ local Ubuntu 24.04 / Jazzy run.
 | `slam` | `true` | `true` starts SLAM Toolbox; `false` selects AMCL on `map:=...` |
 | `map` | empty | Existing map YAML required when `slam:=false` |
 | `nav2` | `false` | Start Nav2 after the real scan/TF/localization readiness gate; requires `drive:=true` |
-| `readiness_timeout` | `60.0` | Seconds to wait for map, sensors, localization and TF before startup fails |
+| `readiness_timeout` | `0` | Keep the physical mapping session running while waiting for LiDAR, map and TF. Set a positive timeout in seconds for a bounded startup. |
+| `telemetry_url` | empty | Set `http://ROBOT_IP/status` to select HTTP as the sole odometry and odom TF source even with drive enabled. Motion still requires an authenticated drive link. |
 | `secret_file` | `~/.config/orc_k2/drive_link_secret` | Drive-link secret (same as the firmware's `ORC_DRIVE_LINK_SECRET`) |
 | `static_directory` | empty | Built dashboard served by the gateway (503 without it) |
 | `maps_directory` | `~/maps` | Where the dashboard's Save map writes |

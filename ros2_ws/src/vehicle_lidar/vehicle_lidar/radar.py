@@ -486,7 +486,7 @@ class RadarBridge:
         heartbeat.start()
         began = time.monotonic()
         heartbeat_at = 0
-        stream_requested = False
+        last_stream_activity = None
         robot_stop_checked = False
         timeout_stop_sent = False
         pending = bytearray()
@@ -587,11 +587,17 @@ class RadarBridge:
                                 self.message = motor_status_message(status)
                 elif kind == "scan" and self.validated:
                     self._accept_scan(obj, "live")
+                    last_stream_activity = now
                 elif kind == "ack":
                     self._handle_command_ack(obj)
-                if self.validated and not stream_requested:
+                # STOP can flush queued commands. Renew the stream request if
+                # a running motor reports status but no scan arrives.
+                if self.validated and (
+                    last_stream_activity is None or
+                    (self.status.get("motor") == "RUN" and now - last_stream_activity >= 2.0)
+                ):
                     self._write("stream ros")
-                    stream_requested = True
+                    last_stream_activity = now
         except (OSError, ValueError, ProtocolError, UsbError, serial.SerialException) as error:
             with self.lock:
                 self.error = (f"Robot {self.port}: {error}. Retrying in 2 s."

@@ -57,7 +57,7 @@ from .lidar_motor import LidarMotorLink
 from .navigation import NavigationLifecycle
 from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
-from .safety import lidar_motor_stop_error
+from .safety import lidar_motor_stop_error, unlinked_drive_is_stationary
 from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .security import load_json_object
@@ -693,7 +693,12 @@ class DashboardGateway(Node):
             or not self._operator_release_command_started
         ):
             return
-        if self._mode == 'robot':
+        disarmed = self._mode != 'robot'
+        if not disarmed:
+            drive = self._drive_state.message(now)['payload']
+            hardware = self._hardware_status.message(now)['payload']
+            disarmed = unlinked_drive_is_stationary(drive, hardware)
+        if not disarmed:
             if self._operator_release_disarm_ok is None:
                 if self._operator_release_disarm is None:
                     if now < self._operator_release_retry_at:
@@ -725,14 +730,14 @@ class DashboardGateway(Node):
                     completion.set_result({'error': 'drive disarm did not complete'})
                     self._finish_operator_release(now)
                     return
-            drive = self._drive_state.message(now)['payload']
             disarmed = (
                 self._operator_release_disarm_ok
                 and drive is not None
+                and drive['linked']
                 and not drive['armed']
+                and not drive['motion_enabled']
+                and drive['ps4_active'] is False
             )
-        else:
-            disarmed = True
 
         navigation_settled = (
             not self._stop_needed
@@ -1712,10 +1717,12 @@ class DashboardGateway(Node):
             if self._lidar_link is None:
                 return {'error': 'LiDAR motor control is not configured'}
             if self._mode == 'robot' and command['action'] == 'stop':
-                drive = self._drive_state.message(time.monotonic())['payload']
+                now = time.monotonic()
+                drive = self._drive_state.message(now)['payload']
                 error = lidar_motor_stop_error(
                     drive, self.drive_mode,
                     self._mission.state, self._exploration.state,
+                    self._hardware_status.message(now)['payload'],
                 )
                 if error is not None:
                     return {'error': error}

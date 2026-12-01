@@ -66,7 +66,9 @@ class ReadinessGate(Node):
         self.mode = mode
         self.require_controllers = not mode.startswith('real_')
         self.wait_for_initial_pose = wait_for_initial_pose
-        self.deadline = time.monotonic() + timeout
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError('readiness timeout must be finite and non-negative')
+        self.deadline = time.monotonic() + timeout if timeout else None
         self.initial_pose = (
             initial_pose_x,
             initial_pose_y,
@@ -260,7 +262,7 @@ class ReadinessGate(Node):
             rclpy.shutdown()
             return
 
-        if time.monotonic() >= self.deadline:
+        if self.deadline is not None and time.monotonic() >= self.deadline:
             self.exit_code = 1
             self.get_logger().error(
                 'Readiness gate timed out. Missing: ' + ', '.join(missing)

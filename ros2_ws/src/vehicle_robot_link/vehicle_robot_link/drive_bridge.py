@@ -53,8 +53,9 @@ class DriveBridge(Node):
             secret = None
         self._link = DriveSession(secret, (host, PORT))
         self._last_odom_times: tuple[int, int] | None = None
-        self._odometry = self.create_publisher(Odometry, '/odom', 10)
-        self._tf = TransformBroadcaster(self)
+        publish_odom = self.declare_parameter('publish_odometry', True).value
+        self._odometry = self.create_publisher(Odometry, '/odom', 10) if publish_odom else None
+        self._tf = TransformBroadcaster(self) if publish_odom else None
         self._status = self.create_publisher(String, '/robot/drive_state', 1)
         self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
         self.create_subscription(
@@ -112,7 +113,7 @@ class DriveBridge(Node):
 
     def _tick(self) -> None:
         sample = self._link.tick()
-        if sample is not None:
+        if sample is not None and self._odometry is not None:
             self._publish_odometry(sample)
 
     def _publish_status(self) -> None:

@@ -28,11 +28,45 @@ ROBOT_ROS_MAX_AGE = {
 }
 
 
+def unlinked_drive_is_stationary(
+    drive_status: dict | None, hardware_status: dict | None,
+) -> bool:
+    """Confirm a robot with no established drive session is stationary over HTTP."""
+    if (
+        drive_status is None or drive_status.get('linked') is not False
+        or drive_status.get('boot_id', False) is not None
+        or drive_status.get('state_age_s', False) is not None
+        or drive_status.get('armed') is not False
+        or drive_status.get('motion_enabled') is not False
+        or hardware_status is None
+    ):
+        return False
+    age = hardware_status.get('age_s')
+    status = hardware_status.get('status')
+    if type(age) not in (int, float) or not 0.0 <= age <= 0.5 or not isinstance(status, dict):
+        return False
+    control = status.get('control')
+    command = status.get('command')
+    odometry = status.get('odometry')
+    duty = status.get('motor_duty')
+    if (
+        status.get('state') not in ('ready', 'diagnostic', 'calibration-locked', 'fault/disconnected')
+        or not isinstance(control, dict) or control.get('snapshot_stale') is not False
+        or not isinstance(command, dict)
+        or not isinstance(odometry, dict) or odometry.get('valid') is not True
+        or not isinstance(duty, list) or len(duty) != 4
+    ):
+        return False
+    velocities = [sample.get(axis) for sample in (command, odometry) for axis in ('vx', 'vy', 'wz')]
+    return all(type(value) in (int, float) and value == 0 for value in [*duty, *velocities])
+
+
 def lidar_motor_stop_error(
     drive_status: dict | None,
     drive_mode: str,
     mission_state: str,
     exploration_state: str,
+    hardware_status: dict | None = None,
 ) -> str | None:
     """Block LiDAR stop until motion is disarmed and no autonomous work remains."""
     if drive_mode == 'auto' or mission_state in ACTIVE_NAVIGATION_STATES or (
@@ -40,7 +74,9 @@ def lidar_motor_stop_error(
     ):
         return 'LiDAR Stop is blocked while autonomous motion is active'
     if drive_status is None or not drive_status.get('linked'):
-        return 'a fresh linked firmware status is required before LiDAR Stop'
+        if unlinked_drive_is_stationary(drive_status, hardware_status):
+            return None
+        return 'LiDAR Stop needs linked drive status or fresh confirmation the robot is stationary'
     if (
         drive_status.get('armed') or drive_status.get('motion_enabled')
         or drive_status.get('ps4_active')

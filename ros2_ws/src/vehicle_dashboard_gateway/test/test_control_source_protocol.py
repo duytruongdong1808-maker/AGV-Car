@@ -28,12 +28,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from vehicle_dashboard_gateway.protocol import ProtocolError, validate_command
 from vehicle_dashboard_gateway.drive_state import DriveStateCache
+from vehicle_dashboard_gateway.operator_session import OperatorSession
 from vehicle_dashboard_gateway import safety
 
 
 GATEWAY_SOURCE = (
     Path(__file__).resolve().parents[1] / 'vehicle_dashboard_gateway' / 'gateway.py'
 )
+
+
+def unlinked_drive_sample():
+    return {
+        'linked': False, 'armed': False, 'motion_enabled': False,
+        'boot_id': None, 'state_age_s': None,
+    }
+
+
+def stationary_hardware_sample():
+    return {'age_s': 0.1, 'status': {
+        'state': 'ready',
+        'control': {'snapshot_stale': False},
+        'command': {'vx': 0.0, 'vy': 0.0, 'wz': 0.0},
+        'motor_duty': [0.0] * 4,
+        'odometry': {'valid': True, 'vx': 0.0, 'vy': 0.0, 'wz': 0.0},
+    }}
 
 
 def gateway_method(name):
@@ -105,6 +123,45 @@ class ControlSourceCommandTest(unittest.TestCase):
             dict(drive, ps4_active=True), 'manual', 'idle', 'idle',
         ))
         self.assertTrue(stop_error(None, 'manual', 'idle', 'idle'))
+
+    def test_lidar_stop_uses_confirmed_idle_hardware_when_drive_never_linked(self):
+        stop_error = safety.lidar_motor_stop_error
+        drive = unlinked_drive_sample()
+        hardware = stationary_hardware_sample()
+        self.assertIsNone(stop_error(drive, 'manual', 'idle', 'idle', hardware))
+        self.assertTrue(stop_error(drive, 'auto', 'idle', 'idle', hardware))
+        self.assertTrue(stop_error(dict(drive, boot_id=7), 'manual', 'idle', 'idle', hardware))
+        self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', dict(hardware, age_s=1.0)))
+        hardware['status']['odometry']['vx'] = 0.1
+        self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', hardware))
+
+    def test_handoff_completes_when_drive_never_linked_and_hardware_confirms_idle(self):
+        advance = gateway_method('_advance_operator_release')
+        advance.__globals__['unlinked_drive_is_stationary'] = getattr(
+            safety, 'unlinked_drive_is_stationary', None,
+        )
+        sessions = OperatorSession()
+        lease = sessions.claim('rviz', now=10.0)
+        assert sessions.begin_release('rviz', lease['lease_id'], now=10.1)
+        completion = Future()
+        node = SimpleNamespace(
+            _mode='robot', _operator_sessions=sessions,
+            _operator_release_completion=completion, _operator_release_command_started=True,
+            _operator_release_disarm_ok=None, _operator_release_disarm=None,
+            _operator_release_retry_at=0.0,
+            _drive_state=SimpleNamespace(message=lambda _: {'payload': unlinked_drive_sample()}),
+            _hardware_status=SimpleNamespace(
+                message=lambda _: {'payload': stationary_hardware_sample()}),
+            _drive_control=SimpleNamespace(service_is_ready=lambda: False),
+            _stop_needed=True, _navigation=SimpleNamespace(state='idle'),
+            _goal_handle=None, _motion_pending=set(), _finish_operator_release=lambda _: None,
+        )
+        advance(node, 10.2)
+        assert not completion.done()
+        node._stop_needed = False
+        advance(node, 10.3)
+        assert completion.done() and completion.result() == {}
+        assert sessions.claim('rviz', now=10.4)['granted']
 
     def test_source_switch_stops_before_canceling_and_disarming(self):
         calls = []

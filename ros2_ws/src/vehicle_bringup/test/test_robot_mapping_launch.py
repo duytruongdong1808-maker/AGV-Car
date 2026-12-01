@@ -43,6 +43,7 @@ def _context(**overrides):
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
         'mirror_scan': 'false',
         'mirror_scan_left_right': 'false',
+        'telemetry_url': '',
         'slam': 'true', 'explore': 'false', 'map': '', 'readiness_timeout': '60.0',
         'explore_auto_save_on_complete': 'false',
         'explore_return_home_on_complete': 'false',
@@ -134,6 +135,8 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     actions = _actions(mapping_module, _context())
     process = next(args for kind, args in actions if kind == 'process')
     assert process['cmd'][-4:] == ['--robot-host', '10.0.0.5', '--robot-port', '8770']
+    assert len(process['cmd']) == 5
+    assert Path(process['cmd'][0].perform(_context())).name == 'radar'
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     assert nodes['odom_node']['parameters'] == [{
         'telemetry_url': 'http://10.0.0.5/status', 'use_sim_time': False,
@@ -162,6 +165,15 @@ def test_robot_mapping_can_mirror_scan_left_right(mapping_module):
         assert params['mirror_scan_left_right'] is True
 
 
+def test_http_odometry_for_mapping_with_drive_enabled(mapping_module):
+    url = 'http://10.0.0.5/status'
+    actions = _actions(mapping_module, _context(drive='true', nav2='true', telemetry_url=url))
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    assert nodes['odom_node']['parameters'][0]['publish_odometry'] is True
+    assert nodes['odom_node']['parameters'][0]['telemetry_url'] == url
+    assert nodes['drive_bridge']['parameters'][0]['publish_odometry'] is False
+
+
 def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     """Wire the wall-time mux and both bridge arguments in real drive mode."""
     actions = _actions(mapping_module, _context(drive='true', secret_file='/data/secret'))
@@ -170,6 +182,7 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     assert nodes['drive_bridge']['package'] == 'vehicle_robot_link'
     assert nodes['drive_bridge']['parameters'] == [{
         'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
+        'publish_odometry': True,
     }]
     assert nodes['return_home']['parameters'] == [{
         'use_sim_time': False, 'nav2': False, 'localization_mode': 'slam',

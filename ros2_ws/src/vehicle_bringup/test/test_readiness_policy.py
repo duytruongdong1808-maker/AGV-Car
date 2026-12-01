@@ -148,6 +148,28 @@ def test_real_localization_waits_for_operator_initial_pose():
     assert published == []
 
 
+@pytest.mark.parametrize('timeout,expected_exit', [(0.0, None), (60.0, 1)])
+def test_real_gate_waits_for_late_sensors(timeout, expected_exit, monkeypatch):
+    import rclpy
+    import readiness_gate
+
+    rclpy.init()
+    gate = readiness_gate.ReadinessGate('real_mapping', timeout, 0.0, 0.0, 0.0)
+    try:
+        later = time.monotonic() + 120.0
+        monkeypatch.setattr(readiness_gate, 'time', SimpleNamespace(monotonic=lambda: later))
+        monkeypatch.setattr(gate, '_missing_requirements', lambda: ['/scan'])
+        gate._check()
+        assert gate.exit_code == expected_exit
+        if expected_exit is None:
+            monkeypatch.setattr(gate, '_missing_requirements', lambda: [])
+            gate._check()
+            assert gate.exit_code == 0
+    finally:
+        gate.destroy_node()
+        rclpy.try_shutdown()
+
+
 def test_stalled_controller_state_request_is_removed_and_retried(monkeypatch):
     import readiness_gate as readiness_gate_module
 

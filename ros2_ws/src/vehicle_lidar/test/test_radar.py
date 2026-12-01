@@ -92,7 +92,7 @@ def wait_for(predicate, timeout=2):
 def robot_server():
     servers = []
 
-    def start(motor="STOP", control_source="wifi", drop_first=False):
+    def start(motor="STOP", control_source="wifi", drop_first=False, require_running=False):
         class RobotHandler(socketserver.StreamRequestHandler):
             def handle(self):
                 commands = []
@@ -103,11 +103,13 @@ def robot_server():
                         command = raw.decode("ascii").strip()
                         commands.append(command)
                         hello, status = identity()
-                        status.update(motor=motor, control_source=control_source)
+                        status.update(motor=self.server.motor, control_source=control_source)
                         if command in ("hello", "status"):
                             record = hello if command == "hello" else status
                             self.wfile.write((json.dumps(record) + "\n").encode())
                         elif command == "stream ros":
+                            if require_running and self.server.motor != "RUN":
+                                continue
                             scan = make_scan()
                             scan.update(target_board="ORC_K2", seq=connection)
                             payload = (json.dumps(scan) + "\n").encode()
@@ -124,6 +126,7 @@ def robot_server():
         server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), RobotHandler)
         server.daemon_threads = True
         server.connections = []
+        server.motor = motor
         server.dropped = threading.Event()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -168,6 +171,21 @@ def test_robot_mode_validates_over_tcp_and_reports_wifi_link(robot_server, monke
         client.close()
         hub.close()
     assert bridge.snapshot()["link"] == "none"
+
+
+def test_robot_stream_recovers_after_late_motor_start(robot_server):
+    robot = robot_server(control_source="ps4", require_running=True)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot(*robot.server_address)
+        wait_for(lambda: robot.connections and "stream ros" in robot.connections[0])
+        assert bridge.frames == 0
+        robot.motor = "RUN"
+        wait_for(lambda: bridge.frames == 1, timeout=4)
+        assert len(robot.connections) == 1
+        assert "start" not in robot.connections[0]
+    finally:
+        bridge.disconnect()
 
 
 def test_robot_reconnect_does_not_stop_ps4_owned_run(robot_server):
