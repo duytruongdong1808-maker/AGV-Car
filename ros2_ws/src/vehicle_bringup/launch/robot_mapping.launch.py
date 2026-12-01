@@ -96,6 +96,8 @@ def _mapping_actions(context):
     drive = IfCondition(LaunchConfiguration('drive')).evaluate(context)
     nav2 = IfCondition(LaunchConfiguration('nav2')).evaluate(context)
     mirror_scan = IfCondition(LaunchConfiguration('mirror_scan')).evaluate(context)
+    mirror_scan_left_right = IfCondition(
+        LaunchConfiguration('mirror_scan_left_right')).evaluate(context)
     slam = IfCondition(LaunchConfiguration('slam')).evaluate(context)
     explore = IfCondition(LaunchConfiguration('explore')).evaluate(context)
     gateway_enabled = IfCondition(LaunchConfiguration('gateway')).evaluate(context)
@@ -181,10 +183,12 @@ def _mapping_actions(context):
         Node(package='vehicle_lidar', executable='scan_node', output='screen',
              parameters=[{'host': '127.0.0.1', 'port': 8769,
                           'frame_id': 'lidar_link', 'mirror_scan': mirror_scan,
+                          'mirror_scan_left_right': mirror_scan_left_right,
                           'use_sim_time': False}],
              remappings=[('/scan', '/scan_raw')]),
         Node(package='vehicle_lidar', executable='footprint_filter', output='screen',
-             parameters=[dict(box, use_sim_time=False, mirror_scan=mirror_scan)]),
+             parameters=[dict(box, use_sim_time=False, mirror_scan=mirror_scan,
+                              mirror_scan_left_right=mirror_scan_left_right)]),
         Node(package='vehicle_lidar', executable='odom_node', output='screen',
              parameters=[odom_parameters]),
         Node(package='tf2_ros', executable='static_transform_publisher',
@@ -304,6 +308,8 @@ def generate_launch_description():
         DeclareLaunchArgument('robot_port', default_value='8770'),
         DeclareLaunchArgument('mirror_scan', default_value='false',
                               description='Flip scan and footprint mask across the LiDAR Y axis'),
+        DeclareLaunchArgument('mirror_scan_left_right', default_value='false',
+                              description='Flip scan and footprint mask across the LiDAR X axis'),
         DeclareLaunchArgument('drive', default_value='false'),
         DeclareLaunchArgument('nav2', default_value='false'),
         DeclareLaunchArgument(

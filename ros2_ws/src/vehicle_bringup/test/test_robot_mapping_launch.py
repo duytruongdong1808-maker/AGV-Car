@@ -42,6 +42,7 @@ def _context(**overrides):
         'rviz': 'true', 'gateway': 'true', 'static_directory': '',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
         'mirror_scan': 'false',
+        'mirror_scan_left_right': 'false',
         'slam': 'true', 'explore': 'false', 'map': '', 'readiness_timeout': '60.0',
         'explore_auto_save_on_complete': 'false',
         'explore_return_home_on_complete': 'false',
@@ -150,6 +151,15 @@ def test_robot_mapping_enables_scan_mirroring(mapping_module):
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     assert nodes['scan_node']['parameters'][0]['mirror_scan'] is True
     assert nodes['footprint_filter']['parameters'][0]['mirror_scan'] is True
+
+
+def test_robot_mapping_can_mirror_scan_left_right(mapping_module):
+    actions = _actions(mapping_module, _context(mirror_scan_left_right='true'))
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    for executable in ('scan_node', 'footprint_filter'):
+        params = nodes[executable]['parameters'][0]
+        assert params['mirror_scan'] is False
+        assert params['mirror_scan_left_right'] is True
 
 
 def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):

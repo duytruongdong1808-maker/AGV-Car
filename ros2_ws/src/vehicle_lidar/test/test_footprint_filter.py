@@ -36,6 +36,23 @@ def test_front_obstacle_outside_box_kept_and_inside_masked():
     assert output[0] == 0.12 and math.isnan(output[1])
 
 
+def test_front_back_mirror_moves_the_footprint_mask_with_the_scan():
+    ranges = [5.0] * 360
+    ranges[0] = ranges[180] = 0.30
+    output = mask_footprint(ranges, 0.0, STEP, **BOX, mirror_scan=True)
+    assert math.isnan(output[0])
+    assert output[180] == pytest.approx(0.30)
+
+
+def test_left_right_mirror_moves_the_mask_to_the_opposite_side():
+    box = dict(BOX, lidar_y=0.10)
+    ranges = [5.0] * 360
+    ranges[90] = ranges[270] = 0.20
+    output = mask_footprint(ranges, 0.0, STEP, **box, mirror_scan_left_right=True)
+    assert math.isnan(output[90])
+    assert output[270] == pytest.approx(0.20)
+
+
 def test_non_finite_values_pass_through_unchanged():
     output = mask_footprint([math.inf, math.nan, -math.inf], 0.0, STEP, **BOX)
     assert output[0] == math.inf and math.isnan(output[1]) and output[2] == -math.inf
@@ -66,7 +83,7 @@ def test_scan_period_rejects_invalid_deltas(current_ns, previous_ns):
 
 @pytest.mark.parametrize("profile,lidar_x,lidar_yaw", [
     ("robot_params.yaml", 0.19, 0.0),
-    ("robot_params_real.yaml", 0.200, 0.06),  # owner-tuned forward target on real robot
+    ("robot_params_real.yaml", 0.200, 0.06),
 ])
 def test_parameters_come_from_robot_profiles(profile, lidar_x, lidar_yaw):
     root = Path(__file__).resolve().parents[4]
