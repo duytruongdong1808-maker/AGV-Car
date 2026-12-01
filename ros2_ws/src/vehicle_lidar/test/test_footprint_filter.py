@@ -92,3 +92,11 @@ def test_parameters_come_from_robot_profiles(profile, lidar_x, lidar_yaw):
     assert params["lidar_yaw"] == pytest.approx(lidar_yaw)
     assert params["half_length"] == pytest.approx(0.273 + 0.02)
     assert params["half_width"] == pytest.approx(0.161 + 0.02)
+
+
+def test_mirrored_scan_mask_uses_published_ray_direction():
+    ranges = [5.0] * 360
+    ranges[0] = ranges[180] = 0.30
+    output = mask_footprint(ranges, 0.0, STEP, **BOX, mirror_scan=True)
+    assert output[0] == pytest.approx(0.30)
+    assert math.isnan(output[180])

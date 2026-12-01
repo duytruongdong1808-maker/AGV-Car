@@ -28,6 +28,19 @@ public:
         pending_.latest.first_ms = first;
     }
 
+    void set_source(ControlSource source) {
+        std::lock_guard<Lock> guard(lock_);
+        const uint32_t session = pending_.session;
+        const bool replaced = pending_.replaced;
+        const bool invalid = pending_.invalid;
+        pending_ = {};
+        pending_.session = session;
+        pending_.replaced = replaced;
+        pending_.invalid = invalid;
+        pending_.set_source = true;
+        pending_.source = source;
+    }
+
     void invalid_command() {
         std::lock_guard<Lock> guard(lock_);
         pending_.invalid = true;

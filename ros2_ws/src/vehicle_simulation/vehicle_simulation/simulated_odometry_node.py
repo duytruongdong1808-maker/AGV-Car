@@ -41,7 +41,6 @@ class SimulatedOdometryNode(Node):
 
     def __init__(self) -> None:
         super().__init__('simulated_two_encoder_odometry')
-        self.declare_parameter('use_sim_time', True)
         self.declare_parameter('robot_params_file', '')
         self.declare_parameter('imu_max_age_s', 0.05)
         self.declare_parameter('sample_max_interval_s', 0.1)

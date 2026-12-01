@@ -6,6 +6,27 @@ RViz into reproducible launch modes.
 
 ## Main entry points
 
+### Offline RViz operator preview
+
+Run the RViz operator panel with a mock-only backend in ROS domain 42:
+
+```bash
+ros2 launch vehicle_bringup rviz_operator_preview.launch.py
+```
+
+This preview sets `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` and does not launch the real drive,
+LiDAR radar, Gateway, or Gazebo bridges. It publishes a fixed mock map, scan,
+costmaps, paths, robot description and telemetry. The panel is labeled
+`OFFLINE PREVIEW`; values and accepted/rejected commands are simulated and do
+not validate the robot.
+
+Choose a startup fixture with `scenario:=disconnected`, `connected_disarmed`,
+`rviz_source`, `ps4_source`, `ps4_disconnected`, `lidar_running`,
+`lidar_stopped`, `lidar_fault`, `auto`, `obstacle_wait`, or `stale`. Use
+`goal_result:=rejected` to preview a rejected map-frame goal. The selected
+source, Manual/Auto mode, Arm/Disarm, LiDAR controls, STOP, and guarded Nav Goal
+can also be exercised from the panel.
+
 ### Full mapping stack
 
 ```bash

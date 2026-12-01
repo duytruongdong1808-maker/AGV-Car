@@ -158,6 +158,7 @@ Visualization Manager:
       Covariance y: 0.25
       Covariance yaw: 0.0685
       Topic: /operator/map_alignment_pose
+    - Class: vehicle_rviz_control/GuardedNavGoalTool
   Views:
     Current:
       Angle: 0

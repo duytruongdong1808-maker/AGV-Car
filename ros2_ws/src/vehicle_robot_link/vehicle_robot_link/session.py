@@ -22,7 +22,8 @@ from statistics import median
 import time
 
 from .drive_link import (
-    COMMAND, MAX_DATAGRAM, NONCE_SIZE, STATE, WELCOME, Kind, State, decode, encode,
+    COMMAND, MAX_DATAGRAM, NONCE_SIZE, SOURCE, STATE, WELCOME, ControlSource, Kind, State,
+    decode, encode,
 )
 
 
@@ -34,7 +35,8 @@ ZERO = COMMAND.pack(0.0, 0.0, 0.0, 0)
 STOP_REASONS = (
     'none', 'boot', 'not_armed', 'lease_stop', 'lease_disarm', 'ps4_takeover',
     'operator_stop', 'session_replaced', 'interlock', 'invalid_command', 'ps4_estop',
-    'odom_fault', 'battery_low', 'proximity_stop',
+    'odom_fault', 'battery_low', 'proximity_stop', 'control_source_changed',
+    'control_source_rejected',
 )
 
 
@@ -182,6 +184,25 @@ class DriveSession:
         """
         self._odom_required = bool(required)
 
+    def set_control_source(self, source: str) -> bool:
+        """Request a firmware source change only from a fresh disarmed state."""
+        if source not in {'rviz', 'ps4'}:
+            return False
+        now = self._clock()
+        state = self._state if now < self._deadline else None
+        if (
+            state is None or state.armed or self._stopping or self._stop_retries
+            or now < self._arm_until or self._socket is None
+        ):
+            return False
+        requested = ControlSource.PS4 if source == 'ps4' else ControlSource.RVIZ
+        if state.ps4_selected == (requested == ControlSource.PS4):
+            return True
+        self._command = ZERO
+        self._auto = False
+        self._odom_required = False
+        return bool(self._send(Kind.SET_SOURCE, SOURCE.pack(requested)))
+
     def arm(self) -> bool:
         """Start priming the firmware for ARM with zero CMD keepalives."""
         now = self._clock()
@@ -283,10 +304,17 @@ class DriveSession:
                 else 'unknown'
             )
         return {
-            'version': 2,
+            'version': 3,
             'linked': state is not None,
             'armed': state.armed if state else False,
+            'motion_enabled': state.motion_enabled if state else False,
             'auto_locked': state.auto_locked if state else False,
+            'control_source': (
+                'unavailable' if state is None else 'ps4' if state.ps4_selected else 'rviz'
+            ),
+            'ps4_receiver_ready': state.ps4_receiver_ready if state else None,
+            'ps4_connected': state.ps4_connected if state else None,
+            'ps4_active': state.ps4_active if state else None,
             'lease_age_ms': state.lease_age_ms if state else None,
             'stop_reason': reason,
             'rtt_ms_p95': rtts[math.ceil(len(rtts) * 0.95) - 1] if rtts else None,

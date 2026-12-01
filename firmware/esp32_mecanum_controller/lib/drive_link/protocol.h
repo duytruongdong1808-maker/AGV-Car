@@ -9,11 +9,13 @@ namespace drive_link {
 constexpr size_t kHeaderSize = 20;
 constexpr size_t kTagSize = 32;
 constexpr size_t kMaxDatagram = 256;
-constexpr uint8_t kVersion = 3;
+constexpr uint8_t kVersion = 4;
 constexpr size_t kNonceSize = 16;
 // A JOIN must answer the latest CHALLENGE within this window.
 constexpr uint64_t kChallengeMs = 1000;
-enum class Type : uint8_t { Hello = 1, Welcome, Cmd, Arm, Stop, State, Challenge, Join };
+enum class Type : uint8_t {
+    Hello = 1, Welcome, Cmd, Arm, Stop, State, Challenge, Join, SetSource
+};
 
 inline int payload_size(Type type) {
     switch (type) {
@@ -23,6 +25,7 @@ inline int payload_size(Type type) {
         case Type::Arm:
         case Type::Stop: return 0;
         case Type::State: return 44;
+        case Type::SetSource: return 1;
         case Type::Challenge:
         case Type::Join: return 2 * kNonceSize;
     }

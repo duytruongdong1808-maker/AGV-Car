@@ -130,9 +130,11 @@ def test_action_proxy_cancels_old_goal_before_sending_home():
     )
     navigate = ActionClient(test_node, NavigateToPose, '/navigate_to_pose')
     start = test_node.create_client(Trigger, '/robot/return_home/start')
-    drive = String(data='{"version":2,"linked":true,"armed":true,'
+    drive = String(data='{"version":3,"linked":true,"armed":true,"motion_enabled":true,'
                         '"auto_locked":true,"lease_age_ms":10,"stop_reason":"none",'
-                        '"loss":0,"rtt_ms_p95":null,"state_age_s":0.05,"boot_id":1}')
+                        '"loss":0,"rtt_ms_p95":null,"state_age_s":0.05,"boot_id":1,'
+                        '"control_source":"rviz","ps4_receiver_ready":true,'
+                        '"ps4_connected":false,"ps4_active":false}')
 
     def inputs():
         supervisor._on_operator(Bool(data=True))
@@ -310,8 +312,8 @@ def test_nav2_velocity_is_zeroed_and_goal_canceled_when_readiness_is_lost():
 
 
 @pytest.mark.parametrize('version, reason, accepted, canceled', [
-    (1, 'none', False, True), (2, 'none', True, False),
-    (2, 'ps4_takeover', True, True), (2, 'ps4_estop', True, True),
+    (1, 'none', False, True), (3, 'none', True, False),
+    (3, 'ps4_takeover', True, True), (3, 'ps4_estop', True, True),
 ])
 def test_drive_feedback_version_and_ps4_stop(version, reason, accepted, canceled):
     pytest.importorskip('rclpy')
@@ -330,9 +332,11 @@ def test_drive_feedback_version_and_ps4_stop(version, reason, accepted, canceled
     node._evaluate = ReturnHomeNode._evaluate.__get__(node)
     import json
     ReturnHomeNode._on_drive(node, SimpleNamespace(data=json.dumps({
-        'version': version, 'linked': True, 'armed': True, 'auto_locked': False,
+        'version': version, 'linked': True, 'armed': True, 'motion_enabled': True,
+        'auto_locked': False,
         'lease_age_ms': 10, 'stop_reason': reason, 'loss': 0, 'rtt_ms_p95': None,
-        'state_age_s': 0.05, 'boot_id': 1,
+        'state_age_s': 0.05, 'boot_id': 1, 'control_source': 'rviz',
+        'ps4_receiver_ready': True, 'ps4_connected': False, 'ps4_active': False,
     })))
     assert bool(node._drive) is accepted
     assert bool(stopped) is canceled

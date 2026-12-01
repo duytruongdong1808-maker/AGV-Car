@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
@@ -21,6 +22,14 @@ PACKAGE = Path(__file__).resolve().parents[1]
 
 
 class SimSensorContractTest(unittest.TestCase):
+    def test_simulated_odometry_script_is_executable(self):
+        script = PACKAGE / 'scripts/simulated_odometry'
+        self.assertTrue(os.access(script, os.X_OK), str(script))
+
+    def test_simulated_odometry_script_has_lf_line_endings(self):
+        script = PACKAGE / 'scripts/simulated_odometry'
+        self.assertNotIn(b'\r', script.read_bytes(), str(script))
+
     def test_xacro_exposes_a_separate_gazebo_imu_sensor(self):
         root = ET.parse(
             PACKAGE.parent / 'vehicle_description/urdf/vehicle.urdf.xacro'
@@ -44,6 +53,24 @@ class SimSensorContractTest(unittest.TestCase):
                 world.read_text(encoding='utf-8'),
                 world.name,
             )
+
+    def test_simulated_odometry_starts_with_ros_sim_time_override(self):
+        import rclpy
+        from vehicle_simulation.simulated_odometry_node import SimulatedOdometryNode
+
+        profile = PACKAGE.parents[2] / 'config/robot/robot_params.yaml'
+        rclpy.init(args=[
+            '--ros-args', '-p', 'use_sim_time:=true',
+            '-p', f'robot_params_file:={profile}',
+        ])
+        try:
+            node = SimulatedOdometryNode()
+            try:
+                self.assertTrue(node.get_parameter('use_sim_time').value)
+            finally:
+                node.destroy_node()
+        finally:
+            rclpy.shutdown()
 
     def test_sensor_odometry_node_does_not_subscribe_to_ground_truth(self):
         node = (

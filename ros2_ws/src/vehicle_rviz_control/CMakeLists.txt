@@ -20,6 +20,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rviz_common REQUIRED)
+find_package(rviz_default_plugins REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(vehicle_operator_interfaces REQUIRED)
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
@@ -27,7 +28,9 @@ find_package(Qt5 REQUIRED COMPONENTS Widgets)
 set(CMAKE_AUTOMOC ON)
 add_library(${PROJECT_NAME} SHARED
   include/vehicle_rviz_control/operator_panel.hpp
+  include/vehicle_rviz_control/guarded_nav_goal_tool.hpp
   src/operator_panel.cpp
+  src/guarded_nav_goal_tool.cpp
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -36,7 +39,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_link_libraries(${PROJECT_NAME} Qt5::Widgets)
 ament_target_dependencies(${PROJECT_NAME}
-  geometry_msgs pluginlib rclcpp rviz_common std_msgs vehicle_operator_interfaces
+  geometry_msgs pluginlib rclcpp rviz_common rviz_default_plugins std_msgs vehicle_operator_interfaces
 )
 
 pluginlib_export_plugin_description_file(rviz_common plugin_description.xml)
@@ -50,7 +53,7 @@ install(TARGETS ${PROJECT_NAME}
 )
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(
-  geometry_msgs pluginlib rclcpp rviz_common std_msgs vehicle_operator_interfaces
+  geometry_msgs pluginlib rclcpp rviz_common rviz_default_plugins std_msgs vehicle_operator_interfaces
 )
 
 ament_package()

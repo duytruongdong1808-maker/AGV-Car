@@ -66,6 +66,7 @@ class DriveBridge(Node):
         self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
         # A single gateway client orders arm/disarm requests on one DDS writer.
         self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
+        self.create_service(SetBool, '/robot/drive/set_control_source', self._set_control_source)
         self.create_timer(PERIOD, self._tick)
         self.create_timer(0.1, self._publish_status)
 
@@ -97,6 +98,17 @@ class DriveBridge(Node):
 
     def _set_armed(self, request: SetBool.Request, response: SetBool.Response) -> SetBool.Response:
         return self._arm(request, response) if request.data else self._disarm(request, response)
+
+    def _set_control_source(
+        self, request: SetBool.Request, response: SetBool.Response,
+    ) -> SetBool.Response:
+        source = 'ps4' if request.data else 'rviz'
+        response.success = self._link.set_control_source(source)
+        response.message = (
+            'Source request sent; wait for firmware status confirmation'
+            if response.success else 'Source change requires a fresh disarmed drive link'
+        )
+        return response
 
     def _tick(self) -> None:
         sample = self._link.tick()

@@ -9,6 +9,10 @@ from .drive_state import DRIVE_STATE_MAX_AGE
 
 
 DASHBOARD_CMD_TOPIC = '/cmd_vel_dashboard'
+ACTIVE_NAVIGATION_STATES = frozenset({
+    'planning', 'navigating', 'waiting_for_obstacle', 'verifying_clearance',
+    'resuming', 'paused',
+})
 REQUIRED_ROS_MAX_AGE = {
     # The control timer runs at 20 Hz. A 0.45 s threshold leaves one complete
     # timer interval to publish zero within 0.5 s of the final required input.
@@ -22,6 +26,27 @@ ROBOT_ROS_MAX_AGE = {
     'drive_state': DRIVE_STATE_MAX_AGE,
     'scan': 1.5,
 }
+
+
+def lidar_motor_stop_error(
+    drive_status: dict | None,
+    drive_mode: str,
+    mission_state: str,
+    exploration_state: str,
+) -> str | None:
+    """Block LiDAR stop until motion is disarmed and no autonomous work remains."""
+    if drive_mode == 'auto' or mission_state in ACTIVE_NAVIGATION_STATES or (
+        exploration_state in {'running', 'stopping', 'paused', 'waiting_for_obstacle'}
+    ):
+        return 'LiDAR Stop is blocked while autonomous motion is active'
+    if drive_status is None or not drive_status.get('linked'):
+        return 'a fresh linked firmware status is required before LiDAR Stop'
+    if (
+        drive_status.get('armed') or drive_status.get('motion_enabled')
+        or drive_status.get('ps4_active')
+    ):
+        return 'LiDAR Stop is blocked while motion is active; stop and disarm first'
+    return None
 
 
 @dataclass(frozen=True, slots=True)

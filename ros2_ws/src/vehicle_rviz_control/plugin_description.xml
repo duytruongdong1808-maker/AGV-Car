@@ -19,4 +19,9 @@
          base_class_type="rviz_common::Panel">
     <description>Leased control, mission and map panel using the shared gateway.</description>
   </class>
+  <class name="vehicle_rviz_control/GuardedNavGoalTool"
+         type="vehicle_rviz_control::GuardedNavGoalTool"
+         base_class_type="rviz_common::Tool">
+    <description>Map-frame click-and-drag goal routed through the guarded operator service.</description>
+  </class>
 </library>

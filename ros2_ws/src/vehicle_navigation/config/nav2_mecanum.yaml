@@ -187,7 +187,8 @@ local_costmap:
       # Injected by navigation.launch.py from robot_params.yaml. Keeping the
       # value out of this file prevents local/global costmaps from drifting.
       footprint: __robot_footprint_from_robot_params__
-      footprint_padding: 0.0
+      # Match the ground-truth acceptance checker’s 2 cm obstacle buffer.
+      footprint_padding: 0.02
       plugins: ["obstacle_layer", "inflation_layer"]
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -231,7 +232,7 @@ global_costmap:
       height: 20
       # Injected by navigation.launch.py from robot_params.yaml.
       footprint: __robot_footprint_from_robot_params__
-      footprint_padding: 0.0
+      footprint_padding: 0.02
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
@@ -374,7 +375,7 @@ collision_monitor:
     PolygonStop:
       type: polygon
       action_type: stop
-      points: "[[0.323, 0.211], [0.323, -0.211], [-0.323, -0.211], [-0.323, 0.211]]"
+      points: "[[0.423, 0.311], [0.423, -0.311], [-0.423, -0.311], [-0.423, 0.311]]"
       min_points: 3
       visualize: false
       enabled: true
@@ -382,7 +383,7 @@ collision_monitor:
       type: polygon
       action_type: approach
       footprint_topic: /local_costmap/published_footprint
-      time_before_collision: 1.2
+      time_before_collision: 1.8
       simulation_time_step: 0.1
       min_points: 6
       visualize: false

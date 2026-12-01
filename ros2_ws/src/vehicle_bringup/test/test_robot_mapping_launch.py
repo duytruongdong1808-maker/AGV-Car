@@ -249,6 +249,20 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     }]
 
 
+def test_nav2_footprint_padding_matches_acceptance_buffer():
+    import yaml
+
+    root = Path(__file__).resolve().parents[4]
+    nav_yaml = yaml.safe_load(
+        (root / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml')
+        .read_text(encoding='utf-8')
+    )
+    local = nav_yaml['local_costmap']['local_costmap']['ros__parameters']
+    global_ = nav_yaml['global_costmap']['global_costmap']['ros__parameters']
+    assert local['footprint_padding'] == pytest.approx(0.02)
+    assert global_['footprint_padding'] == pytest.approx(0.02)
+
+
 def test_saved_map_localization_loads_amcl_without_starting_slam(tmp_path, mapping_module):
     image = tmp_path / 'saved.pgm'
     image.write_bytes(b'P5\n1 1\n255\n\\x00')

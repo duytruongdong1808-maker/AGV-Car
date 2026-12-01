@@ -26,7 +26,7 @@ struct Counters {
     uint32_t wrong_session_or_peer = 0;
     uint16_t bad_tag = 0;
     uint16_t replay = 0;
-    uint32_t accepted_commands = 0;  // CMD, ARM and STOP
+    uint32_t accepted_commands = 0;  // CMD, ARM, STOP and source selection
 };
 
 enum class Received { Dropped, Challenge, Welcome, Command, InvalidCommand };
@@ -122,7 +122,8 @@ public:
             return Received::Welcome;
         }
 
-        if (type != Type::Cmd && type != Type::Arm && type != Type::Stop) return malformed();
+        if (type != Type::Cmd && type != Type::Arm && type != Type::Stop &&
+            type != Type::SetSource) return malformed();
         if (id_ == 0 || session != id_ || source.ip != peer_.ip || source.port != peer_.port) {
             ++counters_.wrong_session_or_peer;
             return Received::Dropped;
@@ -149,8 +150,16 @@ public:
             channel.command({seq, now_ms, command.twist, command.auto_mode, command.odom_required});
         } else if (type == Type::Arm) {
             channel.arm(now_ms);
-        } else {
+        } else if (type == Type::Stop) {
             channel.stop();
+        } else {
+            if (payload[0] > static_cast<uint8_t>(ControlSource::Ps4)) {
+                rx_seq_ = seq;
+                ++counters_.malformed;
+                channel.invalid_command();
+                return Received::InvalidCommand;
+            }
+            channel.set_source(static_cast<ControlSource>(payload[0]));
         }
         latest_ = command;
         rx_seq_ = seq;
@@ -175,7 +184,10 @@ public:
         p[12] = (live && remote.armed ? 1 : 0) | (odom_valid ? 2 : 0) |
                 (!snapshot.stale && snapshot.ps4_active ? 4 : 0) |
                 (live && remote.motion_enabled ? 8 : 0) |
-                (live && remote.auto_locked ? 16 : 0);
+                (live && remote.auto_locked ? 16 : 0) |
+                (remote.selected_source == ControlSource::Ps4 ? 32 : 0) |
+                (!snapshot.stale && snapshot.ps4_receiver_ready ? 64 : 0) |
+                (!snapshot.stale && snapshot.ps4_connected ? 128 : 0);
         const auto reason = !current ? RemoteReason::SessionReplaced :
                             snapshot.stale ? RemoteReason::Interlock : remote.reason;
         p[13] = static_cast<uint8_t>(reason);

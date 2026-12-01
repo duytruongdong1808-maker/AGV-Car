@@ -79,22 +79,22 @@ unsigned DriveLink::nonce_draw = 0;
 TEST_F(DriveLink, HandshakeAndCmdMatchPublishedGoldenVectors) {
     const auto hello = make(Type::Hello, 0, 1);
     EXPECT_EQ(hex(hello.bytes, hello.size),
-        "4f52434403010000000000000100000010000000000102030405060708090a0b0c0d0e0f"
-        "6b90b082eb11e8c2dc105be12b0f2ecd7f7e109703760f9e53cb2a9f78538f49");
+        "4f52434404010000000000000100000010000000000102030405060708090a0b0c0d0e0f"
+        "76c23926fccc54fc95fc6f8bfc2f16c40d503c2c21400bd0a91c9da9fecb0c4c");
     ASSERT_EQ(deliver(hello), Received::Challenge);
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f52434403070000000000000100000020000000000102030405060708090a0b0c0d0e0f"
+        "4f52434404070000000000000100000020000000000102030405060708090a0b0c0d0e0f"
         "808182838485868788898a8b8c8d8e8f"
-        "b2b98886e27edf0d1c522b9f5ec48128c416db1f8fa6b8e842230bc1eb60de3d");
+        "3b9a4e88d5eae9c23bccee403b1082da47f25ef63b5c631ca062d334d41c45e0");
     const auto join = join_for(reply);
     EXPECT_EQ(hex(join.bytes, join.size),
-        "4f52434403080000000000000100000020000000000102030405060708090a0b0c0d0e0f"
+        "4f52434404080000000000000100000020000000000102030405060708090a0b0c0d0e0f"
         "808182838485868788898a8b8c8d8e8f"
-        "d815bc7cf0a1feb8405332b3f762740a9fe1c93786fdb85a9b463becf7d30888");
+        "d75a1725d172c98f8297f061bd4c71079b25c07f167463bb9bac216b8bb3ced8");
     const auto cmd = make(Type::Cmd, kSession, 7);
     EXPECT_EQ(hex(cmd.bytes, cmd.size),
-        "4f52434403030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e00000000"
-        "f796d19ed596f35fdff6df74cb61d89eec7db06e6be19d30d3a63262c1b5ef6f");
+        "4f52434404030000443322110700000010000000cdcccc3dcdcc4cbd9a99993e00000000"
+        "ec271c6764ecba848c064e1251107ac362a4f54fa7e0d69b0a85f26b2eed4be2");
 }
 
 TEST_F(DriveLink, OlderVersionCommandIsMalformedAndCannotReachTheMailbox) {
@@ -115,9 +115,9 @@ TEST_F(DriveLink, WelcomeEchoesNonceAndAdvertisesFirmwareLimits) {
     ASSERT_EQ(connect(), Received::Welcome);
     EXPECT_EQ(session.id(), kSession);
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f52434403020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
+        "4f52434404020000443322110100000020000000000102030405060708090a0b0c0d0e0f"
         "ddccbbaa3333b33e9a99993fc800e803"
-        "0f344c35b1f9cc819ff2860be7a801f2a827494c9a2b6dcfc448ec336a482f11");
+        "cfe23ee4b74f96952d1139a28c858e59d9913f3cdaf7449a389b24a082abc3ee");
 }
 
 TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
@@ -126,7 +126,7 @@ TEST_F(DriveLink, AutoFlagTravelsWithTheCommandThroughTheMailbox) {
     auto cmd = make(Type::Cmd, kSession, 2);
     cmd.payload()[12] = 1;
     cmd.seal(key, Type::Cmd, kSession, 2);
-    EXPECT_EQ(cmd.bytes[4], 3);
+    EXPECT_EQ(cmd.bytes[4], 4);
     EXPECT_EQ(read_u16(cmd.bytes + 16), 16);
     EXPECT_EQ(cmd.payload()[13], 0);
     EXPECT_EQ(cmd.payload()[14], 0);
@@ -155,6 +155,83 @@ TEST_F(DriveLink, OdometryRequiredFlagTravelsWithTheCommand) {
     const auto input = channel.take();
     EXPECT_TRUE(input.latest.odom_required);
     EXPECT_FALSE(input.latest.auto_mode);
+}
+
+TEST_F(DriveLink, AuthenticatedSourceRequestIsForwardedToTheControlMailbox) {
+    ASSERT_EQ(connect(), Received::Welcome);
+    channel.take();
+    auto source = make(Type::SetSource, kSession, 2);
+    source.payload()[0] = 1;
+    source.seal(key, Type::SetSource, kSession, 2);
+
+    EXPECT_EQ(source.bytes[4], 4);
+    EXPECT_EQ(read_u16(source.bytes + 16), 1);
+    ASSERT_EQ(deliver(source), Received::Command);
+    const auto input = channel.take();
+    EXPECT_TRUE(input.set_source);
+    EXPECT_EQ(input.source, ControlSource::Ps4);
+}
+
+TEST_F(DriveLink, FirmwareStateReportsActualSourceAndPs4Availability) {
+    ASSERT_EQ(connect(), Received::Welcome);
+    TelemetrySnapshot snapshot{};
+    snapshot.stale = false;
+    snapshot.ps4_active = true;
+    snapshot.ps4_receiver_ready = true;
+    snapshot.ps4_connected = true;
+    snapshot.remote.session = kSession;
+    snapshot.remote.selected_source = ControlSource::Ps4;
+
+    ASSERT_TRUE(session.state(snapshot, 1234, reply));
+
+    EXPECT_EQ(reply.payload()[12], 4u | 32u | 64u | 128u);
+}
+
+TEST(RemoteLeaseSource, RvizRemainsAuthoritativeWhenPS4InputIsActive) {
+    RemoteLease lease;
+    RemoteInput replaced{};
+    replaced.session = 1;
+    replaced.replaced = true;
+    lease.update(replaced, 100, true, false, 0);
+
+    RemoteInput arm{};
+    arm.before_arm = RemoteCommand(1, 101, {});
+    arm.arm = true;
+    arm.arm_ms = 101;
+    arm.latest = RemoteCommand(2, 102, {0.1f, 0.0f, 0.0f});
+    lease.update(arm, 102, true, false, 0);
+
+    RemoteInput command{};
+    command.latest = RemoteCommand(3, 103, {0.1f, 0.0f, 0.0f});
+    lease.update(command, 103, true, true, 103);
+
+    EXPECT_EQ(lease.status().selected_source, ControlSource::Rviz);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_TRUE(lease.status().motion_enabled);
+}
+
+TEST(RemoteLeaseSource, Ps4SelectionBlocksOldAndNewRemoteMotion) {
+    RemoteLease lease;
+    RemoteInput replaced{};
+    replaced.session = 1;
+    replaced.replaced = true;
+    lease.update(replaced, 100, true, false, 0);
+    RemoteInput select{};
+    select.set_source = true;
+    select.source = ControlSource::Ps4;
+    lease.update(select, 101, true, false, 0);
+    EXPECT_EQ(lease.status().selected_source, ControlSource::Ps4);
+
+    RemoteInput arm{};
+    arm.before_arm = RemoteCommand(1, 102, {});
+    arm.arm = true;
+    arm.arm_ms = 102;
+    arm.latest = RemoteCommand(2, 103, {0.1f, 0.0f, 0.0f});
+    lease.update(arm, 103, true, false, 0);
+
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_FALSE(lease.status().motion_enabled);
+    EXPECT_FLOAT_EQ(lease.output().vx, 0.0f);
 }
 
 TEST_F(DriveLink, NonzeroReservedCommandBitsRevokeTheOwnerLease) {
@@ -234,7 +311,7 @@ TEST_F(DriveLink, OdomFaultReasonRoundTripsThroughAuthenticatedState) {
     snapshot.remote = lease.status();
     ASSERT_TRUE(session.state(snapshot, 1235, reply));
     EXPECT_EQ(authenticate(key, reply.bytes, reply.size), PacketStatus::Valid);
-    EXPECT_EQ(reply.bytes[4], 3);
+    EXPECT_EQ(reply.bytes[4], 4);
     EXPECT_EQ(read_u16(reply.bytes + 16), 44);
     EXPECT_EQ(reply.payload()[12], 0);
     EXPECT_EQ(reply.payload()[13], 11);
@@ -399,12 +476,12 @@ TEST_F(DriveLink, StateMatchesAuthenticatedWireBytesAndClearsStaleFlags) {
     snapshot.odometry.body_velocity = {-0.25f, 0.125f, -1};
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(hex(reply.bytes, reply.size),
-        "4f5243440306000044332211020000002c000000ddccbbaa010203040700000006020600"
+        "4f5243440406000044332211020000002c000000ddccbbaa010203040700000086020600"
         "0000803f000000c00000003f000080be0000003e000080bf01000100"
-        "e151a7e311c2af2f40f4a1bd89d183b42f0694e0d514465c6a0d7ff294ec9864");
+        "9f7b4bd276efd53b176fc2cffa6d615dc437e1d997a7e36c323472fd42a3177a");
     snapshot.ps4_active = false;
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
-    EXPECT_EQ(reply.payload()[12], 2u);
+    EXPECT_EQ(reply.payload()[12], 0x82u);
     snapshot.stale = true;
     ASSERT_TRUE(session.state(snapshot, 1240, reply));
     EXPECT_EQ(reply.payload()[12], 0u);

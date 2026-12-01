@@ -174,7 +174,7 @@ private:
         const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
         // Track new scan sequences even while stopped, so an old retained scan
         // cannot look fresh again after the 32-bit micros() clock wraps.
-        static_cast<void>(proximity_scan_fresh(input.proximity, now_us, now_ms));
+        const bool scan_fresh = proximity_scan_fresh(input.proximity, now_us, now_ms);
         latest_.ps4_active = health_.ps4_connected && sample.gamepad.active();
         const bool cross_live = health_.ps4_connected && sample.gamepad_connected;
         const bool cross_edge = cross_live && sample.gamepad.cross && cross_released_;
@@ -186,6 +186,9 @@ private:
                        cross_edge, health_.imu_ready && sample.gyro_sample_valid &&
                            !health_.odometry_degraded,
                        battery_.autonomous_ok(), battery_.remote_ok());
+        if (cross_edge && remote_.status().selected_source == ControlSource::Ps4) {
+            remote_.disarm(RemoteReason::Ps4EStop);
+        }
         guard_proximity(input.proximity, now_us, now_ms);
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
@@ -198,11 +201,20 @@ private:
             ps4_stop_packet_us_ = sample.gamepad_packet_us;
         } else if (ps4_recovery_pending_ && health_.ps4_connected &&
                    sample.gamepad_packet_us != ps4_stop_packet_us_ &&
-                   !sample.gamepad.cross) {
+                   !sample.gamepad.active() && !sample.gamepad.cross) {
             ps4_recovery_pending_ = false;
         }
+        if (remote_.status().selected_source == ControlSource::Ps4 && !health_.ps4_connected) {
+            ps4_source_recovery_pending_ = true;
+        } else if (ps4_source_recovery_pending_ && health_.ps4_connected &&
+                   !sample.gamepad.active() && !sample.gamepad.cross) {
+            ps4_source_recovery_pending_ = false;
+        }
         const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected &&
+                              scan_fresh &&
+                              remote_.status().selected_source == ControlSource::Ps4 &&
                               !force_stop && !ps4_recovery_pending_ &&
+                              !ps4_source_recovery_pending_ &&
                               !remote_.status().auto_locked;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
@@ -226,7 +238,8 @@ private:
 
     bool proximity_scan_fresh(const proximity::Scan* scan, uint32_t now_us,
                               uint64_t now_ms) {
-        if (scan == nullptr || scan->seq == 0) return false;
+        if (scan == nullptr || scan->seq == 0 ||
+            (scan->observed_rays == 0 && scan->count == 0)) return false;
         if (!have_proximity_scan_sequence_ || scan->seq != last_proximity_scan_sequence_) {
             have_proximity_scan_sequence_ = true;
             last_proximity_scan_sequence_ = scan->seq;
@@ -327,7 +340,8 @@ private:
 
     void update_conveyor(const OrcHardwareSample& sample) {
         ConveyorInterlocks interlocks;
-        interlocks.ps4_live = health_.ps4_connected && !suppress_conveyor_;
+        interlocks.ps4_live = health_.ps4_connected && !suppress_conveyor_ &&
+                              !ps4_source_recovery_pending_;
         interlocks.motor_driver_ready = health_.motor_driver_ready;
         interlocks.motor_driver_io_ok = last_hw_.motor_driver_io_ok;
         interlocks.heartbeat_alive = health_.heartbeat_alive && health_.control_deadline_ok;
@@ -420,6 +434,7 @@ private:
     uint32_t last_proximity_scan_sequence_ = 0;
     uint64_t last_proximity_scan_seen_ms_ = 0;
     bool ps4_recovery_pending_ = false;
+    bool ps4_source_recovery_pending_ = false;
     uint32_t ps4_stop_packet_us_ = 0;
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;

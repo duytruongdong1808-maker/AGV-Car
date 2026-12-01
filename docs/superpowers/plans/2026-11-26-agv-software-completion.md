@@ -1,5 +1,27 @@
 # AGV Mecanum Software Completion Plan
 
+### Local Gazebo results — 2026-11-30
+
+Source revision `781c55d`; local WSL Ubuntu 24.04 / ROS Jazzy / Gazebo Harmonic, software rendering. These are not physical tests and the software candidate remains **IN PROGRESS**.
+
+- The first Corner attempt did not reach Nav2: a Windows CRLF checkout broke the `simulated_odometry` shebang. After local LF normalization, a second attempt exposed `ParameterAlreadyDeclaredException` for `use_sim_time`. Regression with a real Jazzy node reproduced this exception; `781c55d` removes the duplicate declaration, preserving the launch override. Four simulation contract tests and the full workspace suite passed after the fix: 919 tests, 0 errors, 0 failures, 4 skipped.
+- Corner **PASS**: goal errors 0.055 m and 0.017 m, zero recorded collision samples. Headless **PASS**: drivetrain, mux, mapping goal (0.144 m), saved-map AMCL goal (0.025 m), zero recorded collision samples.
+- Docking **PASS**: goal error 0.019 m, zero recorded collision samples. Slalom **FAIL**: conservative collision-envelope validator recorded 23 samples, first at (4.366, -0.882). Determine the robot yaw, obstacle identity and synchronized poses before attributing this to physical contact or a false positive.
+- Dynamic Obstacle **FAIL**: five collision-envelope samples, first at (1.906, -0.611), despite goal success. Preserve conservative checks; inspect synchronized robot/cart poses and sensor/costmap data before changing behavior or acceptance criteria.
+- Warehouse **FAIL**: phase 0 reported collision envelope at (3.261, -1.297); phase 120 passed with 0.177 m goal error and 0.157 m minimum measured cart clearance; phase 240 aborted after controller `Failed to make progress`. Root causes remain open.
+- Frontier **FAIL/BLOCKED**: Start accepted, zero distinct goals, no reachable safe frontier viewpoint; map near the starting pose contained unknown cells and conservative clearance was 0.015 m. Filtered scan had 104 NaNs and no valid rays in the two rear diagonal sectors; no clearance or mask reduction is justified by this observation. Pausing, resuming, stopping, saving and optional return home were not accepted end to end.
+- Evidence is retained under the original checkout's ignored `_work/phase1-{corner-fixed,headless,dynamic,warehouse,slalom,docking,frontier}/` directories. The preceding CI artifact is `_work/phase1-ci-45973997742.zip`, SHA-256 `811f9b6daf4507810614ab2dea57297113ff79257835365009d9d58effed3689`. Do not treat a partial pass or earlier test results as a full same-revision release gate.
+
+## Local audit — 2026-11-30 (in progress)
+
+Source baseline `6cd46a3`; isolated LiDAR fix `b430c8c`. This is not a release candidate: same-revision Gazebo acceptance and physical validation remain outstanding. The original checkout contains independent uncommitted work and was not incorporated into this isolated candidate.
+
+- GitHub Actions [45973997742](https://github.com/duytruongdong1808-maker/mecanum-autonomous-robot/actions/runs/45973997742), source `df3d8da`: Corner goal one succeeded with 0.031 m error and zero recorded collision samples. The next goal reported rejected, but the harness treats a missing action response as rejection; Nav2 logged a failure to send its goal response. The underlying transport or scheduling cause is unconfirmed. Frontier timed out waiting for `/navigate_to_pose`; lifecycle responses for velocity smoother and controller server timed out during startup. Do not infer that these are exclusively CI infrastructure failures.
+- Mirrored scan footprint filtering previously evaluated the reflected output using the pre-reflection angle. With the configured off-centre sensor this masks the wrong end of an asymmetric scan. `b430c8c` uses the published ray direction; the new regression failed before the change and the 12 footprint tests passed afterward. Sensor mounting and firmware proximity-direction consistency require physical verification; no mount geometry was inferred.
+- Local candidate tree: ROS Jazzy build 12 packages; `colcon test-result` 918 tests, 0 errors, 0 failures, 4 skipped. Dashboard lint, typecheck, 216 tests and build passed; npm reported 11 dependency vulnerabilities and a large-chunk warning. Firmware native 351/351 passed and `s3_serial`, `s3_diagnostic`, `s3_wheel_test`, `s3_i2c_scan` built. These ran on the tree committed as `b430c8c`; no firmware was flashed.
+- Initial local Corner invocation did not start because an ephemeral WSL build path disappeared; no acceptance result can be inferred. Full Headless, Dynamic, Warehouse, Corner, Slalom, Docking and Frontier runs remain required on the same candidate source revision. CI quota has not been established, so no expensive workflow was triggered.
+- Hardware handoff: follow [validation checklist](../../hardware/2026-11-26-agv-validation-checklist.md) and [RViz control center handoff](../../simulation/rviz-control-center-local-handoff.md); record exact commit and build identities, validate scan direction and TF against measured asymmetric obstacles before Auto, retain the existing proximity and collision guards, and run only supervised staged tests. Do not claim physical acceptance from these software results.
+
 ## Authoritative execution plan — 2026-11-29
 
 This section supersedes older status snapshots below. Their dated evidence is

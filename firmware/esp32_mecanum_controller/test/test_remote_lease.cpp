@@ -172,14 +172,18 @@ TEST_F(RemoteLeaseTest, OdometryRequiredCommandDisarmsOnBadOdometryWithoutAutoLo
     EXPECT_FLOAT_EQ(lease.output().vx, 0);
 }
 
-TEST_F(RemoteLeaseTest, OdometryRequiredCommandStillYieldsToPs4) {
+TEST_F(RemoteLeaseTest, RvizSelectionKeepsOdometryRequiredCommandWhenPs4Moves) {
     start();
     box.command({++seq, 120, {.1f, 0, 0}, false, true});
     tick(120, true, true);
-    EXPECT_EQ(lease.status().reason, RemoteReason::Ps4Takeover);
+    EXPECT_EQ(lease.status().reason, RemoteReason::None);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_TRUE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    EXPECT_GT(lease.output().vx, 0);
 }
 
-TEST_F(RemoteLeaseTest, AutoIgnoresActivityUntilTheLatestFlagIsCleared) {
+TEST_F(RemoteLeaseTest, RvizSelectionDoesNotYieldWhenAutoFlagIsCleared) {
     start();
     EXPECT_FALSE(lease.status().auto_locked);
     cmd(120, {.1f, 0, 0}, true);
@@ -190,8 +194,10 @@ TEST_F(RemoteLeaseTest, AutoIgnoresActivityUntilTheLatestFlagIsCleared) {
     cmd(140, {}, false);
     tick(140, true, true);
     EXPECT_FALSE(lease.status().auto_locked);
-    EXPECT_FALSE(lease.status().armed);
-    EXPECT_EQ(lease.status().reason, RemoteReason::Ps4Takeover);
+    EXPECT_TRUE(lease.status().armed);
+    EXPECT_TRUE(lease.status().motion_enabled);
+    EXPECT_EQ(lease.status().reason, RemoteReason::None);
+    EXPECT_FLOAT_EQ(lease.output().vx, 0);
 }
 
 TEST_F(RemoteLeaseTest, StopReplacementAndDisarmDiscardAutoAuthority) {

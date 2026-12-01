@@ -146,3 +146,77 @@ def test_real_localization_waits_for_operator_initial_pose():
 
     assert readiness_gate._missing_requirements(gate) == ['TF map -> odom']
     assert published == []
+
+
+def test_stalled_controller_state_request_is_removed_and_retried(monkeypatch):
+    import readiness_gate as readiness_gate_module
+
+    readiness_gate = readiness_gate_module.ReadinessGate
+    pending = SimpleNamespace(done=lambda: False)
+    now = [10.0]
+    monkeypatch.setattr(readiness_gate_module.time, 'monotonic', lambda: now[0])
+
+    class ServiceClient:
+        def __init__(self):
+            self.removed = []
+            self.requests = []
+
+        def service_is_ready(self):
+            return True
+
+        def remove_pending_request(self, future):
+            self.removed.append(future)
+
+        def call_async(self, _request):
+            future = SimpleNamespace(done=lambda: False)
+            self.requests.append(future)
+            return future
+
+    client = ServiceClient()
+    gate = SimpleNamespace(
+        _controller_future=pending,
+        _controller_requested_at=9.0,
+        controller_client=client,
+        controllers_active=False,
+    )
+
+    now[0] = 10.1
+    readiness_gate._check_controller(gate)
+
+    assert client.removed == [pending]
+    assert len(client.requests) == 1
+    assert gate._controller_future is client.requests[0]
+    assert gate._controller_requested_at == 10.1
+
+
+def test_simulated_initial_pose_uses_latest_available_odom_tf_stamp(monkeypatch):
+    import readiness_gate as readiness_gate_module
+    from builtin_interfaces.msg import Time as TimeMessage
+
+    readiness_gate = readiness_gate_module.ReadinessGate
+    latest_stamp = TimeMessage(sec=12, nanosec=345_000_000)
+    published = []
+    lookups = []
+
+    class Buffer:
+        def lookup_transform(self, target, source, stamp):
+            lookups.append((target, source, stamp))
+            return SimpleNamespace(header=SimpleNamespace(stamp=latest_stamp))
+
+    current_stamp = TimeMessage(sec=99, nanosec=999_000_000)
+    gate = SimpleNamespace(
+        _last_pose_publish=0.0,
+        initial_pose=(0.0, -1.0, 0.0),
+        tf_buffer=Buffer(),
+        initial_pose_publisher=SimpleNamespace(publish=published.append),
+        get_clock=lambda: SimpleNamespace(
+            now=lambda: SimpleNamespace(to_msg=lambda: current_stamp)
+        ),
+    )
+    monkeypatch.setattr(readiness_gate_module.time, 'monotonic', lambda: 1.0)
+
+    readiness_gate._publish_initial_pose(gate)
+
+    assert lookups and lookups[0][:2] == ('odom', 'base_footprint')
+    assert len(published) == 1
+    assert published[0].header.stamp == latest_stamp
