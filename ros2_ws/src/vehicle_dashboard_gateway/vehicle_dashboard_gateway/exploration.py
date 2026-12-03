@@ -8,6 +8,13 @@ import math
 from .frontier import Viewpoint
 
 
+@dataclass(frozen=True, slots=True)
+class ExplorationProgress:
+    attempts: int
+    attempted_xy: tuple[tuple[float, float], ...]
+    elapsed_s: float
+
+
 @dataclass(slots=True)
 class ExplorationRun:
     """Track session ownership without depending on ROS action types."""
@@ -74,7 +81,14 @@ class ExplorationRun:
     def active(self) -> bool:
         return self.state in {'running', 'stopping'}
 
-    def start(self, *, session_id: int, now: float, map_receipt: int) -> bool:
+    def progress(self, now: float) -> ExplorationProgress:
+        elapsed_s = 0.0 if self.started_at is None else max(0.0, now - self.started_at)
+        return ExplorationProgress(self.attempts, self.attempted_xy, elapsed_s)
+
+    def start(
+        self, *, session_id: int, now: float, map_receipt: int,
+        progress: ExplorationProgress | None = None,
+    ) -> bool:
         if (
             not self.can_start
             or self._current_goal_id is not None
@@ -85,9 +99,9 @@ class ExplorationRun:
             return False
         self.state = 'running'
         self.reason = None
-        self.attempts = 0
+        self.attempts = 0 if progress is None else progress.attempts
         self.session_id = session_id
-        self.started_at = now
+        self.started_at = now if progress is None else now - progress.elapsed_s
         self._current_goal_id = None
         self._current_viewpoint = None
         self._goal_pending = False
@@ -97,7 +111,7 @@ class ExplorationRun:
         self._map_wait_reason = 'exploration start'
         self._selection_due = False
         self._terminal_state = 'stopped'
-        self._attempted.clear()
+        self._attempted = [] if progress is None else list(progress.attempted_xy)
         return True
 
     def begin_goal(self, viewpoint: Viewpoint, request_id: str, now: float = 0.0) -> bool:

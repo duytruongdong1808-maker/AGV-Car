@@ -157,6 +157,13 @@ void OperatorPanel::onInitialize()
 
 void OperatorPanel::sendCommand(QJsonObject command)
 {
+  if (claim_pending_ && command.value(QStringLiteral("type")).toString() ==
+    QStringLiteral("stop_autonomy"))
+  {
+    pending_claim_command_ = QJsonObject();
+    setStatus(QStringLiteral("Pending command canceled."));
+    return;
+  }
   if (!command_client_ || !command_client_->service_is_ready()) { setStatus(QStringLiteral("Command service unavailable.")); return; }
   if (lease_id_.isEmpty()) {
     if (claim_pending_) { setStatus(QStringLiteral("Another command is awaiting a lease.")); return; }
@@ -172,7 +179,10 @@ void OperatorPanel::sendCommand(QJsonObject command)
         if (!guard) return;
         guard->claim_pending_ = false; const auto pending = guard->pending_claim_command_; guard->pending_claim_command_ = QJsonObject();
         if (!granted || lease.isEmpty()) { guard->setStatus(reason.isEmpty() ? QStringLiteral("Operator lease denied.") : reason); return; }
-        guard->lease_id_ = lease; guard->sendCommand(pending);
+        guard->lease_id_ = lease;
+        if (!pending.isEmpty()) {
+          guard->sendCommand(pending);
+        }
       }, Qt::QueuedConnection);
     }); return;
   }

@@ -228,6 +228,7 @@ class DashboardGateway(Node):
         self._last_scan_rejection: str | None = 'no valid LiDAR scan received'
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
+        self._stationary_since_ros_ns = None
         self._map: dict[str, Any] = {
             'width': 0,
             'height': 0,
@@ -446,6 +447,7 @@ class DashboardGateway(Node):
         self._slam_graph_nodes: list[dict[str, int | float]] | None = None
         self._slam_graph_edges: list[dict[str, float]] | None = None
         self._slam_graph_updated_at = -math.inf
+        self._slam_graph_stamp_ns = 0
         self._map_base_stamp_ns = 0
         self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
         self._reset_working_map_client = self.create_client(Reset, '/slam_toolbox/reset')
@@ -1075,15 +1077,26 @@ class DashboardGateway(Node):
             float(twist.angular.z),
         )
         if not all(math.isfinite(value) for value in velocity):
+            with self._lock:
+                self._stationary_since_ros_ns = None
             self.get_logger().warning('Discarding odometry with non-finite velocity')
             return
         with self._lock:
+            receipt = time.monotonic()
+            if not self._teleop.gate.is_fresh('odom', receipt, self._last_seen):
+                self._stationary_since_ros_ns = None
+            # Use receipt time: a delayed scan acquired before the last
+            # observed stop must not establish stationary clearance.
+            if any(abs(value) > 0.01 for value in velocity):
+                self._stationary_since_ros_ns = None
+            elif getattr(self, '_stationary_since_ros_ns', None) is None:
+                self._stationary_since_ros_ns = self.get_clock().now().nanoseconds
             self._velocity = {
                 'vx': velocity[0],
                 'vy': velocity[1],
                 'wz': velocity[2],
             }
-            self._last_seen['odom'] = time.monotonic()
+            self._last_seen['odom'] = receipt
 
     def _transform_tick(self) -> None:
         try:
@@ -1194,7 +1207,14 @@ class DashboardGateway(Node):
                 edges.append({'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2})
             if edges is None:
                 break
+        marker_stamps = [
+            marker.header.stamp.sec * 1_000_000_000 + marker.header.stamp.nanosec
+            for marker in node_markers if getattr(marker, 'header', None) is not None
+        ]
         with self._lock:
+            self._slam_graph_stamp_ns = (
+                min(marker_stamps) if marker_stamps and len(marker_stamps) == node_count else 0
+            )
             self._slam_graph_node_count = node_count
             self._slam_graph_nodes = nodes
             self._slam_graph_edges = edges
@@ -1768,6 +1788,11 @@ class DashboardGateway(Node):
             if readiness_error is not None:
                 return {'error': readiness_error}
             start_pose = dict(self._pose)
+            if managed is not None and managed.get('dispatching') and managed.get('resume'):
+                return self._start_exploration_session(
+                    managed.get('saved_home') or start_pose,
+                    progress=managed.get('saved_progress'),
+                )
             if self._mode == 'robot':
                 client = getattr(self, '_home_services', {}).get('set_home')
                 if client is None or not client.service_is_ready():
@@ -2129,7 +2154,11 @@ class DashboardGateway(Node):
             'kind': kind, 'state': 'preparing', 'reason': 'Waiting for sensors and Nav2',
             'command': command, 'completion': completion, 'step': 'sensors',
             'deadline': now + 60.0, 'future': None, 'resume': resume,
+            'started_ros_ns': self.get_clock().now().nanoseconds,
         }
+        if resume:
+            run['saved_progress'] = current.get('saved_progress')
+            run['saved_home'] = current.get('saved_home')
         if kind == 'refresh' and 'name' in command:
             restore = Future()
             result = self._extend_saved_map(command, restore)
@@ -2144,6 +2173,15 @@ class DashboardGateway(Node):
             if terminal != 'paused':
                 run['terminal'] = terminal
             return
+        if terminal == 'paused' and run.get('state') == 'running':
+            run['saved_progress'] = self._exploration.progress(time.monotonic())
+            run['saved_home'] = self._exploration_home_pose
+        if run.get('step') == 'arm_request':
+            run['settling_arm_future'] = run['future']
+        transition = getattr(self, '_source_switch', None)
+        if (transition is not None and transition['target'] == 'rviz'
+                and transition['stage'] in {'request_disarm', 'disarming', 'awaiting_stop'}):
+            self._finish_control_source_switch({'error': reason})
         completion = run.get('completion')
         if completion is not None and not completion.done():
             completion.set_result({'error': reason})
@@ -2159,6 +2197,14 @@ class DashboardGateway(Node):
                     self.get_logger().warning(f'RViz handoff disarm request failed: {exc}')
 
     def _settle_rviz_handoff(self, run, now):
+        late_arm = run.get('settling_arm_future')
+        if late_arm is not None:
+            if not late_arm.done():
+                return
+            run.pop('settling_arm_future')
+            # A previous disarm may have completed before this arm. Require
+            # drive feedback received after the arm future settled.
+            run['arm_settled_at'] = now
         if run.get('reset') and run.get('reset_sent_at') is not None:
             self._observe_working_map_reset(run, now)
             return
@@ -2168,7 +2214,10 @@ class DashboardGateway(Node):
             if self._source_switch is not None:
                 return
             drive = self._drive_state.message(now)['payload']
-            if drive is None or not drive['linked']:
+            with self._lock:
+                drive_seen = self._last_seen.get('drive_state', -math.inf)
+            if (drive is None or not drive['linked']
+                    or drive_seen < run.get('arm_settled_at', -math.inf)):
                 run['reason'] = 'Waiting for drive feedback before confirming PS4 handoff'
                 return
             if drive['control_source'] != 'ps4' or drive['armed'] or drive['motion_enabled']:
@@ -2243,12 +2292,22 @@ class DashboardGateway(Node):
             self._rviz_working_map_reset = True
             self._rviz_coverage = None
             self._rviz_bootstrapped = False
-            run.update(reset_confirmed=True, reset_confirmed_at=now)
+            run.update(reset_confirmed=True,
+                       reset_confirmed_ros_ns=self.get_clock().now().nanoseconds)
             return
-        if (self._map_receipt > run['reset_receipt'] and self._map['data']
-                and self._slam_graph_updated_at >= run['reset_confirmed_at']
-                and self._slam_graph_node_count in (0, 1)):
+        if self._rviz_reset_has_fresh_map(run):
             self._finish_working_map_reset(run, None)
+
+    def _rviz_reset_has_fresh_map(self, run):
+        with self._lock:
+            cutoff = run['reset_confirmed_ros_ns']
+            return (
+                self._map_receipt > run['reset_receipt']
+                and bool(self._map['data'])
+                and (self._map_ros_stamp_ns or 0) > cutoff
+                and self._slam_graph_stamp_ns > cutoff
+                and self._slam_graph_node_count == 1
+            )
 
     def _finish_working_map_reset(self, run, error):
         self._rviz_reset_uncertain = bool(error and run.get('reset_sent_at') is not None)
@@ -2307,6 +2366,18 @@ class DashboardGateway(Node):
         except Exception as exc:
             self._return_rviz_to_ps4(run, 'blocked', str(exc))
 
+    def _rviz_bootstrap_sensing_ready(self, run, now):
+        with self._lock:
+            stationary_since = self._stationary_since_ros_ns
+            if stationary_since is None or not self._teleop.gate.is_fresh(
+                'odom', now, self._last_seen,
+            ):
+                return False
+            cutoff = max(stationary_since, run['started_ros_ns'])
+            return (self._scan_stamp_ns > cutoff
+                    and (self._map_ros_stamp_ns or 0) > cutoff
+                    and self._map_base_stamp_ns > cutoff)
+
     def _prepare_rviz_mission(self, run, now, drive):
         step = run['step']
         if step in {'restore', 'source', 'dispatch', 'arm_request'}:
@@ -2344,6 +2415,10 @@ class DashboardGateway(Node):
                         and (getattr(self, '_lidar_state', None) or {}).get('motor') == 'STOP'):
                     run['lidar_requested'] = True
                     self._handle_command({'type': 'lidar_motor', 'action': 'start'}, Future())
+                return
+            if (run['kind'] == 'advance' and not self._rviz_bootstrapped
+                    and not self._rviz_bootstrap_sensing_ready(run, now)):
+                run['reason'] = 'Waiting for a stationary scan, map and pose'
                 return
             if self._mode == 'robot':
                 if drive is None or not drive['linked']:
@@ -2424,7 +2499,7 @@ class DashboardGateway(Node):
             completion.set_result(result)
 
     def _start_exploration_session(
-        self, start_pose: dict[str, float],
+        self, start_pose: dict[str, float], *, progress=None,
     ) -> dict[str, Any]:
         now = time.monotonic()
         readiness_error = self._exploration_readiness_error(now, for_start=True)
@@ -2435,6 +2510,7 @@ class DashboardGateway(Node):
             session_id=self._exploration_session_counter,
             now=now,
             map_receipt=self._map_receipt,
+            progress=progress,
         ):
             return {'error': 'an exploration session is already active'}
         self._exploration_home_pose = dict(start_pose)
@@ -3211,6 +3287,9 @@ class DashboardGateway(Node):
         elif managed is not None and managed['state'] in {'preparing', 'running'} and (
             managed['kind'] == 'advance' and not self._rviz_bootstrapped
         ):
+            if not self._rviz_bootstrap_sensing_ready(managed, now):
+                run.block('A fresh stationary scan, map and pose are required')
+                return
             selection = select_bootstrap_viewpoint(
                 grid, robot_xy, self._explore_clearance_m, robot_yaw=self._pose['yaw'],
                 start_footprint=getattr(self, '_explore_start_footprint', None),
