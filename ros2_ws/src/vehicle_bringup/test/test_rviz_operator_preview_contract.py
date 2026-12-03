@@ -109,13 +109,10 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('/operator/rviz_goal_candidate', tool)
         self.assertIn('vehicle_rviz_control/GuardedNavGoalTool', navigation_config)
         self.assertIn('OFFLINE PREVIEW', panel)
-        self.assertIn('set_control_source', panel)
-        self.assertIn('current_armed_', panel)
-        self.assertIn('current_ps4_status_known_', panel)
-        self.assertIn('button_motion_active_', panel)
-        self.assertIn('source_switch_status_ == QStringLiteral("pending")', panel)
-        self.assertIn('setProperty("requires_arm", true)', panel)
-        self.assertIn('Speed %1%', panel)
+        self.assertIn('operator_navigate_goal', panel)
+        self.assertIn('claim_client_->async_send_request', panel)
+        self.assertNotIn('teleop_heartbeat', panel)
+        self.assertIn('Nav2 Goal', tool)
         for fixture in ('OccupancyGrid', 'LaserScan', 'Path', 'robot_description'):
             self.assertIn(fixture, mock + LAUNCH.read_text(encoding='utf-8'))
 

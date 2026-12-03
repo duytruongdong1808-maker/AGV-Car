@@ -60,6 +60,9 @@ struct RemoteInput {
 
 class RemoteLease {
 public:
+    explicit RemoteLease(bool ps4_priority = false) : ps4_priority_(ps4_priority) {
+        if (ps4_priority_) status_.selected_source = ControlSource::Ps4;
+    }
     const RemoteStatus& status() const { return status_; }
     const TwistCmd& output() const { return output_; }
     // The latest commanded twist (before acceleration limits).
@@ -76,6 +79,10 @@ public:
     void disarm(RemoteReason why) {
         if (why == RemoteReason::Interlock || why == RemoteReason::OdomFault) {
             interlock_since_drain_ = true;
+        }
+        if (ps4_priority_ && autonomous_authority_) {
+            status_.selected_source = ControlSource::Ps4;
+            autonomous_authority_ = false;
         }
         status_.reason = why;
         status_.armed = status_.motion_enabled = status_.auto_locked = false;
@@ -137,15 +144,23 @@ public:
         const bool odom_requested = auto_requested ||
             (status_.armed && last_.odom_required && age < kRemoteLeaseStopMs);
 
+        if (odom_requested) autonomous_authority_ = true;
+
         if (!healthy) disarm(RemoteReason::Interlock);
         else if (in.stop) disarm(RemoteReason::OperatorStop);
         else if (in.invalid) disarm(RemoteReason::InvalidCommand);
         else if (in.replaced) disarm(RemoteReason::SessionReplaced);
-        else if (status_.selected_source == ControlSource::Ps4)
+        else if (ps4_priority_ && autonomous_authority_ && odom_requested && !odom_ok)
+            disarm(RemoteReason::OdomFault);
+        else if (ps4_priority_ && autonomous_authority_ && ps4_active)
+            disarm(RemoteReason::Ps4Takeover);
+        else if (status_.selected_source == ControlSource::Ps4 && status_.armed)
             disarm(RemoteReason::ControlSourceChanged);
         else if (status_.armed && !battery_ok) disarm(RemoteReason::BatteryLow);
         else if (status_.armed) {
             if (age >= kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);
+            else if (age >= kRemoteLeaseStopMs && ps4_priority_ && autonomous_authority_)
+                disarm(RemoteReason::LeaseStop);
             else if (age >= kRemoteLeaseStopMs) {
                 status_.motion_enabled = false;
                 status_.reason = RemoteReason::LeaseStop;
@@ -197,6 +212,8 @@ private:
                                             along + kRemoteMaxYawAccelRadps2 * dt}), target.wz);
     }
 
+    const bool ps4_priority_;
+    bool autonomous_authority_ = false;
     RemoteStatus status_{};
     RemoteCommand last_{};
     TwistCmd output_{};

@@ -51,12 +51,17 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertIn('Name: Saved Map Preview', content)
         self.assertIn('Value: /operator/saved_map', content)
 
-    def test_panel_displays_held_mission_state_and_reason(self):
+    def test_panel_uses_autonomy_status_and_guarded_commands(self):
         source = (ROOT / 'ros2_ws' / 'src' / 'vehicle_rviz_control' / 'src'
                   / 'operator_panel.cpp').read_text(encoding='utf-8')
-        self.assertIn('state.value(QStringLiteral("mission"))', source)
-        self.assertIn('waiting_for_obstacle', source)
-        self.assertIn('mission.value(QStringLiteral("reason"))', source)
+        for value in ('autonomy', 'start_mapping', 'resume_mapping', 'stop_autonomy',
+                      'remove_working_map', 'operator_return_home', 'operator_navigate_goal'):
+            self.assertIn(value, source)
+        for value in ('teleop_heartbeat', 'Claim control', 'Release control', 'Navigation goal · map frame'):
+            self.assertNotIn(value, source)
+        self.assertIn('QMessageBox::question', source)
+        self.assertIn('alignment_pose_valid_', source)
+        self.assertIn('preview_map_id_', source)
 
 
 if __name__ == '__main__':

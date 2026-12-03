@@ -171,6 +171,7 @@ private:
 
     void select_command(const ControlCycleInput& input, uint32_t now_us) {
         const auto& sample = input.sample;
+        current_ps4_packet_us_ = sample.gamepad_packet_us;
         const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
         // Track new scan sequences even while stopped, so an old retained scan
         // cannot look fresh again after the 32-bit micros() clock wraps.
@@ -190,6 +191,7 @@ private:
             ps4_scan_recovery_pending_ = false;
         }
         battery_.update(sample.battery_v, now_ms);
+        const ControlSource previous_source = remote_.status().selected_source;
         remote_.update(input.remote, now_ms, outputs_safe() && calibration_ready_,
                        latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000,
                        cross_edge, health_.imu_ready && sample.gyro_sample_valid &&
@@ -199,11 +201,13 @@ private:
             remote_.disarm(RemoteReason::Ps4EStop);
         }
         guard_proximity(input.proximity, now_us, now_ms);
+        const bool returned_to_ps4 = previous_source == ControlSource::Rviz &&
+            remote_.status().selected_source == ControlSource::Ps4;
         const bool force_stop = input.remote.stop || input.remote.invalid || input.remote.replaced ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop) ||
-            remote_.status().reason == RemoteReason::OdomFault;
+            returned_to_ps4;
         const bool ps4_stop_event = input.remote.stop || input.remote.invalid ||
-            input.remote.replaced || remote_.status().reason == RemoteReason::OdomFault ||
+            input.remote.replaced || returned_to_ps4 ||
             (cross_edge && remote_.status().reason == RemoteReason::Ps4EStop);
         if (ps4_stop_event) {
             ps4_recovery_pending_ = true;
@@ -335,7 +339,7 @@ private:
             latest_.stop_reason = control_.update(now_us);
             if (latest_.stop_reason == StopReason::kHardwareNotMeasured ||
                 latest_.stop_reason == StopReason::kInvalidCommand) {
-                remote_.disarm(RemoteReason::Interlock);
+                disarm_for_interlock();
             }
             wheel_stop_attempted_ = control_.stop_attempted();
             motor_faulted_ = latest_.stop_reason == StopReason::kMotorIoFailure;
@@ -365,8 +369,18 @@ private:
 
     // The only full-stop policy in this controller. Lower-level stop attempts
     // are recorded, including failures; retry is on the next control cycle.
-    void request_stop(StopReason reason) {
+    void disarm_for_interlock() {
+        const ControlSource previous_source = remote_.status().selected_source;
         remote_.disarm(RemoteReason::Interlock);
+        if (previous_source == ControlSource::Rviz &&
+            remote_.status().selected_source == ControlSource::Ps4) {
+            ps4_recovery_pending_ = true;
+            ps4_stop_packet_us_ = current_ps4_packet_us_;
+        }
+    }
+
+    void request_stop(StopReason reason) {
+        disarm_for_interlock();
         control_.set_agent_connected(false);
         if (!wheel_stop_attempted_) {
             wheel_stop_attempted_ = true;
@@ -423,7 +437,7 @@ private:
     Odometry& odometry_;
     Ps4Mapper& mapper_;
     ConveyorControl conveyor_control_;
-    RemoteLease remote_;
+    RemoteLease remote_{true};
     BatteryGuard battery_{orc_profile::kBatteryLowV, orc_profile::kBatteryCriticalV};
     // Two missed revolutions at the 5 Hz scan rate.
     static constexpr uint32_t kProximityFreshUs = 500000;
@@ -445,6 +459,7 @@ private:
     bool ps4_recovery_pending_ = false;
     bool ps4_source_recovery_pending_ = false;
     bool ps4_scan_recovery_pending_ = false;
+    uint32_t current_ps4_packet_us_ = 0;
     uint32_t ps4_stop_packet_us_ = 0;
     uint32_t ps4_scan_stop_packet_us_ = 0;
     bool suppress_conveyor_ = false;

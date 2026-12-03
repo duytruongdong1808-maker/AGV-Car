@@ -139,7 +139,19 @@ class RvizOperatorPreviewMock(Node):
         scenario = self.get_parameter('scenario').value
         response.accepted = True
         response.reason = 'Simulated by OFFLINE PREVIEW'
-        if kind == 'soft_stop':
+        if kind in {'start_mapping', 'resume_mapping', 'operator_navigate_goal',
+                    'operator_return_home'}:
+            response.accepted = scenario not in {'disconnected', 'stale', 'ps4_source'}
+            if response.accepted:
+                self._mission_state = 'running'
+                self._mission_source = kind
+            else:
+                response.reason = 'Simulated readiness or PS4 priority blocks mission'
+        elif kind in {'stop_autonomy', 'remove_working_map'}:
+            self._mission_state = 'idle'
+            self._navigation_state = 'idle'
+            self._exploration_state = 'idle'
+        elif kind == 'soft_stop':
             self._armed = False
             self._motion_enabled = False
             self._drive_mode = 'manual'
@@ -450,6 +462,11 @@ class RvizOperatorPreviewMock(Node):
             'navigation': {'state': mission_state, 'progress': 0, 'reason': ''},
             'mission': {'state': mission_state, 'source': 'navigation', 'reason': ''},
             'exploration': {'state': 'idle'},
+            'autonomy': {
+                'state': self._mission_state,
+                'kind': self._mission_source,
+                'reason': self._last_result.get('reason', ''),
+            },
             'latest_command': dict(self._last_result),
         }
         message = String()

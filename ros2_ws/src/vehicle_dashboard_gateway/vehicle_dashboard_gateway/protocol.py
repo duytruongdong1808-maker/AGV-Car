@@ -13,6 +13,10 @@ from .manual_clearance import BASELINE_CLEARANCE_M, MAX_MANUAL_CLEARANCE_M
 
 MAX_MESSAGE_BYTES = 65_536
 REQUEST_ID_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
+RVIZ_MISSION_COMMANDS = frozenset({
+    'start_mapping', 'resume_mapping', 'stop_autonomy', 'remove_working_map',
+    'operator_navigate_goal', 'operator_return_home',
+})
 
 
 class ProtocolError(ValueError):
@@ -66,10 +70,21 @@ def validate_command(message: Any) -> dict[str, Any]:
         'return_home', 'save_map', 'set_home', 'soft_stop',
         'claim_operator', 'release_operator',
         'start_exploration', 'cancel_exploration', 'pause_exploration',
-        'resume_exploration',
+        'resume_exploration', 'resume_mapping', 'stop_autonomy',
+        'remove_working_map', 'operator_return_home',
     }:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
+
+    if kind == 'start_mapping':
+        mode = message.get('mode')
+        if mode not in ('refresh', 'advance'):
+            raise ProtocolError('mapping mode must be refresh or advance')
+        if mode == 'refresh' and 'name' in message:
+            restore = {key: value for key, value in message.items() if key != 'mode'}
+            return dict(validate_command(dict(restore, type='extend_map')), type=kind, mode=mode)
+        _exact_keys(message, {'type', 'requestId', 'mode'})
+        return {'type': kind, 'requestId': request_id, 'mode': mode}
 
     if kind == 'set_control_source':
         _exact_keys(message, {'type', 'requestId', 'source'})
@@ -205,7 +220,7 @@ def validate_command(message: Any) -> dict[str, Any]:
             raise ProtocolError('action must be start or stop')
         return {'type': kind, 'requestId': request_id, 'action': message['action']}
 
-    if kind == 'navigate_goal':
+    if kind in {'navigate_goal', 'operator_navigate_goal'}:
         _exact_keys(message, {'type', 'requestId', 'x', 'y', 'yaw'})
         return {
             'type': kind,

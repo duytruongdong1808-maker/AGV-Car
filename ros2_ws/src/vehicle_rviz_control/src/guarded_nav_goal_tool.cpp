@@ -31,7 +31,7 @@ GuardedNavGoalTool::GuardedNavGoalTool()
 void GuardedNavGoalTool::onInitialize()
 {
   rviz_default_plugins::tools::PoseTool::onInitialize();
-  setName(QStringLiteral("Guarded Nav Goal"));
+  setName(QStringLiteral("Nav2 Goal"));
   auto abstraction = context_->getRosNodeAbstraction().lock();
   if (!abstraction) {
     return;

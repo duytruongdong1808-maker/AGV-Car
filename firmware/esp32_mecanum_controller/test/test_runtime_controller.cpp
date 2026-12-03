@@ -377,6 +377,12 @@ protected:
     RuntimeRemoteTest()
     : RuntimeControllerTest(false)
     {
+        RemoteInput select{};
+        select.set_source = true;
+        select.source = ControlSource::Rviz;
+        runtime.begin(0);
+        runtime.step({0, 0, sample, hw, true, false, nullptr, select});
+        runtime.finish({0});
     }
 
     RemoteMailbox<std::mutex> box;
@@ -451,6 +457,38 @@ protected:
         EXPECT_FLOAT_EQ(runtime.snapshot().teleop.twist.wz, 0);
     }
 };
+
+TEST_F(RuntimeControllerTest, DefaultsToPs4Source) {
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+}
+
+TEST_F(RuntimeRemoteTest, AutonomousPs4TakeoverRequiresFreshNeutralPacket) {
+    drive(true);
+    sample.gamepad_live = true;
+    sample.gamepad_connected = true;
+    sample.gamepad.leftY = -100;
+    cycle(160);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Ps4Takeover);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    expect_stopped();
+    cycle(180);
+    expect_stopped();
+    sample.gamepad = {};
+    cycle(200);
+    sample.gamepad.leftY = -100;
+    cycle(220);
+    EXPECT_NE(motors.get_commanded_duty(0), 0);
+}
+
+TEST_F(RuntimeRemoteTest, AutonomousLeaseTimeoutReturnsToPs4Stopped) {
+    drive(true);
+    cycle(340);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::LeaseStop);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    expect_stopped();
+}
 
 enum class SensorFault { ImuNotReady, GyroInvalid, EncoderInvalid, EncoderOutlier, BaselinePending };
 

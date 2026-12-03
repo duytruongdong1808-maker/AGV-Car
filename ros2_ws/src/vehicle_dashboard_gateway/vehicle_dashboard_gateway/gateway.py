@@ -34,7 +34,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
-from slam_toolbox.srv import DeserializePoseGraph, SaveMap, SerializePoseGraph
+from slam_toolbox.srv import DeserializePoseGraph, Reset, SaveMap, SerializePoseGraph
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -56,6 +56,7 @@ from .mission_manager import MissionManager
 from .lidar_motor import LidarMotorLink
 from .manual_clearance import BASELINE_CLEARANCE_M, MAX_MANUAL_CLEARANCE_M, SCAN_FRESHNESS_S
 from .manual_clearance import ManualClearanceGuard, transform_scan_points
+from .mapping_coverage import MappingCoverage, select_bootstrap_viewpoint
 from .navigation import NavigationLifecycle
 from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
@@ -64,7 +65,7 @@ from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .security import load_json_object
 from .transforms import downsample_points, try_laser_scan_to_points
-from .protocol import ProtocolError, validate_command
+from .protocol import ProtocolError, RVIZ_MISSION_COMMANDS, validate_command
 from .runtime_mode import RuntimeModeSupervisor
 from .web_server import DashboardWebServer
 
@@ -144,6 +145,13 @@ class DashboardGateway(Node):
             float(self.get_parameter('operator_lease_timeout').value)
         )
         self._operator_release_queued = False
+        self._rviz_autonomy: dict[str, Any] | None = None
+        self._rviz_coverage = None
+        self._rviz_bootstrapped = False
+        self._rviz_coverage_scan_receipt = -1
+        self._rviz_working_map_reset = False
+        self._rviz_reset_uncertain = False
+        self._coverage_scan = None
         self._operator_release_completion: Future[dict[str, Any]] | None = None
         self._operator_release_command_started = False
         self._operator_release_disarm: Any = None
@@ -440,6 +448,7 @@ class DashboardGateway(Node):
         self._slam_graph_updated_at = -math.inf
         self._map_base_stamp_ns = 0
         self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
+        self._reset_working_map_client = self.create_client(Reset, '/slam_toolbox/reset')
         self._serialize_map_client = self.create_client(
             SerializePoseGraph, '/slam_toolbox/serialize_map'
         )
@@ -538,7 +547,9 @@ class DashboardGateway(Node):
             return False, 'operator lease is missing, expired, or replaced', None
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
-        if command['type'] == 'set_manual_clearance':
+        if command['type'] in RVIZ_MISSION_COMMANDS and not client_id.startswith('rviz-'):
+            return False, 'this command requires the RViz operator panel', None
+        if command['type'] == 'set_manual_clearance' or command['type'] in RVIZ_MISSION_COMMANDS:
             command = dict(
                 command,
                 _operator_client_id=client_id,
@@ -987,6 +998,11 @@ class DashboardGateway(Node):
                 timeout=Duration(seconds=1.0),
             )
             map_points = apply_ros_transform_2d(display_points, transform)
+            coverage = getattr(self, '_rviz_coverage', None)
+            coverage_scan = None if coverage is None else (
+                (transform.transform.translation.x, transform.transform.translation.y),
+                tuple((point['x'], point['y']) for point in apply_ros_transform_2d(points, transform)),
+            )
         except (TransformException, TypeError, ValueError) as exc:
             detail = f'{type(exc).__name__}: {exc}'
             self._discard_scan(
@@ -1028,6 +1044,7 @@ class DashboardGateway(Node):
             self._last_seen['scan'] = time.monotonic()
             self._last_scan_rejection = None
             self._scan_receipt += 1
+            self._coverage_scan = coverage_scan
             self._scan_stamp_ns = stamp_ns
             pending = self._map_extend_pending
             if (
@@ -1312,6 +1329,7 @@ class DashboardGateway(Node):
                 },
                 'navigation': self._navigation.snapshot(),
                 'mission': self._mission.snapshot(),
+                'autonomy': self._rviz_autonomy_snapshot(),
                 'exploration': self._exploration.snapshot(
                     can_start=self._exploration.can_start,
                 ),
@@ -1535,8 +1553,8 @@ class DashboardGateway(Node):
             while self._commands:
                 queued.append(self._commands.popleft())
         stop_types = (
-            {'soft_stop', 'drive_disarm', '_operator_release'}
-            if self._mode == 'robot' else {'soft_stop', '_operator_release'}
+            {'soft_stop', 'drive_disarm', '_operator_release', 'stop_autonomy'}
+            if self._mode == 'robot' else {'soft_stop', '_operator_release', 'stop_autonomy'}
         )
         last_stop = max(
             (i for i, (cmd, _) in enumerate(queued) if cmd['type'] in stop_types), default=-1,
@@ -1551,8 +1569,11 @@ class DashboardGateway(Node):
                 if i < last_stop and command['type'] in {
                     'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
                     'set_drive_mode', 'set_manual_clearance', 'start_exploration',
+                    'start_mapping', 'resume_mapping', 'operator_navigate_goal',
+                    'operator_return_home',
                 } and (self._mode == 'robot' or command['type'] in {
-                    'teleop_heartbeat', 'set_drive_mode', 'start_exploration',
+                    'teleop_heartbeat', 'set_drive_mode', 'start_exploration', 'start_mapping',
+                    'resume_mapping', 'operator_navigate_goal', 'operator_return_home',
                 }):
                     response = {'error': 'command superseded by Stop'}
                 else:
@@ -1563,6 +1584,8 @@ class DashboardGateway(Node):
             if response is not None and not future.done():
                 future.set_result(response)
 
+        if getattr(self, '_rviz_autonomy', None) is not None:
+            self._supervise_rviz_autonomy(time.monotonic())
         self._supervise_exploration(time.monotonic())
         self._supervise_auto_return_home(time.monotonic())
         if getattr(self, '_map_load_pending', None) is not None:
@@ -1648,6 +1671,28 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        managed = getattr(self, '_rviz_autonomy', None)
+        if kind in {'start_mapping', 'resume_mapping', 'stop_autonomy', 'remove_working_map',
+                    'operator_navigate_goal', 'operator_return_home'}:
+            return self._handle_rviz_autonomy(command, completion)
+        if managed is not None:
+            active = managed['state'] in {'preparing', 'running', 'returning'}
+            if kind == 'pause_exploration' and active and managed['kind'] in {'refresh', 'advance'}:
+                self._return_rviz_to_ps4(managed, 'paused', 'Mapping paused')
+                return {}
+            if kind in {'soft_stop', 'drive_disarm', '_operator_release'} or (
+                kind == 'cancel_return_home' and managed['kind'] == 'home'
+            ):
+                if active or managed['state'] == 'paused':
+                    self._return_rviz_to_ps4(managed, 'stopped', 'Autonomous mission canceled')
+                    if kind == 'cancel_return_home':
+                        return {}
+            if (active or getattr(self, '_rviz_reset_uncertain', False)) and kind in {
+                'teleop_heartbeat', 'drive_arm', 'set_control_source', 'set_drive_mode',
+                'start_exploration', 'resume_exploration', 'navigate_goal', 'return_home',
+                'load_map', 'extend_map', 'switch_map_mode',
+            } and not managed.get('dispatching'):
+                return {'error': 'motion or map commands are interlocked by the RViz mission'}
         guard = getattr(self, '_manual_clearance', None)
         if guard is not None and kind in {
             'soft_stop', 'drive_disarm', '_operator_release', 'set_control_source',
@@ -1931,10 +1976,14 @@ class DashboardGateway(Node):
                 self, '_home_requires_revalidation', False,
             ):
                 now = time.monotonic()
-                operation_error = self._map_operation_error(now)
+                if getattr(self, '_rviz_working_map_reset', False):
+                    operation_error = self._map_operation_error(now, required_mode='mapping')
+                else:
+                    operation_error = self._map_operation_error(now)
                 if operation_error is not None:
                     return {'error': operation_error}
-                if self._loaded_map_name is None:
+                if (self._loaded_map_name is None
+                        and not getattr(self, '_rviz_working_map_reset', False)):
                     return {
                         'error': 'confirm the loaded map update before setting Home',
                     }
@@ -2011,6 +2060,347 @@ class DashboardGateway(Node):
             return None
         return {'error': 'unsupported command'}
 
+    def _rviz_autonomy_snapshot(self) -> dict[str, str | None]:
+        run = getattr(self, '_rviz_autonomy', None)
+        if run is None:
+            return {'state': 'idle', 'kind': None, 'reason': None}
+        return {key: run[key] for key in ('state', 'kind', 'reason')}
+
+    def _handle_rviz_autonomy(self, command, completion):
+        now = time.monotonic()
+        if not self._operator_sessions.authorize(
+            command['_operator_client_id'], command['_operator_lease_id'], now=now,
+        ):
+            return {'error': 'RViz operator lease expired'}
+        action = command['type']
+        current = self._rviz_autonomy
+        if action in {'stop_autonomy', 'remove_working_map'}:
+            if action == 'remove_working_map' and not self._reset_working_map_client.service_is_ready():
+                return {'error': 'start SLAM Mapping before removing the working map'}
+            if current is None or current['state'] not in {'preparing', 'running', 'returning', 'paused'}:
+                current = {'kind': 'reset' if action == 'remove_working_map' else None,
+                           'completion': None}
+                self._rviz_autonomy = current
+            elif current.get('reset'):
+                return {'error': 'working map reset is in progress'}
+            self._return_rviz_to_ps4(current, 'stopped', 'Stopping autonomous motion')
+            if action == 'remove_working_map':
+                current['reset'] = True
+                current['completion'] = completion
+                return None
+            return {}
+
+        resume = action == 'resume_mapping'
+        if resume and (current is None or current['state'] != 'paused'):
+            return {'error': 'mapping is not paused'}
+        if not resume and current is not None and current['state'] in {
+            'preparing', 'running', 'returning', 'paused',
+        }:
+            return {'error': 'finish or stop the current RViz mission'}
+        if getattr(self, '_rviz_reset_uncertain', False):
+            return {'error': 'SLAM did not confirm reset; remove the working map again'}
+        if any(getattr(self, name, None) for name in (
+            '_map_extend_pending', '_map_extend_lockout', '_map_load_pending',
+            '_map_preview_pending', '_runtime_mode_transition',
+        )):
+            return {'error': 'a map operation is pending or its outcome is unknown'}
+        if not self._runtime_mode_motion_settled(now):
+            return {'error': 'wait for navigation to stop before starting a new mission'}
+        kind = (
+            current['kind'] if resume else command['mode'] if action == 'start_mapping'
+            else 'goal' if action == 'operator_navigate_goal' else 'home'
+        )
+        if kind in {'refresh', 'advance'} and (
+            not self._explore_enabled or self._map_mode_name() != 'mapping'
+        ):
+            return {'error': 'start SLAM with exploration enabled before using Mapping'}
+        if kind == 'advance' and not resume and (
+            (self._slam_graph_node_count or 0) > 1
+            or (self._map['data'] and self._slam_graph_node_count is None)
+        ):
+            return {'error': 'confirm Remove map before starting from an empty map'}
+        if kind == 'home' and getattr(self, '_home_requires_revalidation', False):
+            return {'error': 'set Home for the current map before returning'}
+        if not resume:
+            self._rviz_coverage = None
+            self._rviz_bootstrapped = False
+            self._rviz_coverage_scan_receipt = self._scan_receipt
+        run = {
+            'kind': kind, 'state': 'preparing', 'reason': 'Waiting for sensors and Nav2',
+            'command': command, 'completion': completion, 'step': 'sensors',
+            'deadline': now + 60.0, 'future': None, 'resume': resume,
+        }
+        if kind == 'refresh' and 'name' in command:
+            restore = Future()
+            result = self._extend_saved_map(command, restore)
+            if result is not None:
+                return result
+            run.update(step='restore', future=restore, reason='Restoring selected pose graph')
+        self._rviz_autonomy = run
+        return None
+
+    def _return_rviz_to_ps4(self, run, terminal, reason):
+        if run.get('state') == 'returning':
+            if terminal != 'paused':
+                run['terminal'] = terminal
+            return
+        completion = run.get('completion')
+        if completion is not None and not completion.done():
+            completion.set_result({'error': reason})
+        run.update(state='returning', terminal=terminal, reason=reason,
+                   completion=None, future=None, retry_at=-math.inf)
+        self._change_drive_mode('manual')
+        if self._mode == 'robot':
+            self._stop_robot_motion()
+            if self._drive_control.service_is_ready():
+                try:
+                    self._drive_control.call_async(SetBool.Request(data=False))
+                except (RuntimeError, TypeError) as exc:
+                    self.get_logger().warning(f'RViz handoff disarm request failed: {exc}')
+
+    def _settle_rviz_handoff(self, run, now):
+        if run.get('reset') and run.get('reset_sent_at') is not None:
+            self._observe_working_map_reset(run, now)
+            return
+        if not self._runtime_mode_motion_settled(now):
+            return
+        if self._mode == 'robot':
+            if self._source_switch is not None:
+                return
+            drive = self._drive_state.message(now)['payload']
+            if drive is None or not drive['linked']:
+                run['reason'] = 'Waiting for drive feedback before confirming PS4 handoff'
+                return
+            if drive['control_source'] != 'ps4' or drive['armed'] or drive['motion_enabled']:
+                if now >= run['retry_at']:
+                    run['retry_at'] = now + 1.0
+                    if drive['control_source'] != 'ps4':
+                        self._begin_control_source_switch({'source': 'ps4'}, Future())
+                    elif self._drive_control.service_is_ready():
+                        self._drive_control.call_async(SetBool.Request(data=False))
+                return
+            if run.get('reset') and drive['ps4_active']:
+                run['reason'] = 'Release PS4 controls before resetting the working map'
+                return
+        if run.get('reset'):
+            with self._lock:
+                stationary = self._teleop.gate.is_fresh('odom', now, self._last_seen) and all(
+                    abs(self._velocity[axis]) <= 0.01 for axis in ('vx', 'vy', 'wz')
+                )
+            if not stationary or any(getattr(self, name, None) for name in (
+                '_map_extend_pending', '_map_load_pending', '_map_preview_pending',
+                '_map_save_pending', '_runtime_mode_transition',
+            )):
+                run['reason'] = 'Waiting for the robot and map operations to settle'
+                return
+            if not self._reset_working_map_client.service_is_ready():
+                self._finish_working_map_reset(run, 'SLAM Toolbox reset service is unavailable')
+                return
+            self._rviz_reset_uncertain = True
+            run.update(reset_sent_at=now, reset_receipt=self._map_receipt,
+                       reason='Resetting the working map')
+            try:
+                run['future'] = self._reset_working_map_client.call_async(
+                    Reset.Request(pause_new_measurements=False),
+                )
+            except Exception as exc:
+                self._finish_working_map_reset(run, f'SLAM reset request failed: {exc}')
+            return
+        run['state'] = run['terminal']
+        if run['state'] != 'paused':
+            self._rviz_coverage = None
+
+    def _observe_working_map_reset(self, run, now):
+        if now - run['reset_sent_at'] >= 20.0:
+            self._finish_working_map_reset(run, 'SLAM did not confirm a fresh map after reset')
+            return
+        future = run['future']
+        if not future.done():
+            return
+        if not run.get('reset_confirmed'):
+            try:
+                response = future.result()
+                if response.result != Reset.Response.RESULT_SUCCESS:
+                    self._finish_working_map_reset(run, 'SLAM Toolbox rejected reset')
+                    return
+            except Exception as exc:
+                self._finish_working_map_reset(run, f'SLAM reset failed: {exc}')
+                return
+            with self._lock:
+                self._map = {'width': 0, 'height': 0, 'resolution': 0.0, 'origin': {}, 'data': ()}
+                self._map_revision += 1
+                self._last_seen.pop('map', None)
+                self._map_ros_stamp_ns = None
+                run['reset_receipt'] = self._map_receipt
+            self._map_preview = None
+            self._map_preview_loaded_name = None
+            self._map_preview_map_id = None
+            self._map_preview_status = 'not_requested'
+            self._loaded_map_name = None
+            self._exploration_home_pose = None
+            self._home_requires_revalidation = True
+            self._initial_pose_after_map_at = now
+            self._rviz_working_map_reset = True
+            self._rviz_coverage = None
+            self._rviz_bootstrapped = False
+            run.update(reset_confirmed=True, reset_confirmed_at=now)
+            return
+        if (self._map_receipt > run['reset_receipt'] and self._map['data']
+                and self._slam_graph_updated_at >= run['reset_confirmed_at']
+                and self._slam_graph_node_count in (0, 1)):
+            self._finish_working_map_reset(run, None)
+
+    def _finish_working_map_reset(self, run, error):
+        self._rviz_reset_uncertain = bool(error and run.get('reset_sent_at') is not None)
+        run.update(state='blocked' if error else 'completed',
+                   reason=error or 'Fresh working map started', reset=False)
+        completion = run['completion']
+        if completion is not None and not completion.done():
+            completion.set_result({'error': error} if error else {})
+
+    def _supervise_rviz_autonomy(self, now):
+        run = self._rviz_autonomy
+        if run['state'] == 'returning':
+            self._settle_rviz_handoff(run, now)
+            return
+        if run['state'] not in {'preparing', 'running'}:
+            return
+        command = run['command']
+        if not self._operator_sessions.authorize(
+            command['_operator_client_id'], command['_operator_lease_id'], now=now,
+        ):
+            self._return_rviz_to_ps4(run, 'stopped', 'RViz operator lease lost')
+            return
+        drive = self._drive_state.message(now)['payload'] if self._mode == 'robot' else None
+        if drive is not None and drive.get('ps4_active'):
+            self._return_rviz_to_ps4(run, 'stopped', 'PS4 took control')
+            return
+        if run['state'] == 'running':
+            if self._mode == 'robot' and (
+                drive is None or not drive['linked'] or not drive['armed']
+                or drive['control_source'] != 'rviz'
+            ):
+                self._return_rviz_to_ps4(run, 'stopped', 'Autonomous drive authority was lost')
+            elif run['kind'] in {'refresh', 'advance'}:
+                if self._exploration.state in {'completed', 'blocked', 'stopped'}:
+                    self._return_rviz_to_ps4(run, self._exploration.state,
+                                             self._exploration.reason or 'Mapping finished')
+            elif run['kind'] == 'goal':
+                if self._navigation.state not in {'pending', 'active', 'canceling'} and (
+                    self._mission.state not in {
+                        'planning', 'navigating', 'paused', 'waiting_for_obstacle',
+                        'verifying_clearance', 'resuming',
+                    }
+                ):
+                    state = 'completed' if self._navigation.state == 'succeeded' else 'stopped'
+                    self._return_rviz_to_ps4(run, state, 'Navigation finished')
+            elif self._drive_state.returning_home(now):
+                run['home_observed'] = True
+            elif run.get('home_observed') or now >= run['deadline']:
+                self._return_rviz_to_ps4(run, 'stopped', 'Return Home finished or stopped')
+            return
+        if now >= run['deadline']:
+            self._return_rviz_to_ps4(run, 'blocked', f'Timed out: {run["reason"]}')
+            return
+        try:
+            self._prepare_rviz_mission(run, now, drive)
+        except Exception as exc:
+            self._return_rviz_to_ps4(run, 'blocked', str(exc))
+
+    def _prepare_rviz_mission(self, run, now, drive):
+        step = run['step']
+        if step in {'restore', 'source', 'dispatch', 'arm_request'}:
+            future = run['future']
+            if not future.done():
+                return
+            result = future.result()
+            error = (result.get('error') if isinstance(result, dict)
+                     else None if result.success else result.message)
+            if error is not None:
+                self._return_rviz_to_ps4(run, 'blocked', error)
+                return
+            if step == 'dispatch':
+                run.update(state='running', reason=None, deadline=now + 5.0)
+                completion = run['completion']
+                if not completion.done():
+                    completion.set_result({})
+                return
+            run.update(step={'restore': 'sensors', 'source': 'arm',
+                             'arm_request': 'auto'}[step], future=None)
+            return
+
+        if step == 'sensors':
+            with self._lock:
+                freshness = dict(self._last_seen)
+            if not (
+                self._nav2_lifecycle_ready(now) and self._navigate.server_is_ready()
+                and self._teleop.gate.is_fresh('odom', now, freshness)
+                and self._teleop.gate.is_fresh('map_to_base', now, freshness)
+                and now - freshness.get('scan', -math.inf) <= EXPLORATION_SCAN_MAX_AGE
+                and now - freshness.get('map', -math.inf) <= EXPLORATION_MAP_MAX_AGE
+                and 0 in self._map['data']
+            ):
+                if (run['kind'] == 'advance' and not run.get('lidar_requested')
+                        and (getattr(self, '_lidar_state', None) or {}).get('motor') == 'STOP'):
+                    run['lidar_requested'] = True
+                    self._handle_command({'type': 'lidar_motor', 'action': 'start'}, Future())
+                return
+            if self._mode == 'robot':
+                if drive is None or not drive['linked']:
+                    run['reason'] = 'Waiting for confirmed drive link'
+                    return
+                future = Future()
+                result = self._begin_control_source_switch({'source': 'rviz'}, future)
+                if result is not None:
+                    future.set_result(result)
+                run.update(step='source', future=future, reason='Waiting for RViz source')
+                return
+            self._change_drive_mode('auto')
+            run['step'] = 'kickoff'
+            return
+
+        if step == 'arm':
+            if (drive is not None and drive['linked'] and drive['control_source'] == 'rviz'
+                    and self._runtime_mode_motion_settled(now)
+                    and self._drive_control.service_is_ready()):
+                run.update(step='arm_request', reason='Waiting for armed drive',
+                           future=self._drive_control.call_async(SetBool.Request(data=True)))
+            return
+        if step == 'auto':
+            if drive is None or not drive['linked'] or drive['control_source'] != 'rviz':
+                raise RuntimeError('RViz drive source lost while arming')
+            if drive['armed']:
+                self._change_drive_mode('auto')
+                if drive['auto_locked'] and drive['stop_reason'] == 'none':
+                    run['step'] = 'kickoff'
+            return
+        if step == 'kickoff':
+            kind = run['kind']
+            if self._mode == 'robot' and (
+                drive is None or not drive['linked'] or not drive['armed'] or not drive['auto_locked']
+                or drive['control_source'] != 'rviz' or drive['stop_reason'] != 'none'
+            ):
+                raise RuntimeError('Auto authority changed before mission dispatch')
+            if kind == 'refresh' and self._rviz_coverage is None:
+                grid = self._exploration_grid()
+                if grid is None:
+                    raise RuntimeError('A working SLAM map is required')
+                self._rviz_coverage = MappingCoverage(grid)
+            legacy = {'refresh': 'start_exploration', 'advance': 'start_exploration',
+                      'goal': 'navigate_goal', 'home': 'return_home'}[kind]
+            request = {'type': legacy, 'requestId': run['command']['requestId']}
+            if kind == 'goal':
+                request.update({key: run['command'][key] for key in ('x', 'y', 'yaw')})
+            future = Future()
+            run['dispatching'] = True
+            try:
+                result = self._handle_command(request, future)
+            finally:
+                run.pop('dispatching', None)
+            if result is not None and not future.done():
+                future.set_result(result)
+            run.update(step='dispatch', future=future, reason='Waiting for mission acceptance')
+
     def _on_exploration_home_set(
         self, future: Any, completion: Future[dict[str, Any]],
         start_pose: dict[str, float],
@@ -2024,6 +2414,8 @@ class DashboardGateway(Node):
         except Exception as exc:
             result = {'error': f'could not record the Auto Mapping Home pose: {exc}'}
         else:
+            if response.success and getattr(self, '_rviz_working_map_reset', False):
+                self._home_requires_revalidation = False
             result = (
                 {'error': response.message or 'could not record the Auto Mapping Home pose'}
                 if not response.success else self._start_exploration_session(start_pose)
@@ -2586,7 +2978,10 @@ class DashboardGateway(Node):
             return 'Nav2 navigate_to_pose action is unavailable'
         if for_start and self._navigation.state in {'pending', 'active', 'canceling'}:
             return 'another navigation goal is in progress'
-        if for_start and self._mode == 'robot' and self._home_requires_revalidation:
+        if (for_start and self._mode == 'robot' and self._home_requires_revalidation
+                and not (getattr(self, '_rviz_working_map_reset', False)
+                         and (getattr(self, '_rviz_autonomy', None) or {}).get('kind')
+                         in {'refresh', 'advance'})):
             return 'set Home again after restoring the map before Auto Mapping'
         inactive_nav2_servers = self._nav2_lifecycle_unready(now)
         if inactive_nav2_servers:
@@ -2792,20 +3187,53 @@ class DashboardGateway(Node):
         if grid is None:
             run.block('map is invalid')
             return
-        selection = select_viewpoint(
-            grid,
-            (self._pose['x'], self._pose['y']),
-            self._explore_clearance_m,
-            run.attempted_xy,
-            robot_yaw=self._pose['yaw'],
-            start_footprint=getattr(self, '_explore_start_footprint', None),
-        )
+        robot_xy = (self._pose['x'], self._pose['y'])
+        managed = getattr(self, '_rviz_autonomy', None)
+        if managed is not None and managed['state'] in {'preparing', 'running'} and (
+            managed['kind'] == 'refresh' and self._rviz_coverage is not None
+        ):
+            with self._lock:
+                scan = self._coverage_scan
+                receipt = self._scan_receipt
+            if scan is not None and receipt > self._rviz_coverage_scan_receipt:
+                self._rviz_coverage.observe_scan(grid, *scan)
+                self._rviz_coverage_scan_receipt = receipt
+            selection = self._rviz_coverage.select(
+                grid, robot_xy, self._explore_clearance_m, run.attempted_xy,
+            )
+            self._exploration_remaining_frontiers = selection.remaining_cells
+            if selection.outcome == 'complete':
+                run.complete('All reachable map coverage was observed')
+                return
+            if selection.outcome == 'partial':
+                run.block(f'Partial coverage: {selection.remaining_cells} cells remain')
+                return
+        elif managed is not None and managed['state'] in {'preparing', 'running'} and (
+            managed['kind'] == 'advance' and not self._rviz_bootstrapped
+        ):
+            selection = select_bootstrap_viewpoint(
+                grid, robot_xy, self._explore_clearance_m, robot_yaw=self._pose['yaw'],
+                start_footprint=getattr(self, '_explore_start_footprint', None),
+            )
+            if selection.viewpoint is None:
+                run.block('Stationary scans did not establish a safe first route')
+                return
+            point = selection.viewpoint
+            if any(math.dist(xy, (point.x, point.y)) <= 0.01 for xy in run.attempted_xy):
+                run.block('The safe first route did not complete')
+                return
+        else:
+            selection = select_viewpoint(
+                grid, robot_xy, self._explore_clearance_m, run.attempted_xy,
+                robot_yaw=self._pose['yaw'],
+                start_footprint=getattr(self, '_explore_start_footprint', None),
+            )
         if selection.outcome == 'no_frontier':
             self._exploration_remaining_frontiers = 0
             self._complete_exploration()
             return
         self._exploration_remaining_frontiers = getattr(
-            selection, 'remaining_frontiers', None,
+            selection, 'remaining_frontiers', getattr(selection, 'remaining_cells', None),
         )
         if selection.viewpoint is None:
             reason = {
@@ -4651,6 +5079,11 @@ class DashboardGateway(Node):
         if exploration_owner is not None and not held and not interrupted_failure:
             session_id, request_id = exploration_owner
             if self._exploration.session_id == session_id:
+                managed = getattr(self, '_rviz_autonomy', None)
+                if (state == 'succeeded' and self._exploration.current_goal_id == request_id
+                        and managed is not None and managed['state'] == 'running'
+                        and managed['kind'] == 'advance'):
+                    self._rviz_bootstrapped = True
                 self._exploration.goal_result(
                     request_id,
                     outcome=state,

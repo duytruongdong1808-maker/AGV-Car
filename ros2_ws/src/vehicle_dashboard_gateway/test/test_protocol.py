@@ -81,6 +81,25 @@ def test_lidar_motor_accepts_only_start_or_stop():
             validate_command(bad)
 
 
+def test_rviz_mapping_modes_and_guarded_mission_commands():
+    for mode in ('advance', 'refresh'):
+        command = {'type': 'start_mapping', 'requestId': 'map-1', 'mode': mode}
+        assert validate_command(command) == command
+    saved = dict(command, name='room.yaml', map_id='01234567-1234-1234-1234-123456789abc',
+                 x=1.0, y=2.0, yaw=0.0)
+    assert validate_command(saved) == saved
+    with pytest.raises(ProtocolError):
+        validate_command(dict(saved, mode='advance'))
+    with pytest.raises(ProtocolError):
+        validate_command(dict(saved, name='../room.yaml'))
+    for kind in ('resume_mapping', 'stop_autonomy', 'remove_working_map',
+                 'operator_return_home'):
+        command = {'type': kind, 'requestId': 'map-1'}
+        assert validate_command(command) == command
+    goal = dict(command, type='operator_navigate_goal', x=1.0, y=0.0, yaw=0.0)
+    assert validate_command(goal) == goal
+
+
 def test_save_map_is_allowlisted():
     command = {'type': 'save_map', 'requestId': 'save-1'}
     assert validate_command(command) == command
