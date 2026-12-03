@@ -123,6 +123,7 @@ private:
   bool alignment_pose_valid_{false};
   bool current_armed_{false};
   bool current_ps4_status_known_{false};
+  bool manual_clearance_ready_{false};
   bool button_motion_active_{false};
   double button_forward_{0.0};
   double button_strafe_{0.0};
@@ -135,6 +136,7 @@ private:
   QLabel * offline_preview_label_{};
   QLabel * control_source_status_label_{};
   QLabel * ps4_status_label_{};
+  QLabel * manual_clearance_status_label_{};
   QLabel * speed_label_{};
   QLabel * diagnostics_label_{};
   QLabel * state_label_{};
@@ -174,6 +176,7 @@ private:
   QDoubleSpinBox * pose_x_{};
   QDoubleSpinBox * pose_y_{};
   QDoubleSpinBox * pose_yaw_{};
+  QDoubleSpinBox * manual_clearance_spin_{};
   QDoubleSpinBox * sigma_x_{};
   QDoubleSpinBox * sigma_y_{};
   QDoubleSpinBox * sigma_yaw_{};

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from threading import Lock
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -197,3 +198,101 @@ def test_gateway_waits_for_exact_scan_transform_with_bounded_timeout():
     assert node._lidar == [{'x': 2.0, 'y': 2.0}]
     assert 'scan' in node._last_seen
     assert node._last_scan_rejection is None
+
+
+def test_gateway_does_not_refresh_manual_guard_from_a_delayed_scan():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('slam_toolbox.srv')
+    from builtin_interfaces.msg import Time as RosTime
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+    from vehicle_dashboard_gateway.manual_clearance import ManualClearanceGuard
+
+    class TransformBuffer:
+        def lookup_transform(self, target, source, stamp, timeout):
+            assert source == 'lidar_link'
+            if target == 'map':
+                assert timeout.nanoseconds >= 1_000_000_000
+            else:
+                assert target == 'base_footprint'
+                assert timeout.nanoseconds == 0
+            return _transform(0.0, 0.0, 0.0)
+
+    now_mono = time.monotonic()
+    guard = ManualClearanceGuard(0.293, 0.181)
+    assert guard.update_scan(((2.0, 0.0),), now_mono, transform_valid=True)
+    assert guard.set_clearance(
+        0.60, mode='manual', control_source='rviz', owns_lease=True, now=now_mono,
+    ) is None
+    clock = SimpleNamespace(
+        now=lambda: SimpleNamespace(nanoseconds=8_300_000_000),
+    )
+    node = SimpleNamespace(
+        _lock=Lock(), _last_seen={}, _lidar=[], _manual_clearance=guard,
+        _last_scan_rejection=None, _scan_receipt=0, _scan_stamp_ns=None,
+        _map_extend_pending=None, _max_lidar_points=1000,
+        _tf_buffer=TransformBuffer(), get_clock=lambda: clock,
+    )
+    node._discard_scan = DashboardGateway._discard_scan.__get__(node)
+    node._on_scan = DashboardGateway._on_scan.__get__(node)
+    scan = SimpleNamespace(
+        header=SimpleNamespace(
+            frame_id='lidar_link', stamp=RosTime(sec=7, nanosec=700_000_000),
+        ),
+        scan_time=0.2, time_increment=0.0, angle_min=0.0,
+        angle_increment=0.1, range_min=0.05, range_max=6.0, ranges=[1.0],
+    )
+
+    node._on_scan(scan)
+
+    state = guard.snapshot(time.monotonic())
+    assert not state['ready']
+    assert state['selected_m'] == pytest.approx(0.40)
+    assert state['blocked']
+    assert guard.take_command_reset_required()
+
+
+def test_gateway_manual_clearance_uses_full_scan_when_map_points_are_downsampled():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('slam_toolbox.srv')
+    from builtin_interfaces.msg import Time as RosTime
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+    from vehicle_dashboard_gateway.manual_clearance import ManualClearanceGuard
+
+    class TransformBuffer:
+        def lookup_transform(self, target, source, stamp, timeout):
+            assert source == 'lidar_link'
+            if target == 'map':
+                assert timeout.nanoseconds >= 1_000_000_000
+                return _transform(1.0, 2.0, 0.0)
+            assert target == 'base_footprint'
+            assert timeout.nanoseconds == 0
+            return _transform(0.19, 0.0, 0.0)
+
+    guard = ManualClearanceGuard(0.293, 0.181)
+    now_mono = time.monotonic()
+    assert guard.update_scan(((2.0, 0.0),), now_mono, transform_valid=True)
+    assert guard.set_clearance(
+        0.60, mode='manual', control_source='rviz', owns_lease=True, now=now_mono,
+    ) is None
+    clock = SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=8_300_000_000))
+    node = SimpleNamespace(
+        _lock=Lock(), _last_seen={}, _lidar=[], _manual_clearance=guard,
+        _last_scan_rejection=None, _scan_receipt=0, _scan_stamp_ns=None,
+        _map_extend_pending=None, _max_lidar_points=1,
+        _tf_buffer=TransformBuffer(), get_clock=lambda: clock,
+    )
+    node._discard_scan = DashboardGateway._discard_scan.__get__(node)
+    node._on_scan = DashboardGateway._on_scan.__get__(node)
+    scan = SimpleNamespace(
+        header=SimpleNamespace(
+            frame_id='lidar_link', stamp=RosTime(sec=8, nanosec=200_000_000),
+        ),
+        scan_time=0.2, time_increment=0.0, angle_min=0.0,
+        angle_increment=0.01, range_min=0.05, range_max=6.0,
+        ranges=[2.0, 0.45],
+    )
+
+    node._on_scan(scan)
+
+    assert len(node._lidar) == 1  # Dashboard display obeys max_lidar_points.
+    assert guard.apply((0.10, 0.0, 0.0), time.monotonic()) == (0.0, 0.0, 0.0)

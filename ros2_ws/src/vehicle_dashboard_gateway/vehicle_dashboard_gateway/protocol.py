@@ -8,6 +8,7 @@ from typing import Any
 import uuid
 
 from .transforms import clamp_teleop
+from .manual_clearance import BASELINE_CLEARANCE_M, MAX_MANUAL_CLEARANCE_M
 
 
 MAX_MESSAGE_BYTES = 65_536
@@ -36,7 +37,10 @@ def _exact_keys(message: dict[str, Any], required: set[str]) -> None:
 def _finite(value: Any, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ProtocolError(f'{name} must be a number')
-    converted = float(value)
+    try:
+        converted = float(value)
+    except OverflowError as exc:
+        raise ProtocolError(f'{name} must be finite') from exc
     if not math.isfinite(converted):
         raise ProtocolError(f'{name} must be finite')
     return converted
@@ -73,6 +77,13 @@ def validate_command(message: Any) -> dict[str, Any]:
         if not isinstance(source, str) or source not in {'rviz', 'ps4'}:
             raise ProtocolError('source must be rviz or ps4')
         return {'type': kind, 'requestId': request_id, 'source': source}
+
+    if kind == 'set_manual_clearance':
+        _exact_keys(message, {'type', 'requestId', 'clearance_m'})
+        clearance = _finite(message['clearance_m'], 'clearance_m')
+        if not BASELINE_CLEARANCE_M <= clearance <= MAX_MANUAL_CLEARANCE_M:
+            raise ProtocolError('clearance_m must be between 0.40 and 0.60 m')
+        return {'type': kind, 'requestId': request_id, 'clearance_m': clearance}
 
     if kind == 'load_map':
         _exact_keys(message, {'type', 'requestId', 'name'})

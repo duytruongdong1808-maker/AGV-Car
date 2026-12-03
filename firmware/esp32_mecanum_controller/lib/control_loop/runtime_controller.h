@@ -180,6 +180,15 @@ private:
         const bool cross_edge = cross_live && sample.gamepad.cross && cross_released_;
         // A held button on connection/lock engagement is not a press edge.
         cross_released_ = cross_live && !sample.gamepad.cross;
+        if (remote_.status().selected_source == ControlSource::Ps4 && !scan_fresh &&
+            health_.ps4_connected && sample.gamepad.active()) {
+            ps4_scan_recovery_pending_ = true;
+            ps4_scan_stop_packet_us_ = sample.gamepad_packet_us;
+        } else if (ps4_scan_recovery_pending_ && scan_fresh && health_.ps4_connected &&
+                   sample.gamepad_packet_us != ps4_scan_stop_packet_us_ &&
+                   !sample.gamepad.active() && !sample.gamepad.cross) {
+            ps4_scan_recovery_pending_ = false;
+        }
         battery_.update(sample.battery_v, now_ms);
         remote_.update(input.remote, now_ms, outputs_safe() && calibration_ready_,
                        latest_.ps4_active, now_ms - (now_us - sample.gamepad_packet_us) / 1000,
@@ -214,7 +223,7 @@ private:
                               scan_fresh &&
                               remote_.status().selected_source == ControlSource::Ps4 &&
                               !force_stop && !ps4_recovery_pending_ &&
-                              !ps4_source_recovery_pending_ &&
+                              !ps4_source_recovery_pending_ && !ps4_scan_recovery_pending_ &&
                               !remote_.status().auto_locked;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
@@ -310,8 +319,8 @@ private:
         return false;
     }
 
-    // Remote motion needs fresh LiDAR. PS4 remains the Manual recovery path
-    // when LiDAR is stale; fresh commands use the same directional guard.
+    // Remote motion uses the directional guard below. Direct PS4 Manual motion
+    // is also blocked earlier unless its LiDAR scan is fresh.
     void guard_proximity(const proximity::Scan* scan, uint32_t now_us, uint64_t now_ms) {
         if (remote_.status().motion_enabled &&
             proximity_guard_holds(scan, now_us, now_ms, remote_.target())) {
@@ -435,7 +444,9 @@ private:
     uint64_t last_proximity_scan_seen_ms_ = 0;
     bool ps4_recovery_pending_ = false;
     bool ps4_source_recovery_pending_ = false;
+    bool ps4_scan_recovery_pending_ = false;
     uint32_t ps4_stop_packet_us_ = 0;
+    uint32_t ps4_scan_stop_packet_us_ = 0;
     bool suppress_conveyor_ = false;
     bool cross_released_ = false;
     const bool calibration_ready_;

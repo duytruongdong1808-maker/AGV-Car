@@ -130,10 +130,21 @@ OperatorPanel::OperatorPanel(QWidget * parent)
   control_source_status_label_ = new QLabel(
     QStringLiteral("Selected: Unavailable · Actual: Unavailable"), drive);
   ps4_status_label_ = new QLabel(QStringLiteral("PS4: Unavailable"), drive);
+  manual_clearance_spin_ = makeNumber(drive, 0.40, 0.60);
+  manual_clearance_spin_->setDecimals(2);
+  manual_clearance_spin_->setSingleStep(0.05);
+  manual_clearance_spin_->setSuffix(QStringLiteral(" m"));
+  manual_clearance_status_label_ = new QLabel(
+    QStringLiteral("Onboard baseline guard active · RViz Manual supplement 0.40 m."), drive);
+  manual_clearance_status_label_->setWordWrap(true);
   source_row->addWidget(control_source_combo_);
   source_row->addWidget(control_source_status_label_, 1);
   drive_layout->addLayout(source_row);
   drive_layout->addWidget(ps4_status_label_);
+  auto * clearance_form = new QFormLayout();
+  clearance_form->addRow(QStringLiteral("RViz Manual minimum clearance"), manual_clearance_spin_);
+  drive_layout->addLayout(clearance_form);
+  drive_layout->addWidget(manual_clearance_status_label_);
   auto * drive_mode_buttons = new QHBoxLayout();
   manual_button_ = makeButton(QStringLiteral("Manual"), drive);
   auto_button_ = makeButton(QStringLiteral("Auto"), drive);
@@ -312,6 +323,18 @@ OperatorPanel::OperatorPanel(QWidget * parent)
         return;
       }
       sendCommand(QJsonObject{{"type", "set_control_source"}, {"source", source}});
+    });
+  connect(manual_clearance_spin_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+    this, [this](double clearance_m) {
+      if (read_only_ || current_mode_ != QStringLiteral("robot") ||
+        current_drive_mode_ != QStringLiteral("manual") ||
+        current_control_source_ != QStringLiteral("rviz") || !current_armed_ ||
+        !manual_clearance_ready_)
+      {
+        return;
+      }
+      sendCommand(QJsonObject{
+        {"type", "set_manual_clearance"}, {"clearance_m", clearance_m}});
     });
   connect(lidar_start_button_, &QPushButton::clicked, this, [this]() {
     sendCommand(QJsonObject{{"type", "lidar_motor"}, {"action", "start"}});
@@ -859,6 +882,30 @@ void OperatorPanel::updateState(const QString & json)
   const auto offline_preview = state.value(QStringLiteral("offline_preview")).toBool();
   offline_preview_label_->setVisible(offline_preview);
   const auto control_source = state.value(QStringLiteral("control_source")).toObject();
+  const auto manual_clearance = state.value(QStringLiteral("manual_clearance")).toObject();
+  const auto selected_clearance = manual_clearance.value(QStringLiteral("selected_m"));
+  const auto baseline_clearance = manual_clearance.value(QStringLiteral("baseline_m"));
+  const auto supplemental_active = manual_clearance.value(
+    QStringLiteral("supplemental_active")).toBool();
+  manual_clearance_ready_ = manual_clearance.value(QStringLiteral("ready")).toBool();
+  const auto clearance_reason = manual_clearance.value(QStringLiteral("reason")).toString(
+    QStringLiteral("clearance status unavailable"));
+  if (selected_clearance.isDouble()) {
+    const QSignalBlocker blocker(manual_clearance_spin_);
+    manual_clearance_spin_->setValue(selected_clearance.toDouble());
+  }
+  const auto selected_clearance_text = selected_clearance.isDouble()
+    ? QStringLiteral("%1 m").arg(selected_clearance.toDouble(), 0, 'f', 2)
+    : QStringLiteral("Unavailable");
+  const auto baseline_clearance_text = baseline_clearance.isDouble()
+    ? QStringLiteral("%1 m").arg(baseline_clearance.toDouble(), 0, 'f', 2)
+    : QStringLiteral("0.40 m");
+  manual_clearance_status_label_->setText(QStringLiteral(
+    "Onboard guard baseline %1 · RViz supplement %2 (%3) · scan/TF %4 · %5")
+    .arg(baseline_clearance_text, selected_clearance_text,
+      supplemental_active ? QStringLiteral("active") : QStringLiteral("baseline only"),
+      manual_clearance_ready_ ? QStringLiteral("fresh") : QStringLiteral("unavailable"),
+      clearance_reason));
   const auto selected_source = control_source.value(QStringLiteral("selected")).toString(
     QStringLiteral("unavailable"));
   current_control_source_ = control_source.value(QStringLiteral("actual")).toString(
@@ -1012,6 +1059,8 @@ void OperatorPanel::updateState(const QString & json)
     .arg(connection, rtt, loss, scan_frequency, odometry, ros, safety,
       command_result, hardware_text));
   const auto robot = current_mode_ == QStringLiteral("robot");
+  manual_clearance_spin_->setVisible(robot);
+  manual_clearance_status_label_->setVisible(robot);
   arm_button_->setVisible(robot || offline_preview);
   disarm_button_->setVisible(robot || offline_preview);
   lidar_start_button_->setVisible(robot || offline_preview);
@@ -1283,6 +1332,10 @@ void OperatorPanel::refreshSourceControls()
     }
   }
   speed_slider_->setEnabled(motion_enabled);
+  manual_clearance_spin_->setEnabled(
+    !read_only_ && current_mode_ == QStringLiteral("robot") &&
+    current_drive_mode_ == QStringLiteral("manual") && source_is_rviz &&
+    current_armed_ && manual_clearance_ready_);
 }
 
 void OperatorPanel::refreshMapControls()

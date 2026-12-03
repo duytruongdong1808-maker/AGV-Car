@@ -19,16 +19,13 @@ def mask_footprint(
     half_length: float, half_width: float, mirror_scan: bool = False,
     mirror_scan_left_right: bool = False,
 ) -> list[float]:
-    """Return ranges with every finite return inside the base_link box set to NaN."""
+    """Mask self returns using published angles; scan_node has already reflected ranges."""
     output = []
     for index, distance in enumerate(ranges):
         if math.isfinite(distance):
             angle = angle_min + index * angle_increment
-            # Recover the input ray angle so the mask follows the mirrored scan.
-            if mirror_scan_left_right:
-                angle = -angle
-            if mirror_scan:
-                angle = math.pi - angle
+            # Keep the compatibility flags in this API, but do not invert them:
+            # scan_node has already reordered the input into the published frame.
             angle += lidar_yaw
             x = lidar_x + distance * math.cos(angle)
             y = lidar_y + distance * math.sin(angle)

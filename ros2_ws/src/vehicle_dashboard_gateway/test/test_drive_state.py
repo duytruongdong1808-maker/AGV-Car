@@ -3,11 +3,14 @@
 from concurrent.futures import Future
 import json
 from threading import Lock
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from vehicle_dashboard_gateway.drive_state import DriveStateCache
+from vehicle_dashboard_gateway.manual_clearance import ManualClearanceGuard
+from vehicle_dashboard_gateway.operator_session import OperatorSession
 from vehicle_dashboard_gateway.safety import ROBOT_ROS_MAX_AGE, RosFreshnessGate, TeleopSafety
 
 
@@ -50,6 +53,12 @@ def test_drive_state_web_message_uses_contract_and_expires():
     assert cache.update(json.dumps(unlinked), 6)
     assert not cache.linked
     assert cache.message(6)['payload'] == dict(unlinked, returning_home=False, home=None)
+
+
+@pytest.mark.parametrize('control_source', [[], {}])
+def test_drive_state_rejects_non_string_control_source_without_raising(control_source):
+    cache = DriveStateCache()
+    assert not cache.update(json.dumps(dict(STATE, control_source=control_source)), 4.0)
 
 
 def test_robot_and_simulation_require_different_drive_inputs():
@@ -127,6 +136,84 @@ def gateway():
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node
+
+
+def test_rviz_operator_command_sets_and_publishes_manual_clearance_state(gateway):
+    from collections import deque
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+
+    gateway._manual_clearance = ManualClearanceGuard(0.293, 0.181)
+    gateway._operator_sessions = OperatorSession()
+    gateway._commands = deque()
+    gateway._source_switch = None
+    gateway._map = {'width': 1, 'height': 1, 'data': [0]}
+    gateway._map_revision = 0
+    gateway._lidar = []
+    gateway._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
+    gateway._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
+    gateway._controller_active = False
+    gateway._localization_active = False
+    gateway._navigation = SimpleNamespace(snapshot=lambda: {})
+    gateway._mission = SimpleNamespace(snapshot=lambda: {})
+    gateway._exploration = SimpleNamespace(
+        can_start=False, snapshot=lambda **_kwargs: {},
+    )
+    gateway._hardware_status = SimpleNamespace(message=lambda _now: {'payload': None})
+    gateway._last_source_switch_result = {'status': 'confirmed', 'reason': ''}
+    gateway._publish_operator_reply = lambda *_args: None
+    for name in (
+        '_on_operator_command', '_submit_operator_command', '_set_manual_clearance',
+        '_control_source_snapshot', 'snapshot',
+    ):
+        setattr(gateway, name, getattr(DashboardGateway, name).__get__(gateway))
+    gateway.dispatch = DashboardGateway.dispatch.__get__(gateway)
+
+    now = time.monotonic()
+    assert gateway._drive_state.update(
+        json.dumps(dict(STATE, armed=True, control_source='rviz')), now,
+    )
+    assert gateway._manual_clearance.update_scan(
+        ((2.0, 0.0),), now, transform_valid=True,
+    )
+    owner_id = 'rviz-test'
+    lease_id = gateway._operator_sessions.claim(owner_id)['lease_id']
+    request = SimpleNamespace(
+        client_id=owner_id, lease_id=lease_id,
+        command_json=json.dumps({
+            'type': 'set_manual_clearance', 'requestId': 'clearance-1',
+            'clearance_m': 0.60,
+        }),
+    )
+    response = SimpleNamespace(accepted=False, reason='')
+    gateway._on_operator_command(request, response)
+    assert response.accepted
+
+    command, completion = gateway._commands.popleft()
+    assert command['_operator_client_id'] == owner_id
+    assert command['_operator_lease_id'] == lease_id
+    result = gateway._handle_command(command, completion)
+    assert result == {}
+    completion.set_result(result)
+    assert gateway.snapshot()['manual_clearance']['selected_m'] == pytest.approx(0.60)
+
+    request.command_json = json.dumps({
+        'type': 'set_manual_clearance', 'requestId': 'clearance-2',
+        'clearance_m': 0.55,
+    })
+    queued_response = SimpleNamespace(accepted=False, reason='')
+    gateway._on_operator_command(request, queued_response)
+    assert queued_response.accepted
+    assert gateway._operator_sessions.begin_release(owner_id, lease_id)
+    queued_command, queued_completion = gateway._commands.popleft()
+    queued_result = gateway._handle_command(queued_command, queued_completion)
+    assert 'lease expired' in queued_result['error']
+    queued_completion.set_result(queued_result)
+    assert gateway._manual_clearance.snapshot(time.monotonic())['selected_m'] == pytest.approx(0.60)
+
+    gateway._completed_future = DashboardGateway._completed_future
+    gateway._dispatch_dashboard = DashboardGateway._dispatch_dashboard.__get__(gateway)
+    web_result = gateway._dispatch_dashboard(command, owner_id, lease_id)
+    assert 'RViz control panel' in web_result.result()['error']
 
 
 def test_own_auto_return_telemetry_does_not_cancel_pending_request(gateway):

@@ -36,12 +36,12 @@ def test_front_obstacle_outside_box_kept_and_inside_masked():
     assert output[0] == 0.12 and math.isnan(output[1])
 
 
-def test_front_back_mirror_moves_the_footprint_mask_with_the_scan():
+def test_front_back_mirror_mask_uses_published_ray_direction():
     ranges = [5.0] * 360
     ranges[0] = ranges[180] = 0.30
     output = mask_footprint(ranges, 0.0, STEP, **BOX, mirror_scan=True)
-    assert math.isnan(output[0])
-    assert output[180] == pytest.approx(0.30)
+    assert output[0] == pytest.approx(0.30)  # published 0 deg: x = 0.49 m, outside
+    assert math.isnan(output[180])  # published 180 deg: x = -0.11 m, self return
 
 
 def test_left_right_mirror_moves_the_mask_to_the_opposite_side():
@@ -49,8 +49,8 @@ def test_left_right_mirror_moves_the_mask_to_the_opposite_side():
     ranges = [5.0] * 360
     ranges[90] = ranges[270] = 0.20
     output = mask_footprint(ranges, 0.0, STEP, **box, mirror_scan_left_right=True)
-    assert math.isnan(output[90])
-    assert output[270] == pytest.approx(0.20)
+    assert output[90] == pytest.approx(0.20)  # published left ray is outside
+    assert math.isnan(output[270])  # published right ray returns inside the footprint
 
 
 def test_non_finite_values_pass_through_unchanged():
@@ -96,7 +96,10 @@ def test_parameters_come_from_robot_profiles(profile, lidar_x, lidar_yaw):
 
 def test_mirrored_scan_mask_uses_published_ray_direction():
     ranges = [5.0] * 360
-    ranges[0] = ranges[180] = 0.30
-    output = mask_footprint(ranges, 0.0, STEP, **BOX, mirror_scan=True)
-    assert output[0] == pytest.approx(0.30)
-    assert math.isnan(output[180])
+    ranges[0] = 0.30
+    ranges[180] = 0.12
+    published = mask_footprint(ranges, 0.0, STEP, **BOX)
+    compatible = mask_footprint(ranges, 0.0, STEP, **BOX, mirror_scan=True)
+    assert compatible == published
+    assert published[0] == pytest.approx(0.30)
+    assert math.isnan(published[180])

@@ -143,7 +143,7 @@ Visualization Manager:
   Global Options:
     Background Color: 14; 22; 29
     Fixed Frame: map
-    Frame Rate: 30
+    Frame Rate: 24
   Name: root
   Tools:
     - Class: rviz_default_plugins/MoveCamera

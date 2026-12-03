@@ -54,6 +54,8 @@ from .map_catalog import (
 )
 from .mission_manager import MissionManager
 from .lidar_motor import LidarMotorLink
+from .manual_clearance import BASELINE_CLEARANCE_M, MAX_MANUAL_CLEARANCE_M, SCAN_FRESHNESS_S
+from .manual_clearance import ManualClearanceGuard, transform_scan_points
 from .navigation import NavigationLifecycle
 from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
@@ -61,7 +63,7 @@ from .safety import lidar_motor_stop_error, unlinked_drive_is_stationary
 from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .security import load_json_object
-from .transforms import try_laser_scan_to_points
+from .transforms import downsample_points, try_laser_scan_to_points
 from .protocol import ProtocolError, validate_command
 from .runtime_mode import RuntimeModeSupervisor
 from .web_server import DashboardWebServer
@@ -184,6 +186,11 @@ class DashboardGateway(Node):
         self._explore_start_footprint = (
             float(start_half_length), float(start_half_width),
         )
+        self._manual_clearance = None
+        if self._mode == 'robot' and all(
+            math.isfinite(value) and value > 0.0 for value in self._explore_start_footprint
+        ):
+            self._manual_clearance = ManualClearanceGuard(*self._explore_start_footprint)
         if self._explore_enabled and (
             not all(math.isfinite(value) and value > 0.0
                     for value in self._explore_start_footprint)
@@ -531,6 +538,12 @@ class DashboardGateway(Node):
             return False, 'operator lease is missing, expired, or replaced', None
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
+        if command['type'] == 'set_manual_clearance':
+            command = dict(
+                command,
+                _operator_client_id=client_id,
+                _operator_lease_id=lease_id,
+            )
         return True, '', self.dispatch(command)
 
     def _connect_dashboard(self, client_id: str) -> str:
@@ -550,6 +563,10 @@ class DashboardGateway(Node):
         lease_id: str,
     ) -> Future[dict[str, Any]]:
         kind = command['type']
+        if kind == 'set_manual_clearance':
+            return self._completed_future({
+                'error': 'manual clearance can only be changed from the RViz control panel',
+            })
         if kind == 'claim_operator':
             result = self._claim_operator(client_id)
             if result['granted']:
@@ -603,6 +620,11 @@ class DashboardGateway(Node):
         if command['type'] in {'claim_operator', 'release_operator'}:
             response.accepted = False
             response.reason = 'use the dedicated operator lease service'
+            return response
+        if (command['type'] == 'set_manual_clearance'
+                and not request.client_id.startswith('rviz-')):
+            response.accepted = False
+            response.reason = 'manual clearance can only be changed from the RViz control panel'
             return response
         accepted, reason, queued = self._submit_operator_command(
             command, request.client_id, request.lease_id,
@@ -661,6 +683,11 @@ class DashboardGateway(Node):
         now = time.monotonic()
         expired_owner = self._operator_sessions.expire(now=now)
         state = self._operator_sessions.state(now=now)
+        guard = getattr(self, '_manual_clearance', None)
+        if guard is not None and (
+            expired_owner is not None or state['handoff_pending'] or not state['owner_present']
+        ):
+            guard.reset('operator ownership lost')
         if expired_owner is not None or (
             state['handoff_pending']
             and self._operator_release_completion is None
@@ -768,6 +795,7 @@ class DashboardGateway(Node):
 
     def _on_drive_state(self, message: String) -> None:
         replaced = False
+        sample = None
         with self._lock:
             now = time.monotonic()
             if self._drive_state.update(message.data, now):
@@ -779,6 +807,11 @@ class DashboardGateway(Node):
                     self._last_seen['drive_state'] = now
                 else:
                     self._last_seen.pop('drive_state', None)
+        guard = getattr(self, '_manual_clearance', None)
+        if guard is not None and (
+            sample is None or not sample['armed'] or sample['control_source'] != 'rviz'
+        ):
+            guard.reset('drive disarmed or RViz no longer owns the source')
         if replaced:
             self._change_drive_mode('manual')
         self._reset_drive_mode_if_needed(now)
@@ -795,6 +828,9 @@ class DashboardGateway(Node):
             self._change_drive_mode('manual')
 
     def _change_drive_mode(self, mode: str, *, cancel_operator_only: bool = False) -> None:
+        guard = getattr(self, '_manual_clearance', None)
+        if guard is not None:
+            guard.reset('Auto mode selected' if mode == 'auto' else 'Manual mode changed')
         if mode == 'manual':
             self._invalidate_mission('mode_change', terminal_state='canceled')
             self._cancel_auto_return_home('Manual mode selected')
@@ -938,11 +974,11 @@ class DashboardGateway(Node):
             message.angle_increment,
             message.range_min,
             message.range_max,
-            max_points=self._max_lidar_points,
         )
         if points is None:
             self._discard_scan('scan contains no usable range points')
             return
+        display_points = downsample_points(points, self._max_lidar_points)
         try:
             transform = self._tf_buffer.lookup_transform(
                 'map',
@@ -950,13 +986,43 @@ class DashboardGateway(Node):
                 Time.from_msg(message.header.stamp),
                 timeout=Duration(seconds=1.0),
             )
-            map_points = apply_ros_transform_2d(points, transform)
+            map_points = apply_ros_transform_2d(display_points, transform)
         except (TransformException, TypeError, ValueError) as exc:
             detail = f'{type(exc).__name__}: {exc}'
             self._discard_scan(
                 'map-to-LiDAR TF lookup failed: ' + detail[:160]
             )
             return
+        manual_guard = getattr(self, '_manual_clearance', None)
+        if manual_guard is not None:
+            try:
+                base_transform = self._tf_buffer.lookup_transform(
+                    'base_footprint',
+                    message.header.frame_id.lstrip('/'),
+                    Time.from_msg(message.header.stamp),
+                    timeout=Duration(seconds=0.0),
+                )
+                base_points = transform_scan_points(points, base_transform)
+            except (TransformException, TypeError, ValueError) as exc:
+                manual_guard.invalidate_scan(
+                    'LiDAR-to-base_footprint TF lookup failed: '
+                    f'{type(exc).__name__}: {exc}'[:160]
+                )
+            else:
+                received_at = time.monotonic()
+                scan_now_ros_ns = self.get_clock().now().nanoseconds
+                acquisition_age_s = (scan_now_ros_ns - stamp_ns) / 1_000_000_000.0
+                if not -0.1 <= acquisition_age_s <= SCAN_FRESHNESS_S:
+                    manual_guard.invalidate_scan(
+                        'scan acquisition timestamp is stale or in the future'
+                    )
+                else:
+                    acquisition_at = received_at - max(0.0, acquisition_age_s)
+                    manual_guard.update_scan(
+                        base_points,
+                        acquisition_at,
+                        transform_valid=True,
+                    )
         with self._lock:
             self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
@@ -980,6 +1046,9 @@ class DashboardGateway(Node):
             self._lidar = []
             self._last_seen.pop('scan', None)
             self._last_scan_rejection = reason
+        manual_guard = getattr(self, '_manual_clearance', None)
+        if manual_guard is not None:
+            manual_guard.invalidate_scan(reason)
 
     def _on_odom(self, message: Odometry) -> None:
         twist = message.twist.twist
@@ -1248,6 +1317,23 @@ class DashboardGateway(Node):
                 ),
                 'operator': self._operator_sessions.state(now=now),
                 'control_source': self._control_source_snapshot(now),
+                'manual_clearance': (
+                    self._manual_clearance.snapshot(now)
+                    if self._manual_clearance is not None else {
+                        'scope': 'rviz_manual_only',
+                        'baseline_m': BASELINE_CLEARANCE_M,
+                        'maximum_m': MAX_MANUAL_CLEARANCE_M,
+                        'selected_m': BASELINE_CLEARANCE_M,
+                        'supplemental_active': False,
+                        'ready': False,
+                        'blocked': False,
+                        'reason': (
+                            'real robot mode is required'
+                            if self._mode != 'robot' else 'robot footprint profile unavailable'
+                        ),
+                        'scan_age_s': None,
+                    }
+                ),
             }
         return payload
 
@@ -1464,7 +1550,7 @@ class DashboardGateway(Node):
             try:
                 if i < last_stop and command['type'] in {
                     'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
-                    'set_drive_mode', 'start_exploration',
+                    'set_drive_mode', 'set_manual_clearance', 'start_exploration',
                 } and (self._mode == 'robot' or command['type'] in {
                     'teleop_heartbeat', 'set_drive_mode', 'start_exploration',
                 }):
@@ -1487,15 +1573,74 @@ class DashboardGateway(Node):
             self._supervise_map_extend(time.monotonic())
         self._supervise_control_source_switch()
 
+        now = time.monotonic()
+        manual_clearance_active = self._prepare_manual_clearance(now)
+
         with self._lock:
             freshness = dict(self._last_seen)
         if self._stop_needed:
             self._request_navigation_stop()
             next_command = (0.0, 0.0, 0.0)
         else:
-            next_command = self._teleop.poll(time.monotonic(), freshness)
+            next_command = self._teleop.poll(now, freshness)
         if next_command is not None:
+            if manual_clearance_active and self._manual_clearance is not None:
+                next_command = self._manual_clearance.apply(next_command, now)
+                if self._manual_clearance.take_command_reset_required():
+                    self._teleop.watchdog.stop(force=True)
+                    next_command = (0.0, 0.0, 0.0)
             self._velocity_publisher.publish(self._twist(next_command))
+
+    def _prepare_manual_clearance(self, now: float) -> bool:
+        guard = getattr(self, '_manual_clearance', None)
+        if guard is None:
+            return False
+        state = guard.snapshot(now)
+        if guard.take_command_reset_required():
+            self._teleop.watchdog.stop(force=True)
+        if self._mode != 'robot' or self.drive_mode != 'manual' or self._stop_needed:
+            guard.reset('Manual RViz clearance is not active')
+            if state['supplemental_active']:
+                self._teleop.watchdog.stop(force=True)
+            return False
+        drive = self._drive_state.message(now)['payload']
+        if (drive is None or not drive['linked'] or not drive['armed']
+                or drive['control_source'] != 'rviz'
+                or getattr(self, '_source_switch', None) is not None):
+            guard.reset('fresh armed RViz drive status is required')
+            if state['supplemental_active']:
+                self._teleop.watchdog.stop(force=True)
+            return False
+        return True
+
+    def _set_manual_clearance(self, command: dict[str, Any]) -> dict[str, Any]:
+        if self._mode != 'robot':
+            return {'error': 'manual clearance is available only on the real robot'}
+        if self._stop_needed:
+            return {'error': 'manual clearance cannot change while a safety stop is pending'}
+        client_id = command.get('_operator_client_id')
+        lease_id = command.get('_operator_lease_id')
+        sessions = getattr(self, '_operator_sessions', None)
+        if (not isinstance(client_id, str) or not isinstance(lease_id, str)
+                or sessions is None or not sessions.authorize(client_id, lease_id)
+                or not sessions.renew(client_id, lease_id)):
+            return {'error': 'operator lease expired before manual clearance was applied'}
+        if self.drive_mode != 'manual' or getattr(self, '_source_switch', None) is not None:
+            return {'error': 'manual clearance requires the stable Manual mode'}
+        guard = getattr(self, '_manual_clearance', None)
+        if guard is None:
+            return {'error': 'manual clearance needs the calibrated robot footprint profile'}
+        now = time.monotonic()
+        drive = self._drive_state.message(now)['payload']
+        if drive is None or not drive['linked'] or not drive['armed']:
+            return {'error': 'manual clearance requires a fresh linked and armed drive'}
+        if drive['control_source'] != 'rviz':
+            return {'error': 'manual clearance applies only while RViz owns motion'}
+        error = guard.set_clearance(
+            command['clearance_m'], mode=self.drive_mode,
+            control_source=drive['control_source'], owns_lease=True, now=now,
+        )
+        return {'error': error} if error is not None else {}
 
     def _handle_command(
         self,
@@ -1503,6 +1648,11 @@ class DashboardGateway(Node):
         completion: Future[dict[str, Any]],
     ) -> dict[str, Any] | None:
         kind = command['type']
+        guard = getattr(self, '_manual_clearance', None)
+        if guard is not None and kind in {
+            'soft_stop', 'drive_disarm', '_operator_release', 'set_control_source',
+        }:
+            guard.reset(f'{kind} cleared supplemental Manual clearance')
         source_switch = getattr(self, '_source_switch', None)
         if source_switch is not None and kind not in {
             'soft_stop', 'drive_disarm', 'lidar_motor', 'set_control_source',
@@ -1510,6 +1660,8 @@ class DashboardGateway(Node):
             return {'error': 'control source switch is pending; motion controls are blocked'}
         if kind == 'set_control_source':
             return self._begin_control_source_switch(command, completion)
+        if kind == 'set_manual_clearance':
+            return self._set_manual_clearance(command)
         if self._mode == 'robot' and kind in {
             'drive_arm', 'navigate_goal', 'return_home', 'start_exploration',
             'set_drive_mode', 'teleop_heartbeat',
@@ -1695,7 +1847,7 @@ class DashboardGateway(Node):
             return None
         if self._stop_needed and kind in {
             'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
-            'start_exploration',
+            'set_manual_clearance', 'start_exploration',
         }:
             return {'error': 'waiting for navigation to stop'}
         if kind == 'teleop_heartbeat':

@@ -180,6 +180,28 @@ def test_drive_mode_requires_mode_and_request_id():
             validate_command(command)
 
 
+@pytest.mark.parametrize('clearance', [0.40, 0.60])
+def test_manual_clearance_protocol_accepts_bounded_meters(clearance):
+    assert validate_command({
+        'type': 'set_manual_clearance', 'requestId': 'clearance-1',
+        'clearance_m': clearance,
+    }) == {
+        'type': 'set_manual_clearance', 'requestId': 'clearance-1',
+        'clearance_m': clearance,
+    }
+
+
+@pytest.mark.parametrize(
+    'clearance', [0.399, 0.601, True, float('nan'), float('inf'), 10 ** 1000],
+)
+def test_manual_clearance_protocol_rejects_invalid_or_weakening_values(clearance):
+    with pytest.raises(ProtocolError):
+        validate_command({
+            'type': 'set_manual_clearance', 'requestId': 'clearance-2',
+            'clearance_m': clearance,
+        })
+
+
 def test_runtime_map_mode_switch_accepts_explicit_mapping_or_localization_target():
     mapping = {
         'type': 'switch_map_mode', 'requestId': 'mode-map', 'mode': 'mapping',

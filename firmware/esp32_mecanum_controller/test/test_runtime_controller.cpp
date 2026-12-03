@@ -813,6 +813,29 @@ TEST_F(RuntimeRemoteTest, StaleScanBlocksPs4ManualMotion) {
     expect_stopped();
 }
 
+TEST_F(RuntimeRemoteTest, HeldPs4InputDoesNotResumeWhenFreshScanReturns) {
+    select_ps4();
+    sample.gamepad.leftY = -100;
+    cycle(100);
+    ASSERT_LT(motors.get_commanded_duty(0), 0);
+
+    scan_absent = true;
+    cycle(700);
+    expect_stopped();
+
+    scan_absent = false;
+    cycle(720);  // A fresh scan alone must not replay the held input.
+    expect_stopped();
+
+    sample.gamepad.leftY = 0;
+    cycle(740);  // Require a fresh neutral report before PS4 can resume.
+    expect_stopped();
+
+    sample.gamepad.leftY = -100;
+    cycle(760);
+    EXPECT_LT(motors.get_commanded_duty(0), 0);
+}
+
 TEST_F(RuntimeRemoteTest, InvalidScanBlocksPs4ManualMotion) {
     select_ps4();
     proximity::Scan invalid{};

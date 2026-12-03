@@ -161,27 +161,28 @@ ESP32 ──HTTP /status──▶ odom_node → /robot/hardware_status (health o
 1. Flash the firmware with `ORC_DRIVE_LINK_SECRET` set; put the same secret on
    the first line of `~/.config/orc_k2/drive_link_secret` in WSL
    (`chmod 600`).
-2. Build the dashboard and the ROS workspace, then on the laptop:
+2. Build the Dashboard and ROS workspace. For a Manual-first RViz session,
+   launch without Nav2 so its readiness gate does not wait for LiDAR before the
+   operator can start it:
 
    ```bash
    ros2 launch vehicle_bringup robot_mapping.launch.py \
-     robot_host:=<robot IP> lidar_xyz:="<x y z>" lidar_rpy:="<r p y>" \
-     static_directory:=/mnt/d/mecanum-autonomous-robot/dashboard/dist \
-     drive:=true nav2:=true explore:=true rviz:=false
+     robot_host:=<robot IP> drive:=true nav2:=false rviz:=true gateway:=true
    ```
 
-   Use the robot's IP on networks without mDNS. `nav2:=true` requires
-   `drive:=true`. Stop the USB radar or any other host using the LiDAR first:
-   the firmware streams scans to one host only.
-3. Open the printed gateway URL. In Mapping mode, select **Map**, start LiDAR,
-   and wait for valid sensor/map status. Manual driving uses W/A/S/D/Q/E or the
-   on-screen pad. Auto Navigation accepts a click-to-goal only after the real
-   robot readiness checks pass. Auto Mapping starts from the Dashboard without
-   a manually selected goal and supports Pause, Resume, Stop, and Save Map.
-   The real-robot launch defaults exploration off; `explore:=true` enables the
-   Dashboard controls but does not start a mission. Run these functions only
-   under the supervised hardware checklist; simulation acceptance is still
-   pending.
+   Use the robot's current IP on networks without mDNS. Stop the USB radar or
+   any other host using the LiDAR first: the firmware streams scans to one host
+   only. With the chassis lifted and a person at the physical cutoff, claim the
+   operator lease, start LiDAR from RViz, and wait for fresh `/scan`, `/map`,
+   and TF before arming or moving. Manual driving uses W/A/S/D/Q/E or the
+   on-screen pad; it does not require Nav2.
+3. For Auto Navigation or Auto Mapping, relaunch with `nav2:=true`. The Nav2
+   readiness gate waits for scan/map/TF, so start LiDAR from the visible RViz
+   panel while it waits. Keep Manual selected until the readiness checks pass.
+   `explore:=true` enables the Dashboard's exploration controls but does not
+   start a mission. Run these functions only under the supervised hardware
+   checklist; see
+   [`docs/hardware/2026-12-04-wifi-controller-lab.md`](docs/hardware/2026-12-04-wifi-controller-lab.md).
 
 Safety is enforced on the ESP32: it boots disarmed, arms only after a fresh
 zero command with no PS4 activity, stops after 200 ms and disarms after 1 s

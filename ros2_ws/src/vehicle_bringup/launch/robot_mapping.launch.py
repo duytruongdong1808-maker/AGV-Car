@@ -325,7 +325,9 @@ def generate_launch_description():
         DeclareLaunchArgument('map', default_value='',
                               description='Saved map YAML when slam:=false'),
         DeclareLaunchArgument('readiness_timeout', default_value='0',
-                              description='Nav2 readiness timeout in seconds; 0 waits indefinitely'),
+                              description=(
+                                  'Nav2 readiness timeout in seconds; 0 waits indefinitely'
+                              )),
         DeclareLaunchArgument('telemetry_url', default_value='',
                               description='HTTP odometry source, e.g. http://ROBOT_IP/status'),
         DeclareLaunchArgument('secret_file', default_value='~/.config/orc_k2/drive_link_secret'),

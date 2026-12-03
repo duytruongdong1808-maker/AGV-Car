@@ -36,6 +36,7 @@ class DriveStateCache:
                 or type(sample['armed']) is not bool
                 or type(sample['motion_enabled']) is not bool
                 or type(sample['auto_locked']) is not bool
+                or not isinstance(sample['control_source'], str)
                 or sample['control_source'] not in {'unavailable', 'rviz', 'ps4'}
                 or not isinstance(sample['stop_reason'], str)
                 or type(sample['loss']) not in (int, float)
