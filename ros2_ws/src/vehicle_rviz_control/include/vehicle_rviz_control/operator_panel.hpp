@@ -9,7 +9,7 @@
 #include <vehicle_operator_interfaces/srv/claim_operator.hpp>
 #include <vehicle_operator_interfaces/srv/renew_operator.hpp>
 #include <vehicle_operator_interfaces/srv/operator_command.hpp>
-class QLabel; class QComboBox; class QPushButton; class QTimer;
+class QLabel; class QComboBox; class QPushButton; class QSpinBox; class QTimer;
 namespace vehicle_rviz_control {
 class OperatorPanel final : public rviz_common::Panel {
   Q_OBJECT
@@ -18,6 +18,7 @@ public:
   void onInitialize() override;
 private Q_SLOTS:
   void updateState(const QString & json);
+  void updateExtraBuffer(const QString & json);
   void updateReply(const QString & json);
   void updateMapManager(const QString & json);
   void updateAlignmentPose(const QString & json);
@@ -25,6 +26,7 @@ private Q_SLOTS:
   void onRenew();
 Q_SIGNALS:
   void stateMessage(const QString & json);
+  void extraBufferMessage(const QString & json);
   void replyMessage(const QString & json);
   void mapManagerMessage(const QString & json);
   void alignmentPoseMessage(const QString & json);
@@ -32,6 +34,8 @@ Q_SIGNALS:
 private:
   void sendCommand(QJsonObject command);
   void setStatus(const QString & text);
+  void submitExtraBuffer(bool enabled, int cm);
+  void clearExtraBuffer();
   rclcpp::Node::SharedPtr node_;
   rclcpp::Client<vehicle_operator_interfaces::srv::ClaimOperator>::SharedPtr claim_client_;
   rclcpp::Client<vehicle_operator_interfaces::srv::RenewOperator>::SharedPtr renew_client_;
@@ -46,6 +50,13 @@ private:
   double alignment_x_{0.0}, alignment_y_{0.0}, alignment_yaw_{0.0};
   QLabel * state_label_{}, * status_label_{}, * diagnostics_label_{}, * map_preview_label_{}, * offline_preview_label_{};
   QComboBox * saved_map_combo_{};
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr extra_buffer_subscriber_;
+  QLabel * extra_buffer_label_{};
+  QPushButton * extra_buffer_toggle_{}, * extra_buffer_apply_{};
+  QSpinBox * extra_buffer_cm_{};
+  QTimer * extra_buffer_timer_{};
+  bool extra_buffer_enabled_{false};
+  int confirmed_extra_buffer_cm_{-1};
   QTimer * renew_timer_{};
 };
 }

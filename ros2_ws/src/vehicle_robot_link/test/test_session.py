@@ -490,3 +490,27 @@ def test_odom_required_sets_flag_bit_1_only_while_armed_and_combines_with_auto(r
     robot.link.set_odom_required(False)
     robot.link.tick()
     assert robot.read(Kind.CMD).payload[12] == 0
+
+
+def test_extra_buffer_uses_firmware_confirmation_and_expires(robot):
+    """A write cannot advertise a new setting until the firmware reports it."""
+    robot.start()
+    robot.state()
+    robot.link.tick()
+    assert robot.link.extra_buffer_status() is None
+    assert robot.link.request_extra_buffer_status()
+    assert robot.read(Kind.GET_BUFFER).payload == b''
+    robot.seq += 1
+    robot.send(Kind.BUFFER_STATE, robot.seq, bytes((0, 10)))
+    robot.link.tick()
+    assert robot.link.extra_buffer_status() == {'enabled': False, 'cm': 10}
+    assert not robot.link.set_extra_buffer(True, 21)
+    assert robot.link.set_extra_buffer(True, 15)
+    assert robot.read(Kind.SET_BUFFER).payload == bytes((1, 15))
+    assert robot.link.extra_buffer_status() == {'enabled': False, 'cm': 10}
+    robot.seq += 1
+    robot.send(Kind.BUFFER_STATE, robot.seq, bytes((1, 15)))
+    robot.link.tick()
+    assert robot.link.extra_buffer_status() == {'enabled': True, 'cm': 15}
+    robot.now = 0.8
+    assert robot.link.extra_buffer_status() is None

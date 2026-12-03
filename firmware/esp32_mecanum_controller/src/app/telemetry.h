@@ -35,6 +35,8 @@ struct TelemetrySnapshot {
     Ps4MapResult teleop{};
     RemoteStatus remote{};
     bool ps4_active = false;
+    bool extra_buffer_enabled = false;
+    uint8_t extra_buffer_cm = 10;
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int conveyor_percent = 0;
     OdometryTelemetry odometry{};

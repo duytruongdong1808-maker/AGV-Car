@@ -249,3 +249,13 @@ def test_runtime_localization_switch_rejects_invalid_map_pose_and_identity():
         validate_command({**command, 'x': math.nan})
     with pytest.raises(ProtocolError, match='mode'):
         validate_command({**command, 'mode': 'automatic'})
+
+
+def test_rviz_extra_lidar_buffer_uses_bounded_integer_centimeters():
+    command = {'type': 'set_extra_buffer', 'requestId': 'buffer-1', 'enabled': True, 'cm': 0}
+    assert validate_command(command) == command
+    for invalid in (-1, 21, 1.5, True, '10'):
+        with pytest.raises(ProtocolError):
+            validate_command(dict(command, cm=invalid))
+    with pytest.raises(ProtocolError):
+        validate_command(dict(command, enabled='false'))

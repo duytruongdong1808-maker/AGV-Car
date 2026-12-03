@@ -80,6 +80,9 @@ void DriveLinkService::service() {
             } else if (result == drive_link::Received::Welcome) {
                 send(reply, session_.peer());
                 next_state_ms_ = now + kStatePeriodMs;
+            } else if (result == drive_link::Received::BufferStatusRequested &&
+                       session_.buffer_state(telemetry_.read_snapshot(micros()), reply)) {
+                send(reply, session_.peer());
             }
         }
     }

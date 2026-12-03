@@ -86,6 +86,13 @@ def validate_command(message: Any) -> dict[str, Any]:
         _exact_keys(message, {'type', 'requestId', 'mode'})
         return {'type': kind, 'requestId': request_id, 'mode': mode}
 
+    if kind == 'set_extra_buffer':
+        _exact_keys(message, {'type', 'requestId', 'enabled', 'cm'})
+        enabled, cm = message['enabled'], message['cm']
+        if type(enabled) is not bool or type(cm) is not int or not 0 <= cm <= 20:
+            raise ProtocolError('extra buffer requires boolean enabled and 0–20 integer cm')
+        return {'type': kind, 'requestId': request_id, 'enabled': enabled, 'cm': cm}
+
     if kind == 'set_control_source':
         _exact_keys(message, {'type', 'requestId', 'source'})
         source = message['source']

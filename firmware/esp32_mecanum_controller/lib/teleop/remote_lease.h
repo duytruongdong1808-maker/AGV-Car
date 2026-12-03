@@ -56,6 +56,11 @@ struct RemoteInput {
     RemoteCommand latest{};
     bool set_source = false;
     ControlSource source = ControlSource::Rviz;
+    bool set_buffer = false;
+    bool buffer_enabled = false;
+    uint8_t buffer_cm = 0;
+    uint32_t buffer_session = 0;
+    uint64_t buffer_received_ms = 0;
 };
 
 class RemoteLease {

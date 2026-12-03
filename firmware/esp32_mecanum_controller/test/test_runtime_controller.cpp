@@ -643,6 +643,40 @@ proximity::Scan obstacle_at(float x_m, float y_m, uint32_t at_us, uint32_t seq) 
     return out;
 }
 
+TEST_F(RuntimeRemoteTest, ConfirmedExtraBufferRequiresStationaryDisarmedControl) {
+    box.replace_session(41);
+    cycle(100);
+    cycle(120);
+    ASSERT_TRUE(runtime.snapshot().odometry.valid);
+    box.set_buffer(99, 140, true, 16);
+    cycle(140);
+    EXPECT_FALSE(runtime.snapshot().extra_buffer_enabled);
+    box.set_buffer(41, 160, true, 16);
+    cycle(160);
+    EXPECT_TRUE(runtime.snapshot().extra_buffer_enabled);
+    EXPECT_EQ(runtime.snapshot().extra_buffer_cm, 16);
+    box.set_buffer(41, 50, false, 0);
+    cycle(320);
+    EXPECT_TRUE(runtime.snapshot().extra_buffer_enabled);
+}
+
+TEST_F(RuntimeRemoteTest, TriangleTogglesConfirmedExtraBufferOnlyOncePerPress) {
+    select_ps4(80);
+    cycle(100);
+    ASSERT_TRUE(runtime.snapshot().odometry.valid);
+    sample.gamepad.triangle = true;
+    cycle(110);
+    EXPECT_TRUE(runtime.snapshot().extra_buffer_enabled);
+    cycle(120);
+    EXPECT_TRUE(runtime.snapshot().extra_buffer_enabled);
+    sample.gamepad.triangle = false;
+    cycle(130);
+    sample.gamepad.triangle = true;
+    cycle(140);
+    EXPECT_FALSE(runtime.snapshot().extra_buffer_enabled);
+    expect_stopped();
+}
+
 TEST_F(RuntimeRemoteTest, ProximityHoldsForwardRemoteMotionButStaysArmed) {
     drive();
     const proximity::Scan near = obstacle_ahead(0.15f, 150000);

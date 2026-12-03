@@ -27,6 +27,33 @@ struct Geometry {
     float keep_radius_m = 1.0f;     // farther points cannot matter at 0.35 m/s
 };
 
+// This is additional clearance only, never an enable switch for the guard.
+class ExtraBuffer {
+public:
+    static constexpr uint8_t kMaxCm = 20;
+
+    bool configure(bool enabled, uint8_t centimeters) {
+        if (centimeters > kMaxCm) return false;
+        enabled_ = enabled;
+        centimeters_ = centimeters;
+        return true;
+    }
+
+    void observe_triangle(bool live, bool pressed, bool can_change = true) {
+        if (live && pressed && released_ && can_change) enabled_ = !enabled_;
+        released_ = live && !pressed;
+    }
+
+    bool enabled() const { return enabled_; }
+    uint8_t centimeters() const { return centimeters_; }
+    float meters() const { return enabled_ ? centimeters_ * 0.01f : 0.0f; }
+
+private:
+    bool enabled_ = false;
+    bool released_ = false;
+    uint8_t centimeters_ = 10;
+};
+
 struct Scan {
     static constexpr size_t kMaxPoints = 360;
     uint32_t at_us = 0;
@@ -64,25 +91,29 @@ inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
     return out.count;
 }
 
-inline float stop_distance(float speed_mps, const Geometry& g) {
-    return std::max(g.stop_min_m, g.stop_base_m + speed_mps * g.reaction_s);
+inline float stop_distance(float speed_mps, const Geometry& g,
+                           float extra_m = 0.0f) {
+    const float margin = std::clamp(extra_m, 0.0f, ExtraBuffer::kMaxCm * 0.01f);
+    return std::max(g.stop_min_m, g.stop_base_m + speed_mps * g.reaction_s) + margin;
 }
 
 // True when moving as commanded would enter an obstacle within the stop
 // distance. Motion away from an obstacle is never blocked.
-inline bool blocks(const Scan& scan, const TwistCmd& cmd, const Geometry& g) {
+inline bool blocks(const Scan& scan, const TwistCmd& cmd, const Geometry& g,
+                   float extra_m = 0.0f) {
     const float speed = std::hypot(cmd.vx, cmd.vy);
     const bool translating = speed > 0.005f;
     const bool rotating = std::fabs(cmd.wz) > 0.02f;
     if (!translating && !rotating) return false;
-    const float clearance = stop_distance(speed, g);
+    const float clearance = stop_distance(speed, g, extra_m);
     const float ux = translating ? cmd.vx / speed : 0.0f;
     const float uy = translating ? cmd.vy / speed : 0.0f;
     // Rectangle extent along and across the travel direction.
     const float along_extent = g.half_length_m * std::fabs(ux) + g.half_width_m * std::fabs(uy);
     const float across_extent = g.half_length_m * std::fabs(uy) + g.half_width_m * std::fabs(ux);
     // Circle swept by the corners when turning.
-    const float sweep = std::hypot(g.half_length_m, g.half_width_m) + g.side_margin_m;
+    const float sweep = std::hypot(g.half_length_m, g.half_width_m) + g.side_margin_m +
+                        std::clamp(extra_m, 0.0f, ExtraBuffer::kMaxCm * 0.01f);
     for (uint16_t i = 0; i < scan.count; ++i) {
         const float px = scan.x[i];
         const float py = scan.y[i];

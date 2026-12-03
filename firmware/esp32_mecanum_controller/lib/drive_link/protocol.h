@@ -14,7 +14,8 @@ constexpr size_t kNonceSize = 16;
 // A JOIN must answer the latest CHALLENGE within this window.
 constexpr uint64_t kChallengeMs = 1000;
 enum class Type : uint8_t {
-    Hello = 1, Welcome, Cmd, Arm, Stop, State, Challenge, Join, SetSource
+    Hello = 1, Welcome, Cmd, Arm, Stop, State, Challenge, Join, SetSource,
+    GetBuffer, SetBuffer, BufferState
 };
 
 inline int payload_size(Type type) {
@@ -26,6 +27,9 @@ inline int payload_size(Type type) {
         case Type::Stop: return 0;
         case Type::State: return 44;
         case Type::SetSource: return 1;
+        case Type::GetBuffer: return 0;
+        case Type::SetBuffer:
+        case Type::BufferState: return 2;
         case Type::Challenge:
         case Type::Join: return 2 * kNonceSize;
     }

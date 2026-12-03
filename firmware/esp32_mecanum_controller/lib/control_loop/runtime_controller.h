@@ -200,6 +200,28 @@ private:
         if (cross_edge && remote_.status().selected_source == ControlSource::Ps4) {
             remote_.disarm(RemoteReason::Ps4EStop);
         }
+        const auto odom = odometry_.telemetry();
+        bool no_wheel_output = true;
+        for (int i = 0; i < 4; ++i) {
+            if (motors_.get_commanded_duty(i) != 0.0f) no_wheel_output = false;
+        }
+        const bool stationary = odom.valid && !proximity_command_moving(odom.body_velocity) &&
+            no_wheel_output && !remote_.status().armed && !input.remote.arm &&
+            !input.remote.stop && !input.remote.invalid && !input.remote.replaced;
+        const bool triangle = sample.gamepad.triangle;
+        auto other_input = sample.gamepad;
+        other_input.triangle = false;
+        const bool neutral_except_triangle = !other_input.active();
+        const bool allow_buffer_change = stationary && neutral_except_triangle;
+        if (allow_buffer_change && input.remote.set_buffer && !triangle &&
+            input.remote.buffer_session != 0 &&
+            input.remote.buffer_session == remote_.status().session &&
+            now_ms - input.remote.buffer_received_ms <= 250) {
+            proximity_buffer_.configure(input.remote.buffer_enabled, input.remote.buffer_cm);
+        }
+        proximity_buffer_.observe_triangle(cross_live, triangle, allow_buffer_change);
+        latest_.extra_buffer_enabled = proximity_buffer_.enabled();
+        latest_.extra_buffer_cm = proximity_buffer_.centimeters();
         guard_proximity(input.proximity, now_us, now_ms);
         const bool returned_to_ps4 = previous_source == ControlSource::Rviz &&
             remote_.status().selected_source == ControlSource::Ps4;
@@ -302,7 +324,7 @@ private:
             proximity_clear_scans_ = 0;
             return true;
         }
-        if (proximity::blocks(*scan, command, proximity_geometry_)) {
+        if (proximity::blocks(*scan, command, proximity_geometry_, proximity_buffer_.meters())) {
             proximity_hold_active_ = true;
             proximity_hold_target_ = command;
             proximity_hold_scan_seq_ = scan->seq;
@@ -449,6 +471,7 @@ private:
         orc_robot_config::lidar_offset_x, orc_robot_config::lidar_offset_y,
         orc_robot_config::footprint_half_length, orc_robot_config::footprint_half_width,
         orc_robot_config::lidar_offset_yaw};
+    proximity::ExtraBuffer proximity_buffer_{};
     bool proximity_hold_active_ = false;
     uint32_t proximity_hold_scan_seq_ = 0;
     uint8_t proximity_clear_scans_ = 0;

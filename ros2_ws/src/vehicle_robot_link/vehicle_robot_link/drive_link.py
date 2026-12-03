@@ -32,6 +32,8 @@ WELCOME = Struct('<16sIffHH')
 COMMAND = Struct('<fffB3x')
 STATE = Struct('<IIIBBHffffffHH')
 SOURCE = Struct('<B')
+BUFFER = Struct('<BB')
+MAX_BUFFER_CM = 20
 
 
 class Kind(IntEnum):
@@ -46,6 +48,9 @@ class Kind(IntEnum):
     CHALLENGE = 7
     JOIN = 8
     SET_SOURCE = 9
+    GET_BUFFER = 10
+    SET_BUFFER = 11
+    BUFFER_STATE = 12
 
 
 class ControlSource(IntEnum):
@@ -65,6 +70,9 @@ PAYLOAD_SIZES = {
     Kind.CHALLENGE: 2 * NONCE_SIZE,
     Kind.JOIN: 2 * NONCE_SIZE,
     Kind.SET_SOURCE: SOURCE.size,
+    Kind.GET_BUFFER: 0,
+    Kind.SET_BUFFER: BUFFER.size,
+    Kind.BUFFER_STATE: BUFFER.size,
 }
 
 

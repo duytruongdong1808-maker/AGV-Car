@@ -111,6 +111,32 @@ TEST_F(DriveLink, OlderVersionCommandIsMalformedAndCannotReachTheMailbox) {
     EXPECT_EQ(channel.take().latest.seq, 0u);
 }
 
+TEST_F(DriveLink, ExtraBufferRequestsAreAuthenticatedBoundedAndNotReplayed) {
+    ASSERT_EQ(connect(), Received::Welcome);
+    channel.take();
+    auto query = make(Type::GetBuffer, kSession, 2);
+    EXPECT_EQ(deliver(query, {kPeer.ip, 1}), Received::Dropped);
+    EXPECT_EQ(deliver(query), Received::BufferStatusRequested);
+    EXPECT_EQ(deliver(query), Received::Dropped);
+    Datagram set;
+    set.payload()[0] = 1;
+    set.payload()[1] = 21;
+    set.seal(key, Type::SetBuffer, kSession, 3);
+    EXPECT_EQ(deliver(set), Received::Dropped);
+    EXPECT_FALSE(channel.take().set_buffer);
+    set.payload()[1] = 15;
+    set.seal(key, Type::SetBuffer, kSession, 4);
+    ASSERT_EQ(deliver(set), Received::Command);
+    const auto input = channel.take();
+    EXPECT_TRUE(input.set_buffer);
+    EXPECT_TRUE(input.buffer_enabled);
+    EXPECT_EQ(input.buffer_cm, 15);
+    EXPECT_EQ(input.buffer_session, kSession);
+    EXPECT_FALSE(input.arm);
+    EXPECT_EQ(deliver(set), Received::Dropped);
+    EXPECT_FALSE(channel.take().set_buffer);
+}
+
 TEST_F(DriveLink, WelcomeEchoesNonceAndAdvertisesFirmwareLimits) {
     ASSERT_EQ(connect(), Received::Welcome);
     EXPECT_EQ(session.id(), kSession);

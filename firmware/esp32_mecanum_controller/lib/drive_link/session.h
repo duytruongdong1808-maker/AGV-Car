@@ -2,6 +2,7 @@
 
 #include "app/telemetry.h"
 #include "protocol.h"
+#include "lidar/proximity_guard.h"
 #include "teleop/remote_mailbox.h"
 
 namespace drive_link {
@@ -29,7 +30,9 @@ struct Counters {
     uint32_t accepted_commands = 0;  // CMD, ARM, STOP and source selection
 };
 
-enum class Received { Dropped, Challenge, Welcome, Command, InvalidCommand };
+enum class Received {
+    Dropped, Challenge, Welcome, Command, InvalidCommand, BufferStatusRequested
+};
 
 class Session {
 public:
@@ -123,7 +126,8 @@ public:
         }
 
         if (type != Type::Cmd && type != Type::Arm && type != Type::Stop &&
-            type != Type::SetSource) return malformed();
+            type != Type::SetSource && type != Type::GetBuffer &&
+            type != Type::SetBuffer) return malformed();
         if (id_ == 0 || session != id_ || source.ip != peer_.ip || source.port != peer_.port) {
             ++counters_.wrong_session_or_peer;
             return Received::Dropped;
@@ -131,6 +135,17 @@ public:
         if (seq <= rx_seq_) {
             if (counters_.replay != UINT16_MAX) ++counters_.replay;
             return Received::Dropped;
+        }
+        if (type == Type::GetBuffer) {
+            rx_seq_ = seq;
+            return Received::BufferStatusRequested;
+        }
+        if (type == Type::SetBuffer) {
+            rx_seq_ = seq;
+            if (payload[0] > 1 || payload[1] > proximity::ExtraBuffer::kMaxCm)
+                return malformed();
+            channel.set_buffer(id_, now_ms, payload[0] != 0, payload[1]);
+            return Received::Command;
         }
         Command command{type, id_, seq, now_ms, {}};
         if (type == Type::Cmd) {
@@ -165,6 +180,15 @@ public:
         rx_seq_ = seq;
         ++counters_.accepted_commands;
         return Received::Command;
+    }
+
+    bool buffer_state(const TelemetrySnapshot& snapshot, Datagram& packet) {
+        if (!id_ || snapshot.stale || tx_seq_ == UINT32_MAX) return false;
+        auto* p = packet.payload();
+        p[0] = snapshot.extra_buffer_enabled ? 1 : 0;
+        p[1] = snapshot.extra_buffer_cm;
+        packet.seal(key_, Type::BufferState, id_, ++tx_seq_);
+        return true;
     }
 
     bool state(const TelemetrySnapshot& snapshot, uint64_t now_ms, Datagram& packet) {

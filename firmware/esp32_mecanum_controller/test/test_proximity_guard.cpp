@@ -194,3 +194,46 @@ TEST(ProximityGuard, EmptyScanNeverBlocks) {
 }
 
 }  // namespace
+
+TEST(ProximityGuardExtraBuffer, OptionalMarginOnlyIncreasesExistingClearance) {
+    proximity::ExtraBuffer buffer;
+    const proximity::Geometry geometry{0.200f, 0.0f, 0.273f, 0.161f};
+    EXPECT_EQ(buffer.centimeters(), 10);
+    EXPECT_FALSE(buffer.enabled());
+    EXPECT_FLOAT_EQ(proximity::stop_distance(0.35f, geometry, buffer.meters()), 0.51f);
+    ASSERT_TRUE(buffer.configure(true, 20));
+    EXPECT_NEAR(proximity::stop_distance(0.35f, geometry, buffer.meters()), 0.71f, 1e-5f);
+    EXPECT_FALSE(buffer.configure(false, 21));
+    EXPECT_TRUE(buffer.enabled());
+    EXPECT_EQ(buffer.centimeters(), 20);
+    ASSERT_TRUE(buffer.configure(false, 20));
+    EXPECT_FLOAT_EQ(proximity::stop_distance(0.1f, geometry, buffer.meters()), 0.40f);
+}
+
+TEST(ProximityGuardExtraBuffer, TriangleRequiresReleaseAndDoesNotRepeat) {
+    proximity::ExtraBuffer buffer;
+    buffer.observe_triangle(true, true);
+    EXPECT_FALSE(buffer.enabled());
+    buffer.observe_triangle(true, false);
+    buffer.observe_triangle(true, true);
+    EXPECT_TRUE(buffer.enabled());
+    buffer.observe_triangle(true, true);
+    EXPECT_TRUE(buffer.enabled());
+    buffer.observe_triangle(false, true);
+    buffer.observe_triangle(true, true);
+    EXPECT_TRUE(buffer.enabled());
+    buffer.observe_triangle(true, false);
+    buffer.observe_triangle(true, true);
+    EXPECT_FALSE(buffer.enabled());
+}
+
+TEST(ProximityGuardExtraBuffer, OffRetainsHardStopAndOnStopsEarlier) {
+    const proximity::Geometry geometry{0.200f, 0.0f, 0.273f, 0.161f};
+    const auto close = scan_with_point(0.273f + 0.25f, 0.0f);
+    const auto near = scan_with_point(0.273f + 0.45f, 0.0f);
+    const TwistCmd motion{0.1f, 0.0f, 0.0f};
+    EXPECT_TRUE(proximity::blocks(close, motion, geometry, 0.0f));
+    EXPECT_TRUE(proximity::blocks(close, motion, geometry, -1.0f));
+    EXPECT_FALSE(proximity::blocks(near, motion, geometry, 0.0f));
+    EXPECT_TRUE(proximity::blocks(near, motion, geometry, 0.10f));
+}

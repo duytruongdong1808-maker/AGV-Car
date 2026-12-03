@@ -28,6 +28,7 @@ from rclpy.time import Time
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
+from vehicle_operator_interfaces.srv import SetExtraBuffer
 
 from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
 from .odometry_covariance import planar_covariance
@@ -57,6 +58,7 @@ class DriveBridge(Node):
         self._odometry = self.create_publisher(Odometry, '/odom', 10) if publish_odom else None
         self._tf = TransformBroadcaster(self) if publish_odom else None
         self._status = self.create_publisher(String, '/robot/drive_state', 1)
+        self._buffer_status = self.create_publisher(String, '/robot/drive/extra_buffer_state', 1)
         self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
         self.create_subscription(
             Bool, '/robot/drive/auto', self._on_auto,
@@ -68,6 +70,10 @@ class DriveBridge(Node):
         # A single gateway client orders arm/disarm requests on one DDS writer.
         self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
         self.create_service(SetBool, '/robot/drive/set_control_source', self._set_control_source)
+        self.create_service(
+            SetExtraBuffer, '/robot/drive/set_extra_buffer', self._set_extra_buffer,
+        )
+        self.create_timer(0.25, self._link.request_extra_buffer_status)
         self.create_timer(PERIOD, self._tick)
         self.create_timer(0.1, self._publish_status)
 
@@ -111,6 +117,16 @@ class DriveBridge(Node):
         )
         return response
 
+    def _set_extra_buffer(
+        self, request: SetExtraBuffer.Request, response: SetExtraBuffer.Response,
+    ) -> SetExtraBuffer.Response:
+        response.success = self._link.set_extra_buffer(request.enabled, request.cm)
+        response.message = (
+            'Sent; wait for the confirmed firmware setting'
+            if response.success else 'Extra buffer requires a supported, fresh disarmed drive link'
+        )
+        return response
+
     def _tick(self) -> None:
         sample = self._link.tick()
         if sample is not None and self._odometry is not None:
@@ -118,6 +134,7 @@ class DriveBridge(Node):
 
     def _publish_status(self) -> None:
         self._status.publish(String(data=json.dumps(self._link.status())))
+        self._buffer_status.publish(String(data=json.dumps(self._link.extra_buffer_status())))
 
     def _publish_odometry(self, sample: State) -> None:
         message = Odometry()

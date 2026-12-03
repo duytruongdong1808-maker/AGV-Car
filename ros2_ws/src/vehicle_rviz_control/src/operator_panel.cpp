@@ -11,6 +11,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -30,7 +31,33 @@ OperatorPanel::OperatorPanel(QWidget * parent) : rviz_common::Panel(parent),
   auto * status = new QGroupBox(QStringLiteral("Status"), content); auto * sl = new QVBoxLayout(status);
   state_label_ = new QLabel(QStringLiteral("Robot status unavailable"), status); state_label_->setWordWrap(true);
   status_label_ = new QLabel(QStringLiteral("Ready"), status); status_label_->setWordWrap(true);
-  sl->addWidget(state_label_); sl->addWidget(status_label_); layout->addWidget(status);
+  sl->addWidget(state_label_); sl->addWidget(status_label_);
+  extra_buffer_label_ = new QLabel(status);
+  sl->addWidget(extra_buffer_label_);
+  auto * buffer_row = new QHBoxLayout();
+  extra_buffer_toggle_ = new QPushButton(QStringLiteral("Toggle extra buffer"), status);
+  extra_buffer_apply_ = new QPushButton(QStringLiteral("Apply distance"), status);
+  extra_buffer_cm_ = new QSpinBox(status);
+  extra_buffer_cm_->setRange(0, 20);
+  extra_buffer_cm_->setSuffix(QStringLiteral(" cm"));
+  extra_buffer_cm_->setToolTip(QStringLiteral("Extra distance above the existing stop clearance"));
+  extra_buffer_cm_->setValue(10);
+  buffer_row->addWidget(extra_buffer_toggle_);
+  buffer_row->addWidget(extra_buffer_cm_);
+  buffer_row->addWidget(extra_buffer_apply_);
+  sl->addLayout(buffer_row);
+  extra_buffer_timer_ = new QTimer(this);
+  extra_buffer_timer_->setSingleShot(true);
+  extra_buffer_timer_->setInterval(900);
+  connect(extra_buffer_timer_, &QTimer::timeout, this, &OperatorPanel::clearExtraBuffer);
+  connect(extra_buffer_toggle_, &QPushButton::clicked, this, [this]() {
+    submitExtraBuffer(!extra_buffer_enabled_, confirmed_extra_buffer_cm_);
+  });
+  connect(extra_buffer_apply_, &QPushButton::clicked, this, [this]() {
+    submitExtraBuffer(extra_buffer_enabled_, extra_buffer_cm_->value());
+  });
+  clearExtraBuffer();
+  layout->addWidget(status);
   auto * mapping = new QGroupBox(QStringLiteral("Mapping"), content); auto * ml = new QVBoxLayout(mapping);
   auto add = [this](QVBoxLayout * box, const QString & label, const char * type) {
     auto * button = new QPushButton(label); box->addWidget(button);
@@ -87,6 +114,15 @@ void OperatorPanel::onInitialize()
 
   const auto state_qos = rclcpp::QoS(1).reliable().transient_local();
   QPointer<OperatorPanel> guard(this);
+  extra_buffer_subscriber_ = node_->create_subscription<std_msgs::msg::String>(
+    "/robot/drive/extra_buffer_state", rclcpp::QoS(1),
+    [guard](const std_msgs::msg::String::ConstSharedPtr message) {
+      if (guard) {
+        Q_EMIT guard->extraBufferMessage(QString::fromStdString(message->data));
+      }
+    });
+  connect(this, &OperatorPanel::extraBufferMessage, this, &OperatorPanel::updateExtraBuffer,
+    Qt::QueuedConnection);
   state_subscriber_ = node_->create_subscription<std_msgs::msg::String>(
     "/robot/operator/state", state_qos,
     [guard](const std_msgs::msg::String::ConstSharedPtr message) {
@@ -208,6 +244,45 @@ void OperatorPanel::onRenew()
     QMetaObject::invokeMethod(guard.data(), [guard, renewed, reason]() { if (!guard) return; guard->renew_pending_ = false; if (!renewed) { guard->lease_id_.clear(); guard->setStatus(reason.isEmpty() ? QStringLiteral("Operator lease lost.") : reason); } }, Qt::QueuedConnection);
   });
 }
+void OperatorPanel::submitExtraBuffer(bool enabled, int cm)
+{
+  if (confirmed_extra_buffer_cm_ < 0 || !extra_buffer_timer_->isActive()) {
+    return;
+  }
+  sendCommand(QJsonObject{{"type", "set_extra_buffer"}, {"enabled", enabled}, {"cm", cm}});
+}
+void OperatorPanel::clearExtraBuffer()
+{
+  confirmed_extra_buffer_cm_ = -1;
+  extra_buffer_label_->setText(QStringLiteral("Extra LiDAR buffer: Unavailable"));
+  extra_buffer_toggle_->setText(QStringLiteral("Toggle extra buffer"));
+  extra_buffer_toggle_->setEnabled(false);
+  extra_buffer_apply_->setEnabled(false);
+  extra_buffer_cm_->setEnabled(false);
+}
+void OperatorPanel::updateExtraBuffer(const QString & json)
+{
+  const auto state = QJsonDocument::fromJson(json.toUtf8()).object();
+  const auto enabled = state.value(QStringLiteral("enabled"));
+  const int cm = state.value(QStringLiteral("cm")).toInt(-1);
+  if (!enabled.isBool() || cm < 0 || cm > 20) {
+    clearExtraBuffer();
+    return;
+  }
+  if (confirmed_extra_buffer_cm_ != cm) {
+    extra_buffer_cm_->setValue(cm);
+  }
+  confirmed_extra_buffer_cm_ = cm;
+  extra_buffer_enabled_ = enabled.toBool();
+  extra_buffer_label_->setText(QStringLiteral("Extra LiDAR buffer: %1 (%2 cm configured)")
+    .arg(extra_buffer_enabled_ ? QStringLiteral("On") : QStringLiteral("Off")).arg(cm));
+  extra_buffer_toggle_->setText(
+    extra_buffer_enabled_ ? QStringLiteral("Turn extra buffer off") : QStringLiteral("Turn extra buffer on"));
+  extra_buffer_toggle_->setEnabled(true);
+  extra_buffer_apply_->setEnabled(true);
+  extra_buffer_cm_->setEnabled(true);
+  extra_buffer_timer_->start();
+}
 void OperatorPanel::updateState(const QString & json)
 {
   const auto state = QJsonDocument::fromJson(json.toUtf8()).object().value(QStringLiteral("payload")).toObject();
@@ -228,8 +303,8 @@ void OperatorPanel::updateState(const QString & json)
   const auto motor = lidar.value(QStringLiteral("motor")).toString();
   const auto lidar_text = !lidar.value(QStringLiteral("available")).toBool() ? QStringLiteral("Unavailable") : motor == QStringLiteral("RUN") ? QStringLiteral("Started") : motor == QStringLiteral("STOP") ? QStringLiteral("Stopped") : QStringLiteral("Unavailable");
   const auto stop = drive.value(QStringLiteral("stop_reason")).toString();
-  const auto safety = stop.isEmpty() ? QStringLiteral("Unavailable") : stop == QStringLiteral("none") ? QStringLiteral("Off") : QStringLiteral("On: %1").arg(stop);
-  state_label_->setText(QStringLiteral("Battery %1 · LiDAR %2\nControl source %3 · Safety %4\nAutonomy %5 · %6\n%7")
+  const auto safety = stop.isEmpty() ? QStringLiteral("Unavailable") : stop == QStringLiteral("none") ? QStringLiteral("None") : stop;
+  state_label_->setText(QStringLiteral("Battery %1 · LiDAR %2\nControl source %3 · Stop reason %4\nAutonomy %5 · %6\n%7")
     .arg(battery, lidar_text, source.value(QStringLiteral("actual")).toString(QStringLiteral("Unavailable")), safety,
       autonomy.value(QStringLiteral("state")).toString(QStringLiteral("Unavailable")), autonomy.value(QStringLiteral("kind")).toString(), autonomy.value(QStringLiteral("reason")).toString()));
   offline_preview_label_->setVisible(state.value(QStringLiteral("offline_preview")).toBool());

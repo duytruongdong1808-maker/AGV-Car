@@ -25,12 +25,13 @@ struct ControlGamepadSample {
     int rightY = 0;
     bool other_button = false;
     bool cross = false;
+    bool triangle = false;
 
     bool active() const {
         const int dz = orc_profile::kTeleopDeadzonePercent;
         return leftX < -dz || leftX > dz || leftY < -dz || leftY > dz ||
                rightX < -dz || rightX > dz || rightY < -dz || rightY > dz ||
-               leftTriggerAnalog || rightTriggerAnalog || circle || other_button || cross;
+               leftTriggerAnalog || rightTriggerAnalog || circle || other_button || cross || triangle;
     }
 };
 

@@ -41,6 +41,15 @@ public:
         pending_.source = source;
     }
 
+    void set_buffer(uint32_t session, uint64_t now_ms, bool enabled, uint8_t cm) {
+        std::lock_guard<Lock> guard(lock_);
+        pending_.set_buffer = true;
+        pending_.buffer_enabled = enabled;
+        pending_.buffer_cm = cm;
+        pending_.buffer_session = session;
+        pending_.buffer_received_ms = now_ms;
+    }
+
     void invalid_command() {
         std::lock_guard<Lock> guard(lock_);
         pending_.invalid = true;

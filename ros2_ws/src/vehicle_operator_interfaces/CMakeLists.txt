@@ -23,6 +23,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/RenewOperator.srv"
   "srv/ReleaseOperator.srv"
   "srv/OperatorCommand.srv"
+  "srv/SetExtraBuffer.srv"
 )
 
 ament_export_dependencies(rosidl_default_runtime)

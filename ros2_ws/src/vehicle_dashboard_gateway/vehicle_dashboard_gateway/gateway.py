@@ -39,7 +39,7 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from vehicle_operator_interfaces.srv import ClaimOperator, OperatorCommand
-from vehicle_operator_interfaces.srv import ReleaseOperator, RenewOperator
+from vehicle_operator_interfaces.srv import ReleaseOperator, RenewOperator, SetExtraBuffer
 from visualization_msgs.msg import MarkerArray
 
 from .drive_state import DriveStateCache
@@ -391,6 +391,9 @@ class DashboardGateway(Node):
             self.create_subscription(String, '/robot/drive_state', self._on_drive_state, 1)
             self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
             self._drive_control = self.create_client(SetBool, '/robot/drive/set_armed')
+            self._extra_buffer_control = self.create_client(
+                SetExtraBuffer, '/robot/drive/set_extra_buffer',
+            )
             self._drive_source_control = self.create_client(
                 SetBool, '/robot/drive/set_control_source',
             )
@@ -549,9 +552,12 @@ class DashboardGateway(Node):
             return False, 'operator lease is missing, expired, or replaced', None
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
-        if command['type'] in RVIZ_MISSION_COMMANDS and not client_id.startswith('rviz-'):
+        rviz_only = (
+            command['type'] in RVIZ_MISSION_COMMANDS or command['type'] == 'set_extra_buffer'
+        )
+        if rviz_only and not client_id.startswith('rviz-'):
             return False, 'this command requires the RViz operator panel', None
-        if command['type'] == 'set_manual_clearance' or command['type'] in RVIZ_MISSION_COMMANDS:
+        if rviz_only or command['type'] == 'set_manual_clearance':
             command = dict(
                 command,
                 _operator_client_id=client_id,
@@ -576,9 +582,9 @@ class DashboardGateway(Node):
         lease_id: str,
     ) -> Future[dict[str, Any]]:
         kind = command['type']
-        if kind == 'set_manual_clearance':
+        if kind in {'set_manual_clearance', 'set_extra_buffer'}:
             return self._completed_future({
-                'error': 'manual clearance can only be changed from the RViz control panel',
+                'error': 'clearance can only be changed from the RViz control panel',
             })
         if kind == 'claim_operator':
             result = self._claim_operator(client_id)
@@ -1588,8 +1594,8 @@ class DashboardGateway(Node):
             try:
                 if i < last_stop and command['type'] in {
                     'teleop_heartbeat', 'drive_arm', 'return_home', 'navigate_goal',
-                    'set_drive_mode', 'set_manual_clearance', 'start_exploration',
-                    'start_mapping', 'resume_mapping', 'operator_navigate_goal',
+                    'set_drive_mode', 'set_manual_clearance', 'set_extra_buffer',
+                    'start_exploration', 'start_mapping', 'resume_mapping', 'operator_navigate_goal',
                     'operator_return_home',
                 } and (self._mode == 'robot' or command['type'] in {
                     'teleop_heartbeat', 'set_drive_mode', 'start_exploration', 'start_mapping',
@@ -1727,6 +1733,16 @@ class DashboardGateway(Node):
             return self._begin_control_source_switch(command, completion)
         if kind == 'set_manual_clearance':
             return self._set_manual_clearance(command)
+        if kind == 'set_extra_buffer':
+            client = getattr(self, '_extra_buffer_control', None)
+            if client is None:
+                return {'error': 'extra LiDAR buffer is available on the robot only'}
+            if not self._operator_sessions.authorize(
+                command.get('_operator_client_id', ''), command.get('_operator_lease_id', ''),
+            ):
+                return {'error': 'extra LiDAR buffer requires a live RViz operator lease'}
+            request = SetExtraBuffer.Request(enabled=command['enabled'], cm=command['cm'])
+            return self._request_service(client, request, completion)
         if self._mode == 'robot' and kind in {
             'drive_arm', 'navigate_goal', 'return_home', 'start_exploration',
             'set_drive_mode', 'teleop_heartbeat',

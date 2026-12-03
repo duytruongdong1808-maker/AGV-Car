@@ -1,0 +1,5 @@
+bool enabled
+uint8 cm
+---
+bool success
+string message

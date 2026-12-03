@@ -22,7 +22,8 @@ from statistics import median
 import time
 
 from .drive_link import (
-    COMMAND, MAX_DATAGRAM, NONCE_SIZE, SOURCE, STATE, WELCOME, ControlSource, Kind, State,
+    BUFFER, COMMAND, MAX_BUFFER_CM, MAX_DATAGRAM, NONCE_SIZE, SOURCE, STATE, WELCOME,
+    ControlSource, Kind, State,
     decode, encode,
 )
 
@@ -72,6 +73,7 @@ class DriveSession:
         self._prime_seq = 0
         self._stopping = False
         self._stop_retries = 0
+        self._buffer_sample: tuple[float, bool, int] | None = None
 
     def _hello(self, now: float) -> None:
         self._reset_session()
@@ -128,12 +130,21 @@ class DriveSession:
                 if self._started_at is None:
                     self._started_at = now
             return None
+        if packet.kind == Kind.BUFFER_STATE:
+            self._incoming_seq = packet.seq
+            enabled, cm = BUFFER.unpack(packet.payload)
+            if enabled in (0, 1) and cm <= MAX_BUFFER_CM:
+                self._buffer_sample = (now, bool(enabled), cm)
+            else:
+                self._buffer_sample = None
+            return None
         if packet.kind != Kind.STATE:
             return None
         self._incoming_seq = packet.seq
         sample = State(*STATE.unpack(packet.payload))
         if sample.boot_id != self._boot_id:
             self._boot_id = sample.boot_id
+            self._buffer_sample = None
             self._auto = False
             self._command_at = -math.inf
             self._sent.clear()
@@ -223,6 +234,30 @@ class DriveSession:
         self._stopping = True
         self._stop_retries = 3
         return bool(self._send(Kind.STOP))
+
+    def extra_buffer_status(self) -> dict | None:
+        """Return only a fresh confirmed configuration from the firmware."""
+        now = self._clock()
+        if self._buffer_sample is None or self._state is None or now >= self._deadline:
+            return None
+        at, enabled, cm = self._buffer_sample
+        return {'enabled': enabled, 'cm': cm} if now - at <= 0.75 else None
+
+    def request_extra_buffer_status(self) -> bool:
+        """Poll optional status; an older firmware need not understand the request."""
+        return (
+            bool(self._session_id) and self._state is not None
+            and self._clock() < self._deadline and bool(self._send(Kind.GET_BUFFER))
+        )
+
+    def set_extra_buffer(self, enabled: bool, cm: int) -> bool:
+        """Send configuration without changing or arming motion commands."""
+        if (type(enabled) is not bool or type(cm) is not int or not 0 <= cm <= MAX_BUFFER_CM
+                or self.extra_buffer_status() is None or self._state is None
+                or self._state.armed or self._state.motion_enabled or self._stopping
+                or self._clock() < self._arm_until):
+            return False
+        return bool(self._send(Kind.SET_BUFFER, BUFFER.pack(enabled, cm)))
 
     def tick(self) -> State | None:
         """Receive new feedback, send the next keepalive, and return new valid odometry."""

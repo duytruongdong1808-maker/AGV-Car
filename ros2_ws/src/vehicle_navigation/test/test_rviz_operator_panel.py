@@ -57,12 +57,13 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         for value in ('autonomy', 'start_mapping', 'resume_mapping', 'stop_autonomy',
                       'remove_working_map', 'operator_return_home', 'operator_navigate_goal'):
             self.assertIn(value, source)
-        for value in ('teleop_heartbeat', 'Claim control', 'Release control', 'Navigation goal · map frame'):
+        for value in (
+            'teleop_heartbeat', 'Claim control', 'Release control', 'Navigation goal · map frame',
+        ):
             self.assertNotIn(value, source)
         self.assertIn('QMessageBox::question', source)
         self.assertIn('alignment_pose_valid_', source)
         self.assertIn('preview_map_id_', source)
-
 
     def test_stop_clears_pending_motion_before_claim_returns(self):
         source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
@@ -72,6 +73,16 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertLess(dispatch.index('pending_claim_command_ = QJsonObject();'),
                         dispatch.index('if (lease_id_.isEmpty())'))
         self.assertIn('if (!pending.isEmpty())', dispatch)
+
+    def test_extra_buffer_uses_confirmed_firmware_state_and_expires(self):
+        source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
+        self.assertIn('/robot/drive/extra_buffer_state', source)
+        self.assertIn('extra_buffer_cm_->setRange(0, 20)', source)
+        self.assertIn('Extra LiDAR buffer: Unavailable', source)
+        self.assertIn('confirmed_extra_buffer_cm_ = -1;', source)
+        self.assertIn('&OperatorPanel::clearExtraBuffer', source)
+        self.assertIn('set_extra_buffer', source)
+        self.assertNotIn('disable_safety', source)
 
 
 if __name__ == '__main__':
