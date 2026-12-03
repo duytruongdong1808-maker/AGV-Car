@@ -64,5 +64,15 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertIn('preview_map_id_', source)
 
 
+    def test_stop_clears_pending_motion_before_claim_returns(self):
+        source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
+        dispatch = source.split('void OperatorPanel::sendCommand', 1)[1].split(
+            'void OperatorPanel::onRenew', 1)[0]
+        self.assertIn('if (claim_pending_ &&', dispatch)
+        self.assertLess(dispatch.index('pending_claim_command_ = QJsonObject();'),
+                        dispatch.index('if (lease_id_.isEmpty())'))
+        self.assertIn('if (!pending.isEmpty())', dispatch)
+
+
 if __name__ == '__main__':
     unittest.main()
