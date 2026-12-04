@@ -38,7 +38,9 @@ def _validate_mode(context, *args, **kwargs):
     sim_value = context.perform_substitution(LaunchConfiguration('sim')).lower()
     nav2_value = context.perform_substitution(LaunchConfiguration('nav2')).lower()
     slam_value = context.perform_substitution(LaunchConfiguration('slam')).lower()
-    fixed_path_value = context.perform_substitution(LaunchConfiguration('fixed_path')).lower()
+    fixed_path_value = context.perform_substitution(
+        LaunchConfiguration('fixed_path', default='false')
+    ).lower()
     explore_value = context.perform_substitution(LaunchConfiguration('explore')).lower()
     map_value = context.perform_substitution(LaunchConfiguration('map')).strip()
     timeout_value = context.perform_substitution(
@@ -128,7 +130,7 @@ def generate_launch_description():
     slam = LaunchConfiguration('slam')
     nav2 = LaunchConfiguration('nav2')
     explore = LaunchConfiguration('explore')
-    fixed_path = LaunchConfiguration('fixed_path')
+    fixed_path = LaunchConfiguration('fixed_path', default='false')
     rviz = LaunchConfiguration('rviz')
     headless = LaunchConfiguration('headless')
     world = LaunchConfiguration('world')

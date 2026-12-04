@@ -266,3 +266,26 @@ def test_validate_mode_restricts_exploration_to_simulation_mapping(
 
     with pytest.raises(RuntimeError, match=expected_message):
         bringup_module._validate_mode(context)
+
+
+@pytest.mark.parametrize(
+    ('overrides', 'error'),
+    [
+        ({'sim': 'false'}, 'requires simulated live SLAM'),
+        ({'nav2': 'false'}, 'requires simulated live SLAM'),
+        ({'slam': 'false'}, 'requires simulated live SLAM'),
+        ({'explore': 'true'}, 'requires simulated live SLAM'),
+        ({'fixed_path': 'maybe'}, 'fixed_path must be'),
+        ({}, None),
+    ],
+)
+def test_fixed_path_requires_simulated_live_slam(bringup_module, overrides, error):
+    values = dict(overrides)
+    fixed_path = values.pop('fixed_path', 'true')
+    context = _launch_context(**values)
+    context.launch_configurations['fixed_path'] = fixed_path
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            bringup_module._validate_mode(context)
+    else:
+        assert bringup_module._validate_mode(context) == []
