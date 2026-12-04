@@ -127,6 +127,10 @@ def _dashboard_gateway(context):
         parameters=[{
             'static_directory': LaunchConfiguration('static_directory'),
             'robot_mode': LaunchConfiguration('robot_mode'),
+            'terminal_obstacle_stop': ParameterValue(
+                LaunchConfiguration('terminal_obstacle_stop', default='false'),
+                value_type=bool,
+            ),
             'use_sim_time': ParameterValue(
                 LaunchConfiguration('use_sim_time'), value_type=bool,
             ),
@@ -162,6 +166,7 @@ def generate_launch_description():
             default_value='',
             description='Directory containing the dashboard static client build.',
         ),
+        DeclareLaunchArgument('terminal_obstacle_stop', default_value='false'),
         DeclareLaunchArgument('robot_mode', default_value='simulation'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         # Robot mode only: local radar bridge that owns the LiDAR motor.

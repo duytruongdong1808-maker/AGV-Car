@@ -15,6 +15,7 @@
 """Regression for the no-automatic-return real-robot profile, without ROS I/O."""
 
 import ast
+import math
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -27,7 +28,7 @@ def _method(name):
                 and n.name == 'NavSupervisor')
     method = next(n for n in node.body if isinstance(n, ast.FunctionDef)
                   and n.name == name)
-    ns = {'time': SimpleNamespace(monotonic=lambda: 10.0),
+    ns = {'math': math, 'time': SimpleNamespace(monotonic=lambda: 10.0),
           'GoalResponse': SimpleNamespace(ACCEPT='accept', REJECT='reject'),
           '_Goal': object}
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), ns)
@@ -91,3 +92,27 @@ class MinimalOperatorLossTest(unittest.TestCase):
         _method('_on_accepted')(node, goal, SimpleNamespace(result=lambda: late_handle))
         self.assertTrue(goal.cancel)
         self.assertEqual(calls, ['zero', 'cancel'])
+
+    def test_dragged_goal_uses_map_and_operator_lease(self):
+        pose = SimpleNamespace(
+            position=SimpleNamespace(x=0.25, y=0.0, z=0.0),
+            orientation=SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0),
+        )
+        goal = SimpleNamespace(
+            pose=SimpleNamespace(header=SimpleNamespace(frame_id='odom'), pose=pose),
+            behavior_tree='',
+        )
+        node = SimpleNamespace(_goal=None, _link_fault=False, _present_until=11.0,
+                               _navigation_missing=lambda **_: ())
+        admit = _method('_admit_goal')
+        self.assertEqual(admit(node, goal), 'reject')
+        goal.pose.header.frame_id = 'map'
+        self.assertEqual(admit(node, goal), 'accept')
+        goal.behavior_tree = 'return_home_nav.xml'
+        self.assertEqual(admit(node, goal), 'reject')
+        goal.behavior_tree = ''
+        pose.position.x = float('nan')
+        self.assertEqual(admit(node, goal), 'reject')
+        pose.position.x = 0.25
+        node._present_until = 9.0
+        self.assertEqual(admit(node, goal), 'reject')

@@ -92,6 +92,7 @@ class DashboardGateway(Node):
         super().__init__('vehicle_dashboard_gateway')
         self.declare_parameter('static_directory', '')
         self.declare_parameter('robot_mode', 'simulation')
+        self.declare_parameter('terminal_obstacle_stop', False)
         self.declare_parameter('runtime_mode_manager_enabled', False)
         self.declare_parameter('runtime_topology_sim', True)
         self.declare_parameter('runtime_topology_use_sim_time', True)
@@ -115,6 +116,7 @@ class DashboardGateway(Node):
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._terminal_obstacle_stop = self.get_parameter('terminal_obstacle_stop').value
         self._runtime_mode_enabled = bool(
             self.get_parameter('runtime_mode_manager_enabled').value
         )
@@ -768,6 +770,7 @@ class DashboardGateway(Node):
 
     def _on_drive_state(self, message: String) -> None:
         replaced = False
+        proximity_stop = False
         with self._lock:
             now = time.monotonic()
             if self._drive_state.update(message.data, now):
@@ -775,10 +778,13 @@ class DashboardGateway(Node):
                 replaced = (self._drive_boot_id is not None
                             and self._drive_boot_id != sample['boot_id'])
                 self._drive_boot_id = sample['boot_id']
+                proximity_stop = sample.get('stop_reason') == 'proximity_stop'
                 if self._drive_state.linked:
                     self._last_seen['drive_state'] = now
                 else:
                     self._last_seen.pop('drive_state', None)
+        if proximity_stop and getattr(self, '_terminal_obstacle_stop', False):
+            self._mission_safety_fault('hardware_fault', 'ESP32 proximity STOP')
         if replaced:
             self._change_drive_mode('manual')
         self._reset_drive_mode_if_needed(now)
@@ -3975,7 +3981,11 @@ class DashboardGateway(Node):
         mission = getattr(self, '_mission', None)
         if mission is None:
             return
-        if action == CollisionMonitorState.STOP and polygon == 'PolygonStop':
+        if (action == CollisionMonitorState.STOP
+                and getattr(self, '_terminal_obstacle_stop', False)):
+            cause = 'stale_sensors' if polygon == 'invalid source' else 'hardware_fault'
+            self._mission_safety_fault(cause, f'Collision Monitor STOP: {polygon}')
+        elif action == CollisionMonitorState.STOP and polygon == 'PolygonStop':
             if mission.obstacle_detected(now=now):
                 self._mission_wait_started_at = now
                 with self._lock:
@@ -4136,6 +4146,9 @@ class DashboardGateway(Node):
         )
 
     def _resume_held_mission_goal(self) -> dict[str, Any] | None:
+        if getattr(self, '_terminal_obstacle_stop', False):
+            self._mission_safety_fault('hardware_fault', 'A new Nav Goal is required')
+            return {'error': 'A new Nav Goal is required'}
         mission = self._mission
         if mission.goal is None or mission.mission_id is None:
             return {'error': 'held mission has no valid original goal'}
@@ -4178,6 +4191,11 @@ class DashboardGateway(Node):
         readiness = self._mission_readiness_error(mission.source or 'navigation', now)
         if readiness is not None:
             self._mission_safety_fault(*readiness)
+            return
+        if getattr(self, '_terminal_obstacle_stop', False) and mission.state in {
+            'waiting_for_obstacle', 'verifying_clearance', 'resuming', 'paused',
+        }:
+            self._mission_safety_fault('hardware_fault', 'A new Nav Goal is required')
             return
         if mission.needs_cancel:
             if (

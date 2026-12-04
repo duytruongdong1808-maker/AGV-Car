@@ -46,7 +46,7 @@ def lane():
     )
     for name in (
         '_evaluate', '_admit_goal', '_send', '_on_accepted', '_on_result',
-        '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop',
+        '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop', '_on_collision',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
     client = SimpleNamespace(
@@ -105,3 +105,20 @@ def test_late_goal_after_stop_is_canceled_and_cannot_publish_motion(lane):
     lane.node._on_velocity(lane.velocity)
     assert lane.commands[-1].linear.x == 0.0
     assert len(lane.sent) == 1
+
+
+def test_fault_recovery_never_resends_goal(lane):
+    """A monitor STOP latches cancellation even if DO_NOTHING arrives next."""
+    from nav2_msgs.msg import CollisionMonitorState
+
+    lane.sent[0][1].set_result(lane.handle)
+    state = CollisionMonitorState()
+    state.action_type = CollisionMonitorState.STOP
+    lane.node._on_collision(state)
+    state.action_type = CollisionMonitorState.DO_NOTHING
+    lane.node._on_collision(state)
+    lane.node._evaluate()
+    lane.node._on_velocity(lane.velocity)
+    assert lane.cancels == [True]
+    assert len(lane.sent) == 1
+    assert lane.commands[-1].linear.x == 0.0

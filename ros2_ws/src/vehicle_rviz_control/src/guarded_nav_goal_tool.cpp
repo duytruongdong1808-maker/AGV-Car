@@ -45,13 +45,14 @@ void GuardedNavGoalTool::onInitialize()
 void GuardedNavGoalTool::onPoseSet(double x, double y, double theta)
 {
   if (!candidate_publisher_ || !clock_ || !std::isfinite(x) ||
-    !std::isfinite(y) || !std::isfinite(theta))
+    !std::isfinite(y) || !std::isfinite(theta) ||
+    context_->getFixedFrame() != QStringLiteral("map"))
   {
     return;
   }
   geometry_msgs::msg::PoseStamped candidate;
   candidate.header.stamp = clock_->now();
-  candidate.header.frame_id = context_->getFixedFrame().toStdString();
+  candidate.header.frame_id = "map";
   candidate.pose.position.x = x;
   candidate.pose.position.y = y;
   candidate.pose.orientation.z = std::sin(theta * 0.5);

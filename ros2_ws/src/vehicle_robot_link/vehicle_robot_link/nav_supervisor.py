@@ -25,6 +25,7 @@ from geometry_msgs.msg import Twist
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import NavigateToPose
+from nav2_msgs.msg import CollisionMonitorState
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
@@ -112,6 +113,9 @@ class NavSupervisor(Node):
             )
             self._velocity = self.create_publisher(Twist, '/robot/nav2/cmd_vel_limited', 1)
             self.create_subscription(Twist, '/cmd_vel_smoothed', self._on_velocity, 1)
+            self.create_subscription(
+                CollisionMonitorState, '/collision_monitor_state', self._on_collision, 10,
+            )
             names = set(NAV2_LIFECYCLE_NODES)
             if self._localization_mode == 'slam':
                 names.add('slam_toolbox')
@@ -332,6 +336,13 @@ class NavSupervisor(Node):
         self._drive_at = time.monotonic()
         self._evaluate()
 
+    def _on_collision(self, message: CollisionMonitorState) -> None:
+        if message.action_type not in {
+            CollisionMonitorState.DO_NOTHING, CollisionMonitorState.SLOWDOWN,
+            CollisionMonitorState.APPROACH, CollisionMonitorState.LIMIT,
+        }:
+            self._stop_goal()
+
     def _on_operator(self, message: Bool) -> None:
         self._present_until = time.monotonic() + 1.0 if message.data else -math.inf
         self._evaluate()
@@ -364,8 +375,21 @@ class NavSupervisor(Node):
         response.message = 'Navigation stopped'
         return response
 
-    def _admit_goal(self, _request) -> GoalResponse:
+    def _admit_goal(self, request) -> GoalResponse:
         if self._goal is not None or self._link_fault or time.monotonic() >= self._present_until:
+            return GoalResponse.REJECT
+        if request.pose.header.frame_id != 'map' or request.behavior_tree:
+            return GoalResponse.REJECT
+        position = request.pose.pose.position
+        orientation = request.pose.pose.orientation
+        if (
+            not all(math.isfinite(value) for value in (
+                position.x, position.y, position.z,
+                orientation.x, orientation.y, orientation.z, orientation.w,
+            ))
+            or max(abs(position.z), abs(orientation.x), abs(orientation.y)) > 1e-6
+            or not math.isclose(math.hypot(orientation.z, orientation.w), 1.0, abs_tol=1e-6)
+        ):
             return GoalResponse.REJECT
         if self._navigation_missing(require_auto_locked=True):
             return GoalResponse.REJECT

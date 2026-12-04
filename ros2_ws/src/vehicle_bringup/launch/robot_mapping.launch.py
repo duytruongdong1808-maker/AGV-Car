@@ -227,6 +227,7 @@ def _mapping_actions(context):
             PythonLaunchDescriptionSource(str(gateway / 'launch' / 'dashboard_gateway.launch.py')),
             condition=IfCondition(LaunchConfiguration('gateway')),
             launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
+                              'terminal_obstacle_stop': 'true',
                               'static_directory': value('static_directory'),
                               'maps_directory': value('maps_directory'),
                               'explore_enabled': str(explore).lower(),
