@@ -80,6 +80,9 @@ class ReturnHomeNode(Node):
         if self._localization_mode not in {'slam', 'amcl'}:
             raise ValueError('localization_mode must be slam or amcl')
         self._policy = ReturnHomePolicy()
+        self._allow_return_home = self.declare_parameter(
+            'allow_return_home', True,
+        ).value
         self._drive: dict = {}
         self._drive_at = -math.inf
         self._hardware_status: dict | None = None
@@ -351,6 +354,9 @@ class ReturnHomeNode(Node):
     def _evaluate(self) -> None:
         now = time.monotonic()
         armed = now - self._drive_at <= 1.0 and self._drive.get('armed', False)
+        if not getattr(self, '_allow_return_home', True) and now >= self._present_until:
+            self._stop_goal()
+            return
         was_returning = self._policy.returning
         record_home = armed and not self._policy.armed and self._policy.home is None
         reason = self._policy.update(
@@ -383,6 +389,11 @@ class ReturnHomeNode(Node):
                     self._publish()
                 self._stop_goal()
         if reason is not None:
+            if not getattr(self, '_allow_return_home', True):
+                self._stop_goal()
+                if self._disarm.service_is_ready():
+                    self._disarm.call_async(Trigger.Request())
+                return
             error = self._begin_return(reason)
             if error is not None:
                 self.get_logger().warning(f'Return home {reason} stopped: {error}')
@@ -399,6 +410,8 @@ class ReturnHomeNode(Node):
         self._speed.publish(message)
 
     def _begin_return(self, reason: str, *, managed: bool = False) -> str | None:
+        if not getattr(self, '_allow_return_home', True):
+            return 'Return Home is disabled for this profile'
         if self._downstream is None or not self._downstream.server_is_ready():
             return 'Nav2 navigate_to_pose action is unavailable'
         if managed and (self._goal is not None or self._policy.returning):
@@ -459,6 +472,9 @@ class ReturnHomeNode(Node):
         return response
 
     def _admit_goal(self, request) -> GoalResponse:
+        if (not getattr(self, '_allow_return_home', True)
+                and time.monotonic() >= self._present_until):
+            return GoalResponse.REJECT
         managed_home = getattr(self, '_managed_home', None)
         managed = managed_home is not None and self._policy.returning
         missing = self._navigation_missing(require_auto_locked=not self._policy.returning)
@@ -641,6 +657,11 @@ class ReturnHomeNode(Node):
 
     def _on_velocity(self, velocity: Twist) -> None:
         goal = self._goal
+        if (not getattr(self, '_allow_return_home', True)
+                and time.monotonic() >= self._present_until):
+            self._stop_goal()
+            self._velocity.publish(Twist())
+            return
         if (not self._policy.armed or goal is None or goal.cancel or goal.handle is None):
             self._velocity.publish(Twist())
             return

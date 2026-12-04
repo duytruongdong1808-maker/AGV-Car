@@ -265,6 +265,7 @@ def _mapping_actions(context):
             Node(package='vehicle_robot_link', executable='return_home', output='screen',
                  condition=UnlessCondition(LaunchConfiguration('runtime_mode_manager')),
                  parameters=[{'use_sim_time': False, 'nav2': nav2,
+                               'allow_return_home': False,
                               'localization_mode': 'slam' if slam else 'amcl'}]),
         ])
     if nav2:
@@ -325,7 +326,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map', default_value='',
                               description='Saved map YAML when slam:=false'),
         DeclareLaunchArgument('readiness_timeout', default_value='0',
-                              description='Nav2 readiness timeout in seconds; 0 waits indefinitely'),
+                              description='Nav2 readiness timeout; 0 waits indefinitely'),
         DeclareLaunchArgument('telemetry_url', default_value='',
                               description='HTTP odometry source, e.g. http://ROBOT_IP/status'),
         DeclareLaunchArgument('secret_file', default_value='~/.config/orc_k2/drive_link_secret'),
