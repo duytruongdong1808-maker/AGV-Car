@@ -39,7 +39,7 @@ def _context(**overrides):
     context.launch_configurations.update({
         'robot_host': '10.0.0.5', 'robot_port': '8770',
         'lidar_xyz': '0.1 0.2 0.3', 'lidar_rpy': '0 0 0',
-        'rviz': 'true', 'gateway': 'true', 'static_directory': '',
+        'rviz': 'true', 'gateway': 'true',
         'maps_directory': '~/maps', 'drive': 'false', 'nav2': 'false',
         'mirror_scan': 'false',
         'mirror_scan_left_right': 'false',
@@ -97,7 +97,7 @@ def _gateway_arguments(actions):
         if kind != 'include':
             continue
         launch_arguments = dict(args['launch_arguments'])
-        if 'static_directory' in launch_arguments:
+        if 'robot_mode' in launch_arguments:
             return launch_arguments
     raise AssertionError('dashboard gateway include was not launched')
 
@@ -389,13 +389,6 @@ def test_robot_mapping_requires_both_mount_arguments(mapping_module, xyz, rpy):
         _actions(mapping_module, _context(lidar_xyz=xyz, lidar_rpy=rpy))
 
 
-def test_robot_mapping_forwards_dashboard_build_to_gateway(mapping_module):
-    actions = _actions(mapping_module, _context(static_directory='/repo/dashboard/dist'))
-    gateway = _gateway_arguments(actions)
-    assert gateway['static_directory'] == '/repo/dashboard/dist'
-    assert gateway['robot_mode'] == 'robot'
-
-
 def test_robot_mapping_forwards_maps_directory(mapping_module):
     actions = _actions(mapping_module, _context(maps_directory='/data/maps'))
     gateway = _gateway_arguments(actions)
@@ -429,3 +422,12 @@ def test_robot_mapping_shares_one_radar_token_with_the_gateway(mapping_module):
     other = next(args for kind, args in _actions(mapping_module, _context())
                  if kind == 'process')
     assert other['additional_env']['LIDAR_RADAR_TOKEN'] != token
+
+
+def test_operator_stack_does_not_start_web_server():
+    """The retained RViz operator services must not need a web server."""
+    src = Path(__file__).resolve().parents[2]
+    node = (src / 'vehicle_dashboard_gateway/vehicle_dashboard_gateway/gateway.py').read_text()
+    assert 'DashboardWebServer' not in node
+    assert '_submit_operator_command' in node
+    assert '/robot/operator_present' in node

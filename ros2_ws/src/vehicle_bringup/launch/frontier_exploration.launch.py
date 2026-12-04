@@ -36,7 +36,6 @@ def generate_launch_description():
         DeclareLaunchArgument('headless', default_value='true'),
         DeclareLaunchArgument('rviz', default_value='false'),
         DeclareLaunchArgument('readiness_timeout', default_value='120.0'),
-        DeclareLaunchArgument('static_directory', default_value=''),
         DeclareLaunchArgument('maps_directory', default_value='~/maps'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(bringup_share / 'launch' / 'bringup.launch.py')),
@@ -63,7 +62,6 @@ def generate_launch_description():
                 'explore_auto_save_on_complete': 'false',
                 'explore_return_home_on_complete': 'false',
                 'maps_directory': LaunchConfiguration('maps_directory'),
-                'static_directory': LaunchConfiguration('static_directory'),
             }.items(),
         ),
     ])

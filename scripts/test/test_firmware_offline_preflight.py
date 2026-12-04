@@ -49,7 +49,7 @@ class FakeGenerator:
         }
 
 
-def _make_repo(root: Path, *, dashboard_dependencies=True) -> Path:
+def _make_repo(root: Path) -> Path:
     (root / "firmware/esp32_mecanum_controller").mkdir(parents=True)
     (root / "firmware/esp32_mecanum_controller/platformio.ini").write_text(
         """[platformio]
@@ -79,8 +79,6 @@ extends = orc_common
     source = root / "firmware/esp32_mecanum_controller/src/control.cpp"
     source.parent.mkdir(parents=True)
     source.write_text("// fixture\n", encoding="utf-8")
-    if dashboard_dependencies:
-        (root / "dashboard/node_modules").mkdir(parents=True)
     boards = root / "firmware/esp32_mecanum_controller/boards"
     boards.mkdir()
     (boards / "yolo_uno.json").write_text(
@@ -215,7 +213,7 @@ def _success_runner(repo_root: Path, build_dir: Path, generator: FakeGenerator, 
     return runner, commands
 
 
-def _execute(tmp_path, *, skip_dashboard=False, first_exit=0, binary_mode="valid",
+def _execute(tmp_path, *, first_exit=0, binary_mode="valid",
              mutate_after_last_build=None):
     repo_root = _make_repo(tmp_path / "robot")
     generator = FakeGenerator()
@@ -234,10 +232,8 @@ def _execute(tmp_path, *, skip_dashboard=False, first_exit=0, binary_mode="valid
         repo_root,
         python_command="python with spaces.exe",
         pio_command=["platformio with spaces.exe"],
-        npm_command="npm.cmd",
         build_dir=build_dir,
         output_parent=output_parent,
-        skip_dashboard=skip_dashboard,
         runner=runner,
         generator=generator,
         platformio_core_dir=platformio_core_dir,
@@ -289,7 +285,6 @@ def test_success_exit_without_any_passing_native_test_is_not_green(tmp_path):
         repo_root,
         python_command="python",
         pio_command=["pio"],
-        npm_command="npm",
         build_dir=tmp_path / "build",
         output_parent=tmp_path / "output",
         runner=runner,
@@ -329,7 +324,6 @@ def test_missing_pytest_reports_manual_interpreter_fix(tmp_path):
         repo_root,
         python_command="Python With Spaces.exe",
         pio_command=["pio"],
-        npm_command="npm",
         build_dir=tmp_path / "build",
         output_parent=tmp_path / "output",
         runner=runner,
@@ -355,7 +349,6 @@ def test_command_plan_contains_only_fixed_offline_commands_and_handles_spaces(tm
         repo_root,
         "C:/Python Path/python.exe",
         ["C:/PlatformIO Path/platformio.exe"],
-        "C:/Node Path/npm.cmd",
         config,
     )
 
@@ -409,7 +402,6 @@ def test_dirty_production_source_is_reported_and_does_not_build(tmp_path):
         repo_root,
         python_command="python",
         pio_command=["pio"],
-        npm_command="npm",
         build_dir=tmp_path / "build",
         output_parent=tmp_path / "output",
         runner=runner,
@@ -439,7 +431,7 @@ def test_missing_or_corrupt_binary_fails_identity_and_keeps_partial_report(tmp_p
     assert checks["firmware_identity_s3_serial"]["status"] == "failed"
     assert checks["firmware_build_s3_diagnostic"]["status"] == "not_run"
     assert "s3_serial" not in manifest["artifacts"]
-    assert len(commands) == 11  # dependency inventories, host/dashboard checks, and one firmware build
+    assert len(commands) == 8  # dependency inventories, host checks, and one firmware build
 
 
 def test_metadata_identity_mismatch_fails_closed(tmp_path):
@@ -476,7 +468,6 @@ def test_metadata_identity_mismatch_fails_closed(tmp_path):
         repo_root,
         python_command="python",
         pio_command=["pio"],
-        npm_command="npm",
         build_dir=build_dir,
         output_parent=output_parent,
         runner=runner,
@@ -519,7 +510,6 @@ def test_missing_platformio_package_fails_before_tests_or_builds(tmp_path):
         repo_root,
         python_command="python",
         pio_command=["pio"],
-        npm_command="npm",
         build_dir=build_dir,
         output_parent=output_parent,
         runner=runner,
@@ -541,20 +531,6 @@ def test_missing_platformio_package_fails_before_tests_or_builds(tmp_path):
     assert manifest["offline_ready"] is False
 
 
-def test_explicit_dashboard_skip_is_recorded_and_never_full_ready(tmp_path):
-    (code, manifest_path), commands, _generator = _execute(tmp_path, skip_dashboard=True)
-    manifest = _manifest(manifest_path)
-    checks = {check["id"]: check for check in manifest["checks"]}
-
-    assert code == 1
-    assert manifest["dashboard_skipped"] is True
-    assert manifest["offline_ready"] is False
-    assert [checks[name]["status"] for name in ("dashboard_tests", "dashboard_lint", "dashboard_build")] == [
-        "skipped", "skipped", "skipped"
-    ]
-    assert not any(command[0] == "npm.cmd" for command, _cwd, _env in commands)
-
-
 def test_success_copies_per_environment_artifacts_and_hashes(tmp_path):
     (code, manifest_path), commands, _generator = _execute(tmp_path)
     manifest = _manifest(manifest_path)
@@ -563,7 +539,8 @@ def test_success_copies_per_environment_artifacts_and_hashes(tmp_path):
     assert manifest["offline_ready"] is True
     assert manifest["hardware_verified"] is False
     assert "ready_to_drive" not in manifest
-    assert len(commands) == 13
+    assert len(commands) == 10
+    assert all('npm' not in command[0].lower() for command, _cwd, _env in commands)
     assert set(manifest["artifacts"]) == set(preflight.FIRMWARE_ENVS)
     assert manifest["platformio_packages"]["s3_serial"]["status"] == "available"
     assert manifest["platformio_packages"]["s3_serial"]["platform"] == {
@@ -590,7 +567,6 @@ def test_missing_platformio_fails_without_invoking_a_command(tmp_path):
         repo_root,
         python_command="python",
         pio_command=None,
-        npm_command="npm",
         build_dir=tmp_path / "build",
         output_parent=tmp_path / "output",
         runner=runner,
@@ -604,28 +580,3 @@ def test_missing_platformio_fails_without_invoking_a_command(tmp_path):
     assert commands == []
     assert checks["pio_dependency_inventory_native"]["status"] == "failed"
     assert "PlatformIO was not found" in checks["pio_dependency_inventory_native"]["message"]
-
-
-def test_missing_dashboard_dependencies_fail_without_installing_them(tmp_path):
-    repo_root = _make_repo(tmp_path / "robot", dashboard_dependencies=False)
-    generator = FakeGenerator()
-    runner, commands = _success_runner(repo_root, tmp_path / "build", generator)
-    code, manifest_path = preflight.run_preflight(
-        repo_root,
-        python_command="python",
-        pio_command=["pio"],
-        npm_command="npm",
-        build_dir=tmp_path / "build",
-        output_parent=tmp_path / "output",
-        runner=runner,
-        generator=generator,
-        platformio_core_dir=_make_platformio_core(tmp_path / "pio home"),
-        timestamp="no-dashboard-deps",
-    )
-    manifest = _manifest(manifest_path)
-    checks = {check["id"]: check for check in manifest["checks"]}
-
-    assert code == 1
-    assert checks["dashboard_tests"]["status"] == "failed"
-    assert "never installs dependencies" in checks["dashboard_tests"]["message"]
-    assert not any(command[0] == "npm" for command, _cwd, _env in commands)

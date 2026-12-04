@@ -64,7 +64,6 @@ from .security import load_json_object
 from .transforms import try_laser_scan_to_points
 from .protocol import ProtocolError, validate_command
 from .runtime_mode import RuntimeModeSupervisor
-from .web_server import DashboardWebServer
 
 
 EXPLORATION_MAP_MAX_AGE = 3.0
@@ -90,7 +89,6 @@ EXPLORATION_NAV2_LIFECYCLE_NODES = (
 class DashboardGateway(Node):
     def __init__(self) -> None:
         super().__init__('vehicle_dashboard_gateway')
-        self.declare_parameter('static_directory', '')
         self.declare_parameter('robot_mode', 'simulation')
         self.declare_parameter('terminal_obstacle_stop', False)
         self.declare_parameter('runtime_mode_manager_enabled', False)
@@ -474,18 +472,6 @@ class DashboardGateway(Node):
                 radar_url, str(self.get_parameter('lidar_radar_token').value)
             )
 
-        static_directory = str(self.get_parameter('static_directory').value)
-        self._web = DashboardWebServer(
-            static_directory=static_directory,
-            dispatch=self.dispatch,
-            snapshot=self.snapshot,
-            extra_messages=self._extra_messages,
-            connect_client=self._connect_dashboard,
-            renew_client=self._renew_dashboard,
-            disconnect_client=self._disconnect_dashboard,
-            session_dispatch=self._dispatch_dashboard,
-        )
-        self._web.start()
         if self._runtime_mode_enabled:
             self._runtime_mode_supervisor = RuntimeModeSupervisor(
                 sim=self._runtime_topology_sim,
@@ -501,15 +487,6 @@ class DashboardGateway(Node):
             )
         if self._lidar_link is not None:
             threading.Thread(target=self._lidar_worker, daemon=True).start()
-        self.get_logger().info('Dashboard gateway is listening on loopback only.')
-        self.get_logger().info(f'Open the dashboard: {self._web.launch_url}')
-
-    @staticmethod
-    def _completed_future(result: dict[str, Any]) -> Future[dict[str, Any]]:
-        future: Future[dict[str, Any]] = Future()
-        future.set_result(result)
-        return future
-
     def _claim_operator(self, client_id: str) -> dict[str, object]:
         return self._operator_sessions.claim(client_id)
 
@@ -534,44 +511,6 @@ class DashboardGateway(Node):
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
         return True, '', self.dispatch(command)
-
-    def _connect_dashboard(self, client_id: str) -> str:
-        result = self._claim_operator(client_id)
-        return str(result['lease_id']) if result['granted'] else ''
-
-    def _renew_dashboard(self, client_id: str, lease_id: str) -> bool:
-        return self._renew_operator(client_id, lease_id)
-
-    def _disconnect_dashboard(self, client_id: str, lease_id: str) -> None:
-        self._begin_operator_release(client_id, lease_id)
-
-    def _dispatch_dashboard(
-        self,
-        command: dict[str, Any],
-        client_id: str,
-        lease_id: str,
-    ) -> Future[dict[str, Any]]:
-        kind = command['type']
-        if kind == 'claim_operator':
-            result = self._claim_operator(client_id)
-            if result['granted']:
-                self._web.update_operator_lease(client_id, str(result['lease_id']))
-                return self._completed_future({})
-            return self._completed_future({'error': str(result['reason'])})
-        if kind == 'release_operator':
-            future = self._begin_operator_release(client_id, lease_id)
-            if future is None:
-                return self._completed_future({'error': 'operator lease is not owned by this client'})
-            future.add_done_callback(
-                lambda _result: self._web.update_operator_lease(client_id, '')
-            )
-            return future
-        accepted, reason, future = self._submit_operator_command(
-            command, client_id, lease_id,
-        )
-        return future if accepted and future is not None else self._completed_future(
-            {'error': reason},
-        )
 
     def _on_operator_claim(self, request, response):
         result = self._claim_operator(request.client_id)
@@ -827,9 +766,7 @@ class DashboardGateway(Node):
             with self._lock:
                 self._last_operator_at = time.monotonic()
         elif self.drive_mode == 'auto':
-            # Nobody can watch Auto any more: give the PS4 back before any
-            # return home starts. Cancel only the browser goal so the outage
-            # policy can still trigger L1 and preserve an existing return.
+            # Without a live lease, cancel Auto and revoke motion authority.
             self._invalidate_mission('session_loss', terminal_state='fault')
             self._change_drive_mode('manual', cancel_operator_only=True)
         self._operator_publisher.publish(Bool(data=present))
@@ -839,7 +776,7 @@ class DashboardGateway(Node):
         if sessions is not None:
             state = sessions.state(now=now)
             return bool(state['owner_present'])
-        return bool(self._web.has_clients)
+        return False
 
     def _on_return_home(self, message: String) -> None:
         started = False
@@ -5001,7 +4938,6 @@ class DashboardGateway(Node):
                 supervisor.stop()
             except Exception as exc:
                 self.get_logger().error(f'Could not stop runtime topology: {exc}')
-        self._web.stop()
         self._navigate.destroy()
         return super().destroy_node()
 

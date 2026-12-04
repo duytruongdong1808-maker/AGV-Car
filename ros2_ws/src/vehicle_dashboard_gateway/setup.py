@@ -13,12 +13,12 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', ['launch/dashboard_gateway.launch.py']),
     ],
-    install_requires=['setuptools', 'aiohttp>=3.8'],
+    install_requires=['setuptools'],
     tests_require=['pytest'],
     zip_safe=True,
     maintainer='Truong Dong Duy',
     maintainer_email='duy.truongdong1808@hcmut.edu.vn',
-    description='Loopback-only HTTP and WebSocket gateway for the vehicle dashboard.',
+    description='ROS operator services and supervised vehicle commands.',
     license='Apache-2.0',
     entry_points={
         'console_scripts': [

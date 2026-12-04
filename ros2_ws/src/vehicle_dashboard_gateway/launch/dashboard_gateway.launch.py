@@ -125,7 +125,6 @@ def _dashboard_gateway(context):
         name='vehicle_dashboard_gateway',
         output='screen',
         parameters=[{
-            'static_directory': LaunchConfiguration('static_directory'),
             'robot_mode': LaunchConfiguration('robot_mode'),
             'terminal_obstacle_stop': ParameterValue(
                 LaunchConfiguration('terminal_obstacle_stop', default='false'),
@@ -161,11 +160,6 @@ def generate_launch_description():
     navigation_share = get_package_share_directory('vehicle_navigation')
     description_share = get_package_share_directory('vehicle_description')
     return LaunchDescription([
-        DeclareLaunchArgument(
-            'static_directory',
-            default_value='',
-            description='Directory containing the dashboard static client build.',
-        ),
         DeclareLaunchArgument('terminal_obstacle_stop', default_value='false'),
         DeclareLaunchArgument('robot_mode', default_value='simulation'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),

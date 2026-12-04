@@ -15,6 +15,7 @@ from pathlib import Path
 import runpy
 from threading import Lock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -271,12 +272,12 @@ def test_simulation_manual_cancels_active_and_late_accepted_goals(gateway, late)
 
 def test_last_dashboard_leaving_returns_to_manual(gateway):
     presence = []
-    gateway._web = SimpleNamespace(has_clients=True)
+    gateway._operator_sessions = SimpleNamespace(state=Mock(return_value={'owner_present': True}))
     gateway._operator_publisher = SimpleNamespace(publish=lambda msg: presence.append(msg.data))
     assert command(gateway, 'set_drive_mode', mode='auto') == {}
     gateway._publish_operator_presence()
     assert gateway.drive_mode == 'auto'
-    gateway._web.has_clients = False
+    gateway._operator_sessions.state.return_value['owner_present'] = False
     gateway._publish_operator_presence()
     assert gateway.drive_mode == 'manual'
     assert gateway.auto[-1] is False
@@ -344,7 +345,7 @@ def supervisor(gateway):
         return response
 
     gateway._navigation_stop.call_async = stop
-    gateway._web = SimpleNamespace(has_clients=True)
+    gateway._operator_sessions = SimpleNamespace(state=Mock(return_value={'owner_present': True}))
     gateway._operator_publisher = SimpleNamespace(publish=node._on_operator)
     gateway._publish_operator_presence()
     node._on_drive(SimpleNamespace(data=json.dumps(STATE)))
@@ -353,7 +354,7 @@ def supervisor(gateway):
 
 
 def test_browser_loss_without_operator_goal_starts_l1_after_grace(gateway, supervisor):
-    gateway._web.has_clients = False
+    gateway._operator_sessions.state.return_value['owner_present'] = False
     gateway._publish_operator_presence()
     assert gateway.drive_mode == 'manual' and gateway.auto[-1] is False
     assert gateway.velocity[-1] == (0.0, 0.0, 0.0)
@@ -406,7 +407,7 @@ def test_browser_loss_starts_l1_across_operator_goal_cancel_races(
 
     def absent(now):
         gateway.now[0] = now
-        gateway._web.has_clients = False
+        gateway._operator_sessions.state.return_value['owner_present'] = False
         supervisor._drive_at = now  # Keep armed feedback fresh throughout the outage.
         gateway._publish_operator_presence()
 
@@ -457,7 +458,7 @@ def test_browser_loss_preserves_running_l2_but_explicit_stop_suppresses_retry(
     if not late_acceptance:
         supervisor.sent[0][1].set_result(handle)
     home_goal = supervisor._goal
-    gateway._web.has_clients = False
+    gateway._operator_sessions.state.return_value['owner_present'] = False
     gateway._publish_operator_presence()
     assert gateway.drive_mode == 'manual'
     assert supervisor._goal is home_goal and not home_goal.cancel

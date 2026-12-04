@@ -4,6 +4,7 @@ from concurrent.futures import Future
 import json
 from threading import Lock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -109,7 +110,7 @@ def gateway():
         _teleop=TeleopSafety(),
         _velocity_publisher=SimpleNamespace(publish=messages.append),
         _twist=lambda vector: vector,
-        _web=SimpleNamespace(has_clients=False),
+        _operator_sessions=SimpleNamespace(state=Mock(return_value={'owner_present': False})),
         _operator_publisher=SimpleNamespace(publish=messages.append),
         _drive_auto_publisher=SimpleNamespace(publish=messages.append),
         messages=messages,
@@ -159,7 +160,7 @@ def test_state_callback_clears_readiness_immediately_when_unlinked(gateway):
 def test_presence_callback_publishes_current_client_presence(gateway):
     """Publish the latest authenticated connection state on each tick."""
     for connected in (False, True, False):
-        gateway._web.has_clients = connected
+        gateway._operator_sessions.state.return_value['owner_present'] = connected
         gateway._publish_operator_presence()
     assert [message.data for message in gateway.messages] == [False, True, False]
 
@@ -169,9 +170,9 @@ def test_lidar_survives_disconnect_grace_and_return_only_while_armed(gateway, mo
 
     now = 100.0
     monkeypatch.setattr(gateway_module.time, 'monotonic', lambda: now)
-    gateway._web.has_clients = True
+    gateway._operator_sessions.state.return_value['owner_present'] = True
     gateway._publish_operator_presence()
-    gateway._web.has_clients = False
+    gateway._operator_sessions.state.return_value['owner_present'] = False
     assert not gateway._should_poll_lidar()
     now = 105.5
     gateway._on_drive_state(SimpleNamespace(data=json.dumps(dict(STATE, armed=True))))

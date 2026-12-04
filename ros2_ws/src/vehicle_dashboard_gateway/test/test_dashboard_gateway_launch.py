@@ -38,7 +38,6 @@ def test_gateway_exploration_parameters_use_selected_profile_and_installed_tree(
     module = _module()
     context = LaunchContext()
     context.launch_configurations.update({
-        'static_directory': '/dashboard/dist',
         'robot_mode': 'simulation',
         'use_sim_time': 'true',
         'lidar_radar_url': '',
@@ -119,7 +118,6 @@ def test_auto_return_home_can_be_enabled_in_simulation_mode():
     module = _module()
     context = LaunchContext()
     context.launch_configurations.update({
-        'static_directory': '',
         'robot_mode': 'simulation',
         'use_sim_time': 'true',
         'lidar_radar_url': '',

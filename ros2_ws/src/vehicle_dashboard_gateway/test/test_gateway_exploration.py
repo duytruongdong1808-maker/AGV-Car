@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from threading import RLock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -151,7 +152,8 @@ def gateway():
         _motion_pending=set(), _mode_canceled_goals=set(), _return_start=None,
         _stop_needed=False, _navigate=action,
         _teleop=TeleopSafety(gate=RosFreshnessGate()),
-        _web=SimpleNamespace(has_clients=True), _controller_active=True,
+        _operator_sessions=SimpleNamespace(state=Mock(return_value={'owner_present': True})),
+        _controller_active=True,
         _nav2_lifecycle_clients={name: object() for name in scope[
             'EXPLORATION_NAV2_LIFECYCLE_NODES'
         ]},

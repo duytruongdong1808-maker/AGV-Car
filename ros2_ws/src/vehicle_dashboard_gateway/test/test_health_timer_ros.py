@@ -14,19 +14,6 @@ def test_health_poll_runs_when_simulated_clock_is_paused(monkeypatch):
     """A paused simulator must not suspend wall-clock freshness polling."""
     calls = []
 
-    class NoWebServer:
-        launch_url = ''
-
-        def __init__(self, **kwargs):
-            pass
-
-        def start(self):
-            pass
-
-        def stop(self):
-            pass
-
-    monkeypatch.setattr(gateway, 'DashboardWebServer', NoWebServer)
     monkeypatch.setattr(gateway.DashboardGateway, '_health_tick', lambda self: calls.append(1))
     rclpy.init()
     node = gateway.DashboardGateway()

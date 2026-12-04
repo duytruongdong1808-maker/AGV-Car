@@ -28,7 +28,6 @@ on:
           - warehouse
           - mecanum_challenges
           - corner
-          - frontier_exploration
         default: focused
         required: true
 
@@ -107,7 +106,6 @@ jobs:
           cd ..
           python3 scripts/test/test_warehouse_yield.py
           python3 -m pytest -q \
-            scripts/test/test_frontier_acceptance.py \
             scripts/test/test_validate_map_tf.py
 
       - name: Run Gazebo acceptance suites
@@ -140,16 +138,12 @@ jobs:
           case "${ACCEPTANCE_SUITE}" in
             focused)
               run_suite mecanum_corner bash scripts/test/acceptance_challenge_worlds.sh corner
-              run_suite frontier_exploration bash scripts/test/acceptance_frontier_exploration.sh \
-                "${CI_LOG_DIR}/frontier/maps"
               ;;
             all)
               run_suite headless bash scripts/test/acceptance_headless.sh
               run_suite dynamic_obstacle bash scripts/test/acceptance_dynamic_obstacle.sh
               run_suite warehouse bash scripts/test/acceptance_warehouse.sh
               run_suite mecanum_challenges bash scripts/test/acceptance_challenge_worlds.sh
-              run_suite frontier_exploration bash scripts/test/acceptance_frontier_exploration.sh \
-                "${CI_LOG_DIR}/frontier/maps"
               ;;
             headless)
               run_suite headless bash scripts/test/acceptance_headless.sh
@@ -165,10 +159,6 @@ jobs:
               ;;
             corner)
               run_suite mecanum_corner bash scripts/test/acceptance_challenge_worlds.sh corner
-              ;;
-            frontier_exploration)
-              run_suite frontier_exploration bash scripts/test/acceptance_frontier_exploration.sh \
-                "${CI_LOG_DIR}/frontier/maps"
               ;;
             *)
               echo "Unsupported suite: ${ACCEPTANCE_SUITE}" >&2

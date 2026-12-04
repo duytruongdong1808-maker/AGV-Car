@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run offline firmware, host, and dashboard checks and collect firmware artifacts.
+"""Run offline firmware and host checks and collect firmware artifacts.
 
 This runner only invokes fixed test/build commands. It has no serial, USB,
 network, upload, or monitor operations. It does not install dependencies or
@@ -29,7 +29,6 @@ FIRMWARE_METADATA_TEST = Path(
     "firmware/esp32_mecanum_controller/scripts/build/test_generate_build_metadata.py"
 )
 FIRMWARE_ROOT = Path("firmware/esp32_mecanum_controller")
-DASHBOARD_ROOT = Path("dashboard")
 ELF_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024
 METADATA_HEADER = "firmware_build_metadata.h"
 OPTIONAL_FLASH_COMPONENTS = {
@@ -313,10 +312,7 @@ def build_command_plan(
     repo_root: Path,
     python_command: str,
     pio_command: Sequence[str],
-    npm_command: str,
     project_config: Path,
-    *,
-    skip_dashboard: bool = False,
 ) -> list[dict[str, Any]]:
     """Build the fixed, offline-only command list used by the runner."""
 
@@ -379,22 +375,6 @@ def build_command_plan(
             "environment": _python_test_environment(),
         },
     ]
-
-    dashboard_commands = (
-        ("dashboard_tests", "test"),
-        ("dashboard_lint", "lint"),
-        ("dashboard_build", "build"),
-    )
-    for check_id, script_name in dashboard_commands:
-        plan.append(
-            {
-                "id": check_id,
-                "command": [npm_command, "run", script_name],
-                "cwd": (repo_root / DASHBOARD_ROOT).resolve(),
-                "environment": None,
-                "skipped": skip_dashboard,
-            }
-        )
 
     for environment in FIRMWARE_ENVS:
         plan.append(
@@ -634,10 +614,8 @@ def run_preflight(
     *,
     python_command: str,
     pio_command: Sequence[str] | None,
-    npm_command: str | None,
     build_dir: Path,
     output_parent: Path,
-    skip_dashboard: bool = False,
     runner: CheckRunner | None = None,
     generator: Any | None = None,
     platformio_core_dir: Path | None = None,
@@ -662,9 +640,6 @@ def run_preflight(
         "firmware_native_tests",
         "vehicle_lidar_pytests",
         "firmware_metadata_pytests",
-        "dashboard_tests",
-        "dashboard_lint",
-        "dashboard_build",
         *(f"firmware_build_{environment}" for environment in FIRMWARE_ENVS),
         *(f"firmware_identity_{environment}" for environment in FIRMWARE_ENVS),
         "source_integrity_final",
@@ -691,15 +666,7 @@ def run_preflight(
         "errors": [],
         "build_cache_directory": str(build_dir),
         "output_directory": str(output_dir),
-        "dashboard_skipped": bool(skip_dashboard),
     }
-    for check_id in ("dashboard_tests", "dashboard_lint", "dashboard_build"):
-        if skip_dashboard:
-            checks[check_id].update(
-                status="skipped",
-                required_for_offline_ready=True,
-                message="Skipped by explicit --skip-dashboard; this run cannot be fully offline-ready.",
-            )
     _save_manifest(output_dir, manifest)
 
     run = runner or _run_command
@@ -745,9 +712,7 @@ def run_preflight(
             repo_root,
             python_command,
             pio_command or (),
-            npm_command or "npm",
             project_config,
-            skip_dashboard=skip_dashboard,
         )
         plan_by_id = {item["id"]: item for item in plan}
 
@@ -773,24 +738,6 @@ def run_preflight(
                     )
                     failure_seen = True
                     break
-                if check_id.startswith("dashboard_"):
-                    if npm_command is None:
-                        _record_failed_check(
-                            output_dir,
-                            check,
-                            "Dashboard check unavailable: npm was not found on PATH. Install Node.js/npm, then rerun.",
-                        )
-                        failure_seen = True
-                        break
-                    dashboard_modules = repo_root / DASHBOARD_ROOT / "node_modules"
-                    if not dashboard_modules.is_dir():
-                        _record_failed_check(
-                            output_dir,
-                            check,
-                            "Dashboard dependencies are missing. Run `npm ci` manually in dashboard/ and rerun; this tool never installs dependencies.",
-                        )
-                        failure_seen = True
-                        break
                 if check_id.startswith("firmware_") and check_id not in plan_by_id:
                     continue
                 if check_id.startswith("firmware_build_") and pio_command is None:
@@ -883,7 +830,6 @@ def run_preflight(
                     "firmware_native_tests",
                     "vehicle_lidar_pytests",
                     "firmware_metadata_pytests",
-                    "dashboard_tests",
                 }:
                     if passing_tests < 1:
                         check.update(
@@ -1062,12 +1008,6 @@ def _command_failure_message(
                 "interpreter containing pytest."
             )
         return "Python tests failed; inspect the check log and address the reported test or dependency error. " + detail
-    if check_id.startswith("dashboard_"):
-        return (
-            "Dashboard command failed. Inspect the check log; if dependencies are missing, install them "
-            "manually with npm ci in dashboard/. The preflight never installs npm packages. "
-            + detail
-        )
     if check_id.startswith("firmware_"):
         return (
             "PlatformIO command failed. Inspect the check log, resolve the reported build/test issue, "
@@ -1120,11 +1060,6 @@ def _resolve_pio(python_command: str, explicit: str | None) -> list[str] | None:
     return None
 
 
-def _resolve_npm() -> str | None:
-    name = "npm.cmd" if os.name == "nt" else "npm"
-    return shutil.which(name)
-
-
 def _parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--python", help="Python launcher used for pytest (defaults to this interpreter).")
@@ -1139,11 +1074,6 @@ def _parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Parent directory for this run's unique manifest, logs, and artifacts.",
     )
-    parser.add_argument(
-        "--skip-dashboard",
-        action="store_true",
-        help="Explicitly skip dashboard test/lint/build; manifest will not be offline-ready.",
-    )
     return parser.parse_args(argv)
 
 
@@ -1152,7 +1082,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = repository_root()
     python_command = args.python or sys.executable
     pio_command = _resolve_pio(python_command, args.pio)
-    npm_command = _resolve_npm()
     default_output = root / "logs/firmware-preflight/runs"
     build_dir = args.build_dir or (root / "logs/firmware-preflight/build")
     output_parent = args.output_dir or default_output
@@ -1160,10 +1089,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         root,
         python_command=python_command,
         pio_command=pio_command,
-        npm_command=npm_command,
         build_dir=build_dir,
         output_parent=output_parent,
-        skip_dashboard=args.skip_dashboard,
     )
     print(f"Firmware offline preflight manifest: {manifest_path}")
     print(f"Offline ready: {json.loads(manifest_path.read_text(encoding='utf-8'))['offline_ready']}")

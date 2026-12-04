@@ -31,7 +31,6 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration('use_sim_time')
     readiness_timeout = LaunchConfiguration('readiness_timeout')
     maps_directory = LaunchConfiguration('maps_directory')
-    static_directory = LaunchConfiguration('static_directory')
     nav_motion_model = LaunchConfiguration('nav_motion_model')
     world = LaunchConfiguration('world')
     headless = LaunchConfiguration('headless')
@@ -66,7 +65,6 @@ def generate_launch_description():
         launch_arguments={
             'robot_mode': 'simulation',
             'use_sim_time': use_sim_time,
-            'static_directory': static_directory,
             'maps_directory': maps_directory,
             'explore_enabled': 'true',
             'explore_auto_save_on_complete': 'true',
@@ -90,7 +88,6 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('readiness_timeout', default_value='60.0'),
         DeclareLaunchArgument('maps_directory', default_value='~/maps'),
-        DeclareLaunchArgument('static_directory', default_value=''),
         DeclareLaunchArgument('nav_motion_model', default_value='default'),
         DeclareLaunchArgument(
             'world',

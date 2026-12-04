@@ -1,33 +1,11 @@
-"""Pure HTTP/WebSocket input checks used by the loopback server."""
+"""Strict JSON parsing for operator commands."""
 
 from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlsplit
 
 from .protocol import MAX_MESSAGE_BYTES, ProtocolError
-
-
-LOOPBACK_HOST = '127.0.0.1'
-LOOPBACK_PORT = 8765
-ALLOWED_HOSTS = {'127.0.0.1:8765', 'localhost:8765'}
-
-
-def valid_origin(origin: str | None) -> bool:
-    if not origin:
-        return False
-    try:
-        parsed = urlsplit(origin)
-        return (
-            parsed.scheme == 'http'
-            and parsed.hostname in {'127.0.0.1', 'localhost'}
-            and parsed.port == LOOPBACK_PORT
-            and not parsed.username
-            and not parsed.password
-        )
-    except ValueError:
-        return False
 
 
 def load_json_object(raw: str) -> dict[str, Any]:

@@ -12,14 +12,6 @@ root unless a command says otherwise.
 The PowerShell installer has mock-state coverage in
 `tests/setup/test_install_wsl_ubuntu.ps1`.
 
-## Dashboard
-
-- `dashboard/start_gateway.sh` starts the ROS dashboard gateway after the ROS
-  environment and workspace have been sourced.
-
-The browser dashboard itself is the nested checkout in `dashboard/`; its
-development commands are documented in `dashboard/README.md`.
-
 ## Simulation and acceptance
 
 - `test/acceptance_headless.sh` runs the complete static-world drivetrain,
