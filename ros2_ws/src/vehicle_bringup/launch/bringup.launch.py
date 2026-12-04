@@ -38,6 +38,7 @@ def _validate_mode(context, *args, **kwargs):
     sim_value = context.perform_substitution(LaunchConfiguration('sim')).lower()
     nav2_value = context.perform_substitution(LaunchConfiguration('nav2')).lower()
     slam_value = context.perform_substitution(LaunchConfiguration('slam')).lower()
+    fixed_path_value = context.perform_substitution(LaunchConfiguration('fixed_path')).lower()
     explore_value = context.perform_substitution(LaunchConfiguration('explore')).lower()
     map_value = context.perform_substitution(LaunchConfiguration('map')).strip()
     timeout_value = context.perform_substitution(
@@ -57,6 +58,14 @@ def _validate_mode(context, *args, **kwargs):
             raise ValueError
     except ValueError as exc:
         raise RuntimeError('readiness_timeout must be a positive number') from exc
+
+    if fixed_path_value not in ('true', 'false'):
+        raise RuntimeError("fixed_path must be 'true' or 'false'")
+    if fixed_path_value == 'true' and (
+        sim_value != 'true' or nav2_value != 'true' or slam_value != 'true'
+        or explore_value != 'false'
+    ):
+        raise RuntimeError('fixed_path requires simulated live SLAM and Nav2 without exploration')
 
     if explore_value == 'true':
         if sim_value != 'true':
@@ -119,6 +128,7 @@ def generate_launch_description():
     slam = LaunchConfiguration('slam')
     nav2 = LaunchConfiguration('nav2')
     explore = LaunchConfiguration('explore')
+    fixed_path = LaunchConfiguration('fixed_path')
     rviz = LaunchConfiguration('rviz')
     headless = LaunchConfiguration('headless')
     world = LaunchConfiguration('world')
@@ -140,6 +150,7 @@ def generate_launch_description():
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('nav2', default_value='true'),
+        DeclareLaunchArgument('fixed_path', default_value='false'),
         DeclareLaunchArgument(
             'explore',
             default_value='false',
@@ -276,8 +287,22 @@ def generate_launch_description():
             'use_sim_time': use_sim_time,
             'slam': slam,
             'explore': explore,
+            'fixed_path': fixed_path,
             'nav_motion_model': LaunchConfiguration('nav_motion_model'),
         }.items(),
+    )
+
+    operator = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(
+            get_package_share_directory('vehicle_dashboard_gateway'),
+            'launch', 'dashboard_gateway.launch.py',
+        )),
+        launch_arguments={
+            'robot_mode': 'simulation',
+            'use_sim_time': use_sim_time,
+            'terminal_obstacle_stop': 'true',
+        }.items(),
+        condition=IfCondition(fixed_path),
     )
 
     readiness_mode = PythonExpression(
@@ -339,6 +364,7 @@ def generate_launch_description():
             mapping,
             saved_map_preview,
             localization,
+            operator,
             readiness_gate,
             RegisterEventHandler(
                 OnProcessExit(target_action=readiness_gate, on_exit=start_navigation)

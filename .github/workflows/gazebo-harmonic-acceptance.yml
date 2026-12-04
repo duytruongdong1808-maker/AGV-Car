@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/dashboard-glass-redesign
+      - simplify/agv-autonomy
     paths:
       - 'ros2_ws/**'
       - 'scripts/test/**'
@@ -22,6 +23,7 @@ on:
         type: choice
         options:
           - focused
+          - minimal_nav
           - all
           - headless
           - dynamic_obstacle
@@ -111,7 +113,7 @@ jobs:
       - name: Run Gazebo acceptance suites
         timeout-minutes: 220
         env:
-          ACCEPTANCE_SUITE: ${{ github.event.inputs.suite || (github.event_name == 'push' && 'focused') || 'all' }}
+          ACCEPTANCE_SUITE: ${{ github.event.inputs.suite || (github.ref == 'refs/heads/simplify/agv-autonomy' && 'minimal_nav') || (github.event_name == 'push' && 'focused') || 'all' }}
         run: |
           set -Ee -o pipefail
           # ROS setup scripts read optional trace variables under nounset.
@@ -136,6 +138,9 @@ jobs:
             return 0
           }
           case "${ACCEPTANCE_SUITE}" in
+            minimal_nav)
+              run_suite minimal_nav bash scripts/test/acceptance_minimal_nav.sh
+              ;;
             focused)
               run_suite mecanum_corner bash scripts/test/acceptance_challenge_worlds.sh corner
               ;;
