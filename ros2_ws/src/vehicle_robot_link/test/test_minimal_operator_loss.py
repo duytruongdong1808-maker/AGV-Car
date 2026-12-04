@@ -42,7 +42,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
         stopped = []
         node = SimpleNamespace(
             _drive_at=9.9, _drive={'armed': True}, _present_until=4.0,
-            _link_fault=False, _degraded_since=None,
+            _link_fault=False, _degraded_since=None, _collision_blocked=False,
             _goal=SimpleNamespace(cancel=False),
             _navigation_missing=lambda **_: (),
             _stop_goal=lambda: stopped.append(True),
@@ -52,7 +52,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
 
     def test_goal_is_rejected_until_operator_is_present(self):
         node = SimpleNamespace(
-            _present_until=4.0, _goal=None, _link_fault=False,
+            _present_until=4.0, _goal=None, _link_fault=False, _collision_blocked=False,
             _navigation_missing=lambda **_: (),
         )
         self.assertEqual(_method('_admit_goal')(node, object()), 'reject')
@@ -103,11 +103,15 @@ class MinimalOperatorLossTest(unittest.TestCase):
             behavior_tree='',
         )
         node = SimpleNamespace(_goal=None, _link_fault=False, _present_until=11.0,
+                               _collision_blocked=False,
                                _navigation_missing=lambda **_: ())
         admit = _method('_admit_goal')
         self.assertEqual(admit(node, goal), 'reject')
         goal.pose.header.frame_id = 'map'
         self.assertEqual(admit(node, goal), 'accept')
+        node._collision_blocked = True
+        self.assertEqual(admit(node, goal), 'reject')
+        node._collision_blocked = False
         goal.behavior_tree = 'return_home_nav.xml'
         self.assertEqual(admit(node, goal), 'reject')
         goal.behavior_tree = ''
