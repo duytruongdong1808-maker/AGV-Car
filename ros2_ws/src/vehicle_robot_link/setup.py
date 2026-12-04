@@ -35,5 +35,6 @@ setup(
     entry_points={'console_scripts': [
         'drive_bridge = vehicle_robot_link.drive_bridge:main',
         'return_home = vehicle_robot_link.return_home:main',
+        'nav_supervisor = vehicle_robot_link.nav_supervisor:main',
     ]},
 )

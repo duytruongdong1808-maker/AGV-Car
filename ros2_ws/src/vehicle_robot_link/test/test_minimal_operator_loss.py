@@ -19,14 +19,12 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from vehicle_robot_link.return_home import ReturnHomePolicy
-
 
 def _method(name):
-    source = Path(__file__).resolve().parents[1] / 'vehicle_robot_link/return_home_node.py'
+    source = Path(__file__).resolve().parents[1] / 'vehicle_robot_link/nav_supervisor.py'
     tree = ast.parse(source.read_text())
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef)
-                and n.name == 'ReturnHomeNode')
+                and n.name == 'NavSupervisor')
     method = next(n for n in node.body if isinstance(n, ast.FunctionDef)
                   and n.name == name)
     ns = {'time': SimpleNamespace(monotonic=lambda: 10.0),
@@ -39,50 +37,44 @@ def _method(name):
 class MinimalOperatorLossTest(unittest.TestCase):
 
     def test_operator_loss_never_dispatches_home(self):
-        # Recreate a qualified outage with healthy ESP32 feedback and a known Home.
-        policy = ReturnHomePolicy()
-        policy.update(0.0, armed=True, present=True, pose={'x': 1., 'y': 2., 'yaw': 0.})
-        policy.update(4.0, armed=True, present=False)
-        sent, stopped = [], []
+        # Healthy ESP32 feedback cannot replace a lost operator lease.
+        stopped = []
         node = SimpleNamespace(
             _drive_at=9.9, _drive={'armed': True}, _present_until=4.0,
-            _policy=policy, _allow_return_home=False,
-            _goal=SimpleNamespace(cancel=False, dashboard=object(), managed_return_home=False),
-            _downstream=object(), _navigation_missing=lambda *_: (),
-            _begin_return=lambda reason: sent.append(reason),
+            _link_fault=False, _degraded_since=None,
+            _goal=SimpleNamespace(cancel=False),
+            _navigation_missing=lambda **_: (),
             _stop_goal=lambda: stopped.append(True),
         )
         _method('_evaluate')(node)
-        self.assertEqual(sent, [])
         self.assertEqual(stopped, [True])
 
     def test_goal_is_rejected_until_operator_is_present(self):
         node = SimpleNamespace(
-            _allow_return_home=False, _present_until=4.0,
-            _managed_home=None, _goal=None,
-            _policy=SimpleNamespace(armed=True, returning=False),
+            _present_until=4.0, _goal=None, _link_fault=False,
             _navigation_missing=lambda **_: (),
         )
         self.assertEqual(_method('_admit_goal')(node, object()), 'reject')
 
     def test_real_launch_disables_automatic_return(self):
-        path = Path(__file__).resolve().parents[2] / 'vehicle_bringup/launch/robot_mapping.launch.py'
+        src = Path(__file__).resolve().parents[2]
+        path = src / "vehicle_bringup/launch/robot_mapping.launch.py"
         root = ast.parse(path.read_text())
-        entries = [(node, key) for node in ast.walk(root) if isinstance(node, ast.Dict)
-                   for key in node.keys if isinstance(key, ast.Constant)
-                   and key.value == 'allow_return_home']
-        self.assertEqual(len(entries), 1)
-        config, key = entries[0]
-        self.assertIs(ast.literal_eval(config.values[config.keys.index(key)]), False)
+        executables = {
+            kw.value.value for node in ast.walk(root) if isinstance(node, ast.Call)
+            for kw in node.keywords if kw.arg == 'executable'
+            and isinstance(kw.value, ast.Constant)
+        }
+        self.assertIn('nav_supervisor', executables)
+        self.assertNotIn('return_home', executables)
 
-    def test_real_profile_rejects_legacy_return_home_service(self):
-        node = SimpleNamespace(
-            _allow_return_home=False,
-            _downstream=SimpleNamespace(server_is_ready=lambda: True),
-            _navigation_missing=lambda **_: ('fallback admission',),
-        )
-        self.assertEqual(_method('_begin_return')(node, 'manual'),
-                         'Return Home is disabled for this profile')
+    def test_real_profile_has_no_legacy_return_home_service(self):
+        path = Path(__file__).resolve().parents[1] / 'vehicle_robot_link/nav_supervisor.py'
+        tree = ast.parse(path.read_text())
+        literals = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)}
+        self.assertIn('/robot/navigation/stop', literals)
+        self.assertFalse(any(item.startswith('/robot/return_home') for item in literals))
 
     def test_stop_cancels_a_late_downstream_acceptance(self):
         calls = []

@@ -143,7 +143,7 @@ def test_robot_mapping_wires_scan_and_odom_to_robot_host(mapping_module):
     }]
     assert 'twist_mux' not in nodes
     assert 'drive_bridge' not in nodes
-    assert 'return_home' not in nodes
+    assert 'nav_supervisor' not in nodes
     scan = nodes['scan_node']['parameters'][0]
     assert (scan['host'], scan['port'], scan['frame_id']) == ('127.0.0.1', 8769, 'lidar_link')
     assert scan['mirror_scan'] is False
@@ -184,9 +184,8 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
         'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
         'publish_odometry': True,
     }]
-    assert nodes['return_home']['parameters'] == [{
+    assert nodes['nav_supervisor']['parameters'] == [{
         'use_sim_time': False, 'nav2': False, 'localization_mode': 'slam',
-        'allow_return_home': False,
     }]
     mux = nodes['twist_mux']
     assert Path(mux['parameters'][0]) == Path('/share/config/twist_mux.yaml')
@@ -258,9 +257,8 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
         'slam': 'true', 'explore': 'false',
     }
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
-    assert nodes['return_home']['parameters'] == [{
+    assert nodes['nav_supervisor']['parameters'] == [{
         'use_sim_time': False, 'nav2': True, 'localization_mode': 'slam',
-        'allow_return_home': False,
     }]
 
 
@@ -299,7 +297,7 @@ def test_saved_map_localization_loads_amcl_without_starting_slam(tmp_path, mappi
     navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
     assert dict(navigation[1]['launch_arguments'])['slam'] == 'false'
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
-    assert nodes['return_home']['parameters'][0]['localization_mode'] == 'amcl'
+    assert nodes['nav_supervisor']['parameters'][0]['localization_mode'] == 'amcl'
 
 
 def test_runtime_mode_manager_leaves_mode_authority_to_child_topology(mapping_module):
@@ -318,7 +316,7 @@ def test_runtime_mode_manager_leaves_mode_authority_to_child_topology(mapping_mo
     assert gateway['runtime_topology_use_sim_time'] == 'false'
     assert gateway['runtime_topology_readiness_timeout'] == '60.0'
     assert gateway['runtime_topology_nav_motion_model'] == 'default'
-    assert isinstance(nodes['return_home']['condition'], mapping_module.UnlessCondition)
+    assert isinstance(nodes['nav_supervisor']['condition'], mapping_module.UnlessCondition)
     rviz = next(args for kind, args in actions if kind == 'node' and args['package'] == 'rviz2')
     assert rviz['arguments'][1].endswith('vehicle_navigation/rviz/navigation.rviz')
 

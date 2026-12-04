@@ -262,10 +262,9 @@ def _mapping_actions(context):
             Node(package='vehicle_robot_link', executable='drive_bridge', output='screen',
                  parameters=[{'robot_host': host, 'secret_file': value('secret_file'),
                               'publish_odometry': not telemetry_url, 'use_sim_time': False}]),
-            Node(package='vehicle_robot_link', executable='return_home', output='screen',
+            Node(package='vehicle_robot_link', executable='nav_supervisor', output='screen',
                  condition=UnlessCondition(LaunchConfiguration('runtime_mode_manager')),
                  parameters=[{'use_sim_time': False, 'nav2': nav2,
-                              'allow_return_home': False,
                               'localization_mode': 'slam' if slam else 'amcl'}]),
         ])
     if nav2:
