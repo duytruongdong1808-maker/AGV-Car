@@ -38,8 +38,10 @@ def lane():
 
     node = SimpleNamespace(
         _goal=None, _present_until=time.monotonic() + 20.0,
-        _drive={'armed': True, 'loss': 0., 'stop_reason': 'none'},
+        _drive={'armed': True, 'linked': True, 'loss': 0., 'stop_reason': 'none'},
         _drive_at=time.monotonic(), _degraded_since=None, _link_fault=False,
+        _collision_blocked=False, _disarm_pending=None, _disarm_sent_at=float('-inf'),
+        _disarm_next_at=float('-inf'),
         _downstream=SimpleNamespace(send_goal_async=send),
         _velocity=SimpleNamespace(publish=commands.append),
         _navigation_missing=lambda **_: (),
@@ -47,6 +49,7 @@ def lane():
     for name in (
         '_evaluate', '_admit_goal', '_send', '_on_accepted', '_on_result',
         '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop', '_on_collision',
+        '_retry_disarm',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
     client = SimpleNamespace(
@@ -122,3 +125,72 @@ def test_fault_recovery_never_resends_goal(lane):
     assert lane.cancels == [True]
     assert len(lane.sent) == 1
     assert lane.commands[-1].linear.x == 0.0
+
+
+def test_stop_before_first_goal_blocks_admission_until_clear(lane):
+    """The monitor need not repeat STOP after a rejected goal."""
+    from nav2_msgs.msg import CollisionMonitorState
+    from rclpy.action import GoalResponse
+
+    lane.node._goal = None
+    lane.request.pose.header.frame_id = 'map'
+    lane.request.pose.pose.orientation.w = 1.0
+    assert lane.node._admit_goal(lane.request) == GoalResponse.ACCEPT
+    lane.node._on_collision(CollisionMonitorState(action_type=CollisionMonitorState.STOP))
+    assert lane.node._admit_goal(lane.request) == GoalResponse.REJECT
+    lane.node._on_velocity(lane.velocity)
+    assert lane.commands[-1].linear.x == 0.0
+    lane.node._on_collision(CollisionMonitorState(action_type=CollisionMonitorState.DO_NOTHING))
+    assert lane.node._admit_goal(lane.request) == GoalResponse.ACCEPT
+    assert len(lane.sent) == 1
+
+
+def test_link_fault_retries_disarm_until_fresh_linked_ack(lane, monkeypatch):
+    """Unavailable, stale, or unsuccessful service must not consume disarm."""
+    from vehicle_robot_link import nav_supervisor
+
+    now = [10.0]
+    service = {'ready': False}
+    calls = []
+
+    def call(_):
+        calls.append(Future())
+        return calls[-1]
+
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic', lambda: now[0])
+    lane.node._drive['loss'] = 0.4
+    lane.node._degraded_since = 6.0
+    lane.node._drive_at = now[0]
+    lane.node._disarm = SimpleNamespace(
+        service_is_ready=lambda: service['ready'], call_async=call,
+    )
+    lane.node._evaluate()
+    assert lane.node._link_fault and not calls
+    assert lane.goal.cancel
+    now[0] += 0.2
+    service['ready'] = True
+    lane.node._evaluate()
+    assert len(calls) == 1
+    lane.node._evaluate()
+    assert len(calls) == 1
+
+    # The first response failed, then feedback goes stale. Neither clears the latch.
+    calls[0].set_result(SimpleNamespace(success=False))
+    assert lane.node._link_fault
+    now[0] += 1.2
+    lane.node._evaluate()
+    assert len(calls) == 2 and lane.node._link_fault
+    lane.node._drive = {'linked': False, 'armed': False}
+    lane.node._drive_at = now[0]
+    lane.node._evaluate()
+    assert lane.node._link_fault
+
+    # A non-answer times out and is replaced, but drive remains locked.
+    now[0] += 1.2
+    lane.node._evaluate()
+    assert calls[1].cancelled()
+    assert len(calls) == 3 and lane.node._link_fault
+    lane.node._drive = {'linked': True, 'armed': False}
+    lane.node._drive_at = now[0]
+    lane.node._evaluate()
+    assert not lane.node._link_fault and calls[2].cancelled()

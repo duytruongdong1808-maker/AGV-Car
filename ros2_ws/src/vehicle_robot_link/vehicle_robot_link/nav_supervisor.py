@@ -55,6 +55,8 @@ from .navigation_readiness import (
 # 0.10 m/s the open-loop wheel duty cannot overcome motor stiction.
 MAX_LINEAR_MPS = 0.35
 MAX_YAW_RADPS = 1.20
+DISARM_RETRY_S = 0.5
+DISARM_REPLY_TIMEOUT_S = 1.0
 
 
 @dataclass
@@ -99,6 +101,10 @@ class NavSupervisor(Node):
         self._goal: _Goal | None = None
         self._degraded_since: float | None = None
         self._link_fault = False
+        self._collision_blocked = False
+        self._disarm_pending = None
+        self._disarm_sent_at = -math.inf
+        self._disarm_next_at = -math.inf
         self._tf = Buffer()
         self._listener = TransformListener(self._tf, self)
         self._disarm = self.create_client(Trigger, '/robot/drive/disarm')
@@ -337,10 +343,11 @@ class NavSupervisor(Node):
         self._evaluate()
 
     def _on_collision(self, message: CollisionMonitorState) -> None:
-        if message.action_type not in {
+        self._collision_blocked = message.action_type not in {
             CollisionMonitorState.DO_NOTHING, CollisionMonitorState.SLOWDOWN,
             CollisionMonitorState.APPROACH, CollisionMonitorState.LIMIT,
-        }:
+        }
+        if self._collision_blocked:
             self._stop_goal()
 
     def _on_operator(self, message: Bool) -> None:
@@ -358,16 +365,40 @@ class NavSupervisor(Node):
         elif self._degraded_since is None:
             self._degraded_since = now
         elif now - self._degraded_since >= 3.0:
-            if not self._link_fault and self._disarm.service_is_ready():
-                self._disarm.call_async(Trigger.Request())
             self._link_fault = True
-        if not armed:
-            self._link_fault = False
+        if self._link_fault:
+            if (now - self._drive_at <= 1.0 and self._drive.get('linked') is True
+                    and self._drive.get('armed') is False):
+                self._link_fault = False
+                if self._disarm_pending is not None:
+                    self._disarm_pending.cancel()
+                    self._disarm_pending = None
+            else:
+                self._retry_disarm(now)
         if self._goal is not None and not self._goal.cancel and (
             not armed or now >= self._present_until or self._link_fault
+            or self._collision_blocked
             or self._navigation_missing(require_auto_locked=True)
         ):
             self._stop_goal()
+
+    def _retry_disarm(self, now: float) -> None:
+        # A service response is not drive feedback. Keep retrying with at most
+        # one request in flight until fresh linked telemetry confirms disarm.
+        if self._disarm_pending is not None:
+            if not self._disarm_pending.done():
+                if now - self._disarm_sent_at < DISARM_REPLY_TIMEOUT_S:
+                    return
+                self._disarm_pending.cancel()
+            self._disarm_pending = None
+        if now < self._disarm_next_at or not self._disarm.service_is_ready():
+            return
+        self._disarm_next_at = now + DISARM_RETRY_S
+        self._disarm_sent_at = now
+        try:
+            self._disarm_pending = self._disarm.call_async(Trigger.Request())
+        except Exception as exc:
+            self.get_logger().warning(f'Cannot request drive disarm: {exc}')
 
     def _stop(self, _, response):
         self._stop_goal()
@@ -376,7 +407,8 @@ class NavSupervisor(Node):
         return response
 
     def _admit_goal(self, request) -> GoalResponse:
-        if self._goal is not None or self._link_fault or time.monotonic() >= self._present_until:
+        if (self._goal is not None or self._link_fault or self._collision_blocked
+                or time.monotonic() >= self._present_until):
             return GoalResponse.REJECT
         if request.pose.header.frame_id != 'map' or request.behavior_tree:
             return GoalResponse.REJECT
@@ -489,7 +521,7 @@ class NavSupervisor(Node):
 
     def _on_velocity(self, velocity: Twist) -> None:
         goal = self._goal
-        if self._link_fault or time.monotonic() >= self._present_until:
+        if self._link_fault or self._collision_blocked or time.monotonic() >= self._present_until:
             self._stop_goal()
             self._velocity.publish(Twist())
             return
