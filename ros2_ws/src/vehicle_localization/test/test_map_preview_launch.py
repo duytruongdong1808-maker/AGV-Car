@@ -48,7 +48,7 @@ def test_saved_map_preview_is_a_map_server_without_tf_broadcasters():
     assert ast.literal_eval(parameter_values['frame_id']) == 'map'
 
 
-def test_mapping_navigation_starts_one_map_to_odom_authority():
+def test_real_mapping_navigation_starts_only_live_slam_as_map_to_odom_authority():
     repository = Path(__file__).resolve().parents[4]
     mapping_launch = (
         repository / 'ros2_ws/src/vehicle_bringup/launch/robot_mapping.launch.py'
@@ -58,7 +58,10 @@ def test_mapping_navigation_starts_one_map_to_odom_authority():
     ).read_text(encoding='utf-8')
 
     assert mapping_launch.count(
-        "('slam.launch.py' if slam else 'localization.launch.py')",
+        "localization / 'launch' / 'slam.launch.py'",
     ) == 1
+    assert "'localization.launch.py'" not in mapping_launch
+    assert "'map_preview.launch.py'" not in mapping_launch
+    assert "package='nav2_amcl'" not in mapping_launch
     assert "'launch', 'navigation_launch.py'" in navigation_launch
     assert "'launch', 'bringup_launch.py'" not in navigation_launch
