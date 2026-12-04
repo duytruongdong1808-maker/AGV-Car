@@ -62,8 +62,8 @@ FOOTPRINT = {
 
 
 def _actions(module, context, real_profile=False):
-    def include(*args, **kwargs):
-        return ('include', kwargs)
+    def include(source, **kwargs):
+        return ('include', dict(kwargs, source=source))
 
     root = Path(__file__).resolve().parents[4]
 
@@ -80,6 +80,7 @@ def _actions(module, context, real_profile=False):
     footprint = module.footprint_parameters if real_profile else mock_footprint
     with patch.object(module, 'Node', side_effect=lambda **kw: ('node', kw)), \
             patch.object(module, 'ExecuteProcess', side_effect=lambda **kw: ('process', kw)), \
+            patch.object(module, 'PythonLaunchDescriptionSource', side_effect=str), \
             patch.object(module, 'IncludeLaunchDescription', side_effect=include), \
             patch.object(module, 'OnProcessExit', side_effect=lambda **kw: kw), \
             patch.object(
@@ -262,6 +263,15 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     }]
 
 
+def test_live_slam_is_the_only_localizer_selected(mapping_module):
+    """The real SLAM lane must not start a saved-map localizer beside SLAM."""
+    actions = _actions(mapping_module, _context(drive='true', nav2='true', slam='true'))
+    includes = [Path(args['source']).name for kind, args in actions if kind == 'include']
+    assert includes.count('slam.launch.py') == 1
+    assert 'localization.launch.py' not in includes
+    assert 'map_server.launch.py' not in includes
+
+
 def test_nav2_footprint_padding_matches_acceptance_buffer():
     import yaml
 
@@ -347,6 +357,9 @@ def test_robot_mapping_defaults_to_real_profile_mount(mapping_module):
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     args = nodes['static_transform_publisher']['arguments']
     values = {args[i]: args[i + 1] for i in range(0, len(args), 2)}
+    assert (values['--frame-id'], values['--child-frame-id']) == (
+        'base_footprint', 'lidar_link',
+    )
     keys = ('--x', '--y', '--z', '--roll', '--pitch', '--yaw')
     assert [float(values[key]) for key in keys] == pytest.approx([
         params['lidar_offset_x'], params['lidar_offset_y'],

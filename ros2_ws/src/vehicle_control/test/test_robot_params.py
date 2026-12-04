@@ -144,6 +144,14 @@ def test_controller_config_is_derived_from_robot_params(tmp_path):
     )
 
 
+def test_real_lidar_mount_matches_measured_profile():
+    """Prevent the simulation mount from replacing the hardware calibration."""
+    profile = yaml.safe_load(_real_params_path().read_text(encoding='utf-8'))
+    assert tuple(profile['lidar_offset_' + axis] for axis in ('x', 'y', 'z', 'yaw')) == (
+        0.200, 0.0, 0.0655, 0.06,
+    )
+
+
 def test_firmware_config_is_generated_from_the_real_profile():
     repository_root = _repository_root()
     if repository_root is None:
