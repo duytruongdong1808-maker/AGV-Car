@@ -265,7 +265,7 @@ def _mapping_actions(context):
             Node(package='vehicle_robot_link', executable='return_home', output='screen',
                  condition=UnlessCondition(LaunchConfiguration('runtime_mode_manager')),
                  parameters=[{'use_sim_time': False, 'nav2': nav2,
-                               'allow_return_home': False,
+                              'allow_return_home': False,
                               'localization_mode': 'slam' if slam else 'amcl'}]),
         ])
     if nav2:
@@ -312,9 +312,9 @@ def generate_launch_description():
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
         DeclareLaunchArgument('mirror_scan', default_value='false',
-                              description='Flip scan and footprint mask across the LiDAR Y axis'),
+                              description='Flip scan across the LiDAR Y axis'),
         DeclareLaunchArgument('mirror_scan_left_right', default_value='false',
-                              description='Flip scan and footprint mask across the LiDAR X axis'),
+                              description='Flip scan across the LiDAR X axis'),
         DeclareLaunchArgument('drive', default_value='false'),
         DeclareLaunchArgument('nav2', default_value='false'),
         DeclareLaunchArgument(

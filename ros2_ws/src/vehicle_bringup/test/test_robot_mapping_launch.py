@@ -186,6 +186,7 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     }]
     assert nodes['return_home']['parameters'] == [{
         'use_sim_time': False, 'nav2': False, 'localization_mode': 'slam',
+        'allow_return_home': False,
     }]
     mux = nodes['twist_mux']
     assert Path(mux['parameters'][0]) == Path('/share/config/twist_mux.yaml')
@@ -259,6 +260,7 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     assert nodes['return_home']['parameters'] == [{
         'use_sim_time': False, 'nav2': True, 'localization_mode': 'slam',
+        'allow_return_home': False,
     }]
 
 

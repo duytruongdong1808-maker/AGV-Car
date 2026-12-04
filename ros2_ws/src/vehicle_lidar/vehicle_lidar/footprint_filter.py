@@ -19,17 +19,15 @@ def mask_footprint(
     half_length: float, half_width: float, mirror_scan: bool = False,
     mirror_scan_left_right: bool = False,
 ) -> list[float]:
-    """Return ranges with every finite return inside the base_link box set to NaN."""
+    """Mask self returns using bearings already published in the LaserScan.
+
+    Mirror flags are accepted for existing callers. The scan producer, not
+    this consumer, reindexes ranges when correcting sensor orientation.
+    """
     output = []
     for index, distance in enumerate(ranges):
         if math.isfinite(distance):
-            angle = angle_min + index * angle_increment
-            # Recover the input ray angle so the mask follows the mirrored scan.
-            if mirror_scan_left_right:
-                angle = -angle
-            if mirror_scan:
-                angle = math.pi - angle
-            angle += lidar_yaw
+            angle = angle_min + index * angle_increment + lidar_yaw
             x = lidar_x + distance * math.cos(angle)
             y = lidar_y + distance * math.sin(angle)
             if abs(x) <= half_length and abs(y) <= half_width:
