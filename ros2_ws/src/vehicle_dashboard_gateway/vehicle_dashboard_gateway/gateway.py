@@ -1188,6 +1188,10 @@ class DashboardGateway(Node):
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
                     'localization': pose_fresh,
                     'amcl': self._localization_active,
+                    'nav2_unready': (
+                        self._nav2_lifecycle_unready(now)
+                        if getattr(self, '_terminal_obstacle_stop', False) else None
+                    ),
                 },
                 'navigation': self._navigation.snapshot(),
                 'mission': self._mission.snapshot(),
@@ -4494,7 +4498,8 @@ class DashboardGateway(Node):
         ):
             self._amcl_request = self._amcl_state.call_async(GetState.Request())
             self._amcl_request.add_done_callback(self._on_amcl_state)
-        if not self._explore_enabled and not self._runtime_mode_enabled:
+        if not (self._explore_enabled or self._runtime_mode_enabled
+                or getattr(self, '_terminal_obstacle_stop', False)):
             return
         # Nav2 creates its action endpoint while configuring BT Navigator.
         # Poll only that lifecycle state until it is active; querying every

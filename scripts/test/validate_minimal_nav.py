@@ -109,7 +109,7 @@ class Acceptance(Node):
                 return value
         raise RuntimeError(f'{label} timed out; mission={self.state.get("mission")}, '
                            f'nav={self.state.get("navigation")}, truth={self.truth}, '
-                           f'cmd={self.cmd}')
+                           f'cmd={self.cmd}, health={self.state.get("health")}')
 
     def submit(self, kind, request_id, **fields):
         job = self.command.call_async(OperatorCommand.Request(
@@ -178,6 +178,7 @@ class Acceptance(Node):
         self.until(lambda: self.state.get('mode') == 'simulation'
                    and self.state.get('valid') and self.state.get('pose')
                    and self.state['health'].get('controller') and self.truth
+                   and self.state['health'].get('nav2_unready') == []
                    and self.claim.service_is_ready() and self.renew.service_is_ready()
                    and self.command.service_is_ready(), 35, 'Gazebo live SLAM and operator ready')
         job = self.claim.call_async(ClaimOperator.Request(client_id=CLIENT))

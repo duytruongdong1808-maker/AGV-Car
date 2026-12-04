@@ -32,7 +32,8 @@ def _callback(name):
     gateway = Path(__file__).resolve().parents[1] / 'vehicle_dashboard_gateway/gateway.py'
     tree = ast.parse(gateway.read_text())
     method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
-    namespace = dict(time=time, math=math, CollisionMonitorState=MONITOR, String=object)
+    namespace = dict(time=time, math=math, CollisionMonitorState=MONITOR, String=object,
+                     GetState=SimpleNamespace(Request=object))
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(gateway), 'exec'), namespace)
     return namespace[name]
 
@@ -72,3 +73,24 @@ def test_obstacle_stop_is_terminal_from_either_guard(guard):
     assert cancel == [True]
     _callback('_mission_tick')(node)
     assert mission.state == 'fault'
+
+
+@pytest.mark.parametrize('navigation_ready', [False, True])
+def test_minimal_profile_polls_nav2_without_exploration(navigation_ready):
+    calls = []
+    client = SimpleNamespace(
+        service_is_ready=lambda: True,
+        call_async=lambda _: calls.append('bt_navigator') or object(),
+    )
+    absent = SimpleNamespace(service_is_ready=lambda: False)
+    node = SimpleNamespace(
+        _controllers=absent, _amcl_state=absent,
+        _explore_enabled=False, _runtime_mode_enabled=False,
+        _terminal_obstacle_stop=True,
+        _navigate=SimpleNamespace(server_is_ready=lambda: navigation_ready),
+        _nav2_lifecycle_clients={'bt_navigator': client},
+        _nav2_lifecycle_states={}, _nav2_lifecycle_updated_at={},
+        _nav2_lifecycle_pending={}, _nav2_lifecycle_requested_at={},
+    )
+    _callback('_health_tick')(node)
+    assert calls == (['bt_navigator'] if navigation_ready else [])
