@@ -508,6 +508,11 @@ class DashboardGateway(Node):
     ) -> tuple[bool, str, Future[dict[str, Any]] | None]:
         if not self._operator_sessions.authorize(client_id, lease_id):
             return False, 'operator lease is missing, expired, or replaced', None
+        if getattr(self, '_terminal_obstacle_stop', False) and command['type'] not in {
+            'set_drive_mode', 'drive_arm', 'drive_disarm', 'lidar_motor',
+            'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal',
+        }:
+            return False, 'command is not supported by the live Nav Goal profile', None
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
         return True, '', self.dispatch(command)

@@ -70,3 +70,33 @@ def test_expired_owner_is_revoked_and_requires_safety_completion():
 
     sessions.complete_release(safe=True)
     assert sessions.claim('dashboard:one', now=12.0)['granted']
+
+
+def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
+    """A valid lease does not expose old motion or map features on this profile."""
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    path = Path(__file__).resolve().parents[1] / 'vehicle_dashboard_gateway/gateway.py'
+    tree = ast.parse(path.read_text())
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                and n.name == '_submit_operator_command')
+    stmt = ast.parse('from __future__ import annotations').body[0]
+    ns = {}
+    exec(compile(ast.Module(body=[stmt, node], type_ignores=[]), str(path), 'exec'), ns)
+    sent = []
+    gateway = SimpleNamespace(
+        _terminal_obstacle_stop=True,
+        _operator_sessions=SimpleNamespace(authorize=lambda *_: True, renew=lambda *_: True),
+        dispatch=sent.append,
+    )
+    submit = ns['_submit_operator_command']
+    for command in ('return_home', 'set_control_source', 'start_exploration', 'save_map'):
+        ok, reason, _ = submit(gateway, {'type': command}, 'operator', 'lease')
+        assert not ok and 'not supported' in reason
+    assert not sent
+    for command in ('navigate_goal', 'soft_stop', 'teleop_heartbeat', 'drive_disarm'):
+        ok, _, _ = submit(gateway, {'type': command}, 'operator', 'lease')
+        assert ok
+    assert len(sent) == 4

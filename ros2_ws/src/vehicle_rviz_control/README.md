@@ -1,17 +1,13 @@
-# ORC K2 RViz Control Center
+# RViz operator tools
 
-The RViz panel uses the shared gateway API at `/robot/operator/*`. Claim the
-exclusive operator lease before sending commands. Other connected clients
-remain read-only. Releasing the lease starts the configured stop, cancel and
-disarm handoff.
+`OperatorPanel` uses the ROS operator lease and command services. Claim control
+before using LiDAR, Arm/Disarm, Manual/Auto, or STOP. For Manual, focus the panel
+and hold W/A/S/D or Q/E. Leaving the panel or losing the lease clears the keys.
+Press Space while the panel has focus or use the STOP button.
 
-The Navigation profile removes RViz's direct Nav2 goal and initial-pose tools.
-Use the panel's map-frame goal fields and initial-pose fields so commands pass
-through the gateway checks. Manual keyboard driving requires focus in this
-panel; hold W/A/S/D and Q/E, and press Space for STOP. Translation is capped at
-0.35 m/s and turn rate at 1.20 rad/s, matching the existing Dashboard limits.
+In Auto, use `GuardedNavGoalTool` to drag a goal on the live map. It emits a
+candidate to the panel, not a raw Nav2 command. The panel checks the map frame
+and current lease and sends the request through the operator service.
 
-The Map and Home controls use the gateway's existing guarded map, initial-pose
-and Home commands. Frontier controls are available when the gateway launch has
-`explore_enabled:=true`. Runtime Mapping/Localization mode switching is not
-yet provided by this panel.
+There are no saved-map, home, exploration, or PS4 switch controls here. This is
+a software control interface, not a substitute for the independent power cutoff.

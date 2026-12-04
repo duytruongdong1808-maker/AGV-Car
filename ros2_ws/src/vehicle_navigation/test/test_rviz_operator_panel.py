@@ -36,27 +36,31 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertNotIn('nav2_rviz_plugins/Navigation 2', content)
         self.assertNotIn('nav2_rviz_plugins/GoalTool', content)
         self.assertNotIn('Topic: /initialpose', content)
-        self.assertIn('Class: rviz_default_plugins/SetInitialPose', content)
-        self.assertIn('Topic: /operator/map_alignment_pose', content)
+        self.assertIn('Class: vehicle_rviz_control/GuardedNavGoalTool', content)
 
-    def test_mapping_profile_uses_a_dedicated_graphical_alignment_pose_topic(self):
-        content = PROFILES[1].read_text(encoding='utf-8')
-        self.assertIn('Value: /operator/saved_map', content)
-        self.assertIn('Class: rviz_default_plugins/SetInitialPose', content)
-        self.assertIn('Topic: /operator/map_alignment_pose', content)
-        self.assertNotIn('Topic: /initialpose', content)
+    def test_real_profiles_have_no_saved_map_tool_or_display(self):
+        for profile in PROFILES:
+            content = profile.read_text(encoding='utf-8')
+            self.assertNotIn('/operator/saved_map', content)
+            self.assertNotIn('/operator/map_alignment_pose', content)
+            self.assertNotIn('Class: rviz_default_plugins/SetInitialPose', content)
 
-    def test_navigation_profile_previews_saved_map_for_auto_mapping_extension(self):
-        content = PROFILES[0].read_text(encoding='utf-8')
-        self.assertIn('Name: Saved Map Preview', content)
-        self.assertIn('Value: /operator/saved_map', content)
-
-    def test_panel_displays_held_mission_state_and_reason(self):
+    def test_panel_displays_terminal_mission_state_and_reason(self):
         source = (ROOT / 'ros2_ws' / 'src' / 'vehicle_rviz_control' / 'src'
                   / 'operator_panel.cpp').read_text(encoding='utf-8')
         self.assertIn('state.value(QStringLiteral("mission"))', source)
-        self.assertIn('waiting_for_obstacle', source)
+        self.assertNotIn('waiting_for_obstacle', source)
         self.assertIn('mission.value(QStringLiteral("reason"))', source)
+
+    def test_panel_exposes_only_live_mapping_and_supervised_motion(self):
+        source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
+        for command in ('save_map', 'load_map', 'extend_map', 'return_home',
+                        'start_exploration', 'set_control_source'):
+            self.assertNotIn('"' + command + '"', source)
+        for command in ('soft_stop', 'lidar_motor', 'drive_arm', 'drive_disarm', 'navigate_goal'):
+            self.assertIn('"' + command + '"', source)
+        self.assertIn('KeyPress && canManualMotion()', source)
+        self.assertIn('WindowDeactivate', source)
 
 
 if __name__ == '__main__':
