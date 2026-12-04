@@ -256,7 +256,7 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
         'robot_params_file': str(
             Path(__file__).resolve().parents[4] / 'config/robot/robot_params_real.yaml'
         ),
-        'slam': 'true', 'explore': 'false',
+        'slam': 'true', 'explore': 'false', 'fixed_path': 'true',
     }
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     assert nodes['nav_supervisor']['parameters'] == [{

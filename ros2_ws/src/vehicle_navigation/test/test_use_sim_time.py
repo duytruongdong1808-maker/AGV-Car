@@ -527,6 +527,42 @@ def _navigation_params(launch_module, **overrides):
         path.unlink()
 
 
+@pytest.mark.parametrize('real_robot', ['false', 'true'])
+def test_fixed_path_profile_keeps_forward_tracking_and_terminal_failure(
+    launch_modules, real_robot,
+):
+    params = _navigation_params(
+        launch_modules['navigation'], fixed_path='true', real_robot=real_robot,
+    )
+    controller = params['controller_server']['ros__parameters']
+    follow = controller['FollowPath']
+    assert follow['plugin'].endswith('::RegulatedPurePursuitController')
+    assert follow['use_collision_detection'] is True
+    assert follow['allow_reversing'] is False
+    assert controller['failure_tolerance'] == 0.0
+    planner = params['planner_server']['ros__parameters']['GridBased']
+    assert planner['allow_unknown'] is False
+    monitor = params['collision_monitor']['ros__parameters']
+    assert 'PolygonStop' in monitor['polygons']
+    if real_robot == 'true':
+        assert monitor['cmd_vel_in_topic'] == '/robot/nav2/cmd_vel_limited'
+    navigator = params['bt_navigator']['ros__parameters']
+    assert Path(navigator['default_nav_to_pose_bt_xml']).name == 'navigation_fixed_path.xml'
+
+
+def test_fixed_path_tree_checks_original_route_without_retry():
+    path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/navigation_fixed_path.xml'
+    sequence = ET.parse(path).getroot().find('./BehaviorTree/Sequence')
+    assert [child.tag for child in sequence] == ['ComputePathToPose', 'PipelineSequence']
+    plan, guarded_follow = sequence
+    assert [child.tag for child in guarded_follow] == ['RateController', 'FollowPath']
+    check, follow = guarded_follow
+    assert [child.tag for child in check] == ['IsPathValid']
+    assert plan.get('path') == check[0].get('path') == follow.get('path') == '{path}'
+    assert plan.get('planner_id') == 'GridBased'
+    assert follow.get('controller_id') == 'FollowPath'
+
+
 def test_exploration_planner_is_opt_in_and_rejects_unknown(launch_modules):
     source = yaml.safe_load(
         (REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml')

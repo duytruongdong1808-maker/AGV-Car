@@ -116,9 +116,10 @@ REAL_MAX_YAW_RADPS = 1.20
 class _RealNav2Params(RewrittenYaml):
     """Preserve array types when configuring the real robot."""
 
-    def __init__(self, *, explore_enabled: bool = False, **kwargs):
+    def __init__(self, *, explore_enabled: bool = False, fixed_path: bool = False, **kwargs):
         super().__init__(**kwargs)
         self._explore_enabled = explore_enabled
+        self._fixed_path = fixed_path
 
     def substitute_params(self, params, rewrites):
         """Apply scalar rewrites and set real-robot array parameters."""
@@ -132,6 +133,39 @@ class _RealNav2Params(RewrittenYaml):
             'max_decel': [-0.50, -0.50, -1.50],
         })
         params['bt_navigator']['ros__parameters']['navigators'] = ['navigate_to_pose']
+
+        if self._fixed_path:
+            _set_fixed_path_follower(params)
+
+
+def _set_fixed_path_follower(params):
+    """Follow the given path, failing rather than sampling a different route."""
+    controller = params['controller_server']['ros__parameters']
+    controller['failure_tolerance'] = 0.0
+    controller['FollowPath'] = {
+        'plugin': 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController',
+        'desired_linear_vel': 0.18,
+        'lookahead_dist': 0.35,
+        'min_approach_linear_velocity': 0.11,
+        'regulated_linear_scaling_min_speed': 0.11,
+        'rotate_to_heading_angular_vel': 0.55,
+        'max_angular_accel': 1.50,
+        'use_rotate_to_heading': True,
+        'allow_reversing': False,
+        'use_collision_detection': True,
+        'max_allowed_time_to_collision_up_to_carrot': 1.5,
+    }
+    params['planner_server']['ros__parameters']['GridBased'].update(
+        allow_unknown=False, tolerance=0.0,
+    )
+
+
+class _FixedPathNav2Params(RewrittenYaml):
+    """Use the same fixed-path behavior in non-hardware tests."""
+
+    def substitute_params(self, params, rewrites):
+        super().substitute_params(params, rewrites)
+        _set_fixed_path_follower(params)
 
 
 class _SimNav2Params(RewrittenYaml):
@@ -215,9 +249,20 @@ def _navigation_actions(context):
     explore_enabled = explore_value == 'true'
     if explore_enabled and not slam:
         raise ValueError('explore:=true requires slam:=true mapping mode')
+    fixed_path_value = context.launch_configurations.get('fixed_path', 'false').strip().lower()
+    if fixed_path_value not in {'true', 'false'}:
+        raise ValueError("fixed_path must be 'true' or 'false'")
+    fixed_path = fixed_path_value == 'true'
+    if fixed_path and explore_enabled:
+        raise ValueError('fixed_path mode does not support exploration')
     rewrites = _nav2_param_rewrites(use_sim_time, footprint, params, slam)
     if real_robot:
         rewrites.update(_real_robot_rewrites())
+    if fixed_path:
+        rewrites['bt_navigator.ros__parameters.default_nav_to_pose_bt_xml'] = os.path.join(
+            get_package_share_directory('vehicle_navigation'), 'config',
+            'navigation_fixed_path.xml',
+        )
     # ROS parameter YAML has no include/import mechanism. Rewrite the two
     # costmap placeholders and stop box, and inject use_sim_time into every known Nav2
     # parameter tree while preserving the caller's selected params file.
@@ -229,9 +274,11 @@ def _navigation_actions(context):
     motion_model = context.launch_configurations.get('nav_motion_model', 'default')
     if real_robot:
         configured_params = _RealNav2Params(
-            explore_enabled=explore_enabled,
+            explore_enabled=explore_enabled, fixed_path=fixed_path,
             **rewrite_options,
         )
+    elif fixed_path:
+        configured_params = _FixedPathNav2Params(**rewrite_options)
     elif motion_model == 'default':
         configured_params = (
             _ExplorationNav2Params(**rewrite_options)
@@ -286,6 +333,8 @@ def generate_launch_description():
             default_value='false',
             description='Load the known-space frontier planner for supervised exploration.',
         ),
+        DeclareLaunchArgument('fixed_path', default_value='false',
+                              description='Plan once and abort if the tracked path is blocked.'),
         DeclareLaunchArgument('real_robot', default_value='false'),
         DeclareLaunchArgument(
             'nav_motion_model',

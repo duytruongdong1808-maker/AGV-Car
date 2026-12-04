@@ -276,6 +276,7 @@ def _mapping_actions(context):
                 'robot_params_file': str(robot_params),
                 'slam': str(slam).lower(),
                 'explore': str(explore).lower(),
+                'fixed_path': str(slam and not explore).lower(),
             }.items(),
         )
         readiness_gate = Node(
