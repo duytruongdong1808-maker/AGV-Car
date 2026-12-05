@@ -49,7 +49,8 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         source = (ROOT / 'ros2_ws' / 'src' / 'vehicle_rviz_control' / 'src'
                   / 'operator_panel.cpp').read_text(encoding='utf-8')
         self.assertIn('state.value(QStringLiteral("mission"))', source)
-        self.assertNotIn('waiting_for_obstacle', source)
+        self.assertNotIn('"resume_navigation"', source)
+        self.assertNotIn('"resume_goal"', source)
         self.assertIn('mission.value(QStringLiteral("reason"))', source)
 
     def test_panel_exposes_only_live_mapping_and_supervised_motion(self):
@@ -61,6 +62,13 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
             self.assertIn('"' + command + '"', source)
         self.assertIn('key_event->key() == Qt::Key_Space', source)
         self.assertNotIn('"teleop_heartbeat"', source)
+
+    def test_waiting_mission_blocks_start_without_resuming(self):
+        source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
+        ready = source.split('bool OperatorPanel::canStart() const', 1)[1]
+        ready = ready.split('void OperatorPanel::showGoalPreview', 1)[0]
+        self.assertIn('!mission_active_', ready)
+        self.assertIn('mission_label == QStringLiteral("waiting_for_obstacle")', source)
 
     def test_drag_stages_goal_and_only_start_dispatches_it(self):
         source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
