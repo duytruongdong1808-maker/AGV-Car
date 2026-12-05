@@ -13,12 +13,19 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from rosgraph_msgs.msg import Clock
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
+from tf2_msgs.msg import TFMessage
 from vehicle_operator_interfaces.srv import ClaimOperator, OperatorCommand, RenewOperator
 
 
 TERMINAL = {'goal_reached', 'fault', 'blocked', 'canceled'}
 CLIENT = 'gazebo-minimal-nav-acceptance'
+TF_EDGES = {('map', 'odom'), ('odom', 'base_footprint'), ('odom', 'base_link'),
+            ('base_footprint', 'base_link'), ('base_link', 'lidar_link'),
+            ('base_footprint', 'lidar_link')}
 
 
 def speed(twist):
@@ -41,6 +48,12 @@ class Acceptance(Node):
         self.truth = None
         self.truth_count = 0
         self.cmd = None
+        self.diagnostic_at = time.monotonic()
+        self.diagnostic_clock = None
+        self.tf_samples = {}
+        self.scan_sample = None
+        self.clock_sample = None
+        self.last_mission_state = None
         self.blockage_start = None
         self.blockage_travel = 0.0
         self.replies = {}
@@ -54,6 +67,10 @@ class Acceptance(Node):
         self.create_subscription(String, '/robot/operator/replies', self.on_reply, 10)
         self.create_subscription(Odometry, '/ground_truth/odom', self.on_truth, 10)
         self.create_subscription(Twist, '/cmd_vel', self.on_cmd, 10)
+        # These observers never publish sensor data or change acceptance thresholds.
+        self.create_subscription(TFMessage, '/tf', self.on_tf, qos_profile_sensor_data)
+        self.create_subscription(Clock, '/clock', self.on_clock, qos_profile_sensor_data)
+        self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
 
     def record(self, event, **fields):
         self.log.write(json.dumps({'t': time.monotonic(), 'event': event, **fields}) + '\n')
@@ -61,6 +78,71 @@ class Acceptance(Node):
 
     def on_state(self, msg):
         self.state = json.loads(msg.data)['payload']
+        mission = self.state.get('mission', {})
+        mission_state = (mission.get('missionId'), mission.get('state'))
+        if mission_state != self.last_mission_state:
+            self.last_mission_state = mission_state
+            self.record('mission_state', mission=mission, health=self.state.get('health'))
+
+    @staticmethod
+    def stamp_ns(stamp):
+        return stamp.sec * 1000000000 + stamp.nanosec
+
+    @staticmethod
+    def timing_sample(previous, stamp, now):
+        gap = now - previous['received'] if previous is not None else 0.0
+        changed = previous is None or stamp != previous['stamp_ns']
+        return {
+            'stamp_ns': stamp,
+            'received': now,
+            'advanced': now if changed else previous['advanced'],
+            'max_gap_s': max(gap, previous['max_gap_s'] if previous is not None else 0.0),
+            'count': previous['count'] + 1 if previous is not None else 1,
+        }
+
+    def on_clock(self, msg):
+        self.clock_sample = self.timing_sample(
+            self.clock_sample, self.stamp_ns(msg.clock), time.monotonic())
+
+    def on_scan(self, msg):
+        self.scan_sample = self.timing_sample(
+            self.scan_sample, self.stamp_ns(msg.header.stamp), time.monotonic())
+
+    def on_tf(self, msg):
+        now = time.monotonic()
+        for transform in msg.transforms:
+            edge = (transform.header.frame_id, transform.child_frame_id)
+            if edge in TF_EDGES:
+                self.tf_samples[edge] = self.timing_sample(
+                    self.tf_samples.get(edge), self.stamp_ns(transform.header.stamp), now)
+
+    def record_timing(self, now):
+        sim_ns = self.clock_sample['stamp_ns'] if self.clock_sample else None
+
+        def summary(sample):
+            if sample is None:
+                return None
+            stamp = sample['stamp_ns']
+            out = {key: sample[key] for key in ('stamp_ns', 'max_gap_s', 'count')}
+            out['last_receive_s'] = now - sample['received']
+            out['last_stamp_change_s'] = now - sample['advanced']
+            if sim_ns is not None:
+                out['sim_stamp_age_s'] = (sim_ns - stamp) / 1e9
+            return out
+
+        factor = None
+        if sim_ns is not None and self.diagnostic_clock is not None:
+            factor = (sim_ns - self.diagnostic_clock) / 1e9 / (now - self.diagnostic_at)
+        self.record(
+            'ros_timing',
+            clock=summary(self.clock_sample),
+            real_time_factor=factor,
+            scan=summary(self.scan_sample),
+            tf={f'{parent}->{child}': summary(sample)
+                for (parent, child), sample in self.tf_samples.items()},
+        )
+        self.diagnostic_clock = sim_ns
+        self.diagnostic_at = now
 
     def on_reply(self, msg):
         reply = json.loads(msg.data)['payload']
@@ -85,6 +167,9 @@ class Acceptance(Node):
 
     def tick(self):
         rclpy.spin_once(self, timeout_sec=0.025)
+        now = time.monotonic()
+        if now - self.diagnostic_at >= 0.5:
+            self.record_timing(now)
         if self.renew_future is not None and self.renew_future.done():
             response = self.renew_future.result()
             self.renew_future = None
