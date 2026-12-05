@@ -51,7 +51,9 @@ jobs:
     timeout-minutes: 240
     container:
       image: ros:jazzy-ros-base
-      options: --cpus 2 --memory 6g
+      # Let the isolated minimal-nav job use the CPU capacity of its runner.
+      # Keep the existing cap on other refs and keep the memory limit.
+      options: ${{ github.ref == 'refs/heads/simplify/agv-autonomy' && '--memory 6g' || '--cpus 2 --memory 6g' }}
     env:
       QT_QPA_PLATFORM: offscreen
       LIBGL_ALWAYS_SOFTWARE: '1'
@@ -123,6 +125,22 @@ jobs:
           suite_summary="${CI_LOG_DIR}/acceptance-summary.tsv"
           mkdir -p "${CI_LOG_DIR}"
           : > "${suite_summary}"
+          runner_timing() {
+            {
+              echo "=== runner resources: $1 ==="
+              echo "available CPUs: $(nproc)"
+              for resource in cpu.max cpu.stat memory.events; do
+                if [[ -r "/sys/fs/cgroup/${resource}" ]]; then
+                  echo "--- ${resource} ---"
+                  cat "/sys/fs/cgroup/${resource}"
+                fi
+              done
+            } | tee -a "${CI_LOG_DIR}/runner-resources.log"
+          }
+          if [[ "${ACCEPTANCE_SUITE}" == minimal_nav ]]; then
+            runner_timing before
+            trap 'runner_timing after || true' EXIT
+          fi
           failed_suites=()
           run_suite() {
             local suite="$1" status=0
