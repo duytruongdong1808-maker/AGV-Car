@@ -20,13 +20,13 @@ import time
 import pytest
 
 
-def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch):
+def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch, tmp_path):
     rclpy = pytest.importorskip('rclpy')
     pytest.importorskip('nav2_msgs.action')
     from action_msgs.msg import GoalStatus
     from geometry_msgs.msg import Twist
     from nav2_msgs.action import NavigateToPose
-    from nav2_msgs.msg import CollisionMonitorState
+    from vehicle_operator_interfaces.msg import CollisionSample, GuardedVelocity
     from rclpy.action import ActionClient, ActionServer, CancelResponse
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
@@ -34,6 +34,7 @@ def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch)
     from std_msgs.msg import Bool, String
     from vehicle_robot_link.nav_supervisor import NavSupervisor
 
+    monkeypatch.setenv('ROS_HOME', str(tmp_path))
     monkeypatch.setenv('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
     monkeypatch.delenv('ROS_STATIC_PEERS', raising=False)
     rclpy.init(args=['--ros-args', '-p', 'nav2:=true'], domain_id=120 + os.getpid() % 60)
@@ -72,12 +73,20 @@ def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch)
             execute, cancel_callback=cancel,
         )
         client = ActionClient(driver, NavigateToPose, '/navigate_to_pose')
-        monitor = driver.create_publisher(CollisionMonitorState, '/collision_monitor_state', 10)
+        monitor = driver.create_publisher(CollisionSample, '/robot/navigation/collision_sample', 1)
+        sample = CollisionSample(instance='graph-fixture', clear=True)
+
+        def publish_sample():
+            sample.sequence += 1
+            sample.steady_ns = time.monotonic_ns()
+            monitor.publish(sample)
+        driver.create_timer(0.05, publish_sample)
         drive = driver.create_publisher(String, '/robot/drive_state', 1)
         lease = driver.create_publisher(Bool, '/robot/operator_present', 1)
         velocity = driver.create_publisher(Twist, '/cmd_vel_smoothed', 1)
         driver.create_subscription(
-            Twist, '/robot/nav2/cmd_vel_limited', lambda msg: observed.append(msg.linear.x), 1,
+            GuardedVelocity, '/robot/nav2/cmd_vel_limited',
+            lambda msg: observed.append(msg.velocity.linear.x), 1,
         )
         feedback = String(data=json.dumps({
             'version': 3, 'linked': True, 'armed': True, 'motion_enabled': True,
@@ -99,6 +108,7 @@ def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch)
 
         spin_until(lambda: client.server_is_ready()
                    and supervisor._downstream.server_is_ready()
+                   and not supervisor._collision_blocked
                    and supervisor._drive.get('armed') is True
                    and supervisor._present_until > time.monotonic())
 
@@ -113,10 +123,13 @@ def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch)
         assert not executed
 
         # The backend executor has not yet handled its queued goal request.
-        monitor.publish(CollisionMonitorState(action_type=CollisionMonitorState.STOP))
+        sample.stop_epoch += 1
+        sample.clear = False
+        publish_sample()
         spin_until(lambda: supervisor._goal.cancel)
-        monitor.publish(CollisionMonitorState(action_type=CollisionMonitorState.DO_NOTHING))
-        spin_until(lambda: not supervisor._collision_blocked)
+        sample.clear = True
+        publish_sample()
+        spin_until(lambda: supervisor._current_authority() == (sample.instance, 1))
 
         trial = Twist()
         trial.linear.x = 0.25

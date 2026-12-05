@@ -21,10 +21,11 @@ import pytest
 
 
 @pytest.fixture
-def lane():
+def lane(tmp_path):
     """Use ROS message types and supervisor methods but no hardware or timers."""
     pytest.importorskip('rclpy')
     pytest.importorskip('nav2_msgs.action')
+    from vehicle_robot_link.collision_authority import GoalFence
     from geometry_msgs.msg import Twist
     from nav2_msgs.action import NavigateToPose
     from vehicle_robot_link.nav_supervisor import _Goal, NavSupervisor
@@ -43,12 +44,13 @@ def lane():
         _collision_blocked=False, _disarm_pending=None, _disarm_sent_at=float('-inf'),
         _disarm_next_at=float('-inf'),
         _downstream=SimpleNamespace(send_goal_async=send),
-        _velocity=SimpleNamespace(publish=commands.append),
+        _publish_velocity=commands.append, _fence=GoalFence(tmp_path / "goal"),
+        _current_authority=lambda: ("monitor", 0),
         _navigation_missing=lambda **_: (),
     )
     for name in (
         '_evaluate', '_admit_goal', '_send', '_on_accepted', '_on_result',
-        '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop', '_on_collision',
+        '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop',
         '_retry_disarm',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
@@ -111,38 +113,16 @@ def test_late_goal_after_stop_is_canceled_and_cannot_publish_motion(lane):
 
 
 def test_fault_recovery_never_resends_goal(lane):
-    """A monitor STOP latches cancellation even if DO_NOTHING arrives next."""
-    from nav2_msgs.msg import CollisionMonitorState
-
+    """Loss of collision authority cancels the outstanding goal permanently."""
     lane.sent[0][1].set_result(lane.handle)
-    state = CollisionMonitorState()
-    state.action_type = CollisionMonitorState.STOP
-    lane.node._on_collision(state)
-    state.action_type = CollisionMonitorState.DO_NOTHING
-    lane.node._on_collision(state)
+    lane.node._collision_blocked = True
+    lane.node._evaluate()
+    lane.node._collision_blocked = False
     lane.node._evaluate()
     lane.node._on_velocity(lane.velocity)
     assert lane.cancels == [True]
     assert len(lane.sent) == 1
     assert lane.commands[-1].linear.x == 0.0
-
-
-def test_stop_before_first_goal_blocks_admission_until_clear(lane):
-    """The monitor need not repeat STOP after a rejected goal."""
-    from nav2_msgs.msg import CollisionMonitorState
-    from rclpy.action import GoalResponse
-
-    lane.node._goal = None
-    lane.request.pose.header.frame_id = 'map'
-    lane.request.pose.pose.orientation.w = 1.0
-    assert lane.node._admit_goal(lane.request) == GoalResponse.ACCEPT
-    lane.node._on_collision(CollisionMonitorState(action_type=CollisionMonitorState.STOP))
-    assert lane.node._admit_goal(lane.request) == GoalResponse.REJECT
-    lane.node._on_velocity(lane.velocity)
-    assert lane.commands[-1].linear.x == 0.0
-    lane.node._on_collision(CollisionMonitorState(action_type=CollisionMonitorState.DO_NOTHING))
-    assert lane.node._admit_goal(lane.request) == GoalResponse.ACCEPT
-    assert len(lane.sent) == 1
 
 
 def test_link_fault_retries_disarm_until_fresh_linked_ack(lane, monkeypatch):

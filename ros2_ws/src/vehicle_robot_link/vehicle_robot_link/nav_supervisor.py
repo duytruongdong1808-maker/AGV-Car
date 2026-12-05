@@ -17,6 +17,8 @@
 from dataclasses import dataclass
 import json
 import math
+import os
+from pathlib import Path
 import time
 from typing import Any
 
@@ -25,7 +27,6 @@ from geometry_msgs.msg import Twist
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import NavigateToPose
-from nav2_msgs.msg import CollisionMonitorState
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
@@ -40,6 +41,9 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from vehicle_operator_interfaces.msg import CollisionSample, GuardedVelocity
+
+from .collision_authority import CollisionAuthority, GoalFence
 from .navigation_readiness import (
     DRIVE_STATE_FIELDS,
     fresh_message_stamp,
@@ -67,6 +71,7 @@ class _Goal:
     result: Future | None = None
     handle: Any = None
     cancel: bool = False
+    authority: tuple[str, int] | None = None
 
 
 class NavSupervisor(Node):
@@ -101,7 +106,10 @@ class NavSupervisor(Node):
         self._goal: _Goal | None = None
         self._degraded_since: float | None = None
         self._link_fault = False
-        self._collision_blocked = False
+        self._collision = CollisionAuthority()
+        ros_home = Path(os.environ.get('ROS_HOME', '~/.ros')).expanduser()
+        domain = os.environ.get('ROS_DOMAIN_ID', '0')
+        self._fence = GoalFence(ros_home / f'nav_supervisor-{domain}.unresolved')
         self._disarm_pending = None
         self._disarm_sent_at = -math.inf
         self._disarm_next_at = -math.inf
@@ -117,10 +125,10 @@ class NavSupervisor(Node):
                 goal_callback=self._admit_goal, handle_accepted_callback=self._accept_goal,
                 cancel_callback=self._cancel_goal,
             )
-            self._velocity = self.create_publisher(Twist, '/robot/nav2/cmd_vel_limited', 1)
+            self._velocity = self.create_publisher(GuardedVelocity, '/robot/nav2/cmd_vel_limited', 1)
             self.create_subscription(Twist, '/cmd_vel_smoothed', self._on_velocity, 1)
             self.create_subscription(
-                CollisionMonitorState, '/collision_monitor_state', self._on_collision, 10,
+                CollisionSample, '/robot/navigation/collision_sample', self._on_sample, 1,
             )
             names = set(NAV2_LIFECYCLE_NODES)
             if self._localization_mode == 'slam':
@@ -342,13 +350,28 @@ class NavSupervisor(Node):
         self._drive_at = time.monotonic()
         self._evaluate()
 
-    def _on_collision(self, message: CollisionMonitorState) -> None:
-        self._collision_blocked = message.action_type not in {
-            CollisionMonitorState.DO_NOTHING, CollisionMonitorState.SLOWDOWN,
-            CollisionMonitorState.APPROACH, CollisionMonitorState.LIMIT,
-        }
+    def _current_authority(self):
+        return self._collision.current(time.monotonic_ns())
+
+    @property
+    def _collision_blocked(self):
+        current = self._current_authority()
+        return current is None or (self._goal is not None and self._goal.authority != current)
+
+    def _on_sample(self, message: CollisionSample) -> None:
+        if self.count_publishers('/robot/navigation/collision_sample') != 1:
+            self._collision.sample = None
+            self._stop_goal()
+            return
+        self._collision.observe(message, time.monotonic_ns())
         if self._collision_blocked:
             self._stop_goal()
+
+    def _publish_velocity(self, velocity: Twist) -> None:
+        msg = GuardedVelocity(velocity=velocity)
+        if self._goal and not self._goal.cancel and not self._collision_blocked:
+            msg.sample = self._collision.sample
+        self._velocity.publish(msg)
 
     def _on_operator(self, message: Bool) -> None:
         self._present_until = time.monotonic() + 1.0 if message.data else -math.inf
@@ -410,7 +433,7 @@ class NavSupervisor(Node):
         if (self._goal is not None or self._link_fault or self._collision_blocked
                 or time.monotonic() >= self._present_until):
             return GoalResponse.REJECT
-        if request.pose.header.frame_id != 'map' or request.behavior_tree:
+        if self._fence.path.exists() or request.pose.header.frame_id != 'map' or request.behavior_tree:
             return GoalResponse.REJECT
         position = request.pose.pose.position
         orientation = request.pose.pose.orientation
@@ -447,6 +470,7 @@ class NavSupervisor(Node):
         return CancelResponse.ACCEPT
 
     def _send(self, goal: _Goal, request) -> None:
+        goal.authority = self._current_authority()
         self._goal = goal
         if self._downstream is None:
             self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
@@ -462,6 +486,9 @@ class NavSupervisor(Node):
             if goal.dashboard is not None and not goal.cancel and goal.dashboard.is_active:
                 goal.dashboard.publish_feedback(message.feedback)
 
+        if goal.authority is None or not self._fence.acquire():
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            return
         try:
             pending = self._downstream.send_goal_async(request, feedback_callback=feedback)
         except Exception as exc:
@@ -479,6 +506,7 @@ class NavSupervisor(Node):
                     self._cancel_upstream(goal)
                 handle.get_result_async().add_done_callback(lambda f: self._on_result(goal, f))
                 return
+            self._fence.release()  # Backend explicitly rejected the request.
         except Exception as exc:
             self.get_logger().error(f'Cannot get Nav2 goal response: {exc}')
         self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
@@ -490,13 +518,17 @@ class NavSupervisor(Node):
             self.get_logger().error(f'Cannot get Nav2 result: {exc}')
             self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
         else:
+            if self._goal is goal and result.status in {
+                GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED,
+            }:
+                self._fence.release()
             self._finish_goal(goal, result.status, result.result)
 
     def _finish_goal(self, goal: _Goal, status: int, result) -> None:
         if self._goal is not goal:
             return
         self._goal = None
-        self._velocity.publish(Twist())
+        self._publish_velocity(Twist())
         if goal.dashboard.is_cancel_requested:
             goal.dashboard.canceled()
         elif status == GoalStatus.STATUS_SUCCEEDED and not goal.cancel:
@@ -509,7 +541,7 @@ class NavSupervisor(Node):
         goal = self._goal
         if goal is not None and not goal.cancel:
             goal.cancel = True
-            self._velocity.publish(Twist())
+            self._publish_velocity(Twist())
             if goal.handle is not None:
                 self._cancel_upstream(goal)
 
@@ -523,15 +555,15 @@ class NavSupervisor(Node):
         goal = self._goal
         if self._link_fault or self._collision_blocked or time.monotonic() >= self._present_until:
             self._stop_goal()
-            self._velocity.publish(Twist())
+            self._publish_velocity(Twist())
             return
         if goal is None or goal.cancel or goal.handle is None:
-            self._velocity.publish(Twist())
+            self._publish_velocity(Twist())
             return
         missing = self._navigation_missing(require_auto_locked=True)
         if missing:
             self._stop_goal()
-            self._velocity.publish(Twist())
+            self._publish_velocity(Twist())
             return
         # The smoother bounds each axis. Bound the vector and recovery motions
         # before Collision Monitor predicts the path and publishes to the mux.
@@ -545,9 +577,9 @@ class NavSupervisor(Node):
             output.linear.x, output.linear.y = x, y
             yaw_limit = MAX_YAW_RADPS
             output.angular.z = max(-yaw_limit, min(yaw_limit, yaw))
-            self._velocity.publish(output)
+            self._publish_velocity(output)
         else:
-            self._velocity.publish(Twist())
+            self._publish_velocity(Twist())
 
     def destroy_node(self) -> bool:
         """Destroy the action endpoints with their owning node."""

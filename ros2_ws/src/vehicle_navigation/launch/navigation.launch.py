@@ -295,7 +295,9 @@ def _navigation_actions(context):
     # map_server and amcl, and amcl would fight slam_toolbox for map -> odom.
     nav2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
-            os.path.join(nav2_bringup_share, 'launch', 'navigation_launch.py')
+            os.path.join(get_package_share_directory('vehicle_navigation'), 'launch',
+                         'guarded_navigation_launch.py') if real_robot and fixed_path
+            else os.path.join(nav2_bringup_share, 'launch', 'navigation_launch.py')
         ),
         launch_arguments={
             'use_sim_time': use_sim_time,

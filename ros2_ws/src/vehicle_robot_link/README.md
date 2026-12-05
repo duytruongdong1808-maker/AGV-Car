@@ -102,3 +102,15 @@ colcon test --packages-select vehicle_robot_link && colcon test-result --verbose
 runs the bridge logic against a fake robot UDP peer (handshake, keepalive,
 drop/reorder/duplicate, re-HELLO, boot change); `test_return_home*.py` cover the
 L1/L2 thresholds and goal handling.
+
+
+### Unresolved navigation action
+
+The real profile retains a marker in `ROS_HOME/nav_supervisor-<domain>.unresolved`
+(default ROS home is `~/.ros`) from dispatch until a definite backend rejection
+or terminal result. A backend hang or supervisor crash can leave this marker in
+place. Keep the drive disarmed. Shut down the entire navigation launch, including
+the backend, controller, smoother and monitor, and confirm those processes and
+their velocity publishers have exited. Only then remove that domain's marker
+and start the full stack. Recovery requires a fresh guard evaluation, operator
+lease, explicit arm and a new goal.

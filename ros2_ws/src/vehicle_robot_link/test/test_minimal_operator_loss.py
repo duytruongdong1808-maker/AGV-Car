@@ -80,8 +80,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
     def test_stop_cancels_a_late_downstream_acceptance(self):
         calls = []
         goal = SimpleNamespace(handle=None, cancel=False)
-        node = SimpleNamespace(_goal=goal, _velocity=SimpleNamespace(
-            publish=lambda twist: calls.append('zero')))
+        node = SimpleNamespace(_goal=goal, _publish_velocity=lambda twist: calls.append('zero'))
         node._cancel_upstream = lambda current: calls.append('cancel')
         stop = _method('_stop_goal')
         # No ROS I/O: a Twist constructor is sufficient to exercise the zero path.
@@ -105,6 +104,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
         node = SimpleNamespace(_goal=None, _link_fault=False, _present_until=11.0,
                                _collision_blocked=False,
                                _navigation_missing=lambda **_: ())
+        node._fence = SimpleNamespace(path=SimpleNamespace(exists=lambda: False))
         admit = _method('_admit_goal')
         self.assertEqual(admit(node, goal), 'reject')
         goal.pose.header.frame_id = 'map'
