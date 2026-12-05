@@ -31,6 +31,17 @@ Visualization Manager:
     Fixed Frame: map
     Frame Rate: 30
   Displays:
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /operator/rviz_goal_preview
+      Name: Staged Nav Goal
+      Namespaces: {}
+      Value: true
     - Class: rviz_default_plugins/Grid
       Name: Grid
       Enabled: true

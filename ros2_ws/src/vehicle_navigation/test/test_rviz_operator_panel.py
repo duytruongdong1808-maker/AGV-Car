@@ -59,7 +59,20 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
             self.assertNotIn('"' + command + '"', source)
         for command in ('soft_stop', 'lidar_motor', 'drive_arm', 'drive_disarm', 'navigate_goal'):
             self.assertIn('"' + command + '"', source)
-        self.assertIn('KeyPress && canManualMotion()', source)
+        self.assertIn('key_event->key() == Qt::Key_Space', source)
+        self.assertNotIn('"teleop_heartbeat"', source)
+
+    def test_drag_stages_goal_and_only_start_dispatches_it(self):
+        source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
+        candidate = source.split('void OperatorPanel::updateNavGoalCandidate', 1)[1]
+        candidate = candidate.split('void OperatorPanel::updateReply', 1)[0]
+        self.assertIn('selected_goal_ = QJsonObject', candidate)
+        self.assertIn('showGoalPreview();', candidate)
+        self.assertNotIn('sendCommand(', candidate)
+        stop = source.split('void OperatorPanel::onStop()', 1)[1]
+        stop = stop.split('void OperatorPanel::abortStart', 1)[0]
+        self.assertIn('resetStart();', stop)
+        self.assertNotIn('lidar_motor', stop)
         self.assertIn('WindowDeactivate', source)
 
 

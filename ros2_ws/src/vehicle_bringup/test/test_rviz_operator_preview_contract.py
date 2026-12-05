@@ -111,11 +111,13 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('OFFLINE PREVIEW', panel)
         self.assertNotIn('set_control_source', panel)
         self.assertIn('current_armed_', panel)
-        self.assertIn('canManualMotion()', panel)
+        self.assertIn('OperatorPanel::onStart', panel)
         self.assertIn('QEvent::WindowDeactivate', panel)
         self.assertIn('source_switch_status_ != QStringLiteral("pending")', panel)
-        self.assertIn('const auto armed_or_simulated', panel)
-        self.assertIn('KeyPress && canManualMotion()', panel)
+        self.assertIn('current_auto_lock_', panel)
+        self.assertIn('key_event->key() == Qt::Key_Space', panel)
+        self.assertIn('/operator/rviz_goal_preview', panel)
+        self.assertNotIn('teleop_heartbeat', panel)
         for fixture in ('OccupancyGrid', 'LaserScan', 'Path', 'robot_description'):
             self.assertIn(fixture, mock + LAUNCH.read_text(encoding='utf-8'))
 

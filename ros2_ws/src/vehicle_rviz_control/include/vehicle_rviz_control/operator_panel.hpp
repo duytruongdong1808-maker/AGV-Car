@@ -15,7 +15,7 @@
 #pragma once
 
 #include <QJsonObject>
-#include <QSet>
+#include "vehicle_rviz_control/start_sequence.hpp"
 #include <QString>
 #include <QWidget>
 
@@ -27,6 +27,7 @@
 #include <vehicle_operator_interfaces/srv/operator_command.hpp>
 #include <vehicle_operator_interfaces/srv/release_operator.hpp>
 #include <vehicle_operator_interfaces/srv/renew_operator.hpp>
+#include <visualization_msgs/msg/marker.hpp>
 
 class QLabel;
 class QPushButton;
@@ -53,7 +54,8 @@ private Q_SLOTS:
   void onClaim();
   void onRelease();
   void onRenew();
-  void onKeyboardTick();
+  void onStart();
+  void onStop();
   void updateState(const QString & json);
   void updateReply(const QString & json);
   void updateNavGoalCandidate(const QString & json);
@@ -64,14 +66,16 @@ Q_SIGNALS:
   void navGoalCandidateMessage(const QString & json);
 
 private:
-  void sendCommand(QJsonObject command);
-  void sendHeartbeat();
-  void clearKeys();
+  QString sendCommand(QJsonObject command);
+  void resetStart();
+  void showGoalPreview();
+  void abortStart(const QString & reason);
+  void advanceStart();
+  bool canStart() const;
   void setReadOnly(bool read_only);
   void setStatus(const QString & text);
   QString nextRequestId();
   bool hasLease() const;
-  bool canManualMotion() const;
 
   rclcpp::Node::SharedPtr node_;
   rclcpp::Client<vehicle_operator_interfaces::srv::ClaimOperator>::SharedPtr claim_client_;
@@ -83,6 +87,8 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr
     nav_goal_candidate_subscriber_;
 
+  rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr preview_publisher_;
+
   QString client_id_;
   QString lease_id_;
   QString current_mode_;
@@ -91,10 +97,20 @@ private:
   QString source_switch_status_{QStringLiteral("unavailable")};
   QString pending_request_id_;
   quint64 request_counter_{0};
-  QSet<int> held_keys_;
+  QJsonObject selected_goal_;
+  QString start_request_id_;
+  StartSequence start_;
+  quint64 start_generation_{0};
+  qint64 gateway_stamp_ms_{0};
+  qint64 candidate_cutoff_ns_{0};
+  bool navigation_ready_{false};
+  bool mission_active_{false};
   bool renew_pending_{false};
   bool read_only_{true};
+  bool owner_confirmed_{false};
   bool current_armed_{false};
+  bool current_auto_lock_{false};
+  bool start_seen_armed_{false};
 
   QLabel * ownership_label_{};
   QLabel * offline_preview_label_{};
@@ -102,15 +118,12 @@ private:
   QLabel * status_label_{};
   QPushButton * claim_button_{};
   QPushButton * release_button_{};
-  QPushButton * arm_button_{};
-  QPushButton * disarm_button_{};
-  QPushButton * manual_button_{};
-  QPushButton * auto_button_{};
+  QLabel * goal_label_{};
+  QPushButton * start_button_{};
   QPushButton * lidar_start_button_{};
   QPushButton * lidar_stop_button_{};
   QPushButton * stop_button_{};
   QTimer * renew_timer_{};
-  QTimer * keyboard_timer_{};
 };
 
 }  // namespace vehicle_rviz_control

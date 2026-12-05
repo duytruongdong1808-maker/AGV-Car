@@ -15,10 +15,12 @@
 #include "vehicle_rviz_control/operator_panel.hpp"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QEvent>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
@@ -31,7 +33,7 @@
 #include <QVBoxLayout>
 
 #include <cmath>
-#include <algorithm>
+#include <exception>
 #include <utility>
 
 #include <pluginlib/class_list_macros.hpp>
@@ -43,9 +45,6 @@ namespace vehicle_rviz_control
 
 namespace
 {
-
-constexpr double kMaxTranslationMps = 0.35;
-constexpr double kMaxYawRadps = 1.2;
 
 QPushButton * makeButton(const QString & text, QWidget * parent)
 {
@@ -101,59 +100,40 @@ OperatorPanel::OperatorPanel(QWidget * parent)
   status_layout->addWidget(status_label_);
   layout->addWidget(status);
 
-  auto * drive = new QGroupBox(QStringLiteral("Drive"), content);
+  auto * lidar = new QGroupBox(QStringLiteral("LiDAR"), content);
+  auto * lidar_layout = new QHBoxLayout(lidar);
+  lidar_start_button_ = makeButton(QStringLiteral("Start LiDAR"), lidar);
+  lidar_stop_button_ = makeButton(QStringLiteral("Stop LiDAR"), lidar);
+  lidar_layout->addWidget(lidar_start_button_);
+  lidar_layout->addWidget(lidar_stop_button_);
+  layout->addWidget(lidar);
+
+  auto * drive = new QGroupBox(QStringLiteral("Vehicle"), content);
   auto * drive_layout = new QVBoxLayout(drive);
-  auto * drive_mode_buttons = new QHBoxLayout();
-  manual_button_ = makeButton(QStringLiteral("Manual"), drive);
-  auto_button_ = makeButton(QStringLiteral("Auto"), drive);
-  arm_button_ = makeButton(QStringLiteral("Arm"), drive);
-  disarm_button_ = makeButton(QStringLiteral("Disarm"), drive);
-  drive_mode_buttons->addWidget(manual_button_);
-  drive_mode_buttons->addWidget(auto_button_);
-  drive_mode_buttons->addWidget(arm_button_);
-  drive_mode_buttons->addWidget(disarm_button_);
-  auto * lidar_buttons = new QHBoxLayout();
-  lidar_start_button_ = makeButton(QStringLiteral("LiDAR start"), drive);
-  lidar_stop_button_ = makeButton(QStringLiteral("LiDAR stop"), drive);
-  stop_button_ = makeButton(QStringLiteral("STOP (Space)"), drive);
-  lidar_buttons->addWidget(lidar_start_button_);
-  lidar_buttons->addWidget(lidar_stop_button_);
-  lidar_buttons->addWidget(stop_button_);
-  drive_layout->addLayout(drive_mode_buttons);
-  drive_layout->addLayout(lidar_buttons);
-  drive_layout->addWidget(new QLabel(
-    QStringLiteral("Manual: click this panel, then hold W/A/S/D or Q/E. Space stops. "
-      "Auto: drag Guarded Nav Goal on the live map."), drive));
+  auto * drive_buttons = new QHBoxLayout();
+  start_button_ = makeButton(QStringLiteral("Start"), drive);
+  stop_button_ = makeButton(QStringLiteral("Stop"), drive);
+  stop_button_->setStyleSheet(QStringLiteral(
+    "QPushButton:enabled { background: #b4232e; color: white; font-weight: bold; }"));
+  drive_buttons->addWidget(start_button_);
+  drive_buttons->addWidget(stop_button_);
+  drive_layout->addLayout(drive_buttons);
+  goal_label_ = new QLabel(QStringLiteral("Select a goal, then press Start."), drive);
+  goal_label_->setWordWrap(true);
+  drive_layout->addWidget(goal_label_);
   layout->addWidget(drive);
 
   layout->addStretch(1);
 
   connect(claim_button_, &QPushButton::clicked, this, &OperatorPanel::onClaim);
   connect(release_button_, &QPushButton::clicked, this, &OperatorPanel::onRelease);
-  connect(manual_button_, &QPushButton::clicked, this, [this]() {
-    clearKeys();
-    sendCommand(QJsonObject{{"type", "set_drive_mode"}, {"mode", "manual"}});
-  });
-  connect(auto_button_, &QPushButton::clicked, this, [this]() {
-    clearKeys();
-    sendCommand(QJsonObject{{"type", "set_drive_mode"}, {"mode", "auto"}});
-  });
-  connect(arm_button_, &QPushButton::clicked, this, [this]() {
-    sendCommand(QJsonObject{{"type", "drive_arm"}});
-  });
-  connect(disarm_button_, &QPushButton::clicked, this, [this]() {
-    clearKeys();
-    sendCommand(QJsonObject{{"type", "drive_disarm"}});
-  });
+  connect(start_button_, &QPushButton::clicked, this, &OperatorPanel::onStart);
+  connect(stop_button_, &QPushButton::clicked, this, &OperatorPanel::onStop);
   connect(lidar_start_button_, &QPushButton::clicked, this, [this]() {
     sendCommand(QJsonObject{{"type", "lidar_motor"}, {"action", "start"}});
   });
   connect(lidar_stop_button_, &QPushButton::clicked, this, [this]() {
     sendCommand(QJsonObject{{"type", "lidar_motor"}, {"action", "stop"}});
-  });
-  connect(stop_button_, &QPushButton::clicked, this, [this]() {
-    clearKeys();
-    sendCommand(QJsonObject{{"type", "soft_stop"}});
   });
   release_button_->setEnabled(false);
   setReadOnly(true);
@@ -184,6 +164,8 @@ void OperatorPanel::onInitialize()
     "/robot/operator/command");
 
   const auto state_qos = rclcpp::QoS(1).reliable().transient_local();
+  preview_publisher_ = node_->create_publisher<visualization_msgs::msg::Marker>(
+    "/operator/rviz_goal_preview", state_qos);
   QPointer<OperatorPanel> guard(this);
   state_subscriber_ = node_->create_subscription<std_msgs::msg::String>(
     "/robot/operator/state", state_qos,
@@ -202,6 +184,8 @@ void OperatorPanel::onInitialize()
       const auto & pose = message->pose;
       Q_EMIT guard->navGoalCandidateMessage(QJsonDocument(QJsonObject{
         {"frame_id", QString::fromStdString(message->header.frame_id)},
+        {"stamp_sec", message->header.stamp.sec},
+        {"stamp_nsec", static_cast<int>(message->header.stamp.nanosec)},
         {"x", pose.position.x}, {"y", pose.position.y},
         {"qz", pose.orientation.z}, {"qw", pose.orientation.w},
       }).toJson(QJsonDocument::Compact));
@@ -226,10 +210,6 @@ void OperatorPanel::onInitialize()
   renew_timer_->setInterval(400);
   connect(renew_timer_, &QTimer::timeout, this, &OperatorPanel::onRenew);
   renew_timer_->start();
-  keyboard_timer_ = new QTimer(this);
-  keyboard_timer_->setInterval(50);
-  connect(keyboard_timer_, &QTimer::timeout, this, &OperatorPanel::onKeyboardTick);
-  keyboard_timer_->start();
   ownership_label_->setText(QStringLiteral("Read-only · claim control to operate."));
   setReadOnly(true);
 }
@@ -258,6 +238,7 @@ void OperatorPanel::onClaim()
         }
         if (granted) {
           guard->lease_id_ = lease;
+          guard->owner_confirmed_ = false;
           guard->setReadOnly(false);
           guard->ownership_label_->setText(QStringLiteral("Exclusive operator lease active."));
           guard->setStatus(QStringLiteral("Control claimed."));
@@ -274,7 +255,7 @@ void OperatorPanel::onRelease()
     setStatus(QStringLiteral("Operator release service is unavailable."));
     return;
   }
-  clearKeys();
+  resetStart();
   auto request = std::make_shared<vehicle_operator_interfaces::srv::ReleaseOperator::Request>();
   request->client_id = client_id_.toStdString();
   request->lease_id = lease_id_.toStdString();
@@ -328,7 +309,6 @@ void OperatorPanel::onRenew()
         guard->renew_pending_ = false;
         if (!renewed) {
           guard->lease_id_.clear();
-          guard->clearKeys();
           guard->setReadOnly(true);
           guard->ownership_label_->setText(QStringLiteral("Read-only · operator lease lost."));
           guard->setStatus(reason.isEmpty() ? QStringLiteral("Operator lease expired.") : reason);
@@ -337,15 +317,15 @@ void OperatorPanel::onRenew()
     });
 }
 
-void OperatorPanel::sendCommand(QJsonObject command)
+QString OperatorPanel::sendCommand(QJsonObject command)
 {
   if (!hasLease()) {
     setStatus(QStringLiteral("Read-only · claim control before sending commands."));
-    return;
+    return {};
   }
   if (!command_client_ || !command_client_->service_is_ready()) {
     setStatus(QStringLiteral("Shared command service is unavailable."));
-    return;
+    return {};
   }
   const auto request_id = nextRequestId();
   command.insert(QStringLiteral("requestId"), request_id);
@@ -353,123 +333,178 @@ void OperatorPanel::sendCommand(QJsonObject command)
   request->client_id = client_id_.toStdString();
   request->lease_id = lease_id_.toStdString();
   request->command_json = QJsonDocument(command).toJson(QJsonDocument::Compact).toStdString();
-  if (command.value(QStringLiteral("type")).toString() != QStringLiteral("teleop_heartbeat")) {
-    pending_request_id_ = request_id;
-  }
+  pending_request_id_ = request_id;
   QPointer<OperatorPanel> guard(this);
-  command_client_->async_send_request(request,
-    [guard, request_id](rclcpp::Client<vehicle_operator_interfaces::srv::OperatorCommand>::SharedFuture future) {
-      const auto response = future.get();
-      const auto accepted = response->accepted;
-      const auto reason = QString::fromStdString(response->reason);
-      if (!guard) {
+  command_client_->async_send_request(
+    request, [guard, request_id](
+      rclcpp::Client<vehicle_operator_interfaces::srv::OperatorCommand>::SharedFuture future)
+    {
+      bool accepted = false;
+      QString reason;
+      try {
+        const auto response = future.get();
+        accepted = response->accepted;
+        reason = QString::fromStdString(response->reason);
+      } catch (const std::exception &) {
+        reason = QStringLiteral("Command response unavailable.");
+      }
+      if (!guard || accepted) {
         return;
       }
-      QMetaObject::invokeMethod(guard.data(), [guard, request_id, accepted, reason]() {
+      QMetaObject::invokeMethod(guard.data(), [guard, request_id, reason]() {
         if (!guard) {
           return;
         }
-        if (!accepted && guard->pending_request_id_ == request_id) {
+        if (guard->start_request_id_ == request_id) {
+          guard->abortStart(reason);
+        } else if (guard->pending_request_id_ == request_id) {
           guard->setStatus(reason.isEmpty() ? QStringLiteral("Command was rejected.") : reason);
         }
       }, Qt::QueuedConnection);
     });
-}
-
-void OperatorPanel::sendHeartbeat()
-{
-  if (!canManualMotion()) {
-    return;
-  }
-  const auto forward = static_cast<double>(held_keys_.contains(Qt::Key_W)) -
-    static_cast<double>(held_keys_.contains(Qt::Key_S));
-  const auto strafe = static_cast<double>(held_keys_.contains(Qt::Key_A)) -
-    static_cast<double>(held_keys_.contains(Qt::Key_D));
-  const auto yaw = static_cast<double>(held_keys_.contains(Qt::Key_Q)) -
-    static_cast<double>(held_keys_.contains(Qt::Key_E));
-  constexpr double speed = 0.5;
-  const auto scale = speed * kMaxTranslationMps /
-    std::max(1.0, std::hypot(forward, strafe));
-  sendCommand(QJsonObject{
-    {"type", "teleop_heartbeat"}, {"vx", forward * scale},
-    {"vy", strafe * scale}, {"wz", yaw * speed * kMaxYawRadps},
-    {"deadman", !held_keys_.isEmpty()}});
-}
-
-void OperatorPanel::clearKeys()
-{
-  if (held_keys_.isEmpty()) {
-    return;
-  }
-  held_keys_.clear();
-  sendHeartbeat();
+  return request_id;
 }
 
 bool OperatorPanel::eventFilter(QObject * watched, QEvent * event)
 {
   if (event->type() == QEvent::ApplicationDeactivate ||
-    event->type() == QEvent::WindowDeactivate)
+    (event->type() == QEvent::WindowDeactivate && watched == window()))
   {
-    clearKeys();
-    return false;
-  }
-  if (event->type() == QEvent::FocusOut) {
-    QTimer::singleShot(0, this, [this]() {
-      const auto * focus = QApplication::focusWidget();
-      if (focus == nullptr || (focus != this && !isAncestorOf(focus))) {
-        clearKeys();
-      }
-    });
-    return false;
-  }
-  if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease) {
-    return rviz_common::Panel::eventFilter(watched, event);
-  }
-  auto * focus = QApplication::focusWidget();
-  if (focus == nullptr || (focus != this && !isAncestorOf(focus))) {
-    return false;
-  }
-  auto * key_event = static_cast<QKeyEvent *>(event);
-  if (key_event->isAutoRepeat()) {
-    return true;
-  }
-  const auto key = key_event->key();
-  if (event->type() == QEvent::KeyPress && key == Qt::Key_Space) {
-    clearKeys();
-    sendCommand(QJsonObject{{"type", "soft_stop"}});
-    return true;
-  }
-  if (key == Qt::Key_W || key == Qt::Key_A || key == Qt::Key_S ||
-    key == Qt::Key_D || key == Qt::Key_Q || key == Qt::Key_E)
-  {
-    if (event->type() == QEvent::KeyPress && canManualMotion()) {
-      held_keys_.insert(key);
-      setFocus(Qt::OtherFocusReason);
-      sendHeartbeat();
-    } else if (event->type() == QEvent::KeyRelease) {
-      held_keys_.remove(key);
-      sendHeartbeat();
+    if (start_.busy()) {
+      abortStart(QStringLiteral("Vehicle Start canceled when RViz lost focus."));
+    } else {
+      resetStart();
     }
-    return true;
+  }
+  if (event->type() == QEvent::KeyPress && window()->isActiveWindow()) {
+    const auto * key_event = static_cast<QKeyEvent *>(event);
+    if (key_event->key() == Qt::Key_Space && !key_event->isAutoRepeat()) {
+      onStop();
+      return true;
+    }
   }
   return rviz_common::Panel::eventFilter(watched, event);
 }
 
-bool OperatorPanel::canManualMotion() const
+bool OperatorPanel::canStart() const
 {
-  const auto armed_or_simulated = current_mode_ == QStringLiteral("simulation") || current_armed_;
-  return hasLease() && !read_only_ && armed_or_simulated &&
+  const auto age = QDateTime::currentMSecsSinceEpoch() - gateway_stamp_ms_;
+  return hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
+         navigation_ready_ && !mission_active_ &&
          current_control_source_ == QStringLiteral("rviz") &&
-         source_switch_status_ != QStringLiteral("pending") &&
-         current_drive_mode_ == QStringLiteral("manual");
+         source_switch_status_ != QStringLiteral("pending");
 }
 
-void OperatorPanel::onKeyboardTick()
+void OperatorPanel::showGoalPreview()
 {
-  if (!canManualMotion()) {
-    clearKeys();
-  } else if (!held_keys_.isEmpty()) {
-    sendHeartbeat();
+  if (!preview_publisher_) {
+    return;
+  }
+  visualization_msgs::msg::Marker marker;
+  marker.header.frame_id = "map";
+  marker.ns = "staged_goal";
+  marker.type = visualization_msgs::msg::Marker::ARROW;
+  marker.action = selected_goal_.isEmpty() ?
+    visualization_msgs::msg::Marker::DELETE : visualization_msgs::msg::Marker::ADD;
+  marker.pose.position.x = selected_goal_.value(QStringLiteral("x")).toDouble();
+  marker.pose.position.y = selected_goal_.value(QStringLiteral("y")).toDouble();
+  marker.pose.position.z = 0.06;
+  const auto yaw = selected_goal_.value(QStringLiteral("yaw")).toDouble();
+  marker.pose.orientation.z = std::sin(yaw / 2.0);
+  marker.pose.orientation.w = std::cos(yaw / 2.0);
+  marker.scale.x = 0.35;
+  marker.scale.y = 0.10;
+  marker.scale.z = 0.10;
+  marker.color.r = 1.0f;
+  marker.color.g = 0.65f;
+  marker.color.a = 1.0f;
+  preview_publisher_->publish(marker);
+}
+
+void OperatorPanel::resetStart()
+{
+  ++start_generation_;
+  const auto had_goal = !selected_goal_.isEmpty();
+  selected_goal_ = {};
+  if (had_goal) {
+    showGoalPreview();
+  }
+  if (node_) {
+    candidate_cutoff_ns_ = node_->get_clock()->now().nanoseconds();
+  }
+  start_.reset();
+  start_seen_armed_ = false;
+  start_request_id_.clear();
+  goal_label_->setText(QStringLiteral("Select a goal, then press Start."));
+  start_button_->setEnabled(false);
+}
+
+void OperatorPanel::onStart()
+{
+  if (selected_goal_.isEmpty() || !canStart() || !start_.begin()) {
+    return;
+  }
+  start_button_->setEnabled(false);
+  goal_label_->setText(QStringLiteral("Checking drive and navigation…"));
+  const auto generation = ++start_generation_;
+  QTimer::singleShot(6000, this, [this, generation]() {
+    if (generation == start_generation_ && start_.busy()) {
+      abortStart(QStringLiteral("Start timed out. Select a new goal to try again."));
+    }
+  });
+  advanceStart();
+}
+
+void OperatorPanel::onStop()
+{
+  resetStart();
+  const auto command = current_mode_ == QStringLiteral("robot") ? "drive_disarm" : "soft_stop";
+  if (!sendCommand(QJsonObject{{"type", command}}).isEmpty()) {
+    setStatus(QStringLiteral("Vehicle stop requested · LiDAR unchanged."));
+  }
+}
+
+void OperatorPanel::abortStart(const QString & reason)
+{
+  onStop();
+  if (!reason.isEmpty()) {
+    goal_label_->setText(reason);
+  }
+}
+
+void OperatorPanel::advanceStart()
+{
+  if (!start_.busy()) {
+    return;
+  }
+  if (!canStart() && !start_.submitted()) {
+    abortStart(QStringLiteral("Safety readiness lost. Select a new goal."));
+    return;
+  }
+  const bool armed = current_mode_ != QStringLiteral("robot") || current_armed_;
+  if (start_seen_armed_ && !armed && !start_.submitted()) {
+    abortStart(QStringLiteral("Drive disarmed. Select a new goal."));
+    return;
+  }
+  start_seen_armed_ = armed;
+  const auto action = start_.next(
+    armed, current_drive_mode_ == QStringLiteral("auto"), current_auto_lock_);
+  if (action == StartSequence::Action::none) {
+    return;
+  }
+
+  if (action == StartSequence::Action::arm) {
+    start_request_id_ = sendCommand(QJsonObject{{"type", "drive_arm"}});
+  } else if (action == StartSequence::Action::enable_auto) {
+    start_request_id_ = sendCommand(QJsonObject{{"type", "set_drive_mode"}, {"mode", "auto"}});
+  } else {
+    const auto goal = std::exchange(selected_goal_, QJsonObject{});
+    showGoalPreview();
+    start_request_id_ = sendCommand(goal);
+    goal_label_->setText(QStringLiteral("Nav Goal submitted."));
+  }
+  if (start_request_id_.isEmpty()) {
+    abortStart(QStringLiteral("Could not send Start. Select a new goal."));
   }
 }
 
@@ -489,22 +524,23 @@ void OperatorPanel::updateState(const QString & json)
   const auto owner_id = owner.value(QStringLiteral("owner_client_id")).toString();
   const auto handoff = owner.value(QStringLiteral("handoff_pending")).toBool();
   if (handoff) {
+    owner_confirmed_ = false;
     lease_id_.clear();
-    clearKeys();
     ownership_label_->setText(QStringLiteral("Safety handoff in progress · read-only."));
   } else if (owner.value(QStringLiteral("owner_present")).toBool()) {
     ownership_label_->setText(owner_id == client_id_
       ? QStringLiteral("Exclusive operator lease active.")
       : QStringLiteral("Read-only · another operator owns control."));
-    if (owner_id != client_id_) {
+    owner_confirmed_ = owner_id == client_id_;
+    if (!owner_confirmed_) {
       lease_id_.clear();
-      clearKeys();
     }
   } else {
-    clearKeys();
-    if (!hasLease()) {
-      ownership_label_->setText(QStringLiteral("Read-only · claim control to operate."));
+    if (owner_confirmed_) {
+      lease_id_.clear();
     }
+    owner_confirmed_ = false;
+    ownership_label_->setText(QStringLiteral("Read-only · claim control to operate."));
   }
   current_mode_ = state.value(QStringLiteral("mode")).toString();
   current_drive_mode_ = state.value(QStringLiteral("drive_mode")).toString();
@@ -521,11 +557,30 @@ void OperatorPanel::updateState(const QString & json)
   current_armed_ = drive_status.value(QStringLiteral("armed")).isBool()
     ? drive_status.value(QStringLiteral("armed")).toBool()
     : state.value(QStringLiteral("armed")).toBool();
-  if (!canManualMotion()) {
-    clearKeys();
-  }
+  current_auto_lock_ = offline_preview || current_mode_ != QStringLiteral("robot") ||
+    drive_status.value(QStringLiteral("auto_locked")).toBool();
   const auto mission_label = mission.value(QStringLiteral("state")).toString(
     QStringLiteral("idle"));
+  const auto navigation = state.value(QStringLiteral("navigation")).toObject()
+    .value(QStringLiteral("state")).toString();
+  mission_active_ = mission_label == QStringLiteral("planning") ||
+    mission_label == QStringLiteral("navigating") || mission_label == QStringLiteral("running") ||
+    navigation == QStringLiteral("pending") || navigation == QStringLiteral("active") ||
+    navigation == QStringLiteral("canceling");
+  const auto unready = health.value(QStringLiteral("nav2_unready"));
+  gateway_stamp_ms_ = static_cast<qint64>(state.value(QStringLiteral("stamp")).toDouble());
+  if (offline_preview && gateway_stamp_ms_ == 0) {
+    gateway_stamp_ms_ = QDateTime::currentMSecsSinceEpoch();
+  }
+  const auto previously_ready = navigation_ready_;
+  navigation_ready_ = (state.value(QStringLiteral("valid")).toBool() || offline_preview) &&
+    health.value(QStringLiteral("controller")).toBool() &&
+    health.value(QStringLiteral("lidar")).toBool() &&
+    health.value(QStringLiteral("odometry")).toBool() &&
+    health.value(QStringLiteral("localization")).toBool() &&
+    (offline_preview || (unready.isArray() && unready.toArray().isEmpty())) &&
+    (current_mode_ != QStringLiteral("robot") ||
+    drive_status.value(QStringLiteral("linked")).toBool());
   const auto hardware_status = state.value(QStringLiteral("hardware_status")).toObject()
     .value(QStringLiteral("status")).toObject();
   const auto lidar_status = state.value(QStringLiteral("lidar_status")).toObject();
@@ -570,11 +625,13 @@ void OperatorPanel::updateState(const QString & json)
     ? status_text
     : QStringLiteral("%1\n%2").arg(status_text, mission_reason));
   const auto robot = current_mode_ == QStringLiteral("robot");
-  arm_button_->setVisible(robot || offline_preview);
-  disarm_button_->setVisible(robot || offline_preview);
+  if (previously_ready && !navigation_ready_ && !start_.busy()) {
+    resetStart();
+  }
   lidar_start_button_->setVisible(robot || offline_preview);
   lidar_stop_button_->setVisible(robot || offline_preview);
   setReadOnly(!hasLease());
+  advanceStart();
 }
 
 void OperatorPanel::updateNavGoalCandidate(const QString & json)
@@ -590,19 +647,19 @@ void OperatorPanel::updateNavGoalCandidate(const QString & json)
     setStatus(QStringLiteral("RViz Nav Goal must use the map frame."));
     return;
   }
-  if (!hasLease()) {
-    setStatus(QStringLiteral("Claim control before submitting an RViz Nav Goal."));
+  if (!node_ || !hasLease() || mission_active_ || start_.busy()) {
     return;
   }
-  if (current_control_source_ != QStringLiteral("rviz") ||
-    source_switch_status_ == QStringLiteral("pending"))
-  {
-    setStatus(QStringLiteral("Motion is locked until the drive reports RViz as the active source."));
+  const auto ns = static_cast<qint64>(candidate.value(QStringLiteral("stamp_sec")).toInt()) *
+    1000000000LL + candidate.value(QStringLiteral("stamp_nsec")).toInt();
+  const auto age = node_->get_clock()->now().nanoseconds() - ns;
+  if (ns <= candidate_cutoff_ns_ || age < 0 || age > 2000000000LL) {
     return;
   }
-  if (current_drive_mode_ != QStringLiteral("auto")) {
-    setStatus(QStringLiteral("Switch to Auto mode before submitting an RViz Nav Goal."));
-    return;
+  for (const auto * key : {"x", "y", "qz", "qw"}) {
+    if (!candidate.value(QString::fromLatin1(key)).isDouble()) {
+      return;
+    }
   }
   const auto x = candidate.value(QStringLiteral("x")).toDouble();
   const auto y = candidate.value(QStringLiteral("y")).toDouble();
@@ -619,8 +676,12 @@ void OperatorPanel::updateNavGoalCandidate(const QString & json)
   const auto normalized_w = qw / quaternion_norm;
   const auto yaw = std::atan2(
     2.0 * normalized_w * normalized_z, 1.0 - 2.0 * normalized_z * normalized_z);
-  sendCommand(QJsonObject{
-    {"type", "navigate_goal"}, {"x", x}, {"y", y}, {"yaw", yaw}});
+  selected_goal_ = QJsonObject{
+    {"type", "navigate_goal"}, {"x", x}, {"y", y}, {"yaw", yaw}};
+  goal_label_->setText(QStringLiteral("Goal selected (%1, %2) · Waiting for Start")
+    .arg(x, 0, 'f', 2).arg(y, 0, 'f', 2));
+  showGoalPreview();
+  start_button_->setEnabled(canStart());
 }
 
 void OperatorPanel::updateReply(const QString & json)
@@ -638,6 +699,18 @@ void OperatorPanel::updateReply(const QString & json)
   const auto request_id = reply.value(QStringLiteral("requestId")).toString();
   const auto ok = reply.value(QStringLiteral("ok")).toBool();
   const auto result = reply.value(QStringLiteral("result")).toObject();
+  if (request_id == start_request_id_) {
+    start_request_id_.clear();
+    if (!ok) {
+      abortStart(result.value(QStringLiteral("error")).toString(QStringLiteral("Start failed.")));
+      return;
+    }
+    const auto submitted = start_.submitted();
+    start_.acknowledge();
+    if (submitted) {
+      goal_label_->setText(QStringLiteral("Nav Goal accepted."));
+    }
+  }
   if (request_id == pending_request_id_) {
     pending_request_id_.clear();
     setStatus(ok ? QStringLiteral("Command completed.") :
@@ -653,12 +726,10 @@ void OperatorPanel::setReadOnly(bool read_only)
   read_only_ = read_only;
   claim_button_->setEnabled(read_only);
   release_button_->setEnabled(!read_only);
-  const auto rviz_ready = current_control_source_ == QStringLiteral("rviz") &&
-    source_switch_status_ != QStringLiteral("pending");
-  manual_button_->setEnabled(!read_only && rviz_ready);
-  auto_button_->setEnabled(!read_only && rviz_ready);
-  arm_button_->setEnabled(!read_only && rviz_ready);
-  disarm_button_->setEnabled(!read_only);
+  if (read_only) {
+    resetStart();
+  }
+  start_button_->setEnabled(canStart() && !selected_goal_.isEmpty() && !start_.busy());
   lidar_start_button_->setEnabled(!read_only);
   lidar_stop_button_->setEnabled(!read_only);
   stop_button_->setEnabled(!read_only);

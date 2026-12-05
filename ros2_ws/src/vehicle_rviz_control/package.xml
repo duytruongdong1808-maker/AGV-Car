@@ -29,7 +29,9 @@
   <depend>rviz_default_plugins</depend>
   <depend>std_msgs</depend>
   <depend>vehicle_operator_interfaces</depend>
+  <depend>visualization_msgs</depend>
   <exec_depend>rviz2</exec_depend>
+  <test_depend>ament_cmake_test</test_depend>
   <export>
     <build_type>ament_cmake</build_type>
   </export>

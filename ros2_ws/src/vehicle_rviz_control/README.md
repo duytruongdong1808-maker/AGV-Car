@@ -1,13 +1,14 @@
 # RViz operator tools
 
-`OperatorPanel` uses the ROS operator lease and command services. Claim control
-before using LiDAR, Arm/Disarm, Manual/Auto, or STOP. For Manual, focus the panel
-and hold W/A/S/D or Q/E. Leaving the panel or losing the lease clears the keys.
-Press Space while the panel has focus or use the STOP button.
+Claim control, start LiDAR, and wait for the live map and navigation to be ready.
+With **Guarded Nav Goal**, drag a destination and heading on the map. The amber
+arrow is a staged pose, not a planned path; the vehicle stays still.
 
-In Auto, use `GuardedNavGoalTool` to drag a goal on the live map. It emits a
-candidate to the panel, not a raw Nav2 command. The panel checks the map frame
-and current lease and sends the request through the operator service.
+Press **Start** in Vehicle to confirm the pose. RViz uses the existing operator
+gateway and waits for drive and Auto feedback before sending the goal.
+Press **Stop** (or Space with RViz active) to clear the staged pose, cancel any
+pending start and request a vehicle stop. On the robot this requests disarm.
+It does not stop LiDAR. Re-select a goal before starting again.
 
-There are no saved-map, home, exploration, or PS4 switch controls here. This is
-a software control interface, not a substitute for the independent power cutoff.
+There are no saved-map, manual-motion, Home, exploration, or PS4 controls in
+this panel. This software stop does not replace an independent power cutoff.
