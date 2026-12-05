@@ -59,19 +59,19 @@ class GuardedMonitor final : public Monitor
         const auto & proof = cmd->sample;
         const auto & v = cmd->velocity;
         const bool admitted = last_.clear && proof.clear &&
-          proof.instance == last_.instance && proof.stop_epoch == last_.stop_epoch &&
-          proof.sequence > 0 && proof.sequence <= last_.sequence &&
-          proof.steady_ns <= t && t - proof.steady_ns <= 250000000 &&
-          std::isfinite(v.linear.x) && std::isfinite(v.linear.y) && std::isfinite(v.angular.z);
+        proof.instance == last_.instance && proof.stop_epoch == last_.stop_epoch &&
+        proof.sequence > 0 && proof.sequence <= last_.sequence &&
+        proof.steady_ns <= t && t - proof.steady_ns <= 250000000 &&
+        std::isfinite(v.linear.x) && std::isfinite(v.linear.y) && std::isfinite(v.angular.z);
         if (admitted) {
           last_command_ns_ = t;
         }
         evaluate(admitted ? Velocity{v.linear.x, v.linear.y, v.angular.z} : Velocity{});
       });
     timer_ = create_wall_timer(50ms, [this]() {
-        if (process_active_ && steady_ns() - last_command_ns_ >= 150000000) {
-          evaluate(Velocity{});
-        }
+          if (process_active_ && steady_ns() - last_command_ns_ >= 150000000) {
+            evaluate(Velocity{});
+          }
       });
     return Result::SUCCESS;
   }
