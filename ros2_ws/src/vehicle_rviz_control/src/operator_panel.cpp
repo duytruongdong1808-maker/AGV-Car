@@ -458,7 +458,7 @@ void OperatorPanel::onStart()
 void OperatorPanel::onStop()
 {
   resetStart();
-  const auto command = current_mode_ == QStringLiteral("robot") ? "drive_disarm" : "soft_stop";
+  const auto command = current_mode_ == QStringLiteral("simulation") ? "soft_stop" : "drive_disarm";
   if (!sendCommand(QJsonObject{{"type", command}}).isEmpty()) {
     setStatus(QStringLiteral("Vehicle stop requested · LiDAR unchanged."));
   }
@@ -481,7 +481,7 @@ void OperatorPanel::advanceStart()
     abortStart(QStringLiteral("Safety readiness lost. Select a new goal."));
     return;
   }
-  const bool armed = current_mode_ != QStringLiteral("robot") || current_armed_;
+  const bool armed = current_mode_ == QStringLiteral("simulation") || current_armed_;
   if (start_seen_armed_ && !armed && !start_.submitted()) {
     abortStart(QStringLiteral("Drive disarmed. Select a new goal."));
     return;
@@ -564,7 +564,9 @@ void OperatorPanel::updateState(const QString & json)
   const auto navigation = state.value(QStringLiteral("navigation")).toObject()
     .value(QStringLiteral("state")).toString();
   mission_active_ = mission_label == QStringLiteral("planning") ||
-    mission_label == QStringLiteral("navigating") || mission_label == QStringLiteral("running") ||
+    mission_label == QStringLiteral("navigating") ||
+    mission_label == QStringLiteral("waiting_for_obstacle") ||
+    mission_label == QStringLiteral("running") ||
     navigation == QStringLiteral("pending") || navigation == QStringLiteral("active") ||
     navigation == QStringLiteral("canceling");
   const auto unready = health.value(QStringLiteral("nav2_unready"));
@@ -574,12 +576,12 @@ void OperatorPanel::updateState(const QString & json)
   }
   const auto previously_ready = navigation_ready_;
   navigation_ready_ = (state.value(QStringLiteral("valid")).toBool() || offline_preview) &&
-    health.value(QStringLiteral("controller")).toBool() &&
+    (offline_preview || health.value(QStringLiteral("controller")).toBool()) &&
     health.value(QStringLiteral("lidar")).toBool() &&
     health.value(QStringLiteral("odometry")).toBool() &&
     health.value(QStringLiteral("localization")).toBool() &&
     (offline_preview || (unready.isArray() && unready.toArray().isEmpty())) &&
-    (current_mode_ != QStringLiteral("robot") ||
+    (current_mode_ == QStringLiteral("simulation") ||
     drive_status.value(QStringLiteral("linked")).toBool());
   const auto hardware_status = state.value(QStringLiteral("hardware_status")).toObject()
     .value(QStringLiteral("status")).toObject();
