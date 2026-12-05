@@ -389,10 +389,13 @@ bool OperatorPanel::eventFilter(QObject * watched, QEvent * event)
 bool OperatorPanel::canStart() const
 {
   const auto age = QDateTime::currentMSecsSinceEpoch() - gateway_stamp_ms_;
+  // Only the real robot has an ESP32 control-source selector.
+  const bool source_ready = current_mode_ == QStringLiteral("simulation") ||
+    (current_mode_ == QStringLiteral("robot") &&
+    current_control_source_ == QStringLiteral("rviz") &&
+    source_switch_status_ != QStringLiteral("pending"));
   return hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
-         navigation_ready_ && !mission_active_ &&
-         current_control_source_ == QStringLiteral("rviz") &&
-         source_switch_status_ != QStringLiteral("pending");
+         navigation_ready_ && !mission_active_ && source_ready;
 }
 
 void OperatorPanel::showGoalPreview()
