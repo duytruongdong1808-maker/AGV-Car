@@ -228,6 +228,7 @@ class DashboardGateway(Node):
         self._localization_active = False
         self._localization_active_at = -math.inf
         self._map_base_stamp = TransformStampTracker()
+        self._sim_tf_observation: tuple[float, str] | None = None
         self._navigation = NavigationLifecycle()
         self._mission = MissionManager(
             clearance_dwell_s=MISSION_CLEARANCE_DWELL_S,
@@ -956,7 +957,9 @@ class DashboardGateway(Node):
                 timeout=Duration(seconds=0.02),
             )
             pose = transform_to_pose_2d(transform)
-        except (TransformException, TypeError, ValueError):
+        except (TransformException, TypeError, ValueError) as exc:
+            if getattr(self, '_mode', None) == 'simulation':
+                self._sim_tf_observation = (time.monotonic(), f'{type(exc).__name__}: {exc}')
             return
         with self._lock:
             self._pose = pose
@@ -964,11 +967,16 @@ class DashboardGateway(Node):
                 transform.header.stamp.sec * 1_000_000_000
                 + transform.header.stamp.nanosec
             )
-            if self._map_base_stamp.observe(
+            stamp_changed = self._map_base_stamp.observe(
                 transform.header.stamp.sec,
                 transform.header.stamp.nanosec,
-            ):
+            )
+            if stamp_changed:
                 self._last_seen['map_to_base'] = time.monotonic()
+            if getattr(self, '_mode', None) == 'simulation':
+                self._sim_tf_observation = (
+                    time.monotonic(), 'fresh stamp' if stamp_changed else 'repeated stamp',
+                )
         if getattr(self, '_map_extend_pending', None) is not None:
             self._maybe_finish_map_extend(self._map_receipt)
 
@@ -4042,6 +4050,27 @@ class DashboardGateway(Node):
                     'failed', reason, self._exploration_return_home_session_id,
                 )
             self._request_mission_goal_cancel(force=True)
+        if cause == 'localization_loss' and getattr(self, '_mode', None) == 'simulation':
+            self._log_sim_localization_fault(reason)
+
+    def _log_sim_localization_fault(self, reason: str) -> None:
+        # Preserve the specific readiness reason in CI; the operator state
+        # intentionally groups localization failures under one terminal reason.
+        now = time.monotonic()
+        with self._lock:
+            tf_last = self._last_seen.get('map_to_base', -math.inf)
+            last_lookup = self._sim_tf_observation
+            map_width, map_height = self._map['width'], self._map['height']
+            map_cells = len(self._map['data'])
+        lookup = (
+            f'{last_lookup[1]} ({now - last_lookup[0]:.3f}s ago)'
+            if last_lookup else 'not observed'
+        )
+        self.get_logger().warning(
+            f'Gazebo localization fault: {reason}; '
+            f'composed TF age={now - tf_last:.3f}s; latest TF lookup={lookup}; '
+            f'map={map_width}x{map_height}, cells={map_cells}',
+        )
 
     def _request_mission_goal_cancel(self, *, force: bool = False) -> None:
         mission = getattr(self, '_mission', None)
