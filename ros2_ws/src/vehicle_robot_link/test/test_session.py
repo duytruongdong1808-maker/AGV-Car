@@ -490,3 +490,37 @@ def test_odom_required_sets_flag_bit_1_only_while_armed_and_combines_with_auto(r
     robot.link.set_odom_required(False)
     robot.link.tick()
     assert robot.read(Kind.CMD).payload[12] == 0
+
+
+def test_disarm_evidence_is_bound_to_a_post_fault_handshake(robot):
+    robot.start()
+    robot.state(flags=3)
+    robot.link.tick()
+    robot.read(Kind.CMD)
+    assert robot.link.confirm_fault_disarm(1) == 0.0
+    assert not robot.link.arm()
+    robot.read(Kind.STOP)
+
+    # A valid but pre-barrier disarmed STATE from the old session is insufficient.
+    robot.state(flags=2, reason=6)
+    for _ in range(3):
+        robot.now += PERIOD
+        robot.link.tick()
+        robot.read(Kind.STOP)
+    assert robot.link.confirm_fault_disarm(1) == 0.0
+    hello = robot.read(Kind.HELLO)
+    robot.join(hello)
+    robot.session_id = 43
+    robot.welcome(hello.payload, session_id=43)
+    robot.state(flags=2, reason=7)  # firmware masks an obsolete snapshot
+    robot.link.tick()
+    assert robot.link.confirm_fault_disarm(1) == 0.0
+    robot.read(Kind.STOP)
+    robot.state(flags=2, reason=8)  # stale control snapshot
+    robot.link.tick()
+    assert robot.link.confirm_fault_disarm(1) == 0.0
+    robot.state(flags=2, reason=6)
+    robot.link.tick()
+    assert robot.link.confirm_fault_disarm(1) > robot.now
+    assert robot.link.confirm_fault_disarm(2) == 0.0
+    assert robot.link.confirm_fault_disarm(1) == 0.0

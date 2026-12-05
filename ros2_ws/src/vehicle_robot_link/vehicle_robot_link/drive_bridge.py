@@ -26,6 +26,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from std_msgs.msg import Bool, String
+from vehicle_operator_interfaces.srv import ConfirmDisarm
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
@@ -65,6 +66,7 @@ class DriveBridge(Node):
         self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
         self.create_service(Trigger, '/robot/drive/arm', self._arm)
         self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
+        self.create_service(ConfirmDisarm, '/robot/drive/confirm_disarm', self._confirm_disarm)
         # A single gateway client orders arm/disarm requests on one DDS writer.
         self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
         self.create_service(SetBool, '/robot/drive/set_control_source', self._set_control_source)
@@ -95,6 +97,12 @@ class DriveBridge(Node):
     def _disarm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
         response.success = self._link.disarm()
         response.message = 'Stop requested' if response.success else 'Could not send drive STOP'
+        return response
+
+    def _confirm_disarm(self, request, response):
+        response.fault_id = request.fault_id
+        deadline = self._link.confirm_fault_disarm(request.fault_id)
+        response.valid_until_ns = int(deadline * 1e9)
         return response
 
     def _set_armed(self, request: SetBool.Request, response: SetBool.Response) -> SetBool.Response:

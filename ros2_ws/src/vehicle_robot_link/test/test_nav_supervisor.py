@@ -155,7 +155,7 @@ def test_link_fault_retries_disarm_until_fresh_linked_ack(lane, monkeypatch):
     assert len(calls) == 1
 
     # The first response failed, then feedback goes stale. Neither clears the latch.
-    calls[0].set_result(SimpleNamespace(success=False))
+    calls[0].set_result(SimpleNamespace(fault_id=lane.node._fault_id, valid_until_ns=0))
     assert lane.node._link_fault
     now[0] += 1.2
     lane.node._evaluate()
@@ -170,7 +170,45 @@ def test_link_fault_retries_disarm_until_fresh_linked_ack(lane, monkeypatch):
     lane.node._evaluate()
     assert calls[1].cancelled()
     assert len(calls) == 3 and lane.node._link_fault
-    lane.node._drive = {'linked': True, 'armed': False}
+    lane.node._drive = {'linked': True, 'armed': False, 'stop_reason': 'operator_stop',
+                        'state_age_s': 0.05}
+    calls[2].set_result(SimpleNamespace(fault_id=lane.node._fault_id,
+                                        valid_until_ns=time.monotonic_ns() + 100000000))
     lane.node._drive_at = now[0]
     lane.node._evaluate()
-    assert not lane.node._link_fault and calls[2].cancelled()
+    assert not lane.node._link_fault
+
+
+def test_disarmed_drive_callback_requires_matching_bridge_evidence(lane):
+    import json
+    from std_msgs.msg import String
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+    from vehicle_operator_interfaces.srv import ConfirmDisarm
+
+    node = lane.node
+    node._on_drive = NavSupervisor._on_drive.__get__(node)
+    node._link_fault = True
+    node._fault_id = time.monotonic_ns()
+    node._confirmed_until_ns = 0
+    node._disarm = SimpleNamespace(service_is_ready=lambda: False)
+    drive = dict(version=3, linked=True, armed=False, motion_enabled=False, auto_locked=False,
+                 lease_age_ms=20, stop_reason='operator_stop', rtt_ms_p95=None, loss=0.1,
+                 state_age_s=0.05, boot_id=17, control_source='rviz', ps4_receiver_ready=True,
+                 ps4_connected=False, ps4_active=False)
+    msg = String(data=json.dumps(drive))
+    node._on_drive(msg)
+    assert node._drive == drive and node._link_fault
+
+    def reply(fault, expires):
+        pending = Future()
+        pending.set_result(ConfirmDisarm.Response(fault_id=fault, valid_until_ns=expires))
+        node._disarm_pending = pending
+        node._on_drive(msg)
+
+    reply(node._fault_id - 1, time.monotonic_ns() + 100000000)
+    assert node._link_fault
+    reply(node._fault_id, time.monotonic_ns() - 1)
+    assert node._link_fault
+    reply(node._fault_id, time.monotonic_ns() + 100000000)
+    assert not node._link_fault
+    assert lane.goal.cancel

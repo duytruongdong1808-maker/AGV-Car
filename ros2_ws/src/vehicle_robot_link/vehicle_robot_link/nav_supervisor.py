@@ -42,6 +42,7 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from vehicle_operator_interfaces.msg import CollisionSample, GuardedVelocity
+from vehicle_operator_interfaces.srv import ConfirmDisarm
 
 from .collision_authority import CollisionAuthority, GoalFence
 from .navigation_readiness import (
@@ -49,7 +50,7 @@ from .navigation_readiness import (
     fresh_message_stamp,
     NAV2_LIFECYCLE_NODES,
     navigation_readiness_missing,
-    usable_drive_status,
+    valid_linked_drive_sample,
     usable_map,
     usable_odometry,
     usable_scan,
@@ -106,6 +107,8 @@ class NavSupervisor(Node):
         self._goal: _Goal | None = None
         self._degraded_since: float | None = None
         self._link_fault = False
+        self._fault_id = 0
+        self._confirmed_until_ns = 0
         self._collision = CollisionAuthority()
         ros_home = Path(os.environ.get('ROS_HOME', '~/.ros')).expanduser()
         domain = os.environ.get('ROS_DOMAIN_ID', '0')
@@ -115,7 +118,7 @@ class NavSupervisor(Node):
         self._disarm_next_at = -math.inf
         self._tf = Buffer()
         self._listener = TransformListener(self._tf, self)
-        self._disarm = self.create_client(Trigger, '/robot/drive/disarm')
+        self._disarm = self.create_client(ConfirmDisarm, '/robot/drive/confirm_disarm')
         self._downstream = None
         self._upstream = None
         if nav2:
@@ -334,7 +337,7 @@ class NavSupervisor(Node):
     def _on_drive(self, message: String) -> None:
         try:
             sample = json.loads(message.data)
-            if not usable_drive_status(sample):
+            if not valid_linked_drive_sample(sample):
                 raise ValueError('invalid drive status')
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
             self._drive = {}
@@ -387,17 +390,22 @@ class NavSupervisor(Node):
             self._degraded_since = None
         elif self._degraded_since is None:
             self._degraded_since = now
-        elif now - self._degraded_since >= 3.0:
+        elif now - self._degraded_since >= 3.0 and not self._link_fault:
+            self._fault_id = time.monotonic_ns()
+            self._confirmed_until_ns = 0
             self._link_fault = True
         if self._link_fault:
-            if (now - self._drive_at <= 1.0 and self._drive.get('linked') is True
-                    and self._drive.get('armed') is False):
+            self._retry_disarm(now)
+            if (time.monotonic_ns() < self._confirmed_until_ns
+                    and self._drive.get('armed') is False
+                    and self._drive.get('linked') is True
+                    and self._drive.get('stop_reason') == 'operator_stop'
+                    and 0.0 <= self._drive['state_age_s'] + now - self._drive_at <= 1.0):
                 self._link_fault = False
+                self._degraded_since = None
                 if self._disarm_pending is not None:
                     self._disarm_pending.cancel()
                     self._disarm_pending = None
-            else:
-                self._retry_disarm(now)
         if self._goal is not None and not self._goal.cancel and (
             not armed or now >= self._present_until or self._link_fault
             or self._collision_blocked
@@ -413,13 +421,21 @@ class NavSupervisor(Node):
                 if now - self._disarm_sent_at < DISARM_REPLY_TIMEOUT_S:
                     return
                 self._disarm_pending.cancel()
+            else:
+                try:
+                    ack = self._disarm_pending.result()
+                    if ack.fault_id == self._fault_id:
+                        self._confirmed_until_ns = ack.valid_until_ns
+                except Exception as exc:
+                    self.get_logger().warning(f'Disarm proof unavailable: {exc}')
             self._disarm_pending = None
         if now < self._disarm_next_at or not self._disarm.service_is_ready():
             return
         self._disarm_next_at = now + DISARM_RETRY_S
         self._disarm_sent_at = now
         try:
-            self._disarm_pending = self._disarm.call_async(Trigger.Request())
+            self._disarm_pending = self._disarm.call_async(
+                ConfirmDisarm.Request(fault_id=self._fault_id))
         except Exception as exc:
             self.get_logger().warning(f'Cannot request drive disarm: {exc}')
 

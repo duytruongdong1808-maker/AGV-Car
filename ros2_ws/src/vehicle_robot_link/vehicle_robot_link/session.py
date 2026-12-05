@@ -45,6 +45,12 @@ class DriveSession:
 
     def __init__(self, secret: bytes | None, peer: tuple[str, int], clock=time.monotonic) -> None:
         """Initialize a session which connects on its first tick if a secret is loaded."""
+        self._fault_id = 0
+        self._fault_nonce = b''
+        self._fault_pending = False
+        self._proof_until = 0.0
+        self._rearmed_after_fault = False
+        self._hello_at = -math.inf
         self._secret = secret
         self._peer = peer
         self._clock = clock
@@ -76,6 +82,7 @@ class DriveSession:
     def _hello(self, now: float) -> None:
         self._reset_session()
         self._deadline = now + STATE_TIMEOUT
+        self._hello_at = now
         self._nonce = secrets.token_bytes(NONCE_SIZE)
         if self._socket is None:
             connection = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -124,6 +131,8 @@ class DriveSession:
                 self._session_id = packet.session_id
                 self._boot_id = boot_id
                 self._lease_s = lease_stop_ms / 1000
+                if self._fault_pending and self._nonce != self._fault_nonce:
+                    self.disarm()
                 self._deadline = now + STATE_TIMEOUT
                 if self._started_at is None:
                     self._started_at = now
@@ -161,7 +170,7 @@ class DriveSession:
 
     def set_command(self, vx: float, vy: float, wz: float) -> None:
         """Remember a ROS command during an active armed session."""
-        if self._state is None or not self._state.armed or self._stopping:
+        if self._fault_pending or self._state is None or not self._state.armed or self._stopping:
             return
         self._command = ZERO
         if all(math.isfinite(value) for value in (vx, vy, wz)):
@@ -205,9 +214,12 @@ class DriveSession:
 
     def arm(self) -> bool:
         """Start priming the firmware for ARM with zero CMD keepalives."""
+        if self._fault_pending:
+            return False
         now = self._clock()
         if self._state is None or now >= self._deadline or self._stopping or self._stop_retries:
             return False
+        self._rearmed_after_fault = True
         if not self._state.armed and now >= self._arm_until:
             self._arm_until = now + STATE_TIMEOUT
             self._prime_seq = 0
@@ -223,6 +235,49 @@ class DriveSession:
         self._stopping = True
         self._stop_retries = 3
         return bool(self._send(Kind.STOP))
+
+    def confirm_fault_disarm(self, fault_id: int) -> float:
+        """Return a conservative deadline for proof, or zero while locked.
+
+        A new nonce handshake is the causal barrier: even a delayed valid
+        pre-fault STATE cannot be from the newly challenged session. Only a
+        live control snapshot from that session can encode OperatorStop.
+        Bound transport delay by the time since HELLO, not packet receipt.
+        """
+        now = self._clock()
+        if fault_id <= 0 or fault_id < self._fault_id:
+            return 0.0
+        if fault_id > self._fault_id:
+            self._fault_id = fault_id
+            self._fault_nonce = self._nonce
+            self._rearmed_after_fault = False
+            self._fault_pending = True
+            self._proof_until = 0.0
+            self.disarm()
+            return 0.0
+        if not self._fault_pending:
+            if self._rearmed_after_fault:
+                return 0.0
+            if now < self._proof_until and self._state and not self._state.armed:
+                return self._proof_until
+            self._fault_pending = True
+            self._fault_nonce = self._nonce
+        if not self._secret:
+            return 0.0
+        if self._nonce == self._fault_nonce or now >= self._hello_at + STATE_TIMEOUT:
+            if not self._stop_retries:
+                self._hello(now)
+            return 0.0
+        state = self._state
+        if self._session_id and state is not None and now < self._deadline:
+            if (not state.armed and not state.motion_enabled
+                    and state.stop_reason == STOP_REASONS.index('operator_stop')):
+                self._fault_pending = False
+                self._proof_until = self._hello_at + STATE_TIMEOUT
+                return self._proof_until
+            if not self._stop_retries:
+                self.disarm()
+        return 0.0
 
     def tick(self) -> State | None:
         """Receive new feedback, send the next keepalive, and return new valid odometry."""
@@ -249,7 +304,7 @@ class DriveSession:
         if self._stop_retries:
             self._stop_retries -= 1
             self._send(Kind.STOP)
-        elif not self._stopping and self._state is not None:
+        elif not self._fault_pending and not self._stopping and self._state is not None:
             if self._state.armed:
                 command = self._command if now - self._command_at <= COMMAND_TIMEOUT else ZERO
                 self._send_command(command, now)

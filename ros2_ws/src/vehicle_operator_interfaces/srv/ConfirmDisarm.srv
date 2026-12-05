@@ -1,0 +1,5 @@
+# Linux CLOCK_MONOTONIC on the shared drive bridge / supervisor host.
+int64 fault_id
+---
+int64 fault_id
+int64 valid_until_ns

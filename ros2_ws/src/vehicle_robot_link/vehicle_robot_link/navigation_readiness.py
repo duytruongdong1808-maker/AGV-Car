@@ -154,6 +154,11 @@ def usable_odometry(message: object) -> bool:
 
 
 def usable_drive_status(sample: object) -> bool:
+    return (valid_linked_drive_sample(sample) and sample['armed']
+            and sample['control_source'] == 'rviz')
+
+
+def valid_linked_drive_sample(sample: object) -> bool:
     if not isinstance(sample, Mapping) or sample.keys() != DRIVE_STATE_FIELDS:
         return False
     if (
@@ -163,9 +168,9 @@ def usable_drive_status(sample: object) -> bool:
         or not sample['linked']
         or type(sample.get('armed')) is not bool
         or type(sample.get('motion_enabled')) is not bool
-        or not sample['armed']
         or type(sample.get('auto_locked')) is not bool
-        or sample.get('control_source') != 'rviz'
+        or sample.get('control_source') not in ('rviz', 'ps4')
+        or not isinstance(sample.get('stop_reason'), str)
     ):
         return False
     for name in ('ps4_receiver_ready', 'ps4_connected', 'ps4_active'):
