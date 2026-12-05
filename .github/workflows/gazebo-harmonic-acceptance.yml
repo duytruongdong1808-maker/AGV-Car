@@ -59,6 +59,7 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: '1'
       MESA_GL_VERSION_OVERRIDE: '3.3'
       RCUTILS_LOGGING_BUFFERED_STREAM: '1'
+      ACCEPTANCE_SUITE: ${{ github.event.inputs.suite || (github.ref == 'refs/heads/simplify/agv-autonomy' && 'minimal_nav') || (github.event_name == 'push' && 'focused') || 'all' }}
       CI_LOG_DIR: ${{ github.workspace }}/logs/ci
     steps:
       - name: Check out repository
@@ -97,6 +98,15 @@ jobs:
             rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy \
               --skip-keys=ament_python -r -y
           fi
+          if [[ "$ACCEPTANCE_SUITE" == minimal_nav ]]; then
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              patch python3-colcon-override-check
+            slam_workspace="$RUNNER_TEMP/agv-minimal-nav-slam"
+            bash tools/simulation/build_minimal_nav_slam_overlay.sh prepare "$slam_workspace"
+            rosdep install --from-paths "$slam_workspace/src" --ignore-src --rosdistro jazzy \
+              --dependency-types=build --dependency-types=buildtool --dependency-types=build_export \
+              --dependency-types=buildtool_export --dependency-types=exec -y
+          fi
           rm -rf /var/lib/apt/lists/*
 
       - name: Build and run ROS regression suite
@@ -112,10 +122,16 @@ jobs:
           python3 -m pytest -q \
             scripts/test/test_validate_map_tf.py
 
+      - name: Build Gazebo-only SLAM overlay
+        if: env.ACCEPTANCE_SUITE == 'minimal_nav'
+        run: |
+          set -eo pipefail
+          mkdir -p "$CI_LOG_DIR"
+          bash tools/simulation/build_minimal_nav_slam_overlay.sh build "$RUNNER_TEMP/agv-minimal-nav-slam" \
+            2>&1 | tee "$CI_LOG_DIR/slam-overlay-build.log"
+
       - name: Run Gazebo acceptance suites
         timeout-minutes: 220
-        env:
-          ACCEPTANCE_SUITE: ${{ github.event.inputs.suite || (github.ref == 'refs/heads/simplify/agv-autonomy' && 'minimal_nav') || (github.event_name == 'push' && 'focused') || 'all' }}
         run: |
           set -Ee -o pipefail
           # ROS setup scripts read optional trace variables under nounset.
@@ -157,7 +173,9 @@ jobs:
           }
           case "${ACCEPTANCE_SUITE}" in
             minimal_nav)
-              run_suite minimal_nav bash scripts/test/acceptance_minimal_nav.sh
+              run_suite minimal_nav env \
+                AGV_MINIMAL_NAV_SLAM_OVERLAY="$RUNNER_TEMP/agv-minimal-nav-slam/install" \
+                bash scripts/test/acceptance_minimal_nav.sh
               ;;
             focused)
               run_suite mecanum_corner bash scripts/test/acceptance_challenge_worlds.sh corner

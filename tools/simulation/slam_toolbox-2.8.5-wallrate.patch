@@ -1,0 +1,8 @@
+--- a/src/slam_toolbox_common.cpp
++++ b/src/slam_toolbox_common.cpp
+@@ -492,4 +492,4 @@
+-  rclcpp::Rate r(1.0 / transform_publish_period);
++  rclcpp::WallRate r(1.0 / transform_publish_period);
+   while (rclcpp::ok()) {
+     boost::this_thread::interruption_point();
+     {
