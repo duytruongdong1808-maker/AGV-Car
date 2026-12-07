@@ -108,8 +108,10 @@ L1/L2 thresholds and goal handling.
 
 The real profile retains a marker in `ROS_HOME/nav_supervisor-<domain>.unresolved`
 (default ROS home is `~/.ros`) from dispatch until a definite backend rejection
-or terminal result. A backend hang or supervisor crash can leave this marker in
-place. Keep the drive disarmed. Shut down the entire navigation launch, including
+or a terminal result followed by a fresh zero from the same velocity smoother.
+A missing result, missing zero, changed smoother publisher or supervisor crash
+can leave this marker in place. Keep the drive disarmed and shut down the entire
+navigation launch, including
 the backend, controller, smoother and monitor, and confirm those processes and
 their velocity publishers have exited. Only then remove that domain's marker
 and start the full stack. Recovery requires a fresh guard evaluation, operator

@@ -31,17 +31,24 @@ ros2 launch vehicle_bringup robot_mapping.launch.py \
   robot_host:=ESP32_HOST drive:=true slam:=true nav2:=true rviz:=true
 ```
 
-1. In RViz, claim control and start LiDAR. While disarmed, verify valid `/scan`,
-   `/odom`, `map → base_footprint`, and the `/navigate_to_pose` action.
-2. Verify STOP and loss of supervision/link on the stand. Do not run on the
-   floor if motion, sensor, transform, or STOP checks are wrong.
-3. In a clear test area under supervision, arm, select Auto, and drag
-   **Guarded Nav Goal** on the live map. Use a short goal in mapped free space.
-   Record three consecutive runs with actual standstill afterward, not only a
-   successful action result.
-4. In a separate controlled run, an obstacle on the active path should halt
-   motion and end the goal. It must not resume or detour by itself. Only send a
-   fresh goal once the area is clear and all safety checks pass again.
+1. In RViz, claim control and select **Start LiDAR**. While disarmed, verify
+   fresh `/scan` and `/odom`, the TF chain
+   `map → odom → base_footprint → lidar_link`, active Nav2, and a single
+   `/cmd_vel` publisher from `twist_mux`.
+2. With the wheels off the floor, select **Guarded Nav Goal** and drag a short
+   goal in mapped free space. Confirm the preview arrow and check that staging
+   the goal leaves the wheels stopped. Press **Start** to request arm, Auto,
+   and then navigation. If Start fails, check the reported reason and confirm
+   the drive has disarmed before selecting a fresh goal.
+3. On the stand, test **STOP**, the independent power cutoff, lease expiry,
+   Wi-Fi loss, and loss of scan or TF. Confirm wheel standstill and a terminal
+   goal in each case, including after restoring the input. Verify that a new
+   goal cannot pick up motion left over from the previous goal.
+4. After the stand tests pass, run three short supervised goals in a clear
+   test area and record actual standstill after each. In a separate controlled
+   run, confirm that an obstacle on the active path halts motion and ends the
+   goal. After removing the obstacle, verify that the wheels stay stopped
+   until the next explicit Start.
 
 The waypoint is not persisted and the fixed-path profile does not use
 automatic recovery maneuvers or Return Home. STOP, watchdogs, speed limits,

@@ -105,6 +105,13 @@ class NavSupervisor(Node):
         self._lifecycle_states: dict[str, tuple[bool, float]] = {}
         self._present_until = -math.inf
         self._goal: _Goal | None = None
+        # The smoother has no goal identifier on its Twist output.  After a
+        # dispatched goal, wait for its ordered stream to drain before reuse.
+        # A leftover GoalFence also blocks restart after an unresolved goal.
+        self._handoff_pending = False
+        self._handoff_writer = None
+        self._handoff_barrier_ns = 0
+        self._terminal_fence_pending = False
         self._degraded_since: float | None = None
         self._link_fault = False
         self._fault_id = 0
@@ -129,7 +136,9 @@ class NavSupervisor(Node):
                 cancel_callback=self._cancel_goal,
             )
             self._velocity = self.create_publisher(GuardedVelocity, '/robot/nav2/cmd_vel_limited', 1)
-            self.create_subscription(Twist, '/cmd_vel_smoothed', self._on_velocity, 1)
+            self.create_subscription(
+                Twist, '/cmd_vel_smoothed', self._on_velocity_with_info, 1,
+            )
             self.create_subscription(
                 CollisionSample, '/robot/navigation/collision_sample', self._on_sample, 1,
             )
@@ -449,7 +458,8 @@ class NavSupervisor(Node):
         if (self._goal is not None or self._link_fault or self._collision_blocked
                 or time.monotonic() >= self._present_until):
             return GoalResponse.REJECT
-        if self._fence.path.exists() or request.pose.header.frame_id != 'map' or request.behavior_tree:
+        if (self._fence.path.exists() or getattr(self, '_handoff_pending', False)
+                or request.pose.header.frame_id != 'map' or request.behavior_tree):
             return GoalResponse.REJECT
         position = request.pose.pose.position
         orientation = request.pose.pose.orientation
@@ -537,13 +547,17 @@ class NavSupervisor(Node):
             if self._goal is goal and result.status in {
                 GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED,
             }:
-                self._fence.release()
+                self._terminal_fence_pending = True
             self._finish_goal(goal, result.status, result.result)
 
     def _finish_goal(self, goal: _Goal, status: int, result) -> None:
         if self._goal is not goal:
             return
         self._goal = None
+        handoff_needed = goal.handle is not None or self._fence.owned
+        self._handoff_pending = handoff_needed
+        self._handoff_writer = self._smoother_writer_identity() if handoff_needed else None
+        self._handoff_barrier_ns = time.time_ns() if handoff_needed else 0
         self._publish_velocity(Twist())
         if goal.dashboard.is_cancel_requested:
             goal.dashboard.canceled()
@@ -567,8 +581,27 @@ class NavSupervisor(Node):
         except Exception as exc:
             self.get_logger().error(f'Cannot cancel Nav2 goal: {exc}')
 
-    def _on_velocity(self, velocity: Twist) -> None:
+    def _on_velocity(self, velocity: Twist, message_info=None) -> None:
         goal = self._goal
+        if goal is None and getattr(self, '_handoff_pending', False):
+            is_zero = all(math.isfinite(value) and abs(value) <= 1e-9 for value in (
+                velocity.linear.x, velocity.linear.y, velocity.linear.z,
+                velocity.angular.x, velocity.angular.y, velocity.angular.z,
+            ))
+            writer = self._smoother_writer_identity()
+            source_ns = (
+                message_info.get('source_timestamp', 0) if isinstance(message_info, dict)
+                else getattr(message_info, 'source_timestamp', 0)
+            )
+            if (is_zero and self._handoff_writer is not None
+                    and writer == self._handoff_writer and type(source_ns) is int
+                    and self._handoff_barrier_ns <= source_ns <= time.time_ns()):
+                self._handoff_pending = False
+                if getattr(self, '_terminal_fence_pending', False):
+                    self._fence.release()
+                    self._terminal_fence_pending = False
+            self._publish_velocity(Twist())
+            return
         if self._link_fault or self._collision_blocked or time.monotonic() >= self._present_until:
             self._stop_goal()
             self._publish_velocity(Twist())
@@ -596,6 +629,21 @@ class NavSupervisor(Node):
             self._publish_velocity(output)
         else:
             self._publish_velocity(Twist())
+
+    def _on_velocity_with_info(self, velocity: Twist, message_info) -> None:
+        """Require DDS source metadata for the terminal smoother barrier."""
+        self._on_velocity(velocity, message_info)
+
+    def _smoother_writer_identity(self):
+        """Return the sole real smoother writer, or fail closed if topology differs."""
+        try:
+            publishers = self.get_publishers_info_by_topic('/cmd_vel_smoothed')
+        except (AttributeError, RuntimeError):
+            return None
+        if (len(publishers) != 1 or publishers[0].node_name != 'velocity_smoother'
+                or not publishers[0].endpoint_gid):
+            return None
+        return publishers[0].endpoint_gid
 
     def destroy_node(self) -> bool:
         """Destroy the action endpoints with their owning node."""
