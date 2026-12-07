@@ -215,8 +215,18 @@ class Acceptance(Node):
 
     def start_goal(self, name, metres):
         self.submit('set_drive_mode', f'auto-{name}', mode='auto')
-        self.until(lambda: self.state.get('drive_mode') == 'auto', 5, 'Auto mode')
-        pose = self.state['pose']
+        def ready_pose():
+            pose = self.state.get('pose')
+            if (self.state.get('drive_mode') == 'auto' and self.state.get('valid')
+                    and self.truth and isinstance(pose, dict)
+                    and all(isinstance(pose.get(key), (int, float))
+                            and math.isfinite(pose[key]) for key in ('x', 'y', 'yaw'))):
+                return pose
+            return None
+
+        # ROS state may arrive between drive-mode and localization updates.
+        # A mode change alone does not prove that the pose is usable.
+        pose = self.until(ready_pose, 5, f'{name} Auto mode and valid pose')
         start = self.truth
         x, y = ahead(pose['x'], pose['y'], pose['yaw'], metres)
         self.submit('navigate_goal', name, x=x, y=y, yaw=pose['yaw'])
