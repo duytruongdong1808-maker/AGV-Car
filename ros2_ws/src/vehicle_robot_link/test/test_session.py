@@ -67,9 +67,9 @@ class FakeRobot:
             SECRET, kind, self.session_id if session_id is None else session_id, seq, payload,
         ), self.address)
 
-    def welcome(self, nonce, *, session_id=None, sender=None):
+    def welcome(self, nonce, *, session_id=None, sender=None, boot=123):
         """Send a WELCOME which echoes the selected nonce."""
-        self.send(Kind.WELCOME, 1, WELCOME.pack(nonce, 123, 0.1, 0.3, 200, 1000),
+        self.send(Kind.WELCOME, 1, WELCOME.pack(nonce, boot, 0.1, 0.3, 200, 1000),
                   session_id=session_id, sender=sender)
 
     def challenge(self, nonce, robot_nonce=ROBOT_NONCE, *, session_id=0, sender=None):
@@ -92,11 +92,13 @@ class FakeRobot:
         self.welcome(hello.payload)
         return hello.payload
 
-    def state(self, *, flags=2, last_cmd=0, boot=123, x=1.2, reason=0, **overrides):
+    def state(self, *, flags=2, last_cmd=0, boot=123, x=1.2, reason=0,
+              sample_us=None, **overrides):
         """Send a STATE update, permitting test overrides of its sequence or session."""
         self.seq += 1
         seq = overrides.pop('seq', self.seq)
-        payload = STATE.pack(boot, int(self.now * 1e6), last_cmd,
+        payload = STATE.pack(boot, int(self.now * 1e6) if sample_us is None else sample_us,
+                             last_cmd,
                              flags, reason, 12, x, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0)
         self.send(Kind.STATE, seq, payload, **overrides)
 
@@ -158,7 +160,7 @@ def test_stale_state_requires_new_hello_and_ignores_old_welcome(robot):
     next_hello = robot.read(Kind.HELLO)
     assert next_hello.payload != first_nonce
     assert not robot.link.status()['linked']
-    assert robot.link.status()['state_age_s'] == 1.0
+    assert robot.link.status()['state_age_s'] is None
     robot.welcome(first_nonce, session_id=99)
     robot.state()
     assert robot.link.tick() is None
@@ -258,7 +260,7 @@ def test_state_loss_and_rtt_p95_use_recent_packets(robot):
     status = robot.link.status()
     assert status['loss'] == pytest.approx(1 / 3)
     assert status['rtt_ms_p95'] == pytest.approx(100)
-    assert status['state_age_s'] == pytest.approx(PERIOD)
+    assert 0.25 <= status['state_age_s'] < 0.45
     robot.now = 6.1
     status = robot.link.status()
     assert not status['linked']
@@ -289,6 +291,84 @@ def test_state_latency_is_half_median_rtt(robot):
     assert robot.link.state_latency_s() == pytest.approx(0.035)
     robot.now = 3.17
     assert robot.link.state_latency_s() == 0.0
+
+
+def test_delayed_first_firmware_sample_is_not_published_as_fresh_odom(robot):
+    """A valid UDP STATE held past the capture bound is never returned as odometry."""
+    robot.start()
+    robot.state(flags=3)
+    robot.now = 0.6
+    assert robot.link.tick() is None
+    assert robot.link.state_capture_age_s() == pytest.approx(0.851)
+    assert robot.link.status()['state_age_s'] > 0.6
+
+
+def test_duplicate_capture_timestamp_does_not_refresh_odometry(robot):
+    """New authenticated packet sequences cannot make one old sensor sample fresh."""
+    robot.start()
+    robot.state(flags=3, sample_us=1000)
+    assert robot.link.tick().odom_valid
+    first_age = robot.link.status()['state_age_s']
+    robot.now = 0.05
+    robot.state(flags=3, sample_us=1000)
+    assert robot.link.tick() is None
+    assert robot.link.status()['state_age_s'] > first_age
+
+
+def test_firmware_capture_counter_wrap_is_accepted(robot):
+    """The unsigned firmware micros counter may cross its 32-bit wrap once."""
+    robot.start()
+    robot.state(flags=3, sample_us=0xFFFFFFF0)
+    assert robot.link.tick().odom_valid
+    robot.now = 0.05
+    robot.state(flags=3, sample_us=0x20)
+    sample = robot.link.tick()
+    assert sample is not None and sample.odom_valid
+
+
+def test_disarmed_clock_uncertainty_renews_session_before_odom_expires(robot):
+    """A stationary mapping session can refresh its time anchor without arming."""
+    first_nonce = robot.start()
+    robot.state()
+    assert robot.link.tick()
+    for step in range(1, 241):
+        robot.now = 0.5 * step
+        robot.state()
+        if robot.link.tick() is None:
+            break
+    assert 60.0 <= robot.now < 120.0
+    hello = robot.read(Kind.HELLO)
+    assert hello.payload != first_nonce
+    assert not robot.link.status()['linked']
+    robot.join(hello)
+    robot.session_id = 43
+    robot.welcome(hello.payload)
+    robot.state()
+    assert robot.link.tick()
+    assert robot.link.status()['linked']
+    assert not robot.link.status()['armed']
+    robot.expect_quiet()
+
+
+def test_autonomous_lease_disarms_when_capture_age_expires(robot):
+    """Stale acquisition proof stops Auto and fresh packets do not resume it."""
+    robot.start()
+    robot.state(flags=3)
+    assert robot.link.tick().odom_valid
+    robot.read(Kind.CMD)
+    robot.link.set_auto(True)
+    robot.link.set_command(0.2, 0.0, 0.0)
+    robot.link.tick()
+    command = robot.read(Kind.CMD)
+    assert COMMAND.unpack(command.payload)[0] == pytest.approx(0.2)
+
+    robot.now = 0.6
+    robot.link.tick()
+    assert robot.read(Kind.STOP)
+    assert not robot.link._auto
+    robot.state(flags=3, sample_us=600000)
+    robot.link.tick()
+    assert not robot.link._auto
 
 
 @pytest.fixture
@@ -376,10 +456,14 @@ def test_boot_change_discards_old_odom_and_command(robot):
     robot.now = 0.05
     robot.state(boot=124, flags=0, x=0)
     assert robot.link.tick() is None
-    assert robot.link.status()['boot_id'] == 124
+    hello = robot.read(Kind.HELLO)
+    assert robot.link.status()['boot_id'] is None
+    assert robot.link.state_capture_age_s() is None
     assert robot.link.status()['rtt_ms_p95'] is None
+    robot.join(hello)
+    robot.welcome(hello.payload, boot=124)
     robot.now = 0.1
-    robot.state(boot=124, flags=3, x=0)
+    robot.state(boot=124, flags=3, x=0, sample_us=100000)
     assert robot.link.tick().x == 0
     assert COMMAND.unpack(robot.read(Kind.CMD).payload) == (0.0, 0.0, 0.0, 0)
 
@@ -400,6 +484,7 @@ def test_auto_flag_applies_to_fresh_and_zero_keepalives_only_while_armed(robot):
     payload = robot.read(Kind.CMD).payload
     assert COMMAND.unpack(payload) == pytest.approx((0.1, -0.05, 0.3, 1))
     robot.now = 0.3
+    robot.state(flags=3, sample_us=300000)
     robot.link.tick()
     assert robot.read(Kind.CMD).payload == bytes(12) + b'\x01\x00\x00\x00'
     robot.link.set_auto(False)
@@ -432,7 +517,8 @@ def test_auto_does_not_survive_disarm_or_session_reset(robot, event):
     elif event == 'boot':
         robot.state(flags=3, boot=124)
         robot.link.tick()
-        assert robot.read(Kind.CMD).payload[12] == 0
+        assert robot.read(Kind.HELLO)
+        assert not robot.link.status()['auto_locked']
         return
     robot.state(flags=2)
     robot.link.tick()
