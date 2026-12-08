@@ -130,13 +130,14 @@ public:
     // Record a local PS4 teleop command (or a test command) and its arrival
     // time. Does not touch the motors: only update() drives hardware, so there
     // is exactly one place where the failsafe can be bypassed.
-    void on_command(const TwistCmd& twist, uint32_t now_us, uint8_t source = 0) {
+    void on_command(const TwistCmd& twist, uint32_t now_us, uint8_t source = 0,
+                    bool explicit_zero = true) {
         const bool stopped = twist.vx == 0.0f && twist.vy == 0.0f && twist.wz == 0.0f;
         if (source != command_source_) {
             reset_wheel_velocity_state();
             command_source_ = source;
         }
-        if (stopped) {
+        if (stopped && explicit_zero) {
             reset_wheel_velocity_state();
             wheel_fault_latched_ = false;
         }
@@ -148,6 +149,8 @@ public:
     void set_agent_connected(bool connected) {
         agent_connected_ = connected;
     }
+
+    void reset_wheel_velocity_controller() { reset_wheel_velocity_state(); }
 
     void set_feedforward(const MotorFeedforward& feedforward) { feedforward_ = feedforward; }
 
@@ -221,7 +224,7 @@ public:
             PidController* controllers[2] = {&wheel_left_pid_, &wheel_right_pid_};
             for (int rear = 0; rear < 2; ++rear) {
                 const int wheel = rear + 2;
-                if (std::fabs(setpoints[rear]) < wheel_config_.minimum_setpoint_mps) {
+                if (setpoints[rear] == 0.0f) {
                     controllers[rear]->reset();
                     duties[wheel] = 0.0f;
                     previous_rear_duty_[rear] = 0.0f;
@@ -253,7 +256,9 @@ public:
                 }
                 const float correction = controllers[rear]->compute(
                     setpoints[rear], measured[rear], dt);
-                const float target = std::clamp(duties[wheel] + correction, -1.0f, 1.0f);
+                const float target = std::clamp(duties[wheel] + correction,
+                    std::signbit(setpoints[rear]) ? -1.0f : 0.0f,
+                    std::signbit(setpoints[rear]) ? 0.0f : 1.0f);
                 const float max_step = wheel_config_.max_duty_slew_per_second * dt;
                 duties[wheel] = std::clamp(target,
                     previous_rear_duty_[rear] - max_step,

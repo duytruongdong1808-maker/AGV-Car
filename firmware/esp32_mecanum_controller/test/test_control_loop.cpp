@@ -248,6 +248,33 @@ TEST_F(ControlLoopTest, WheelVelocityLoopStopsImmediatelyWhenEncoderFeedbackIsLo
     EXPECT_EQ(loop_.update(81000), StopReason::kNone);
 }
 
+TEST_F(ControlLoopTest, GuardGeneratedZeroDoesNotClearLatchedFault) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, false);
+    loop_.on_command({0.05f, 0, 0}, 1000);
+    EXPECT_EQ(loop_.update(1000), StopReason::kEncoderFeedbackLost);
+    loop_.set_measured_rear_wheel_speeds(0, 0, true);
+    loop_.on_command({0, 0, 0}, 21000, 1, false);
+    EXPECT_EQ(loop_.update(21000), StopReason::kEncoderFeedbackLost);
+    loop_.on_command({0, 0, 0}, 41000, 1, true);
+    EXPECT_EQ(loop_.update(41000), StopReason::kNone);
+}
+
+TEST_F(ControlLoopTest, RearDutyNeverOpposesWheelSetpointAndSmallRequestsAreControlled) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.25f, 0.25f, true);
+    loop_.on_command({0.02f, 0, 0}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    EXPECT_GE(motors_.get_commanded_duty(2), 0.0f);
+    EXPECT_GE(motors_.get_commanded_duty(3), 0.0f);
+}
+
 TEST_F(ControlLoopTest, WheelVelocityLoopResetsOnStopAndStartsAgainOnlyWithFreshCommand) {
     WheelVelocityLoopConfig config;
     config.enabled = true;

@@ -137,7 +137,11 @@ private:
 
     void update_odometry(const OrcHardwareSample& sample, uint32_t now_us) {
         float dt = 0.0f;
-        if (!sample.encoder_sample_valid) {
+        const bool encoder_stamp_valid = sample.encoder_sample_valid &&
+            now_us - sample.encoder_sample_us <= 2 * kPeriodUs &&
+            (!have_sensor_time_ ||
+             static_cast<int32_t>(sample.encoder_sample_us - last_sensor_us_) > 0);
+        if (!encoder_stamp_valid) {
             odometry_.invalidate_sample();
         } else {
             dt = have_sensor_time_
@@ -159,11 +163,11 @@ private:
             ? static_cast<float>(enc.delta_e1_ticks) * metres_per_tick / dt : 0.0f;
         const float right_mps = dt > 0.0f
             ? static_cast<float>(enc.delta_e2_ticks) * metres_per_tick / dt : 0.0f;
-        const bool wheel_feedback_valid = sample.encoder_sample_valid &&
-            now_us - sample.encoder_sample_us <= 2 * kPeriodUs &&
+        const bool wheel_feedback_valid = encoder_stamp_valid &&
             dt > 0.0f && dt <= 0.1f &&
             calibration.is_valid() && std::isfinite(left_mps) &&
             std::isfinite(right_mps) && !enc.outlier &&
+            enc.status != OdometryStatus::kBaselinePending &&
             std::fabs(left_mps) <= calibration.max_wheel_velocity_mps &&
             std::fabs(right_mps) <= calibration.max_wheel_velocity_mps;
         control_.set_measured_rear_wheel_speeds(left_mps, right_mps,
@@ -241,18 +245,23 @@ private:
             latest_.teleop.twist = remote_.output();
             latest_.teleop.translation_speed_mps = std::hypot(remote_.output().vx, remote_.output().vy);
             latest_.teleop.yaw_radps = remote_.output().wz;
+            const TwistCmd& target = remote_.target();
+            const bool explicit_zero = target.vx == 0.0f && target.vy == 0.0f &&
+                                       target.wz == 0.0f;
             control_.on_command(remote_.output(), now_us,
-                                static_cast<uint8_t>(ControlSource::Rviz));
+                                static_cast<uint8_t>(ControlSource::Rviz), explicit_zero);
         } else if (ps4_live) {
             latest_.teleop = mapper_.map_with_details(
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
+            const bool operator_zero = latest_.teleop.twist.vx == 0.0f &&
+                latest_.teleop.twist.vy == 0.0f && latest_.teleop.twist.wz == 0.0f;
             if (proximity_scan_fresh(input.proximity, now_us, now_ms) &&
                 proximity_guard_holds(input.proximity, now_us, now_ms,
                                       latest_.teleop.twist)) {
                 latest_.teleop = {};
             }
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us,
-                                static_cast<uint8_t>(ControlSource::Ps4));
+                                static_cast<uint8_t>(ControlSource::Ps4), operator_zero);
         }
         suppress_conveyor_ = force_stop || ps4_recovery_pending_ ||
                              remote_.status().auto_locked;
@@ -384,6 +393,7 @@ private:
     void request_stop(StopReason reason) {
         remote_.disarm(RemoteReason::Interlock);
         control_.set_agent_connected(false);
+        control_.reset_wheel_velocity_controller();
         if (!wheel_stop_attempted_) {
             wheel_stop_attempted_ = true;
             if (!motors_.stop_all()) motor_faulted_ = true;
