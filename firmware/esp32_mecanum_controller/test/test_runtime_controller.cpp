@@ -596,7 +596,7 @@ TEST_F(RuntimeRemoteTest, LostEncoderFeedbackStopsAndDisarmsRemoteMotion) {
     config.max_duty_slew_per_second = 0.5f;
     control.set_wheel_velocity_loop(config);
 
-    drive(true);
+    drive(false);
     sample.encoder_sample_valid = false;
     cycle(160);
     expect_stopped();
@@ -604,6 +604,19 @@ TEST_F(RuntimeRemoteTest, LostEncoderFeedbackStopsAndDisarmsRemoteMotion) {
     EXPECT_FALSE(runtime.snapshot().remote.armed);
     EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
     EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Interlock);
+}
+
+TEST_F(RuntimeRemoteTest, AutoEncoderLossIsRejectedByOdometryGuardBeforeWheelPid) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    control.set_wheel_velocity_loop(config);
+    drive(true);
+    sample.encoder_sample_valid = false;
+    cycle(160);
+    expect_stopped();
+    EXPECT_EQ(runtime.snapshot().stop_reason, StopReason::kAgentDisconnected);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::OdomFault);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
 }
 
 proximity::Scan obstacle_ahead(float gap_m, uint32_t at_us) {

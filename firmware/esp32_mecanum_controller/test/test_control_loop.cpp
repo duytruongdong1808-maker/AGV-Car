@@ -275,6 +275,30 @@ TEST_F(ControlLoopTest, RearDutyNeverOpposesWheelSetpointAndSmallRequestsAreCont
     EXPECT_GE(motors_.get_commanded_duty(3), 0.0f);
 }
 
+TEST_F(ControlLoopTest, StartupDutyRampsToConfiguredCapThenTracksMeasuredSpeed) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    config.stall_timeout_us = 1500000;
+    config.startup_duty_cap = 0.30f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.on_command({0.02f, 0, 0}, 1000);
+
+    for (uint32_t t = 1000; t <= 601000; t += 20000) {
+        loop_.on_command({0.02f, 0, 0}, t);
+        loop_.set_measured_rear_wheel_speeds(0, 0, true);
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+    }
+    EXPECT_NEAR(motors_.get_commanded_duty(2), 0.30f, 0.02f);
+
+    loop_.set_measured_rear_wheel_speeds(0.02f, 0.02f, true);
+    ASSERT_EQ(loop_.update(621000), StopReason::kNone);
+    EXPECT_LE(std::fabs(motors_.get_commanded_duty(2) - 0.30f), 0.02f);
+    EXPECT_LE(std::fabs(motors_.get_commanded_duty(3) - 0.30f), 0.02f);
+}
+
 TEST_F(ControlLoopTest, WheelVelocityLoopResetsOnStopAndStartsAgainOnlyWithFreshCommand) {
     WheelVelocityLoopConfig config;
     config.enabled = true;

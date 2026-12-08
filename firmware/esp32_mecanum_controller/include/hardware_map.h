@@ -71,6 +71,8 @@ constexpr float kWheelVelocityKd = 0.0f;
 constexpr float kWheelVelocityMaxCorrectionDuty = 0.35f;
 constexpr float kWheelVelocityMaxDutySlewPerSecond = 0.5f;
 constexpr uint32_t kWheelVelocityStallTimeoutUs = 1500000;
+// Configured startup cap, not a measured deadband. Tune only after bench tests.
+constexpr float kWheelVelocityStartupDutyCap = 0.35f;
 // Open-loop wheel duty normalization reference, not a speed limit.
 constexpr float kWheelDutyReferenceMps = 0.35f;
 // Full speed (100 % duty at kWheelDutyReferenceMps); 0.10 m/s stalled the motors.
