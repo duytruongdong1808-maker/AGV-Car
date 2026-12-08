@@ -1,13 +1,14 @@
 # Drive tuning and onboard guards
 
-Firmware features added 2026-11-20. Two are off until bench-measured; the
-others are active. Constants live in
+Firmware features added 2026-11-20. Experimental drive loops stay off until
+bench-checked; the other guards are active. Constants live in
 `firmware/esp32_mecanum_controller/include/hardware_map.h`.
 
 | Feature | Default | Where |
 |---|---|---|
 | Motor feedforward (per-wheel deadband and gain) | off | `MotorFeedforward`, `lib/control_loop/control_loop.h` |
 | Gyro yaw-rate loop (body level, `lib/pid`) | off | `YawRateLoopConfig`, same file |
+| Rear-wheel speed PID (E1/E2, shared by PS4 and ROS 2) | off | `WheelVelocityLoopConfig`, same file |
 | Standstill gyro bias + yaw hold | on | `lib/odometry/odometry.h` |
 | Battery guard, 2S pack | on | `lib/control_loop/battery_guard.h` |
 | LiDAR directional guard for remote and PS4 Manual motion with fresh scans | on | `lib/lidar/proximity_guard.h`, `lib/control_loop/runtime_controller.h` |
@@ -19,11 +20,35 @@ others are active. Constants live in
   limits are 0.35 m/s translation and 1.20 rad/s rotation. At a low-speed
   command of 0.10 m/s, wheel duty is about 0.29, close to a gearmotor's deadband.
   The four motors do not start at the same duty.
-- Only the rear wheels (E1/E2) have encoders, so per-wheel PID is not
-  possible. The gyro measures the body yaw rate directly, so the loop closes
-  on that instead.
+- Only the rear wheels (E1/E2) have encoders. The experimental speed PID
+  closes those two wheels only; the front wheels remain open loop. The gyro
+  separately measures body yaw rate.
 
-## 1. Motor feedforward
+## 2. Rear-wheel velocity PID (experimental, disabled)
+
+The common low-level control path receives both PS4 and ROS 2 commands, so the
+same E1/E2 speed loop applies to either source after command guards and source
+arbitration. It adds bounded PID correction to the existing duty request and
+slew-limits rear-wheel duty. `Kd` is configurable and defaults to zero. Missing
+or stale encoder feedback stops the command; a rear wheel that remains below
+the motion threshold for the stall timeout stops all four wheels and latches
+until an explicit zero command is observed. Source or direction changes reset
+the controller state. This is not a floor-accuracy or traction controller;
+the front wheels have no speed feedback.
+
+`kWheelVelocityLoopEnabled` remains `false`. The candidate gains and limits in
+`hardware_map.h` are unvalidated starting values, not measured motor
+parameters. Do not enable them on the vehicle until encoder polarity, sample
+freshness, response, stall stop, and recovery have been checked with the wheels
+lifted and secured, then separately accepted under supervised low-speed tests.
+No software or simulation result substitutes for that test. To tune, log the
+rear setpoints, E1/E2 signed speed, duty, battery voltage, source, and stop
+reason during incremental low-speed trials; change one gain at a time and
+preserve the initial disabled profile. Stop and keep the flag off if direction
+is wrong, duty reaches its limit without motion, oscillation appears, or either
+encoder becomes invalid.
+
+## 3. Motor feedforward
 
 Chassis lifted and secured, PS4 disconnected, LiDAR stopped, and an operator
 beside the power cutoff. Use the isolated `s3_wheel_test` image; the diagnostic
@@ -80,7 +105,7 @@ is acknowledged.
    reference limits are 10 cm cross-track error and 2 degrees yaw; revise only
    from measured results. Lifted-wheel data does not establish floor accuracy.
 
-## 2. Gyro yaw-rate loop
+## 4. Gyro yaw-rate loop
 
 After feedforward and gyro bias/sign have been measured. Keep
 `kYawRateLoopEnabled=false` until the operator has selected gains from recorded
@@ -97,21 +122,21 @@ record cross-track and yaw errors.
 The correction is clamped to `kYawRateMaxCorrectionRadps` (0.3 rad/s) and
 pauses on an invalid gyro sample or a zero command.
 
-## 3. Standstill gyro bias
+## 5. Standstill gyro bias
 
 Active. When both rear encoders are unchanged for 0.5 s, the robot counts as
 stationary: yaw is held and the gyro bias is re-learned (2 s time constant,
 at most +/-0.05 rad/s from the calibrated `kMeasuredGyroZBiasRadps`). Check:
 leave the robot still 2 min with telemetry running; the yaw should not move.
 
-## 4. Battery guard (2S Li-ion/LiPo)
+## 6. Battery guard (2S Li-ion/LiPo)
 
 Below 7.2 V for 2 s: Auto and return home stop with `battery_low` and cannot
 restart. Below 6.8 V for 2 s: all remote motion disarms (`battery_low`) and
 cannot re-arm; the PS4 still drives so the operator can move the robot.
 Recovery needs +0.1 V. Brief sag under motor load is ignored.
 
-## 5. LiDAR proximity stop
+## 7. LiDAR proximity stop
 
 The ESP32 holds nonzero Dashboard/Auto commands with `proximity_stop` when the
 scan is absent or older than 0.5 s. With a fresh scan, it checks the commanded

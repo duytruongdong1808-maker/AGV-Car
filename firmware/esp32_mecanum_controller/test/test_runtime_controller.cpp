@@ -564,6 +564,48 @@ TEST_F(RuntimeRemoteTest, ArmQueuedAfterDrainBeforeOdomFaultCannotRearmOnRecover
     EXPECT_GT(motors.get_commanded_duty(0), 0);
 }
 
+TEST_F(RuntimeRemoteTest, RearEncoderStallDisarmsRemoteAndCannotResumeSameAction) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    config.stall_timeout_us = 40000;
+    control.set_wheel_velocity_loop(config);
+
+    drive(true);
+    cycle(160);
+    cycle(180);
+    expect_stopped();
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Interlock);
+    EXPECT_EQ(runtime.snapshot().stop_reason, StopReason::kWheelStall);
+
+    // More velocity samples from the old navigation session cannot re-arm it.
+    box.command({5, 200, {.1f, 0, 0}, true});
+    cycle(200);
+    expect_stopped();
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+}
+
+TEST_F(RuntimeRemoteTest, LostEncoderFeedbackStopsAndDisarmsRemoteMotion) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.max_duty_slew_per_second = 0.5f;
+    control.set_wheel_velocity_loop(config);
+
+    drive(true);
+    sample.encoder_sample_valid = false;
+    cycle(160);
+    expect_stopped();
+    EXPECT_EQ(runtime.snapshot().stop_reason, StopReason::kEncoderFeedbackLost);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::Interlock);
+}
+
 proximity::Scan obstacle_ahead(float gap_m, uint32_t at_us) {
     // One return gap_m ahead of the footprint nose, on the centre line.
     uint16_t ranges[360] = {};

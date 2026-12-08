@@ -62,6 +62,15 @@ constexpr float kYawRateKp = 0.0f;
 constexpr float kYawRateKi = 0.0f;
 constexpr float kYawRateKd = 0.0f;
 constexpr float kYawRateMaxCorrectionRadps = 0.3f;
+// Rear E1/E2 speed feedback is experimental and remains off until separately
+// accepted on the bench. D is configurable but intentionally defaults to zero.
+constexpr bool kWheelVelocityLoopEnabled = false;
+constexpr float kWheelVelocityKp = 0.8f;
+constexpr float kWheelVelocityKi = 0.5f;
+constexpr float kWheelVelocityKd = 0.0f;
+constexpr float kWheelVelocityMaxCorrectionDuty = 0.35f;
+constexpr float kWheelVelocityMaxDutySlewPerSecond = 0.5f;
+constexpr uint32_t kWheelVelocityStallTimeoutUs = 1500000;
 // Open-loop wheel duty normalization reference, not a speed limit.
 constexpr float kWheelDutyReferenceMps = 0.35f;
 // Full speed (100 % duty at kWheelDutyReferenceMps); 0.10 m/s stalled the motors.

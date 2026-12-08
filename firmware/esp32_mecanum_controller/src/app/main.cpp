@@ -375,6 +375,15 @@ void configure_drive_tuning() {
                                       orc_profile::kYawRateKp, orc_profile::kYawRateKi,
                                       orc_profile::kYawRateKd,
                                       orc_profile::kYawRateMaxCorrectionRadps});
+    g_control_loop.set_wheel_velocity_loop({
+        orc_profile::kWheelVelocityLoopEnabled,
+        orc_profile::kWheelVelocityKp,
+        orc_profile::kWheelVelocityKi,
+        orc_profile::kWheelVelocityKd,
+        orc_profile::kWheelVelocityMaxCorrectionDuty,
+        orc_profile::kWheelVelocityMaxDutySlewPerSecond,
+        orc_profile::kWheelVelocityStallTimeoutUs,
+    });
 }
 
 void setup() {

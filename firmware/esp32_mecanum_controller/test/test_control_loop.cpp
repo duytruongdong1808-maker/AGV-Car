@@ -194,6 +194,101 @@ TEST_F(ControlLoopTest, BenchProfilePreservesRemoteDutyAndCombinedTwistDesaturat
     }
 }
 
+TEST_F(ControlLoopTest, WheelVelocityLoopBuildsBoundedEffortFromLowSpeedStall) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.kd = 0.0f;
+    config.max_correction_duty = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    config.stall_timeout_us = 300000;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 1000);
+
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    const float first_duty = motors_.get_commanded_duty(2);
+    for (uint32_t t = 21000; t <= 101000; t += 20000) {
+        loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+    }
+    EXPECT_GT(motors_.get_commanded_duty(2), first_duty);
+    EXPECT_LE(std::fabs(motors_.get_commanded_duty(2)), 1.0f);
+
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    EXPECT_EQ(loop_.update(321000), StopReason::kWheelStall);
+    EXPECT_TRUE(wheels_stopped());
+    // Repeated nonzero commands cannot restart a latched stall.
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 322000);
+    EXPECT_EQ(loop_.update(322000), StopReason::kWheelStall);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, WheelVelocityLoopStopsImmediatelyWhenEncoderFeedbackIsLost) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, false);
+    EXPECT_EQ(loop_.update(21000), StopReason::kEncoderFeedbackLost);
+    EXPECT_TRUE(wheels_stopped());
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 41000);
+    EXPECT_EQ(loop_.update(41000), StopReason::kEncoderFeedbackLost);
+
+    // A zero command explicitly clears the fault; only a later fresh command
+    // can begin a new controlled start.
+    loop_.on_command({0.0f, 0.0f, 0.0f}, 61000);
+    ASSERT_EQ(loop_.update(61000), StopReason::kNone);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 81000);
+    EXPECT_EQ(loop_.update(81000), StopReason::kNone);
+}
+
+TEST_F(ControlLoopTest, WheelVelocityLoopResetsOnStopAndStartsAgainOnlyWithFreshCommand) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    loop_.on_command({0.0f, 0.0f, 0.0f}, 21000);
+    ASSERT_EQ(loop_.update(21000), StopReason::kNone);
+    EXPECT_TRUE(wheels_stopped());
+
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 41000);
+    ASSERT_EQ(loop_.update(41000), StopReason::kNone);
+    EXPECT_LE(motors_.get_commanded_duty(2), 0.02f);
+}
+
+TEST_F(ControlLoopTest, WheelVelocityLoopResetsOnSourceChangeAndRejectsBadConfiguration) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 1000, /*PS4=*/1);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 21000, /*ROS 2=*/0);
+    ASSERT_EQ(loop_.update(21000), StopReason::kNone);
+    EXPECT_LE(motors_.get_commanded_duty(2), 0.02f);
+
+    config.max_duty_slew_per_second = 0.0f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.on_command({0.05f, 0.0f, 0.0f}, 41000, /*ROS 2=*/0);
+    EXPECT_EQ(loop_.update(41000), StopReason::kInvalidWheelControlConfig);
+    EXPECT_TRUE(wheels_stopped());
+}
+
 TEST_F(ControlLoopTest, HoldsCommandJustInsideTheLease) {
     loop_.on_command({0.30f, 0.0f, 0.0f}, 1000);
     // One microsecond short of the timeout is still a live command.

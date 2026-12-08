@@ -58,7 +58,7 @@ public:
 
     void step(const ControlCycleInput& input) {
         begin_cycle(input);
-        update_odometry(input.sample);
+        update_odometry(input.sample, input.now_us);
         const uint32_t command_us = input.current_us();
         recheck_command_health(input.sample, command_us);
         select_command(input, command_us);
@@ -135,11 +135,12 @@ private:
         health_.ps4_connected = ps4_live(input.sample, input.now_us);
     }
 
-    void update_odometry(const OrcHardwareSample& sample) {
+    void update_odometry(const OrcHardwareSample& sample, uint32_t now_us) {
+        float dt = 0.0f;
         if (!sample.encoder_sample_valid) {
             odometry_.invalidate_sample();
         } else {
-            const float dt = have_sensor_time_
+            dt = have_sensor_time_
                 ? static_cast<float>(sample.encoder_sample_us - last_sensor_us_) /
                     1000000.0f : 0.0f;
             last_sensor_us_ = sample.encoder_sample_us;
@@ -148,6 +149,25 @@ private:
                                        sample.gyro_z_sensor_radps, dt,
                                        sample.gyro_sample_valid);
         }
+        const auto& enc = odometry_.telemetry();
+        const auto& calibration = odometry_.calibration();
+        const float metres_per_tick = calibration.is_valid()
+            ? (2.0f * 3.14159265358979323846f * calibration.wheel_radius_m) /
+                  calibration.ticks_per_wheel_rev
+            : 0.0f;
+        const float left_mps = dt > 0.0f
+            ? static_cast<float>(enc.delta_e1_ticks) * metres_per_tick / dt : 0.0f;
+        const float right_mps = dt > 0.0f
+            ? static_cast<float>(enc.delta_e2_ticks) * metres_per_tick / dt : 0.0f;
+        const bool wheel_feedback_valid = sample.encoder_sample_valid &&
+            now_us - sample.encoder_sample_us <= 2 * kPeriodUs &&
+            dt > 0.0f && dt <= 0.1f &&
+            calibration.is_valid() && std::isfinite(left_mps) &&
+            std::isfinite(right_mps) && !enc.outlier &&
+            std::fabs(left_mps) <= calibration.max_wheel_velocity_mps &&
+            std::fabs(right_mps) <= calibration.max_wheel_velocity_mps;
+        control_.set_measured_rear_wheel_speeds(left_mps, right_mps,
+                                                wheel_feedback_valid);
         health_.odometry_degraded = !odometry_.is_ready();
         control_.set_measured_yaw_rate(odometry_.telemetry().gyro_z_radps,
                                        odometry_.is_ready());
@@ -221,7 +241,8 @@ private:
             latest_.teleop.twist = remote_.output();
             latest_.teleop.translation_speed_mps = std::hypot(remote_.output().vx, remote_.output().vy);
             latest_.teleop.yaw_radps = remote_.output().wz;
-            control_.on_command(remote_.output(), now_us);
+            control_.on_command(remote_.output(), now_us,
+                                static_cast<uint8_t>(ControlSource::Rviz));
         } else if (ps4_live) {
             latest_.teleop = mapper_.map_with_details(
                 sample.gamepad.leftX, sample.gamepad.leftY, sample.gamepad.rightX);
@@ -230,7 +251,8 @@ private:
                                       latest_.teleop.twist)) {
                 latest_.teleop = {};
             }
-            control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
+            control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us,
+                                static_cast<uint8_t>(ControlSource::Ps4));
         }
         suppress_conveyor_ = force_stop || ps4_recovery_pending_ ||
                              remote_.status().auto_locked;
@@ -325,7 +347,10 @@ private:
         } else {
             latest_.stop_reason = control_.update(now_us);
             if (latest_.stop_reason == StopReason::kHardwareNotMeasured ||
-                latest_.stop_reason == StopReason::kInvalidCommand) {
+                latest_.stop_reason == StopReason::kInvalidCommand ||
+                latest_.stop_reason == StopReason::kWheelStall ||
+                latest_.stop_reason == StopReason::kEncoderFeedbackLost ||
+                latest_.stop_reason == StopReason::kInvalidWheelControlConfig) {
                 remote_.disarm(RemoteReason::Interlock);
             }
             wheel_stop_attempted_ = control_.stop_attempted();

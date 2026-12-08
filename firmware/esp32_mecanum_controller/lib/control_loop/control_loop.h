@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -61,6 +62,9 @@ enum class StopReason : uint8_t {
     kMotorIoFailure,    // a wheel command or stop was not accepted by hardware
     kControlDeadlineMissed,
     kInvalidCommand,    // command or derived wheel outputs are not finite
+    kWheelStall,
+    kEncoderFeedbackLost,
+    kInvalidWheelControlConfig,
 };
 
 // Open-loop duty correction per wheel, from a bench duty->speed sweep:
@@ -90,6 +94,20 @@ struct YawRateLoopConfig {
     float max_correction_radps = 0.3f;
 };
 
+// Experimental rear-wheel speed loop. Keep disabled until wheel feedback has
+// been validated on the bench. Gains are duty per m/s (D defaults to zero).
+struct WheelVelocityLoopConfig {
+    bool enabled = false;
+    float kp = 0.0f;
+    float ki = 0.0f;
+    float kd = 0.0f;
+    float max_correction_duty = 0.35f;
+    float max_duty_slew_per_second = 0.5f;
+    uint32_t stall_timeout_us = 750000;
+    float minimum_setpoint_mps = 0.01f;
+    float motion_threshold_mps = 0.005f;
+};
+
 class ControlLoop {
 public:
     // 0.5 s matches the twist_mux input timeout on the ROS side, so a source
@@ -112,7 +130,16 @@ public:
     // Record a local PS4 teleop command (or a test command) and its arrival
     // time. Does not touch the motors: only update() drives hardware, so there
     // is exactly one place where the failsafe can be bypassed.
-    void on_command(const TwistCmd& twist, uint32_t now_us) {
+    void on_command(const TwistCmd& twist, uint32_t now_us, uint8_t source = 0) {
+        const bool stopped = twist.vx == 0.0f && twist.vy == 0.0f && twist.wz == 0.0f;
+        if (source != command_source_) {
+            reset_wheel_velocity_state();
+            command_source_ = source;
+        }
+        if (stopped) {
+            reset_wheel_velocity_state();
+            wheel_fault_latched_ = false;
+        }
         command_ = twist;
         last_command_us_ = now_us;
         has_command_ = true;
@@ -123,6 +150,22 @@ public:
     }
 
     void set_feedforward(const MotorFeedforward& feedforward) { feedforward_ = feedforward; }
+
+    void set_wheel_velocity_loop(const WheelVelocityLoopConfig& config) {
+        wheel_config_ = config;
+        wheel_left_pid_ = PidController(config.kp, config.ki, config.kd,
+            config.max_correction_duty, config.max_correction_duty);
+        wheel_right_pid_ = PidController(config.kp, config.ki, config.kd,
+            config.max_correction_duty, config.max_correction_duty);
+        reset_wheel_velocity_state();
+    }
+
+    void set_measured_rear_wheel_speeds(float left_mps, float right_mps, bool valid) {
+        measured_rear_left_mps_ = left_mps;
+        measured_rear_right_mps_ = right_mps;
+        measured_wheels_valid_ = valid && std::isfinite(left_mps) &&
+                                 std::isfinite(right_mps);
+    }
 
     void set_yaw_rate_loop(const YawRateLoopConfig& config) {
         yaw_config_ = config;
@@ -148,6 +191,12 @@ public:
             return stop_result;
         }
 
+        if (wheel_config_.enabled && wheel_fault_latched_) {
+            const StopReason stopped = stop_all(wheel_fault_reason_);
+            last_stop_reason_ = stopped;
+            return stopped;
+        }
+
         const WheelVelocities raw_wheels =
             kinematics_.inverse_kinematics(yaw_corrected(command_, now_us));
         if (!wheel_velocities_are_finite(raw_wheels)) {
@@ -157,12 +206,63 @@ public:
 
         const WheelVelocities wheels =
             desaturate_wheel_velocities(raw_wheels, max_wheel_velocity_);
-        const float duties[4] = {
+        float duties[4] = {
             feedforward_.apply(0, wheels.v0 / max_wheel_velocity_),
             feedforward_.apply(1, wheels.v1 / max_wheel_velocity_),
             feedforward_.apply(2, wheels.v2 / max_wheel_velocity_),
             feedforward_.apply(3, wheels.v3 / max_wheel_velocity_),
         };
+        if (wheel_config_.enabled) {
+            if (!measured_wheels_valid_) {
+                return latch_wheel_fault(StopReason::kEncoderFeedbackLost);
+            }
+            const float setpoints[2] = {wheels.v2, wheels.v3};
+            const float measured[2] = {measured_rear_left_mps_, measured_rear_right_mps_};
+            PidController* controllers[2] = {&wheel_left_pid_, &wheel_right_pid_};
+            for (int rear = 0; rear < 2; ++rear) {
+                const int wheel = rear + 2;
+                if (std::fabs(setpoints[rear]) < wheel_config_.minimum_setpoint_mps) {
+                    controllers[rear]->reset();
+                    duties[wheel] = 0.0f;
+                    previous_rear_duty_[rear] = 0.0f;
+                    continue;
+                }
+                if (std::signbit(setpoints[rear]) != std::signbit(previous_setpoint_[rear])) {
+                    controllers[rear]->reset();
+                    previous_rear_duty_[rear] = 0.0f;
+                    stall_timing_[rear] = false;
+                }
+                previous_setpoint_[rear] = setpoints[rear];
+                if (std::fabs(measured[rear]) < wheel_config_.motion_threshold_mps ||
+                    std::signbit(measured[rear]) != std::signbit(setpoints[rear])) {
+                    if (!stall_timing_[rear]) {
+                        stall_timing_[rear] = true;
+                        stall_started_us_[rear] = now_us;
+                    } else if (now_us - stall_started_us_[rear] >= wheel_config_.stall_timeout_us) {
+                        return latch_wheel_fault(StopReason::kWheelStall);
+                    }
+                } else {
+                    stall_timing_[rear] = false;
+                }
+                const float dt = speed_update_ready_
+                    ? static_cast<float>(now_us - last_speed_update_us_) * 1e-6f
+                    : 1.0f / 50.0f;
+                if (dt <= 0.0f || dt > 0.1f) {
+                    controllers[rear]->reset();
+                    return latch_wheel_fault(StopReason::kEncoderFeedbackLost);
+                }
+                const float correction = controllers[rear]->compute(
+                    setpoints[rear], measured[rear], dt);
+                const float target = std::clamp(duties[wheel] + correction, -1.0f, 1.0f);
+                const float max_step = wheel_config_.max_duty_slew_per_second * dt;
+                duties[wheel] = std::clamp(target,
+                    previous_rear_duty_[rear] - max_step,
+                    previous_rear_duty_[rear] + max_step);
+                previous_rear_duty_[rear] = duties[wheel];
+            }
+            last_speed_update_us_ = now_us;
+            speed_update_ready_ = true;
+        }
         if (!wheel_velocities_are_finite(wheels) ||
             !std::isfinite(duties[0]) || !std::isfinite(duties[1]) ||
             !std::isfinite(duties[2]) || !std::isfinite(duties[3])) {
@@ -191,6 +291,22 @@ public:
     bool stop_attempted() const { return stop_attempted_; }
 
 private:
+    void reset_wheel_velocity_state() {
+        wheel_left_pid_.reset();
+        wheel_right_pid_.reset();
+        previous_rear_duty_[0] = previous_rear_duty_[1] = 0.0f;
+        previous_setpoint_[0] = previous_setpoint_[1] = 0.0f;
+        stall_timing_[0] = stall_timing_[1] = false;
+        speed_update_ready_ = false;
+    }
+
+    StopReason latch_wheel_fault(StopReason reason) {
+        wheel_fault_latched_ = true;
+        wheel_fault_reason_ = reason;
+        last_stop_reason_ = stop_all(reason);
+        return last_stop_reason_;
+    }
+
     // Adds the gyro yaw-rate correction while a nonzero command is followed.
     TwistCmd yaw_corrected(const TwistCmd& command, uint32_t now_us) {
         const float dt = have_last_update_
@@ -211,6 +327,7 @@ private:
     StopReason stop_all(StopReason requested_reason) {
         yaw_pid_.reset();
         have_last_update_ = false;
+        reset_wheel_velocity_state();
         stop_attempted_ = true;
         return motors_.stop_all() ? requested_reason
                                   : StopReason::kMotorIoFailure;
@@ -221,6 +338,9 @@ private:
         // root cause rather than a symptom of it.
         if (!hardware_measured_ || !configuration_is_valid()) {
             return StopReason::kHardwareNotMeasured;
+        }
+        if (!wheel_control_config_is_valid()) {
+            return StopReason::kInvalidWheelControlConfig;
         }
         if (!agent_connected_) {
             return StopReason::kAgentDisconnected;
@@ -245,6 +365,23 @@ private:
                kinematics_.geometry_is_valid();
     }
 
+    bool wheel_control_config_is_valid() const {
+        return !wheel_config_.enabled ||
+            (std::isfinite(wheel_config_.kp) && wheel_config_.kp >= 0.0f &&
+             std::isfinite(wheel_config_.ki) && wheel_config_.ki >= 0.0f &&
+             std::isfinite(wheel_config_.kd) && wheel_config_.kd >= 0.0f &&
+             std::isfinite(wheel_config_.max_correction_duty) &&
+             wheel_config_.max_correction_duty >= 0.0f &&
+             wheel_config_.max_correction_duty <= 1.0f &&
+             std::isfinite(wheel_config_.max_duty_slew_per_second) &&
+             wheel_config_.max_duty_slew_per_second > 0.0f &&
+             wheel_config_.stall_timeout_us > 0 &&
+             std::isfinite(wheel_config_.minimum_setpoint_mps) &&
+             wheel_config_.minimum_setpoint_mps >= 0.0f &&
+             std::isfinite(wheel_config_.motion_threshold_mps) &&
+             wheel_config_.motion_threshold_mps >= 0.0f);
+    }
+
     IMotors& motors_;
     MecanumKinematics kinematics_;
     float max_wheel_velocity_;
@@ -264,4 +401,19 @@ private:
     bool measured_wz_valid_ = false;
     uint32_t last_update_us_ = 0;
     bool have_last_update_ = false;
+    WheelVelocityLoopConfig wheel_config_{};
+    PidController wheel_left_pid_{0.0f, 0.0f, 0.0f};
+    PidController wheel_right_pid_{0.0f, 0.0f, 0.0f};
+    float measured_rear_left_mps_ = 0.0f;
+    float measured_rear_right_mps_ = 0.0f;
+    bool measured_wheels_valid_ = false;
+    float previous_rear_duty_[2] = {0.0f, 0.0f};
+    float previous_setpoint_[2] = {0.0f, 0.0f};
+    uint32_t stall_started_us_[2] = {0, 0};
+    bool stall_timing_[2] = {false, false};
+    uint32_t last_speed_update_us_ = 0;
+    bool speed_update_ready_ = false;
+    uint8_t command_source_ = 0;
+    bool wheel_fault_latched_ = false;
+    StopReason wheel_fault_reason_ = StopReason::kWheelStall;
 };

@@ -46,6 +46,9 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kMotorIoFailure: return "motor-driver-io-failure";
         case StopReason::kControlDeadlineMissed: return "control-deadline-missed";
         case StopReason::kInvalidCommand: return "invalid-motor-command";
+        case StopReason::kWheelStall: return "rear-wheel-stall-release-command-to-reset";
+        case StopReason::kEncoderFeedbackLost: return "rear-encoder-feedback-lost";
+        case StopReason::kInvalidWheelControlConfig: return "invalid-rear-wheel-pid-config";
     }
     return "unknown";
 }
