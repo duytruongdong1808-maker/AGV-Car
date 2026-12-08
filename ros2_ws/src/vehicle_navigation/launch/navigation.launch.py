@@ -144,7 +144,7 @@ def _set_fixed_path_follower(params):
     controller['failure_tolerance'] = 0.0
     controller['FollowPath'] = {
         'plugin': 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController',
-        'desired_linear_vel': 0.18,
+        'desired_linear_vel': 0.3,
         'lookahead_dist': 0.35,
         'min_approach_linear_velocity': 0.11,
         'regulated_linear_scaling_min_speed': 0.11,
