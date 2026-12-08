@@ -262,7 +262,7 @@ public:
                     std::fabs(measured[rear]) < wheel_config_.motion_threshold_mps ||
                     std::signbit(measured[rear]) != std::signbit(setpoints[rear]);
                 if (below_start_threshold) {
-                    request = std::copysign(std::max(std::fabs(request),
+                    request = std::copysign(std::min(std::fabs(request),
                         wheel_config_.startup_duty_cap), setpoints[rear]);
                 }
                 const float target = std::clamp(request,
@@ -272,6 +272,12 @@ public:
                 duties[wheel] = std::clamp(target,
                     previous_rear_duty_[rear] - max_step,
                     previous_rear_duty_[rear] + max_step);
+                if (below_start_threshold) {
+                    duties[wheel] = std::copysign(
+                        std::min(std::fabs(duties[wheel]),
+                                 wheel_config_.startup_duty_cap),
+                        setpoints[rear]);
+                }
                 previous_rear_duty_[rear] = duties[wheel];
             }
             last_speed_update_us_ = now_us;

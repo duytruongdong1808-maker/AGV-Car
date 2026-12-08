@@ -137,18 +137,29 @@ private:
 
     void update_odometry(const OrcHardwareSample& sample, uint32_t now_us) {
         float dt = 0.0f;
+        constexpr uint32_t kMaxOrderedEncoderIntervalUs = 0x7fffffffu;
+        const uint32_t since_last_sensor_us = now_us - last_sensor_us_;
+        const uint32_t sample_interval_us = sample.encoder_sample_us - last_sensor_us_;
+        const bool sensor_stream_gap = have_sensor_time_ &&
+            (sensor_rebaseline_required_ ||
+             since_last_sensor_us > kMaxOrderedEncoderIntervalUs);
+        const bool timestamp_in_order = !have_sensor_time_ ||
+            since_last_sensor_us > kMaxOrderedEncoderIntervalUs ||
+            (sample_interval_us > 0 &&
+             sample_interval_us <= kMaxOrderedEncoderIntervalUs);
         const bool encoder_stamp_valid = sample.encoder_sample_valid &&
-            now_us - sample.encoder_sample_us <= 2 * kPeriodUs &&
-            (!have_sensor_time_ ||
-             static_cast<int32_t>(sample.encoder_sample_us - last_sensor_us_) > 0);
+            now_us - sample.encoder_sample_us <= 2 * kPeriodUs && timestamp_in_order;
         if (!encoder_stamp_valid) {
             odometry_.invalidate_sample();
+            sensor_rebaseline_required_ = true;
         } else {
-            dt = have_sensor_time_
-                ? static_cast<float>(sample.encoder_sample_us - last_sensor_us_) /
-                    1000000.0f : 0.0f;
+            const bool rebaseline = !have_sensor_time_ || sensor_stream_gap;
+            if (rebaseline) odometry_.invalidate_sample();
+            dt = !rebaseline
+                ? static_cast<float>(sample_interval_us) / 1000000.0f : 0.0f;
             last_sensor_us_ = sample.encoder_sample_us;
             have_sensor_time_ = true;
+            sensor_rebaseline_required_ = false;
             odometry_.update_from_ticks(sample.raw_e1_ticks, sample.raw_e2_ticks,
                                        sample.gyro_z_sensor_radps, dt,
                                        sample.gyro_sample_valid);
@@ -483,6 +494,7 @@ private:
     uint32_t cycle_started_us_ = 0;
     uint32_t last_sensor_us_ = 0;
     bool have_sensor_time_ = false;
+    bool sensor_rebaseline_required_ = false;
     bool wheel_stop_attempted_ = false;
     bool conveyor_stop_attempted_ = false;
     bool motor_faulted_ = false;

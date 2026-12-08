@@ -372,6 +372,44 @@ TEST_F(RuntimeControllerTest, OdometryDiscardsTickGapAfterMissingEncoderSample) 
     EXPECT_NEAR(runtime.snapshot().odometry.body_velocity.vx,
                 2.0f * 2.0f * 3.14159265f * 0.03f / 1498.0f / 0.02f, 1e-6f);
 }
+
+TEST_F(RuntimeControllerTest, OdometryRebaselinesAfterEncoderOutageBeyondSignedClockRange) {
+    tick(100000u);
+
+    const uint32_t outage_now = 100000u + 0x80000020u;
+    sample.encoder_sample_valid = false;
+    tick(outage_now);
+
+    sample.encoder_sample_valid = true;
+    sample.raw_e1_ticks = 200;
+    sample.raw_e2_ticks = 200;
+    tick(outage_now + 20000u);
+    EXPECT_FALSE(runtime.snapshot().odometry.valid);
+    EXPECT_EQ(runtime.snapshot().odometry.status, OdometryStatus::kBaselinePending);
+
+    sample.raw_e1_ticks = 202;
+    sample.raw_e2_ticks = 202;
+    tick(outage_now + 40000u);
+    EXPECT_TRUE(runtime.snapshot().odometry.valid);
+    EXPECT_NEAR(runtime.snapshot().odometry.body_velocity.vx,
+                2.0f * 2.0f * 3.14159265f * 0.03f / 1498.0f / 0.02f, 1e-6f);
+}
+
+TEST_F(RuntimeControllerTest, OutOfOrderFreshEncoderSampleDoesNotReplaceCurrentBaseline) {
+    tick(100000u);
+    sample.raw_e1_ticks = 2;
+    sample.raw_e2_ticks = 2;
+    tick(120000u);
+    ASSERT_TRUE(runtime.snapshot().odometry.valid);
+
+    sample.encoder_sample_us = 110000u;
+    sample.raw_e1_ticks = 4;
+    sample.raw_e2_ticks = 4;
+    step_with_clear_scan(ControlCycleInput{140000u, 141000u, sample, hw, true});
+    runtime.finish(ControlCycleEnd{142000u, 0});
+    EXPECT_FALSE(runtime.snapshot().odometry.valid);
+    EXPECT_EQ(runtime.snapshot().odometry.status, OdometryStatus::kInvalidSample);
+}
 class RuntimeRemoteTest : public RuntimeControllerTest {
 protected:
     RuntimeRemoteTest()
