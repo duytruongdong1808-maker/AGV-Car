@@ -107,6 +107,7 @@ struct WheelVelocityLoopConfig {
     float minimum_setpoint_mps = 0.01f;
     float motion_threshold_mps = 0.005f;
     float startup_duty_cap = 0.35f;
+    float startup_duty_ramp_per_second = 0.5f;
 };
 
 class ControlLoop {
@@ -262,8 +263,14 @@ public:
                     std::fabs(measured[rear]) < wheel_config_.motion_threshold_mps ||
                     std::signbit(measured[rear]) != std::signbit(setpoints[rear]);
                 if (below_start_threshold) {
-                    request = std::copysign(std::min(std::fabs(request),
-                        wheel_config_.startup_duty_cap), setpoints[rear]);
+                    const float startup_ramp = std::min(
+                        wheel_config_.startup_duty_cap,
+                        wheel_config_.startup_duty_ramp_per_second *
+                            static_cast<float>(now_us - stall_started_us_[rear]) * 1e-6f);
+                    const float startup_request = std::min(
+                        std::max(std::fabs(request), startup_ramp),
+                        wheel_config_.startup_duty_cap);
+                    request = std::copysign(startup_request, setpoints[rear]);
                 }
                 const float target = std::clamp(request,
                     std::signbit(setpoints[rear]) ? -1.0f : 0.0f,
@@ -402,7 +409,9 @@ private:
              wheel_config_.motion_threshold_mps >= 0.0f &&
              std::isfinite(wheel_config_.startup_duty_cap) &&
              wheel_config_.startup_duty_cap >= 0.0f &&
-             wheel_config_.startup_duty_cap <= 1.0f);
+             wheel_config_.startup_duty_cap <= 1.0f &&
+             std::isfinite(wheel_config_.startup_duty_ramp_per_second) &&
+             wheel_config_.startup_duty_ramp_per_second > 0.0f);
     }
 
     IMotors& motors_;

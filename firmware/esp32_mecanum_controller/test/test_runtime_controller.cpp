@@ -1266,6 +1266,35 @@ TEST_F(RuntimeRemoteTest, StaleAutoCommandGivesThePs4BackAt200Ms) {
     expect_stopped();
 }
 
+TEST_F(RuntimeRemoteTest, AutoLeaseStopDisarmsUntilANewArmRequest) {
+    drive(true);
+    for (uint32_t ms = 160; ms <= 340; ms += 20) cycle(ms);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::LeaseStop);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+    expect_stopped();
+
+    box.command({5, 360, {.1f, 0, 0}, true});
+    cycle(360);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+    expect_stopped();
+
+    sample.gamepad.leftY = 100;
+    cycle(380);
+    EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Rviz);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    expect_stopped();
+
+    box.command({6, 400, {}});
+    box.arm(400);
+    box.command({8, 400, {.1f, 0, 0}, true});
+    cycle(400);
+    EXPECT_TRUE(runtime.snapshot().remote.armed);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_GT(motors.get_commanded_duty(0), 0);
+}
+
 TEST_F(RuntimeRemoteTest, LateFaultsClearTheAutoLockBeforePublication) {
     drive(true);
     ASSERT_TRUE(runtime.snapshot().remote.auto_locked);

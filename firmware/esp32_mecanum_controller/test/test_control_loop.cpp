@@ -302,6 +302,36 @@ TEST_F(ControlLoopTest, StartupDutyCapBoundsHighFeedforwardUntilWheelMotion) {
     EXPECT_GT(motors_.get_commanded_duty(3), 0.30f);
 }
 
+TEST_F(ControlLoopTest, LowSpeedStartupRampsToCapThenLatchesAStall) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    config.stall_timeout_us = 1500000;
+    config.startup_duty_cap = 0.30f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+
+    float first_duty = 0.0f;
+    for (uint32_t t = 1000; t < 1501000; t += 20000) {
+        loop_.on_command({0.02f, 0, 0}, t);
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+        const float duty = motors_.get_commanded_duty(2);
+        if (t == 1000) first_duty = duty;
+        EXPECT_LE(std::fabs(duty), 0.30f);
+    }
+    EXPECT_GT(motors_.get_commanded_duty(2), first_duty);
+    EXPECT_NEAR(motors_.get_commanded_duty(2), 0.30f, 0.02f);
+
+    loop_.on_command({0.02f, 0, 0}, 1501000);
+    EXPECT_EQ(loop_.update(1501000), StopReason::kWheelStall);
+    EXPECT_TRUE(wheels_stopped());
+    loop_.on_command({0.02f, 0, 0}, 1521000);
+    EXPECT_EQ(loop_.update(1521000), StopReason::kWheelStall);
+    EXPECT_TRUE(wheels_stopped());
+}
+
 TEST_F(ControlLoopTest, WheelVelocityLoopResetsOnStopAndStartsAgainOnlyWithFreshCommand) {
     WheelVelocityLoopConfig config;
     config.enabled = true;

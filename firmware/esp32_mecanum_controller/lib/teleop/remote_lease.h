@@ -145,7 +145,9 @@ public:
             disarm(RemoteReason::ControlSourceChanged);
         else if (status_.armed && !battery_ok) disarm(RemoteReason::BatteryLow);
         else if (status_.armed) {
-            if (age >= kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);
+            if (last_.auto_mode && age >= kRemoteLeaseStopMs)
+                disarm(RemoteReason::LeaseStop);
+            else if (age >= kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);
             else if (age >= kRemoteLeaseStopMs) {
                 status_.motion_enabled = false;
                 status_.reason = RemoteReason::LeaseStop;
