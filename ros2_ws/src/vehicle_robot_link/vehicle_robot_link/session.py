@@ -25,6 +25,7 @@ from .drive_link import (
     COMMAND, MAX_DATAGRAM, NONCE_SIZE, SOURCE, STATE, WELCOME, ControlSource, Kind, State,
     decode, encode,
 )
+from .navigation_readiness import ODOMETRY_MAX_AGE_SECONDS
 
 
 PERIOD = 0.05
@@ -51,6 +52,7 @@ class DriveSession:
         self._proof_until = 0.0
         self._rearmed_after_fault = False
         self._hello_at = -math.inf
+        self._join_at: float | None = None
         self._secret = secret
         self._peer = peer
         self._clock = clock
@@ -59,6 +61,11 @@ class DriveSession:
         self._deadline = -math.inf
         self._boot_id: int | None = None
         self._state_at: float | None = None
+        self._capture_sample_us: int | None = None
+        self._capture_earliest_at: float | None = None
+        self._capture_started_at: float | None = None
+        self._capture_age_at: float | None = None
+        self._capture_age_sampled_at: float | None = None
         self._started_at: float | None = None
         self._received: deque[float] = deque()
         self._reset_session()
@@ -67,12 +74,20 @@ class DriveSession:
         self._session_id = 0
         self._incoming_seq = self._outgoing_seq = 1
         self._lease_s = 0.0
+        self._boot_id = None
+        self._state_at = None
         self._state: State | None = None
         self._command = ZERO
         self._auto = False
         self._odom_required = False
         self._command_at = -math.inf
         self._sent: dict[int, float] = {}
+        self._join_at = None
+        self._capture_sample_us = None
+        self._capture_earliest_at = None
+        self._capture_started_at = None
+        self._capture_age_at = None
+        self._capture_age_sampled_at = None
         self._rtts: deque[tuple[float, float]] = deque()
         self._arm_until = -math.inf
         self._prime_seq = 0
@@ -122,7 +137,8 @@ class DriveSession:
                 # The robot only opens a session for a JOIN that returns its
                 # fresh nonce, so a replayed HELLO cannot take the link over.
                 if packet.payload[:NONCE_SIZE] == self._nonce:
-                    self._send(Kind.JOIN, packet.payload)
+                    if self._send(Kind.JOIN, packet.payload) and self._join_at is None:
+                        self._join_at = now
                 return None
             if packet.kind != Kind.WELCOME or not packet.session_id or packet.seq != 1:
                 return None
@@ -142,6 +158,11 @@ class DriveSession:
         self._incoming_seq = packet.seq
         sample = State(*STATE.unpack(packet.payload))
         if sample.boot_id != self._boot_id:
+            if self._capture_sample_us is not None:
+                # The firmware micros clock is boot-scoped. Rejoin before
+                # trusting acquisition times from the restarted clock.
+                self._hello(now)
+                return None
             self._boot_id = sample.boot_id
             self._auto = False
             self._command_at = -math.inf
@@ -153,6 +174,37 @@ class DriveSession:
         self._deadline = now + STATE_TIMEOUT
         self._received.append(now)
         sent_at = self._sent.pop(sample.last_cmd_seq, None)
+        # sample_us is the firmware acquisition clock, not a host receipt
+        # timestamp. Anchor it conservatively to the nonce-bound JOIN: the
+        # firmware marks snapshots stale at 250 ms, so the first admissible
+        # sample cannot predate JOIN by more than that. Then require a strictly
+        # advancing 32-bit counter (including wrap) for new odometry.
+        advancing = False
+        if self._join_at is not None:
+            if self._capture_sample_us is None and sample.odom_valid:
+                self._capture_sample_us = sample.sample_us
+                self._capture_started_at = now
+                self._capture_age_sampled_at = now
+                earliest_capture = self._join_at - 0.251
+                if sent_at is not None:
+                    earliest_capture = max(earliest_capture, sent_at - 0.251)
+                self._capture_earliest_at = earliest_capture
+                self._capture_age_at = max(0.0, now - earliest_capture)
+                advancing = True
+            elif self._capture_sample_us is not None and sample.odom_valid:
+                delta_us = (sample.sample_us - self._capture_sample_us) & 0xFFFFFFFF
+                if 0 < delta_us < 0x80000000:
+                    self._capture_sample_us = sample.sample_us
+                    # Account for up to 1000 ppm relative clock drift in the
+                    # conservative age bound; never let a duplicate refresh
+                    # it or discard a tighter previous CMD causal bound.
+                    earliest_capture = self._capture_earliest_at + delta_us / 1_000_000 * 0.999
+                    if sent_at is not None:
+                        earliest_capture = max(earliest_capture, sent_at - 0.251)
+                    self._capture_earliest_at = earliest_capture
+                    self._capture_age_at = max(0.0, now - earliest_capture)
+                    self._capture_age_sampled_at = now
+                    advancing = True
         if sent_at is not None and now - sent_at <= METRICS_WINDOW:
             self._rtts.append((now, (now - sent_at) * 1000))
             if self._prime_seq and sample.last_cmd_seq >= self._prime_seq and (
@@ -166,7 +218,7 @@ class DriveSession:
             self._auto = False
             self._command_at = -math.inf
             self._stopping = False
-        return sample
+        return sample if advancing else None
 
     def set_command(self, vx: float, vy: float, wz: float) -> None:
         """Remember a ROS command during an active armed session."""
@@ -301,6 +353,25 @@ class DriveSession:
         self._sent = {
             seq: sent for seq, sent in self._sent.items() if now - sent <= METRICS_WINDOW
         }
+        capture_age = self.state_capture_age_s()
+        if (self._capture_started_at is not None and self._state is not None
+                and not self._state.armed and not self._state.motion_enabled
+                and not self._auto and not self._fault_pending
+                and not self._stopping and not self._stop_retries
+                and now >= self._arm_until
+                and now < self._deadline
+                and now - self._capture_started_at >= 60.0
+                and capture_age is not None and capture_age > 0.35):
+            # The remote is disarmed, so renew the existing nonce-bound time
+            # anchor before bounded clock drift can age odometry out.
+            self._hello(now)
+            return None
+        if self._auto and (
+            capture_age is None or capture_age > ODOMETRY_MAX_AGE_SECONDS
+        ):
+            # An armed autonomous lease may not outlive the acquisition-time
+            # proof. Disarm once; a later fresh packet never resumes it.
+            self.disarm()
         if self._stop_retries:
             self._stop_retries -= 1
             self._send(Kind.STOP)
@@ -314,10 +385,17 @@ class DriveSession:
 
         if latest is not None and latest.odom_valid and all(
             math.isfinite(value) for value in latest[6:12]
-        ):
+        ) and self.state_capture_age_s() is not None \
+                and self.state_capture_age_s() <= ODOMETRY_MAX_AGE_SECONDS:
             # STATE supplies an absolute pose in the current boot's odom frame.
             return latest
         return None
+
+    def state_capture_age_s(self) -> float | None:
+        """Return a conservative upper bound on the last firmware sample age."""
+        if self._capture_age_at is None or self._capture_age_sampled_at is None:
+            return None
+        return self._capture_age_at + max(0.0, self._clock() - self._capture_age_sampled_at)
 
     def _send_command(self, command: bytes, now: float) -> int:
         auto = (self._auto and self._state is not None and self._state.armed
@@ -374,7 +452,11 @@ class DriveSession:
             'stop_reason': reason,
             'rtt_ms_p95': rtts[math.ceil(len(rtts) * 0.95) - 1] if rtts else None,
             'loss': loss,
-            'state_age_s': None if self._state_at is None else now - self._state_at,
+            'state_age_s': (
+                None if self._state_at is None else max(
+                    now - self._state_at, self.state_capture_age_s() or 0.0,
+                )
+            ),
             'boot_id': self._boot_id,
         }
 

@@ -25,8 +25,8 @@ def lane(tmp_path):
     """Use ROS message types and supervisor methods but no hardware or timers."""
     pytest.importorskip('rclpy')
     pytest.importorskip('nav2_msgs.action')
-    from vehicle_robot_link.collision_authority import GoalFence
     from geometry_msgs.msg import Twist
+    from vehicle_robot_link.collision_authority import GoalFence
     from nav2_msgs.action import NavigateToPose
     from vehicle_robot_link.nav_supervisor import _Goal, NavSupervisor
 
@@ -62,11 +62,14 @@ def lane(tmp_path):
         _current_authority=lambda: ("monitor", 0),
         _navigation_missing=lambda **_: (),
         get_logger=lambda: SimpleNamespace(warning=warning),
+        get_publishers_info_by_topic=lambda _topic: [
+            SimpleNamespace(node_name='velocity_smoother', endpoint_gid=b'smoother-writer'),
+        ],
     )
     for name in (
         '_evaluate', '_admit_goal', '_send', '_on_accepted', '_on_result',
         '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop',
-        '_retry_disarm', '_collision_state', '_drive_state_detail', '_warn',
+        '_retry_disarm', '_smoother_writer_identity', '_collision_state', '_drive_state_detail', '_warn',
         '_goal_uuid', '_log_goal_stop', '_log_goal_result',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
@@ -138,6 +141,32 @@ def test_late_goal_after_stop_is_canceled_and_cannot_publish_motion(lane):
     lane.node._on_velocity(lane.velocity)
     assert lane.commands[-1].linear.x == 0.0
     assert len(lane.sent) == 1
+
+
+def test_terminal_goal_holds_fence_until_ordered_fresh_smoother_zero(lane):
+    """Do not let old smoother velocity cross directly into an accepted next goal."""
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import Twist
+    from nav2_msgs.action import NavigateToPose
+
+    lane.sent[0][1].set_result(lane.handle)
+    lane.result.set_result(SimpleNamespace(
+        status=GoalStatus.STATUS_SUCCEEDED, result=NavigateToPose.Result(),
+    ))
+    assert lane.node._handoff_pending
+    assert lane.node._fence.path.exists()
+
+    lane.node._on_velocity(lane.velocity, {'source_timestamp': lane.node._handoff_barrier_ns + 1})
+    assert lane.commands[-1].linear.x == 0.0
+    assert lane.node._handoff_pending
+
+    lane.node._on_velocity(Twist(), {'source_timestamp': lane.node._handoff_barrier_ns - 1})
+    assert lane.node._handoff_pending
+    assert lane.node._fence.path.exists()
+
+    lane.node._on_velocity(Twist(), {'source_timestamp': time.time_ns()})
+    assert not lane.node._handoff_pending
+    assert not lane.node._fence.path.exists()
 
 
 def test_fault_recovery_never_resends_goal(lane):

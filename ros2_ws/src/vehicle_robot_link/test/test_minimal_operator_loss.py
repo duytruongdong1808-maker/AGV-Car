@@ -114,7 +114,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
             behavior_tree='',
         )
         node = SimpleNamespace(_goal=None, _link_fault=False, _present_until=11.0,
-                               _collision_blocked=False,
+                               _collision_blocked=False, _handoff_pending=False,
                                _navigation_missing=lambda **_: (),
                                _warn=_quiet_warn,
                                get_logger=_quiet_logger)

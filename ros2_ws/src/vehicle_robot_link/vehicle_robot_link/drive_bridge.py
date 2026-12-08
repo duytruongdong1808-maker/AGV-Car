@@ -32,6 +32,7 @@ from tf2_ros import TransformBroadcaster
 
 from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
 from .odometry_covariance import planar_covariance
+from .navigation_readiness import ODOMETRY_MAX_AGE_SECONDS
 from .session import DriveSession, PERIOD
 
 
@@ -132,6 +133,11 @@ class DriveBridge(Node):
         now = self.get_clock().now()
         now_ns = now.nanoseconds
         latency_ns = Duration(seconds=self._link.state_latency_s()).nanoseconds
+        capture_age = self._link.state_capture_age_s()
+        if capture_age is None:
+            return
+        if capture_age > ODOMETRY_MAX_AGE_SECONDS:
+            return
         stamp_ns = max(0, now_ns - latency_ns)
         if self._last_odom_times is not None:
             last_now_ns, last_stamp_ns = self._last_odom_times
