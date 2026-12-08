@@ -170,7 +170,13 @@ public:
 private:
     void accept(const RemoteCommand& cmd) {
         if (!cmd.seq) return;
-        if (status_.armed && last_.seq) {
+        if (status_.armed && last_.auto_mode && last_.seq) {
+            const uint64_t gap = cmd.first_ms - last_.received_ms;
+            if (gap >= orc_profile::kRemoteLeaseStopMs) {
+                disarm(RemoteReason::LeaseStop);
+                return;
+            }
+        } else if (status_.armed && last_.seq) {
             const uint64_t gap = cmd.first_ms - last_.received_ms;
             if (gap >= orc_profile::kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);
             else if (gap >= orc_profile::kRemoteLeaseStopMs) output_ = {};

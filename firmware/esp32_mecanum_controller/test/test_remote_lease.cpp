@@ -110,18 +110,43 @@ TEST_F(RemoteLeaseTest, AutoRequiresAnArmedHealthyFreshMotionLease) {
     ASSERT_TRUE(lease.status().armed);
     EXPECT_TRUE(lease.status().motion_enabled);
     EXPECT_TRUE(lease.status().auto_locked);
+    cmd(319, {.1f, 0, 0}, true);
     tick(319);
     EXPECT_TRUE(lease.status().auto_locked);
-    tick(320);
-    EXPECT_TRUE(lease.status().armed);
+    cmd(519, {.1f, 0, 0}, true);
+    tick(519);
+    EXPECT_FALSE(lease.status().armed);
     EXPECT_FALSE(lease.status().motion_enabled);
     EXPECT_FALSE(lease.status().auto_locked);
-    cmd(340, {}, true);
-    tick(340);
+    EXPECT_EQ(lease.status().reason, RemoteReason::LeaseStop);
+    cmd(539, {}, true);
+    tick(539);
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_FALSE(lease.status().auto_locked);
+    cmd(560, {});
+    box.arm(560);
+    cmd(560, {.1f, 0, 0}, true);
+    tick(560);
+    EXPECT_TRUE(lease.status().armed);
     EXPECT_TRUE(lease.status().auto_locked);
-    tick(360, false);
+    tick(580, false);
     EXPECT_FALSE(lease.status().auto_locked);
     EXPECT_EQ(lease.status().reason, RemoteReason::Interlock);
+}
+
+TEST_F(RemoteLeaseTest, LateAutoPacketDisarmsBeforeReplacingExpiredCommand) {
+    start();
+    cmd(140, {.1f, 0, 0}, true);
+    tick(140);
+    ASSERT_TRUE(lease.status().auto_locked);
+
+    cmd(341, {.1f, 0, 0}, true);
+    tick(350);
+    EXPECT_FALSE(lease.status().armed);
+    EXPECT_FALSE(lease.status().motion_enabled);
+    EXPECT_FALSE(lease.status().auto_locked);
+    EXPECT_EQ(lease.status().reason, RemoteReason::LeaseStop);
+    EXPECT_FLOAT_EQ(lease.output().vx, 0);
 }
 
 TEST_F(RemoteLeaseTest, ZeroAutoRequestStillRequiresHealthyOdometry) {
@@ -152,7 +177,7 @@ TEST_F(RemoteLeaseTest, ExpiredAutoRequestUsesLeaseStopDespiteBadOdometry) {
     cmd(120, {.1f, 0, 0}, true);
     tick(120);
     tick(320, true, false, false);
-    EXPECT_TRUE(lease.status().armed);
+    EXPECT_FALSE(lease.status().armed);
     EXPECT_FALSE(lease.status().motion_enabled);
     EXPECT_FALSE(lease.status().auto_locked);
     EXPECT_EQ(lease.status().reason, RemoteReason::LeaseStop);

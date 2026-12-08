@@ -1295,6 +1295,18 @@ TEST_F(RuntimeRemoteTest, AutoLeaseStopDisarmsUntilANewArmRequest) {
     EXPECT_GT(motors.get_commanded_duty(0), 0);
 }
 
+TEST_F(RuntimeRemoteTest, LateAutoPacketCannotRefreshExpiredLeaseBeforeTimeoutTick) {
+    drive(true);
+    ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
+    box.command({5, 341, {.1f, 0, 0}, true});
+    cycle(350);
+    EXPECT_FALSE(runtime.snapshot().remote.armed);
+    EXPECT_FALSE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_FALSE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::LeaseStop);
+    expect_stopped();
+}
+
 TEST_F(RuntimeRemoteTest, LateFaultsClearTheAutoLockBeforePublication) {
     drive(true);
     ASSERT_TRUE(runtime.snapshot().remote.auto_locked);
