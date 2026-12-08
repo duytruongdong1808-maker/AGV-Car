@@ -28,11 +28,20 @@ def _method(name):
                 and n.name == 'NavSupervisor')
     method = next(n for n in node.body if isinstance(n, ast.FunctionDef)
                   and n.name == name)
-    ns = {'math': math, 'time': SimpleNamespace(monotonic=lambda: 10.0),
+    ns = {'math': math, 'time': SimpleNamespace(monotonic=lambda: 10.0,
+                                                  monotonic_ns=lambda: 10_000_000_000),
           'GoalResponse': SimpleNamespace(ACCEPT='accept', REJECT='reject'),
           '_Goal': object}
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), ns)
     return ns[name]
+
+
+def _quiet_logger():
+    return SimpleNamespace(warning=lambda _: None)
+
+
+def _quiet_warn(*_args, **_kwargs):
+    return None
 
 
 class MinimalOperatorLossTest(unittest.TestCase):
@@ -45,7 +54,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
             _link_fault=False, _degraded_since=None, _collision_blocked=False,
             _goal=SimpleNamespace(cancel=False),
             _navigation_missing=lambda **_: (),
-            _stop_goal=lambda: stopped.append(True),
+            _stop_goal=lambda *_args, **_kwargs: stopped.append(True),
         )
         _method('_evaluate')(node)
         self.assertEqual(stopped, [True])
@@ -54,6 +63,8 @@ class MinimalOperatorLossTest(unittest.TestCase):
         node = SimpleNamespace(
             _present_until=4.0, _goal=None, _link_fault=False, _collision_blocked=False,
             _navigation_missing=lambda **_: (),
+            _warn=_quiet_warn,
+            get_logger=_quiet_logger,
         )
         self.assertEqual(_method('_admit_goal')(node, object()), 'reject')
 
@@ -82,6 +93,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
         goal = SimpleNamespace(handle=None, cancel=False)
         node = SimpleNamespace(_goal=goal, _publish_velocity=lambda twist: calls.append('zero'))
         node._cancel_upstream = lambda current: calls.append('cancel')
+        node._log_goal_stop = lambda *_args, **_kwargs: None
         stop = _method('_stop_goal')
         # No ROS I/O: a Twist constructor is sufficient to exercise the zero path.
         stop.__globals__['Twist'] = object
@@ -103,7 +115,9 @@ class MinimalOperatorLossTest(unittest.TestCase):
         )
         node = SimpleNamespace(_goal=None, _link_fault=False, _present_until=11.0,
                                _collision_blocked=False,
-                               _navigation_missing=lambda **_: ())
+                               _navigation_missing=lambda **_: (),
+                               _warn=_quiet_warn,
+                               get_logger=_quiet_logger)
         node._fence = SimpleNamespace(path=SimpleNamespace(exists=lambda: False))
         admit = _method('_admit_goal')
         self.assertEqual(admit(node, goal), 'reject')

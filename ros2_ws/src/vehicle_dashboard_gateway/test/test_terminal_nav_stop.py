@@ -54,6 +54,7 @@ def test_obstacle_stop_is_terminal_from_either_guard(guard):
             update=lambda *_: True, message=lambda *_: {'payload': sample}, linked=True,
         ),
         _reset_drive_mode_if_needed=lambda *_: None,
+        _record_nav_diagnostic=lambda *_args, **_kwargs: None,
         _request_mission_goal_cancel=lambda **kw: cancel.append(kw.get('force', False)),
         _resume_held_mission_goal=lambda: pytest.fail('Canceled goal was resubmitted'),
         _mission_readiness_error=lambda *_: pytest.fail('Terminal mission ticked for resume'),

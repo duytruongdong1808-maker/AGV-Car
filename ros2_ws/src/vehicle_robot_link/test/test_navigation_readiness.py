@@ -133,6 +133,18 @@ def test_complete_fresh_robot_stack_is_ready_for_dashboard_navigation():
     assert _ready() == ()
 
 
+@pytest.mark.parametrize('stop_reason', ['none', 'none/driving'])
+def test_http_hardware_status_accepts_exact_no_stop_values(stop_reason):
+    assert _ready(hardware_status=_hardware(stop_reason=stop_reason)) == ()
+
+
+@pytest.mark.parametrize('stop_reason', ['no-ps4-command', 'unknown', 'none/driving-now'])
+def test_http_hardware_status_rejects_stops_and_unrecognized_values(stop_reason):
+    assert _ready(hardware_status=_hardware(stop_reason=stop_reason)) == (
+        'hardware interlock or low battery',
+    )
+
+
 def test_ps4_selected_blocks_navigation_readiness():
     assert _ready(drive=_drive(control_source='ps4')) == (
         'RViz control source is not selected',

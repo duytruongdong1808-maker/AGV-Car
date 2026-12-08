@@ -62,7 +62,9 @@ def gateway():
         'Any': object,
         'Future': Future,
         'math': math,
-        'time': SimpleNamespace(monotonic=lambda: now[0]),
+        'time': SimpleNamespace(
+            monotonic=lambda: now[0], monotonic_ns=lambda: 123456789,
+        ),
         'Bool': SimpleNamespace,
         'PoseStamped': FakePoseStamped,
         'Trigger': SimpleNamespace(Request=lambda: SimpleNamespace()),
@@ -105,6 +107,7 @@ def gateway():
     exec(compile(ast.fix_missing_locations(tree), str(SOURCE), 'exec'), scope)
     cls = scope['DashboardGateway']
     node = cls.__new__(cls)
+    logger = SimpleNamespace(warning=Mock(), error=Mock(), info=Mock())
     node.__dict__.update(
         _mode='simulation', drive_mode='auto', _lock=RLock(), _commands=deque(),
         _explore_enabled=True, _explore_behavior_tree='/trusted/exploration_nav.xml',
@@ -149,6 +152,7 @@ def gateway():
             'data': tuple([0] * 100),
         }, _map_revision=1, _pose={'x': 1.0, 'y': 1.0, 'yaw': 0.0},
         _navigation=NavigationLifecycle(), _goal_handle=None,
+        _current_nav_attempt=None, _nav_diagnostics=[],
         _motion_pending=set(), _mode_canceled_goals=set(), _return_start=None,
         _stop_needed=False, _navigate=action,
         _teleop=TeleopSafety(gate=RosFreshnessGate()),
@@ -172,9 +176,8 @@ def gateway():
             nanoseconds=100_000_000_000,
             to_msg=lambda: SimpleNamespace(sec=100, nanosec=0),
         )),
-        get_logger=lambda: SimpleNamespace(
-            warning=lambda _: None, error=lambda _: None, info=lambda _: None,
-        ),
+        get_logger=lambda: logger,
+        diagnostic_logger=logger,
     )
     for method in (
         '_handle_command', '_control_tick', '_send_navigation_goal',
@@ -199,6 +202,7 @@ def gateway():
         '_request_mission_goal_cancel', '_on_mission_cancel_response',
         '_resume_held_mission_goal', '_mission_tick',
         '_operator_present',
+        '_record_nav_diagnostic', '_flush_nav_diagnostics',
     ):
         if hasattr(cls, method):
             setattr(node, method, getattr(cls, method).__get__(node))
@@ -210,6 +214,19 @@ def command(gateway, kind, **fields):
     return gateway._handle_command(
         {'type': kind, 'requestId': f'test-{kind}', **fields}, Future(),
     )
+
+
+def accept_navigation_goal(gateway):
+    result = Future()
+    canceled = []
+    handle = SimpleNamespace(
+        accepted=True,
+        goal_id=SimpleNamespace(uuid=list(range(16))),
+        cancel_goal_async=lambda: canceled.append(True) or Future(),
+        get_result_async=lambda: result,
+    )
+    gateway.action_futures[-1].set_result(handle)
+    return result, canceled
 
 
 def start_exploration(gateway):
@@ -1249,3 +1266,100 @@ def test_cancel_during_goal_submission_preserves_cancel_status(gateway, accepted
 
     assert canceled == ([True] if accepted else [])
     assert gateway._exploration_return_home_status == 'skipped'
+
+
+def test_rviz_soft_stop_is_correlated_and_flushed_after_control_tick(gateway):
+    assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
+
+    assert command(
+        gateway, 'soft_stop', requestId='rviz-control-rviz-start-stop-7',
+    ) == {}
+    assert gateway.diagnostic_logger.warning.call_count == 0
+
+    gateway._control_tick()
+
+    assert gateway.diagnostic_logger.warning.call_count == 1
+    event = gateway.diagnostic_logger.warning.call_args.args[0]
+    assert event.startswith('nav_gateway_goal_stop steady_ns=123456789 ')
+    assert "request_id='test-navigate_goal'" in event
+    assert 'reason=rviz_stop' in event
+    assert 'stop_command=soft_stop' in event
+    assert "stop_command_id='rviz-control-rviz-start-stop-7'" in event
+    assert 'goal_uuid=' not in event
+
+
+def test_accepted_goal_stop_and_result_keep_first_reason_and_goal_uuid(gateway):
+    assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
+    result, canceled = accept_navigation_goal(gateway)
+
+    assert command(
+        gateway, 'soft_stop', requestId='rviz-control-rviz-stop-8',
+    ) == {}
+    assert canceled == [True]
+    gateway._control_tick()
+    stop_event = gateway.diagnostic_logger.warning.call_args.args[0]
+    assert stop_event.startswith('nav_gateway_goal_stop ')
+    assert 'goal_uuid=000102030405060708090a0b0c0d0e0f' in stop_event
+    assert 'reason=rviz_stop' in stop_event
+
+    result.set_result(SimpleNamespace(
+        status=5, result=SimpleNamespace(error_code=0),
+    ))
+    gateway._control_tick()
+
+    assert gateway.diagnostic_logger.warning.call_count == 2
+    result_event = gateway.diagnostic_logger.warning.call_args.args[0]
+    assert result_event.startswith('nav_gateway_goal_result ')
+    assert 'reason=nav2_canceled' in result_event
+    assert 'status=5' in result_event and 'error_code=0' in result_event
+
+
+def test_nav2_success_is_recorded_when_no_prior_stop_was_requested(gateway):
+    assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
+    result, _ = accept_navigation_goal(gateway)
+    result.set_result(SimpleNamespace(
+        status=4, result=SimpleNamespace(error_code=0),
+    ))
+
+    gateway._control_tick()
+
+    assert gateway.diagnostic_logger.warning.call_count == 1
+    event = gateway.diagnostic_logger.warning.call_args.args[0]
+    assert event.startswith('nav_gateway_goal_stop ')
+    assert 'reason=nav2_succeeded' in event
+    assert 'status=4' in event and 'error_code=0' in event
+
+
+def test_gateway_diagnostic_logger_failure_does_not_interrupt_stop(gateway):
+    assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
+    _, canceled = accept_navigation_goal(gateway)
+    gateway.diagnostic_logger.warning.side_effect = RuntimeError('logger stopped')
+
+    assert command(
+        gateway, 'soft_stop', requestId='rviz-control-rviz-stop-9',
+    ) == {}
+    gateway._control_tick()
+
+    assert canceled == [True]
+    assert gateway._mission.state == 'canceled'
+
+
+@pytest.mark.parametrize(
+    'polygon, expected_reason', [
+        ('invalid source', 'collision_monitor_invalid_source'),
+        ('PolygonStop', 'collision_monitor_stop'),
+    ],
+)
+def test_collision_stop_reason_distinguishes_invalid_source_from_polygon(
+    gateway, polygon, expected_reason,
+):
+    assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
+    _, canceled = accept_navigation_goal(gateway)
+    gateway._terminal_obstacle_stop = True
+
+    gateway._on_collision_monitor_state(SimpleNamespace(action_type=1, polygon_name=polygon))
+    gateway._flush_nav_diagnostics()
+
+    assert canceled == [True]
+    event = gateway.diagnostic_logger.warning.call_args.args[0]
+    assert 'reason=' + expected_reason in event

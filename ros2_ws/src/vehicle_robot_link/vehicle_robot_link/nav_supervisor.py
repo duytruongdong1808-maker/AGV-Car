@@ -361,14 +361,103 @@ class NavSupervisor(Node):
         current = self._current_authority()
         return current is None or (self._goal is not None and self._goal.authority != current)
 
+    def _collision_state(self) -> tuple[bool, str | None, str | None]:
+        current = self._current_authority()
+        now_ns = time.monotonic_ns()
+        if current is None:
+            sample = self._collision.sample
+            if sample is None:
+                return True, 'collision_sample_missing', None
+            detail = f'instance={sample.instance!r} stop_epoch={sample.stop_epoch}'
+            age_ns = now_ns - sample.steady_ns
+            if age_ns < 0 or age_ns > 250_000_000:
+                return True, 'collision_sample_stale', detail
+            if not sample.clear:
+                return True, 'collision_sample_blocked', detail
+            return True, 'collision_authority_invalid', detail
+        if self._goal is not None and self._goal.authority != current:
+            return True, 'collision_authority_changed', f'authority={current!r}'
+        return False, None, None
+
+    def _drive_state_detail(self) -> str:
+        values = ', '.join(
+            f'{key}={self._drive.get(key)!r}'
+            for key in ('linked', 'armed', 'auto_locked', 'stop_reason')
+        )
+        if not self._drive:
+            return f'drive_status=missing_or_invalid, {values}'
+        return values
+
+    def _warn(self, message: str) -> None:
+        try:
+            self.get_logger().warning(message)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _goal_uuid(goal: _Goal) -> str | None:
+        try:
+            return bytes(goal.dashboard.goal_id.uuid).hex()
+        except Exception:
+            return None
+
+    def _log_goal_stop(
+        self, goal: _Goal, steady_ns: int, reason: str, detail: str | None,
+    ) -> None:
+        try:
+            fields = ['nav_supervisor_goal_stop', f'steady_ns={steady_ns}']
+            goal_uuid = self._goal_uuid(goal)
+            if goal_uuid:
+                fields.append(f'goal_uuid={goal_uuid}')
+            fields.append(f'reason={reason}')
+            if detail:
+                fields.append(f'detail={detail!r}')
+            self.get_logger().warning(' '.join(fields))
+        except Exception:
+            pass
+
+    def _log_goal_result(
+        self,
+        goal: _Goal,
+        status: int,
+        result: Any,
+        steady_ns: int,
+        reason: str | None = None,
+        detail: str | None = None,
+    ) -> None:
+        try:
+            fields = [
+                'nav_supervisor_goal_result',
+                f'steady_ns={steady_ns}',
+                f'status={status}',
+            ]
+            goal_uuid = self._goal_uuid(goal)
+            if goal_uuid:
+                fields.append(f'goal_uuid={goal_uuid}')
+            error_code = getattr(result, 'error_code', None)
+            if error_code is not None:
+                fields.append(f'error_code={error_code}')
+            if reason:
+                fields.append(f'reason={reason}')
+            if detail:
+                fields.append(f'detail={detail!r}')
+            self.get_logger().warning(' '.join(fields))
+        except Exception:
+            pass
+
     def _on_sample(self, message: CollisionSample) -> None:
-        if self.count_publishers('/robot/navigation/collision_sample') != 1:
+        publishers = self.count_publishers('/robot/navigation/collision_sample')
+        if publishers != 1:
             self._collision.sample = None
-            self._stop_goal()
+            self._stop_goal(
+                'collision_sample_publisher_invalid',
+                f'publisher_count={publishers}',
+            )
             return
         self._collision.observe(message, time.monotonic_ns())
-        if self._collision_blocked:
-            self._stop_goal()
+        blocked, reason, detail = self._collision_state()
+        if blocked:
+            self._stop_goal(reason, detail)
 
     def _publish_velocity(self, velocity: Twist) -> None:
         msg = GuardedVelocity(velocity=velocity)
@@ -406,12 +495,30 @@ class NavSupervisor(Node):
                 if self._disarm_pending is not None:
                     self._disarm_pending.cancel()
                     self._disarm_pending = None
-        if self._goal is not None and not self._goal.cancel and (
-            not armed or now >= self._present_until or self._link_fault
-            or self._collision_blocked
-            or self._navigation_missing(require_auto_locked=True)
-        ):
-            self._stop_goal()
+        goal = self._goal
+        if goal is None or goal.cancel:
+            return
+        if not armed:
+            if not self._drive:
+                reason = 'drive_status_unavailable'
+            else:
+                reason = 'drive_state_stale' if now - self._drive_at > 1.0 else 'drive_unarmed'
+            self._stop_goal(reason, self._drive_state_detail())
+        elif now >= self._present_until:
+            self._stop_goal('operator_lease_expired')
+        elif self._link_fault:
+            self._stop_goal('drive_link_fault', self._drive_state_detail())
+        else:
+            blocked, reason, detail = self._collision_state()
+            if blocked:
+                self._stop_goal(reason, detail)
+            else:
+                missing = self._navigation_missing(require_auto_locked=True)
+                if missing:
+                    self._stop_goal(
+                        'navigation_readiness_lost',
+                        '; '.join((*missing, self._drive_state_detail())),
+                    )
 
     def _retry_disarm(self, now: float) -> None:
         # A service response is not drive feedback. Keep retrying with at most
@@ -427,7 +534,7 @@ class NavSupervisor(Node):
                     if ack.fault_id == self._fault_id:
                         self._confirmed_until_ns = ack.valid_until_ns
                 except Exception as exc:
-                    self.get_logger().warning(f'Disarm proof unavailable: {exc}')
+                    self._warn(f'Disarm proof unavailable: {exc}')
             self._disarm_pending = None
         if now < self._disarm_next_at or not self._disarm.service_is_ready():
             return
@@ -437,19 +544,36 @@ class NavSupervisor(Node):
             self._disarm_pending = self._disarm.call_async(
                 ConfirmDisarm.Request(fault_id=self._fault_id))
         except Exception as exc:
-            self.get_logger().warning(f'Cannot request drive disarm: {exc}')
+            self._warn(f'Cannot request drive disarm: {exc}')
 
     def _stop(self, _, response):
-        self._stop_goal()
+        self._stop_goal('stop_service')
         response.success = True
         response.message = 'Navigation stopped'
         return response
 
     def _admit_goal(self, request) -> GoalResponse:
-        if (self._goal is not None or self._link_fault or self._collision_blocked
-                or time.monotonic() >= self._present_until):
+        if self._goal is not None:
+            self._warn('Navigation goal rejected: another goal is active')
             return GoalResponse.REJECT
-        if self._fence.path.exists() or request.pose.header.frame_id != 'map' or request.behavior_tree:
+        if self._link_fault:
+            self._warn('Navigation goal rejected: drive link fault is active')
+            return GoalResponse.REJECT
+        if self._collision_blocked:
+            self._warn(
+                'Navigation goal rejected: collision authority is missing, blocked, or stale')
+            return GoalResponse.REJECT
+        if time.monotonic() >= self._present_until:
+            self._warn('Navigation goal rejected: operator lease expired')
+            return GoalResponse.REJECT
+        if self._fence.path.exists():
+            self._warn('Navigation goal rejected: unresolved goal fence exists')
+            return GoalResponse.REJECT
+        if request.pose.header.frame_id != 'map':
+            self._warn('Navigation goal rejected: goal frame is not map')
+            return GoalResponse.REJECT
+        if request.behavior_tree:
+            self._warn('Navigation goal rejected: custom behavior tree is not allowed')
             return GoalResponse.REJECT
         position = request.pose.pose.position
         orientation = request.pose.pose.orientation
@@ -461,8 +585,12 @@ class NavSupervisor(Node):
             or max(abs(position.z), abs(orientation.x), abs(orientation.y)) > 1e-6
             or not math.isclose(math.hypot(orientation.z, orientation.w), 1.0, abs_tol=1e-6)
         ):
+            self._warn('Navigation goal rejected: invalid planar pose')
             return GoalResponse.REJECT
-        if self._navigation_missing(require_auto_locked=True):
+        missing = self._navigation_missing(require_auto_locked=True)
+        if missing:
+            self._warn(
+                'Navigation goal rejected: ' + ', '.join(missing))
             return GoalResponse.REJECT
         return GoalResponse.ACCEPT
 
@@ -474,28 +602,34 @@ class NavSupervisor(Node):
 
         handle.execute(execute)
         if self._admit_goal(handle.request) != GoalResponse.ACCEPT:
+            steady_ns = time.monotonic_ns()
             handle.abort()
             goal.result.set_result(NavigateToPose.Result())
+            self._log_goal_result(goal, GoalStatus.STATUS_ABORTED, None, steady_ns,
+                                  reason='goal_rejected')
             return
         self._send(goal, handle.request)
 
     def _cancel_goal(self, handle) -> CancelResponse:
         if self._goal is None or self._goal.dashboard != handle:
             return CancelResponse.REJECT
-        self._stop_goal()
+        self._stop_goal('action_cancel_request')
         return CancelResponse.ACCEPT
 
     def _send(self, goal: _Goal, request) -> None:
         goal.authority = self._current_authority()
         self._goal = goal
         if self._downstream is None:
-            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                              reason='nav2_unavailable')
             return
         missing = self._navigation_missing(require_auto_locked=True)
         if missing:
-            self.get_logger().warning('Navigation readiness lost before goal send: '
-                                      + ', '.join(missing))
-            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            self._finish_goal(
+                goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                reason='navigation_readiness_lost_before_send', detail=', '.join(missing),
+            )
+            self._warn('Navigation readiness lost before goal send: ' + ', '.join(missing))
             return
 
         def feedback(message):
@@ -503,13 +637,16 @@ class NavSupervisor(Node):
                 goal.dashboard.publish_feedback(message.feedback)
 
         if goal.authority is None or not self._fence.acquire():
-            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            reason = 'collision_authority_missing' if goal.authority is None else 'goal_fence_unavailable'
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                              reason=reason)
             return
         try:
             pending = self._downstream.send_goal_async(request, feedback_callback=feedback)
         except Exception as exc:
-            self.get_logger().error(f'Cannot request Nav2 goal: {exc}')
-            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                              reason='nav2_dispatch_error', detail=str(exc))
+            self._warn(f'Cannot request Nav2 goal: {exc}')
             return
         pending.add_done_callback(lambda future: self._on_accepted(goal, future))
 
@@ -524,15 +661,20 @@ class NavSupervisor(Node):
                 return
             self._fence.release()  # Backend explicitly rejected the request.
         except Exception as exc:
-            self.get_logger().error(f'Cannot get Nav2 goal response: {exc}')
-        self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                              reason='nav2_goal_response_error', detail=str(exc))
+            self._warn(f'Cannot get Nav2 goal response: {exc}')
+            return
+        self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                          reason='nav2_goal_rejected')
 
     def _on_result(self, goal: _Goal, future) -> None:
         try:
             result = future.result()
         except Exception as exc:
-            self.get_logger().error(f'Cannot get Nav2 result: {exc}')
-            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result())
+            self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                              reason='nav2_result_error', detail=str(exc))
+            self._warn(f'Cannot get Nav2 result: {exc}')
         else:
             if self._goal is goal and result.status in {
                 GoalStatus.STATUS_SUCCEEDED, GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED,
@@ -540,9 +682,13 @@ class NavSupervisor(Node):
                 self._fence.release()
             self._finish_goal(goal, result.status, result.result)
 
-    def _finish_goal(self, goal: _Goal, status: int, result) -> None:
+    def _finish_goal(
+        self, goal: _Goal, status: int, result, reason: str | None = None,
+        detail: str | None = None,
+    ) -> None:
         if self._goal is not goal:
             return
+        steady_ns = time.monotonic_ns()
         self._goal = None
         self._publish_velocity(Twist())
         if goal.dashboard.is_cancel_requested:
@@ -552,25 +698,40 @@ class NavSupervisor(Node):
         else:
             goal.dashboard.abort()
         goal.result.set_result(result)
+        if not goal.cancel:
+            self._log_goal_result(goal, status, result, steady_ns, reason, detail)
 
-    def _stop_goal(self) -> None:
+    def _stop_goal(self, reason: str = 'supervisor_stop', detail: str | None = None) -> None:
         goal = self._goal
         if goal is not None and not goal.cancel:
+            steady_ns = time.monotonic_ns()
             goal.cancel = True
             self._publish_velocity(Twist())
             if goal.handle is not None:
                 self._cancel_upstream(goal)
+            self._log_goal_stop(goal, steady_ns, reason, detail)
 
     def _cancel_upstream(self, goal: _Goal) -> None:
         try:
             goal.handle.cancel_goal_async()
         except Exception as exc:
-            self.get_logger().error(f'Cannot cancel Nav2 goal: {exc}')
+            self._warn(f'Cannot cancel Nav2 goal: {exc}')
 
     def _on_velocity(self, velocity: Twist) -> None:
         goal = self._goal
-        if self._link_fault or self._collision_blocked or time.monotonic() >= self._present_until:
-            self._stop_goal()
+        reason = None
+        detail = None
+        if self._link_fault:
+            reason = 'drive_link_fault'
+            detail = self._drive_state_detail()
+        else:
+            blocked, collision_reason, collision_detail = self._collision_state()
+            if blocked:
+                reason, detail = collision_reason, collision_detail
+            elif time.monotonic() >= self._present_until:
+                reason = 'operator_lease_expired'
+        if reason is not None:
+            self._stop_goal(reason, detail)
             self._publish_velocity(Twist())
             return
         if goal is None or goal.cancel or goal.handle is None:
@@ -578,7 +739,10 @@ class NavSupervisor(Node):
             return
         missing = self._navigation_missing(require_auto_locked=True)
         if missing:
-            self._stop_goal()
+            self._stop_goal(
+                'navigation_readiness_lost',
+                '; '.join((*missing, self._drive_state_detail())),
+            )
             self._publish_velocity(Twist())
             return
         # The smoother bounds each axis. Bound the vector and recovery motions

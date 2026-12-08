@@ -266,6 +266,8 @@ class DashboardGateway(Node):
         self._exploration_cancel_retry_at = -math.inf
         self._exploration_target_revision = -1
         self._goal_handle: Any = None
+        self._current_nav_attempt: dict[str, Any] | None = None
+        self._nav_diagnostics: list[tuple[dict[str, Any], dict[str, Any]]] = []
         self._motion_pending: set[Any] = set()
         self._mode_canceled_goals: set[Any] = set()
         self._return_start: Any = None
@@ -729,8 +731,12 @@ class DashboardGateway(Node):
                 else:
                     self._last_seen.pop('drive_state', None)
         if proximity_stop and getattr(self, '_terminal_obstacle_stop', False):
+            self._record_nav_diagnostic(
+                'esp32_proximity_stop', detail='stop_reason=proximity_stop',
+            )
             self._mission_safety_fault('hardware_fault', 'ESP32 proximity STOP')
         if replaced:
+            self._record_nav_diagnostic('drive_boot_replaced')
             self._change_drive_mode('manual')
         self._reset_drive_mode_if_needed(now)
 
@@ -740,9 +746,20 @@ class DashboardGateway(Node):
         sample = self._drive_state.message(now)['payload']
         with self._lock:
             freshness = dict(self._last_seen)
-        if (sample is None or not sample['linked'] or not sample['armed']
-                or sample['stop_reason'] == 'session_replaced'
-                or not self._teleop.gate.is_fresh('scan', now, freshness)):
+        reason = None
+        detail = None
+        if sample is None:
+            reason, detail = 'drive_feedback_unavailable', 'drive state is missing or invalid'
+        elif not sample['linked']:
+            reason, detail = 'drive_link_lost', 'linked=false'
+        elif not sample['armed']:
+            reason, detail = 'drive_disarmed', f"stop_reason={sample.get('stop_reason')}"
+        elif sample['stop_reason'] == 'session_replaced':
+            reason, detail = 'drive_session_replaced', 'stop_reason=session_replaced'
+        elif not self._teleop.gate.is_fresh('scan', now, freshness):
+            reason, detail = 'stale_scan', 'LiDAR scan is stale'
+        if reason is not None:
+            self._record_nav_diagnostic(reason, detail)
             self._change_drive_mode('manual')
 
     def _change_drive_mode(self, mode: str, *, cancel_operator_only: bool = False) -> None:
@@ -773,6 +790,7 @@ class DashboardGateway(Node):
                 self._last_operator_at = time.monotonic()
         elif self.drive_mode == 'auto':
             # Without a live lease, cancel Auto and revoke motion authority.
+            self._record_nav_diagnostic('operator_presence_lost')
             self._invalidate_mission('session_loss', terminal_state='fault')
             self._change_drive_mode('manual', cancel_operator_only=True)
         self._operator_publisher.publish(Bool(data=present))
@@ -1456,6 +1474,68 @@ class DashboardGateway(Node):
             next_command = self._teleop.poll(time.monotonic(), freshness)
         if next_command is not None:
             self._velocity_publisher.publish(self._twist(next_command))
+        self._flush_nav_diagnostics()
+
+    def _record_nav_diagnostic(
+        self,
+        reason: str,
+        detail: str | None = None,
+        *,
+        stop_command: str | None = None,
+        stop_command_id: str | None = None,
+        attempt: dict[str, Any] | None = None,
+        terminal: bool = False,
+        steady_ns: int | None = None,
+    ) -> None:
+        with self._lock:
+            target = attempt if attempt is not None else self._current_nav_attempt
+            if target is None:
+                return
+            if target['stop_event'] is not None:
+                if not terminal or target['result_event'] is not None:
+                    return
+                event_name = 'nav_gateway_goal_result'
+                target['result_event'] = True
+            else:
+                event_name = 'nav_gateway_goal_stop'
+                target['stop_event'] = True
+                if terminal:
+                    target['result_event'] = True
+            event = {
+                'event': event_name,
+                'steady_ns': steady_ns if steady_ns is not None else time.monotonic_ns(),
+                'request_id': target['request_id'],
+                'reason': reason,
+                'detail': detail,
+                'stop_command': stop_command,
+                'stop_command_id': stop_command_id,
+            }
+            self._nav_diagnostics.append((target, event))
+
+    def _flush_nav_diagnostics(self) -> None:
+        with self._lock:
+            events = self._nav_diagnostics
+            self._nav_diagnostics = []
+        for attempt, event in events:
+            fields = [
+                event['event'],
+                f"steady_ns={event['steady_ns']}",
+                f"request_id={event['request_id']!r}",
+            ]
+            goal_uuid = attempt.get('goal_uuid')
+            if goal_uuid:
+                fields.append(f'goal_uuid={goal_uuid}')
+            fields.append(f"reason={event['reason']}")
+            if event['stop_command']:
+                fields.append(f"stop_command={event['stop_command']}")
+            if event['stop_command_id']:
+                fields.append(f"stop_command_id={event['stop_command_id']!r}")
+            if event['detail']:
+                fields.append(f"detail={event['detail']!r}")
+            try:
+                self.get_logger().warning(' '.join(fields))
+            except Exception:
+                pass
 
     def _handle_command(
         self,
@@ -1628,6 +1708,10 @@ class DashboardGateway(Node):
             self._change_drive_mode(command['mode'])
             return {}
         if kind == '_operator_release':
+            self._record_nav_diagnostic(
+                'operator_release', stop_command=kind,
+                stop_command_id=command.get('requestId'),
+            )
             self._invalidate_mission('session_loss', terminal_state='fault')
             self._cancel_auto_return_home('operator handoff')
             self._invalidate_exploration('operator handoff')
@@ -1704,6 +1788,12 @@ class DashboardGateway(Node):
             if self._mode != 'robot':
                 return {'error': 'drive control is available on the real robot'}
             if kind == 'drive_disarm':
+                request_id = command.get('requestId')
+                self._record_nav_diagnostic(
+                    'rviz_stop' if isinstance(request_id, str)
+                    and request_id.startswith('rviz-control-rviz-') else 'operator_disarm',
+                    stop_command=kind, stop_command_id=request_id,
+                )
                 self._invalidate_mission('disarm', terminal_state='fault')
                 if self.drive_mode == 'auto':
                     self._change_drive_mode('manual')
@@ -1775,6 +1865,13 @@ class DashboardGateway(Node):
                 completion.add_done_callback(self._on_set_home_completed)
             return response
         if kind in {'soft_stop', '_disconnect_stop'}:
+            request_id = command.get('requestId')
+            self._record_nav_diagnostic(
+                'rviz_stop' if kind == 'soft_stop' and isinstance(request_id, str)
+                and request_id.startswith('rviz-control-rviz-') else
+                'operator_stop' if kind == 'soft_stop' else 'operator_release',
+                stop_command=kind, stop_command_id=request_id,
+            )
             self._invalidate_mission('stop', terminal_state='canceled')
             self._cancel_auto_return_home('operator stopped navigation')
             self._invalidate_exploration('operator stopped navigation')
@@ -1788,6 +1885,10 @@ class DashboardGateway(Node):
         if kind == 'navigate_goal':
             return self._send_navigation_goal(command, completion)
         if kind == 'cancel_navigation':
+            self._record_nav_diagnostic(
+                'explicit_cancel', stop_command=kind,
+                stop_command_id=command.get('requestId'),
+            )
             mission = getattr(self, '_mission', None)
             canceling_held_goal = (
                 mission is not None
@@ -3073,6 +3174,7 @@ class DashboardGateway(Node):
             self._map_catalog_cache_at = -math.inf
 
     def _stop_robot_motion(self) -> None:
+        self._record_nav_diagnostic('navigation_stop_fallback')
         self._cancel_auto_return_home('robot navigation stopped')
         self._invalidate_exploration('robot navigation stopped')
         self._teleop.watchdog.stop(force=True)
@@ -3085,6 +3187,7 @@ class DashboardGateway(Node):
             self._request_navigation_stop(force=True)
 
     def _request_navigation_stop(self, *, force: bool = False) -> None:
+        self._record_nav_diagnostic('navigation_stop_fallback')
         now = time.monotonic()
         pending = self._stop_response
         if pending is not None and (
@@ -3925,6 +4028,10 @@ class DashboardGateway(Node):
             CollisionMonitorState.LIMIT,
         }
         if action not in known_actions or not isinstance(polygon, str):
+            self._record_nav_diagnostic(
+                'collision_monitor_invalid_state',
+                f'action={action!r} polygon={polygon!r}',
+            )
             self._mission_safety_fault(
                 'stale_sensors', 'Collision Monitor published an invalid state',
             )
@@ -3938,15 +4045,28 @@ class DashboardGateway(Node):
         if (action == CollisionMonitorState.STOP
                 and getattr(self, '_terminal_obstacle_stop', False)):
             cause = 'stale_sensors' if polygon == 'invalid source' else 'hardware_fault'
+            self._record_nav_diagnostic(
+                'collision_monitor_invalid_source' if polygon == 'invalid source'
+                else 'collision_monitor_stop',
+                f'polygon={polygon!r}',
+            )
             self._mission_safety_fault(cause, f'Collision Monitor STOP: {polygon}')
         elif action == CollisionMonitorState.STOP and polygon == 'PolygonStop':
             if mission.obstacle_detected(now=now):
+                self._record_nav_diagnostic(
+                    'collision_monitor_polygon_stop', f'polygon={polygon!r}',
+                )
                 self._mission_wait_started_at = now
                 with self._lock:
                     self._mission_last_scan_receipt = self._scan_receipt
                 self._request_mission_goal_cancel()
         elif action == CollisionMonitorState.STOP:
             cause = 'stale_sensors' if polygon == 'invalid source' else 'hardware_fault'
+            self._record_nav_diagnostic(
+                'collision_monitor_invalid_source' if polygon == 'invalid source'
+                else 'collision_monitor_stop',
+                f'polygon={polygon!r}',
+            )
             self._mission_safety_fault(
                 cause, f'Collision Monitor stopped on {polygon or "an unknown polygon"}',
             )
@@ -4024,6 +4144,7 @@ class DashboardGateway(Node):
             'verifying_clearance', 'resuming', 'paused',
         }:
             return
+        self._record_nav_diagnostic(cause)
         managed_return_home = mission.source == 'return_home'
         mission.invalidate(cause, terminal_state=terminal_state)
         if managed_return_home:
@@ -4041,6 +4162,7 @@ class DashboardGateway(Node):
             'verifying_clearance', 'resuming', 'paused',
         }:
             return
+        self._record_nav_diagnostic(cause, reason)
         self._invalidate_mission(cause, terminal_state='fault')
         if mission.source == 'exploration':
             self._invalidate_exploration(reason, terminal_state='blocked')
@@ -4250,8 +4372,16 @@ class DashboardGateway(Node):
             ):
                 return {'error': 'another mission is active or the goal is invalid'}
             self._mission_exploration_session_id = exploration_session_id
+        attempt = {
+            'request_id': command['requestId'],
+            'goal_uuid': None,
+            'stop_event': None,
+            'result_event': None,
+        }
         with self._lock:
             error = self._navigation.begin_goal(command['requestId'])
+            if error is None:
+                self._current_nav_attempt = attempt
         if error is not None:
             if mission is not None:
                 mission.goal_failed(error)
@@ -4276,6 +4406,9 @@ class DashboardGateway(Node):
                 response = self._navigation.goal_response(False, str(exc))
             if mission is not None:
                 mission.goal_failed(str(exc))
+            self._record_nav_diagnostic(
+                'nav2_dispatch_error', str(exc), attempt=attempt, terminal=True,
+            )
             return response
         self._motion_pending.add(future)
         if exploration_session_id is not None:
@@ -4283,7 +4416,7 @@ class DashboardGateway(Node):
                 exploration_session_id, command['requestId'],
             )
         future.add_done_callback(
-            lambda response: self._on_goal_response(response, completion)
+            lambda response: self._on_goal_response(response, completion, attempt)
         )
         return None
 
@@ -4291,7 +4424,9 @@ class DashboardGateway(Node):
         self,
         future: Any,
         completion: Future[dict[str, Any]],
+        attempt: dict[str, Any] | None = None,
     ) -> None:
+        steady_ns = time.monotonic_ns()
         mission = getattr(self, '_mission', None)
         resuming = mission is not None and mission.state == 'resuming'
         interrupted = mission is not None and mission.state in {
@@ -4347,6 +4482,11 @@ class DashboardGateway(Node):
                 self._mission_cancel_retry_at = -math.inf
             if not completion.done():
                 completion.set_result(response)
+            if attempt is not None:
+                self._record_nav_diagnostic(
+                    'nav2_goal_response_error', str(exc), attempt=attempt,
+                    terminal=True, steady_ns=steady_ns,
+                )
             return
         if not handle.accepted:
             with self._lock:
@@ -4385,9 +4525,19 @@ class DashboardGateway(Node):
                 self._mission_cancel_retry_at = -math.inf
             if not completion.done():
                 completion.set_result(response)
+            if attempt is not None:
+                self._record_nav_diagnostic(
+                    'nav2_goal_rejected', 'accepted=false', attempt=attempt,
+                    terminal=True, steady_ns=steady_ns,
+                )
             return
         with self._lock:
             self._goal_handle = handle
+            if attempt is not None:
+                try:
+                    attempt['goal_uuid'] = bytes(handle.goal_id.uuid).hex()
+                except Exception:
+                    attempt['goal_uuid'] = None
             response = self._navigation.goal_response(True)
         if mission is not None and mission.state in {'planning', 'resuming'}:
             mission.goal_accepted()
@@ -4414,7 +4564,7 @@ class DashboardGateway(Node):
             }, Future())
         result = handle.get_result_async()
         result.add_done_callback(
-            lambda response: self._on_nav_result(response, exploration_owner)
+            lambda response: self._on_nav_result(response, exploration_owner, attempt)
         )
 
     def _on_cancel_response(
@@ -4443,11 +4593,21 @@ class DashboardGateway(Node):
         self,
         future: Any,
         exploration_owner: tuple[int, str] | None = None,
+        attempt: dict[str, Any] | None = None,
     ) -> None:
+        steady_ns = time.monotonic_ns()
+        error = None
         try:
-            status = future.result().status
-        except Exception:
+            result = future.result()
+            status = result.status
+        except Exception as exc:
+            result = None
+            error = str(exc)
             status = GoalStatus.STATUS_ABORTED
+        try:
+            error_code = getattr(getattr(result, 'result', None), 'error_code', None)
+        except Exception:
+            error_code = None
         state = {
             GoalStatus.STATUS_SUCCEEDED: 'succeeded',
             GoalStatus.STATUS_CANCELED: 'canceled',
@@ -4455,6 +4615,8 @@ class DashboardGateway(Node):
         with self._lock:
             self._navigation.finish(state)
             self._goal_handle = None
+            if self._current_nav_attempt is attempt:
+                self._current_nav_attempt = None
         self._mission_cancel_pending = False
         self._mission_cancel_retry_at = -math.inf
         self._mission_cancel_future = None
@@ -4515,6 +4677,14 @@ class DashboardGateway(Node):
                     self._exploration_return_home_session_id,
                 )
                 self._cancel_managed_return_home()
+        detail = f'status={status} state={state} error_code={error_code!r}'
+        if error is not None:
+            detail += f' result_error={error!r}'
+        if attempt is not None:
+            self._record_nav_diagnostic(
+                'nav2_result_error' if error is not None else f'nav2_{state}',
+                detail, attempt=attempt, terminal=True, steady_ns=steady_ns,
+            )
 
     def _health_tick(self) -> None:
         if self._controllers.service_is_ready() and (

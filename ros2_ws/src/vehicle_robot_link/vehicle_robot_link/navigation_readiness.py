@@ -220,9 +220,10 @@ def _hardware_usable(status: object, reported_age_s: object) -> bool:
 
 def _hardware_safety_clear(status: Mapping) -> bool:
     battery = status.get('battery_v')
+    # HTTP exposes the firmware enum as "none/driving"; older callers use "none".
     return (
         status.get('fault') == 'none'
-        and status.get('stop_reason') == 'none'
+        and status.get('stop_reason') in ('none', 'none/driving')
         and _finite(battery)
         and battery >= AUTONOMOUS_MIN_BATTERY_V
     )

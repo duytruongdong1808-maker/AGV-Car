@@ -43,7 +43,9 @@ def gateway():
     now = [10.0]
     scope = {
         'Node': object, 'Future': Future, 'json': json, 'math': math,
-        'time': SimpleNamespace(monotonic=lambda: now[0]), 'Bool': SimpleNamespace,
+        'time': SimpleNamespace(
+            monotonic=lambda: now[0], monotonic_ns=lambda: 123456789,
+        ), 'Bool': SimpleNamespace,
         'Trigger': SimpleNamespace(Request=SimpleNamespace),
         'SetBool': SimpleNamespace(Request=SimpleNamespace),
         'GoalStatus': SimpleNamespace(
@@ -59,6 +61,7 @@ def gateway():
         _last_seen={'scan': now[0]},
         _teleop=TeleopSafety(gate=RosFreshnessGate(ROBOT_ROS_MAX_AGE)),
         _navigation=NavigationLifecycle(), _goal_handle=None,
+        _current_nav_attempt=None, _nav_diagnostics=[],
         _motion_pending=set(), _mode_canceled_goals=set(), _return_start=None,
         _stop_needed=False, _stop_response=None, _stop_sent_at=-math.inf,
         _drive_auto_publisher=SimpleNamespace(publish=lambda msg: auto.append(msg.data)),

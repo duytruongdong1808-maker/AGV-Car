@@ -30,12 +30,25 @@ def lane(tmp_path):
     from nav2_msgs.action import NavigateToPose
     from vehicle_robot_link.nav_supervisor import _Goal, NavSupervisor
 
-    sent, commands, cancels, terminal = [], [], [], []
+    sent, commands, cancels, terminal, events = [], [], [], [], []
     result = Future()
 
     def send(request, **_):
         sent.append((request, Future()))
         return sent[-1][1]
+
+    warnings = []
+    def publish(command):
+        commands.append(command)
+        events.append('zero')
+
+    def cancel():
+        cancels.append(True)
+        events.append('cancel')
+
+    def warning(message):
+        warnings.append(message)
+        events.append('log')
 
     node = SimpleNamespace(
         _goal=None, _present_until=time.monotonic() + 20.0,
@@ -43,27 +56,39 @@ def lane(tmp_path):
         _drive_at=time.monotonic(), _degraded_since=None, _link_fault=False,
         _collision_blocked=False, _disarm_pending=None, _disarm_sent_at=float('-inf'),
         _disarm_next_at=float('-inf'),
+        _collision=SimpleNamespace(sample=None),
         _downstream=SimpleNamespace(send_goal_async=send),
-        _publish_velocity=commands.append, _fence=GoalFence(tmp_path / "goal"),
+        _publish_velocity=publish, _fence=GoalFence(tmp_path / "goal"),
         _current_authority=lambda: ("monitor", 0),
         _navigation_missing=lambda **_: (),
+        get_logger=lambda: SimpleNamespace(warning=warning),
     )
     for name in (
         '_evaluate', '_admit_goal', '_send', '_on_accepted', '_on_result',
         '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop',
-        '_retry_disarm',
+        '_retry_disarm', '_collision_state', '_drive_state_detail', '_warn',
+        '_goal_uuid', '_log_goal_stop', '_log_goal_result',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
+    node._goal_uuid = NavSupervisor._goal_uuid
+    def terminal_abort():
+        terminal.append('aborted')
+        events.append('terminal')
+
+    def terminal_success():
+        terminal.append('succeeded')
+        events.append('terminal')
+
     client = SimpleNamespace(
-        is_cancel_requested=False, abort=lambda: terminal.append('aborted'),
-        succeed=lambda: terminal.append('succeeded'),
+        goal_id=SimpleNamespace(uuid=list(range(16))),
+        is_cancel_requested=False, abort=terminal_abort, succeed=terminal_success,
     )
     goal = _Goal(dashboard=client, result=Future())
     request = NavigateToPose.Goal()
     node._send(goal, request)
     assert len(sent) == 1
     handle = SimpleNamespace(
-        accepted=True, cancel_goal_async=lambda: cancels.append(True),
+        accepted=True, cancel_goal_async=cancel,
         get_result_async=lambda: result,
     )
     velocity = Twist()
@@ -71,6 +96,7 @@ def lane(tmp_path):
     return SimpleNamespace(
         node=node, goal=goal, request=request, handle=handle, sent=sent, commands=commands,
         cancels=cancels, terminal=terminal, result=result, velocity=velocity,
+        warnings=warnings, events=events,
     )
 
 
@@ -107,6 +133,8 @@ def test_late_goal_after_stop_is_canceled_and_cannot_publish_motion(lane):
         status=GoalStatus.STATUS_SUCCEEDED, result=NavigateToPose.Result(),
     ))
     assert lane.terminal == ['aborted']
+    assert sum('nav_supervisor_goal_stop' in message for message in lane.warnings) == 1
+    assert not any('nav_supervisor_goal_result' in message for message in lane.warnings)
     lane.node._on_velocity(lane.velocity)
     assert lane.commands[-1].linear.x == 0.0
     assert len(lane.sent) == 1
@@ -116,6 +144,7 @@ def test_fault_recovery_never_resends_goal(lane):
     """Loss of collision authority cancels the outstanding goal permanently."""
     lane.sent[0][1].set_result(lane.handle)
     lane.node._collision_blocked = True
+    lane.node._current_authority = lambda: None
     lane.node._evaluate()
     lane.node._collision_blocked = False
     lane.node._evaluate()
@@ -123,6 +152,116 @@ def test_fault_recovery_never_resends_goal(lane):
     assert lane.cancels == [True]
     assert len(lane.sent) == 1
     assert lane.commands[-1].linear.x == 0.0
+
+
+def test_goal_rejection_reports_expired_operator_lease_without_changing_decision(lane):
+    from rclpy.action import GoalResponse
+
+    lane.node._goal = None
+    lane.node._present_until = float('-inf')
+
+    assert lane.node._admit_goal(lane.request) == GoalResponse.REJECT
+    assert lane.warnings == ['Navigation goal rejected: operator lease expired']
+
+
+def test_operator_lease_stop_logs_once_after_zero_and_cancel(lane, monkeypatch):
+    from vehicle_robot_link import nav_supervisor
+
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic_ns', lambda: 123456789)
+    lane.node._present_until = float('-inf')
+    lane.goal.handle = lane.handle
+
+    lane.node._evaluate()
+    lane.node._evaluate()
+
+    assert lane.cancels == [True]
+    assert lane.events == ['zero', 'cancel', 'log']
+    assert len(lane.warnings) == 1
+    assert lane.warnings[0].startswith('nav_supervisor_goal_stop steady_ns=123456789 ')
+    assert 'goal_uuid=000102030405060708090a0b0c0d0e0f' in lane.warnings[0]
+    assert 'reason=operator_lease_expired' in lane.warnings[0]
+
+
+def test_supervisor_stop_reason_preserves_evaluate_precedence(lane):
+    lane.node._present_until = float('-inf')
+    lane.node._drive_at = float('-inf')
+    lane.node._link_fault = True
+    lane.node._confirmed_until_ns = 0
+    lane.node._collision_blocked = True
+    lane.node._retry_disarm = lambda _: None
+    lane.node._navigation_missing = lambda **_: pytest.fail('Readiness checked too early')
+    lane.goal.handle = lane.handle
+
+    lane.node._evaluate()
+
+    assert len(lane.warnings) == 1
+    assert 'reason=drive_state_stale' in lane.warnings[0]
+
+
+def test_supervisor_stop_reason_includes_readiness_messages(lane):
+    lane.node._navigation_missing = lambda **_: ('fresh usable LiDAR scan', 'Auto lock is not active')
+    lane.goal.handle = lane.handle
+
+    lane.node._evaluate()
+
+    assert lane.cancels == [True]
+    assert 'reason=navigation_readiness_lost' in lane.warnings[0]
+    assert "fresh usable LiDAR scan; Auto lock is not active" in lane.warnings[0]
+
+
+def test_supervisor_logger_failure_does_not_interrupt_zero_or_cancel(lane):
+    def fail_warning(_):
+        raise RuntimeError('logger stopped')
+
+    lane.node.get_logger = lambda: SimpleNamespace(warning=fail_warning)
+    lane.node._present_until = float('-inf')
+    lane.goal.handle = lane.handle
+
+    lane.node._evaluate()
+
+    assert lane.goal.cancel
+    assert lane.cancels == [True]
+    assert lane.commands[-1].linear.x == 0.0
+
+
+@pytest.mark.parametrize('sample, authority, expected', [
+    (SimpleNamespace(instance='monitor', stop_epoch=0, steady_ns=99_000_000, clear=False),
+     None, 'collision_sample_blocked'),
+    (SimpleNamespace(instance='monitor', stop_epoch=0, steady_ns=-200_000_000, clear=True),
+     None, 'collision_sample_stale'),
+    (SimpleNamespace(instance='monitor', stop_epoch=0, steady_ns=99_000_000, clear=True),
+     ('monitor', 1), 'collision_authority_changed'),
+])
+def test_collision_authority_stop_classification(lane, monkeypatch, sample, authority, expected):
+    from vehicle_robot_link import nav_supervisor
+
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic_ns', lambda: 100_000_000)
+    lane.node._collision.sample = sample
+    lane.node._current_authority = lambda: authority
+    lane.goal.authority = ('monitor', 0)
+
+    blocked, reason, _ = lane.node._collision_state()
+
+    assert blocked
+    assert reason == expected
+
+
+def test_nav2_result_is_logged_after_terminal_actions(lane):
+    from action_msgs.msg import GoalStatus
+
+    lane.result.set_result(SimpleNamespace(
+        status=GoalStatus.STATUS_SUCCEEDED,
+        result=SimpleNamespace(error_code=0),
+    ))
+
+    lane.node._on_result(lane.goal, lane.result)
+
+    assert lane.terminal == ['succeeded']
+    assert lane.events[-3:] == ['zero', 'terminal', 'log']
+    assert len(lane.warnings) == 1
+    assert lane.warnings[0].startswith('nav_supervisor_goal_result ')
+    assert 'status=4' in lane.warnings[0]
+    assert 'error_code=0' in lane.warnings[0]
 
 
 def test_link_fault_retries_disarm_until_fresh_linked_ack(lane, monkeypatch):
