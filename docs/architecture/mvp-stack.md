@@ -28,9 +28,9 @@ Real robot (`robot_mapping.launch.py drive:=true nav2:=true`, wall time):
 ESP32 ──TCP 8770──▶ radar ─▶ scan_node ─▶ footprint_filter ─▶ /scan ─▶ slam_toolbox (map -> odom)
 ESP32 ──HTTP /status──▶ odom_node ─▶ /robot/hardware_status (health only)
 ESP32 ◀─UDP 8771, HMAC─▶ drive_bridge ─▶ /odom, odom -> base_footprint, /robot/drive_state
-Dashboard/RViz goals -> return_home action proxy -> Nav2
-Nav2 -> velocity_smoother -> return_home gate -> collision_monitor -> /cmd_vel_navigation
-gateway (dashboard) -> /cmd_vel_dashboard
+RViz goals -> gateway -> nav_supervisor action proxy -> Nav2
+Nav2 -> velocity_smoother -> nav_supervisor -> guarded_collision_monitor -> /cmd_vel_navigation
+gateway -> /cmd_vel_dashboard
 teleop -> /cmd_vel_teleop
                     \
                      twist_mux -> /cmd_vel -> drive_bridge -> ESP32 remote lease -> Motor Driver V2
@@ -47,16 +47,8 @@ Only one of SLAM or AMCL is launched in a run. This avoids two authorities for
 `map -> odom`. Gazebo ground truth is bridged solely for tests and never feeds
 Nav2.
 
-The real-robot Map page lists saved YAML maps from the configured map folder.
-Loading is a Localization-only operation that requires Manual mode, a fresh
-linked and disarmed drive, and settled navigation. The gateway checks the
-MapServer response and waits for a matching fresh `/map` receipt before
-reporting success. It invalidates the old Home pose after any successful load,
-including a load whose map topic fails to confirm. An operator supplies the
-initial pose and uncertainty; the software does not guess them. After fresh
-localization, the operator sets Home again. Mapping and Localization are
-separate launch topologies and require stopping and relaunching the bringup to
-switch, so two `map -> odom` authorities never overlap.
+The real-robot Nav Goal profile starts live SLAM. Saved-map localization and
+runtime topology switching remain available through simulation launch paths.
 
 ## Scope boundary
 
@@ -99,6 +91,6 @@ running is not a meaningful supported architecture.
 
 With `sim:=false`, `bringup.launch.py` starts no Gazebo and no hardware nodes.
 The real robot runs from `robot_mapping.launch.py` instead, entirely on wall
-time: the firmware owns its own clock, `drive_bridge` stamps odometry at
-receipt, and the return-home supervisor and gateway run with
-`use_sim_time:=false`.
+time: the firmware owns its own clock, and the drive bridge publishes odometry.
+The real-robot Nav Goal profile runs live SLAM and the navigation supervisor
+with `use_sim_time:=false`.

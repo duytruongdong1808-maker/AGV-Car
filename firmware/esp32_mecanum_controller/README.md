@@ -255,7 +255,7 @@ them on Diagnostics when connected directly to ESP32 telemetry.
 `resources.runtime` reports minimum free stack bytes for the three application
 tasks, maximum USB/HTTP service gaps, and complete-line log drops. Unknown
 measurements are `null`. The local radar forwards these fields through
-`/api/state`; see [resource acceptance](../../../docs/firmware/resource-verification.md)
+`/api/state`; see [resource acceptance](../../docs/firmware/resource-verification.md)
 for capture instructions and the remaining physical measurements.
 
 ## Calibration and safety

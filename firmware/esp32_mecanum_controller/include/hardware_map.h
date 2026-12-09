@@ -9,6 +9,47 @@
 
 namespace orc_profile {
 
+// AGV tuning: rear wheel PI, optional compensation, PS4/RViz limits.
+// Experimental E1/E2 wheel-speed loop. Verify on the bench before floor use.
+constexpr bool kWheelVelocityLoopEnabled = true;  // rear-wheel feedback only
+constexpr float kWheelVelocityKp = 0.8f;  // correction for present speed error
+constexpr float kWheelVelocityKi = 0.5f;  // correction for persistent speed error
+constexpr float kWheelVelocityKd = 0.0f;  // rate-of-error gain; zero selects PI
+constexpr float kWheelVelocityMaxCorrectionDuty = 0.35f;  // max PI correction (duty fraction)
+constexpr float kWheelVelocityMaxDutySlewPerSecond = 0.5f;  // max duty change per second
+constexpr uint32_t kWheelVelocityStallTimeoutUs = 1500000;  // time before stall fault (microseconds)
+// Configured startup cap, not a measured deadband. Tune only after bench tests.
+constexpr float kWheelVelocityStartupDutyCap = 0.35f;  // startup ceiling (duty fraction)
+
+// Optional static PWM compensation and gyro yaw-rate feedback.
+// Wheel order: front-left, front-right, rear-left, rear-right.
+constexpr bool kMotorFeedforwardEnabled = false;
+constexpr float kMotorFeedforwardGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+constexpr float kMotorFeedforwardDeadband[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+constexpr bool kYawRateLoopEnabled = false;
+constexpr float kYawRateKp = 0.0f;
+constexpr float kYawRateKi = 0.0f;
+constexpr float kYawRateKd = 0.0f;
+constexpr float kYawRateMaxCorrectionRadps = 0.3f;
+// Open-loop wheel duty normalization reference, not a speed limit.
+constexpr float kWheelDutyReferenceMps = 0.35f;
+// Full speed (100 % duty at kWheelDutyReferenceMps); 0.10 m/s stalled the motors.
+constexpr float kTeleopMaxLinearMps = 0.35f;
+constexpr float kTeleopMaxYawRadps = 1.20f;
+constexpr int kTeleopDeadzonePercent = 12;
+// PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
+constexpr int8_t kTeleopTurnDirection = -1;
+
+// RViz/remote speed and slew limits (m/s, rad/s, m/s^2, rad/s^2).
+constexpr float kRemoteMaxLinearMps = 0.35f;
+constexpr float kRemoteMaxYawRadps = 1.20f;
+constexpr float kRemoteMaxLinearAccelMps2 = 0.5f;
+constexpr float kRemoteMaxYawAccelRadps2 = 1.5f;
+// Command and arm timeouts (ms); preserve when tuning speed.
+constexpr uint16_t kRemoteLeaseStopMs = 200;
+constexpr uint16_t kRemoteLeaseDisarmMs = 1000;
+
+// Hardware wiring and sensor guardrails.
 constexpr int kI2cSdaPin = 11;
 constexpr int kI2cSclPin = 12;
 constexpr uint32_t kI2cFrequencyHz = 100000;
@@ -51,43 +92,6 @@ constexpr bool kStandstillGyroCorrection = true;
 // operator can still drive.
 constexpr float kBatteryLowV = 7.2f;
 constexpr float kBatteryCriticalV = 6.8f;
-
-// Drive tuning, off until measured on the bench (docs/hardware/drive-tuning.md).
-// Wheel order: front-left, front-right, rear-left, rear-right.
-constexpr bool kMotorFeedforwardEnabled = false;
-constexpr float kMotorFeedforwardGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-constexpr float kMotorFeedforwardDeadband[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-constexpr bool kYawRateLoopEnabled = false;
-constexpr float kYawRateKp = 0.0f;
-constexpr float kYawRateKi = 0.0f;
-constexpr float kYawRateKd = 0.0f;
-constexpr float kYawRateMaxCorrectionRadps = 0.3f;
-// Rear E1/E2 speed feedback is experimental and remains off until separately
-// accepted on the bench. D is configurable but intentionally defaults to zero.
-constexpr bool kWheelVelocityLoopEnabled = false;
-constexpr float kWheelVelocityKp = 0.8f;
-constexpr float kWheelVelocityKi = 0.5f;
-constexpr float kWheelVelocityKd = 0.0f;
-constexpr float kWheelVelocityMaxCorrectionDuty = 0.35f;
-constexpr float kWheelVelocityMaxDutySlewPerSecond = 0.5f;
-constexpr uint32_t kWheelVelocityStallTimeoutUs = 1500000;
-// Configured startup cap, not a measured deadband. Tune only after bench tests.
-constexpr float kWheelVelocityStartupDutyCap = 0.35f;
-// Open-loop wheel duty normalization reference, not a speed limit.
-constexpr float kWheelDutyReferenceMps = 0.35f;
-// Full speed (100 % duty at kWheelDutyReferenceMps); 0.10 m/s stalled the motors.
-constexpr float kTeleopMaxLinearMps = 0.35f;
-constexpr float kTeleopMaxYawRadps = 1.20f;
-constexpr int kTeleopDeadzonePercent = 12;
-// PS4 right-stick negative X is mapped to canonical ROS +wz (CCW/left).
-constexpr int8_t kTeleopTurnDirection = -1;
-
-constexpr float kRemoteMaxLinearMps = 0.35f;
-constexpr float kRemoteMaxYawRadps = 1.20f;
-constexpr float kRemoteMaxLinearAccelMps2 = 0.5f;
-constexpr float kRemoteMaxYawAccelRadps2 = 1.5f;
-constexpr uint16_t kRemoteLeaseStopMs = 200;
-constexpr uint16_t kRemoteLeaseDisarmMs = 1000;
 
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,
 // not vehicle measurements and never unlock the drivetrain or odometry.

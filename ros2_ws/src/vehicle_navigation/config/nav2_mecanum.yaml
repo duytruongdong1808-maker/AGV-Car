@@ -21,43 +21,8 @@
 # AMCL own the map and map -> odom edges instead. Only one mode is launched at
 # a time, so the TF ownership stays unambiguous.
 
-amcl:
-  ros__parameters:
-    alpha1: 0.15
-    alpha2: 0.15
-    alpha3: 0.15
-    alpha4: 0.15
-    alpha5: 0.10
-    base_frame_id: base_footprint
-    global_frame_id: map
-    odom_frame_id: odom
-    scan_topic: /scan
-    map_topic: /map
-    robot_model_type: nav2_amcl::OmniMotionModel
-    laser_model_type: likelihood_field
-    laser_min_range: 0.12
-    laser_max_range: 12.0
-    max_beams: 120
-    min_particles: 500
-    max_particles: 2000
-    pf_err: 0.05
-    pf_z: 0.99
-    recovery_alpha_fast: 0.0
-    recovery_alpha_slow: 0.0
-    resample_interval: 1
-    update_min_d: 0.05
-    update_min_a: 0.05
-    tf_broadcast: true
-    transform_tolerance: 1.0
-    set_initial_pose: false
-    first_map_only: true
-
-map_server:
-  ros__parameters:
-    yaml_filename: ''
-    topic_name: map
-    frame_id: map
-
+# Quick tuning: goal tolerance and progress checks. Real launch overrides the
+# movement radius and the fixed-path controller settings; see navigation.launch.py.
 controller_server:
   ros__parameters:
     controller_frequency: 20.0
@@ -73,12 +38,12 @@ controller_server:
     controller_plugins: ["FollowPath"]
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
-      required_movement_radius: 0.5
-      movement_time_allowance: 15.0
+      required_movement_radius: 0.5  # base radius (m); real launch uses 0.08 m
+      movement_time_allowance: 15.0  # progress window (s)
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.15
-      yaw_goal_tolerance: 0.15
+      xy_goal_tolerance: 0.15  # position tolerance (m)
+      yaw_goal_tolerance: 0.15  # heading tolerance (rad)
       stateful: true
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
@@ -172,6 +137,43 @@ controller_server:
         enabled: true
         twirling_cost_power: 1
         twirling_cost_weight: 10.0
+
+amcl:
+  ros__parameters:
+    alpha1: 0.15
+    alpha2: 0.15
+    alpha3: 0.15
+    alpha4: 0.15
+    alpha5: 0.10
+    base_frame_id: base_footprint
+    global_frame_id: map
+    odom_frame_id: odom
+    scan_topic: /scan
+    map_topic: /map
+    robot_model_type: nav2_amcl::OmniMotionModel
+    laser_model_type: likelihood_field
+    laser_min_range: 0.12
+    laser_max_range: 12.0
+    max_beams: 120
+    min_particles: 500
+    max_particles: 2000
+    pf_err: 0.05
+    pf_z: 0.99
+    recovery_alpha_fast: 0.0
+    recovery_alpha_slow: 0.0
+    resample_interval: 1
+    update_min_d: 0.05
+    update_min_a: 0.05
+    tf_broadcast: true
+    transform_tolerance: 1.0
+    set_initial_pose: false
+    first_map_only: true
+
+map_server:
+  ros__parameters:
+    yaml_filename: ''
+    topic_name: map
+    frame_id: map
 
 local_costmap:
   local_costmap:

@@ -7,12 +7,14 @@ on:
       - simplify/agv-autonomy
     paths:
       - 'ros2_ws/**'
+      - 'config/robot/**'
       - 'scripts/test/**'
       - 'tools/simulation/**'
       - '.github/workflows/gazebo-harmonic-acceptance.yml'
   pull_request:
     paths:
       - 'ros2_ws/**'
+      - 'config/robot/**'
       - 'scripts/test/**'
       - 'tools/simulation/**'
       - '.github/workflows/gazebo-harmonic-acceptance.yml'

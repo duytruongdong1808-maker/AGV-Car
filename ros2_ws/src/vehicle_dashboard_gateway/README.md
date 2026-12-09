@@ -1,37 +1,20 @@
 # vehicle_dashboard_gateway
 
-Local HTTP/WebSocket gateway between the ROS 2 graph and the mecanum robot web
-dashboard.
-
-The gateway exposes robot state to the browser and accepts validated dashboard
-commands while keeping ROS publishers, services and actions inside the ROS
-node.
+ROS 2 operator gateway for the mecanum robot. It publishes operator state and
+handles validated commands through the shared ROS services used by RViz.
+The browser dashboard and its HTTP/WebSocket server are not present in this
+checkout. Browser-specific descriptions later in this document are historical.
 
 ## Security boundary
 
-The web server is intentionally loopback-only:
-
-```text
-127.0.0.1:8765
-```
-
-It validates the Host and Origin headers and allows only one dashboard
-WebSocket client at a time. Dashboard commands are accepted only for the
-current exclusive operator lease. The Dashboard adapter keeps the lease token
-server-side; a read-only Dashboard cannot command a robot owned by RViz.
-
-The ROS graph exposes the same gateway policy through
-`vehicle_operator_interfaces` services. The claim service returns a random
+The ROS graph exposes gateway policy through `vehicle_operator_interfaces`
+services. The claim service returns a random
 lease token to the claiming ROS client, and the state topic never publishes
 that token. ROS 2 Security is not configured here, so any participant in the
 robot's ROS domain can request an unowned lease or deny service by claiming
 first. This is a local operator-control API, not a network authentication
 boundary. Authenticated UDP and the ESP32 lease/watchdog remain the final drive
 safety boundary.
-
-The node logs the dashboard URL (`http://127.0.0.1:8765/`) when it starts. Do
-not treat this gateway as a LAN- or Internet-facing API without a separate
-security design.
 
 ## ROS inputs
 
@@ -201,9 +184,9 @@ hardware sequence has passed. Physical exploration is unvalidated and requires
 a supervising operator; Dashboard STOP and PS4 Cross are not independent
 physical emergency stops.
 
-## Saved-map manager
+## Saved-map manager (simulation and separate topology)
 
-In robot mode, the Map page lists regular `.yaml` files from `maps_directory`
+In a topology that enables the gateway map manager, map listing returns regular `.yaml` files from `maps_directory`
 and shows their file time and size. `load_map` is available only while the
 existing AMCL Localization stack is active, the gateway is in Manual, the drive
 link is fresh and disarmed, navigation is settled, and no map load is already
@@ -223,12 +206,9 @@ mechanical coasting.
 
 Mapping and Localization are separate launch topologies: SLAM Toolbox owns
 `map -> odom` in Mapping, while `map_server` and AMCL own it in Localization.
-The dashboard reports the current mode but does not hot-swap these processes.
-To change mode, stop the current bringup, then relaunch with `slam:=true` for
-Mapping or with `slam:=false map:=<saved-map.yaml>` for Localization. This also
-prevents two map-to-odometry publishers from running together. Real-robot map
-load, localization, and Home revalidation still require supervised hardware
-validation.
+Simulation supports separate mapping and localization topologies and a runtime
+mode manager. The real-robot Nav Goal profile uses live SLAM. Real-robot map
+load, localization, and Home revalidation require supervised hardware validation.
 
 ## Launch
 
@@ -246,15 +226,13 @@ Then launch the gateway:
 ```bash
 ros2 launch vehicle_dashboard_gateway dashboard_gateway.launch.py \
   robot_mode:=simulation \
-  use_sim_time:=true \
-  static_directory:=/absolute/path/to/dashboard/dist
+  use_sim_time:=true
 ```
 
 Launch arguments:
 
 | Argument | Default | Meaning |
 | --- | --- | --- |
-| `static_directory` | empty | Built dashboard client directory |
 | `robot_mode` | `simulation` | `simulation` or `robot` (enables the robot-only inputs and commands) |
 | `use_sim_time` | `true` | Use ROS simulation clock |
 | `maps_directory` | `~/maps` | Where `save_map` writes |
@@ -265,26 +243,8 @@ Launch arguments:
 | `explore_behavior_tree` | installed `exploration_nav.xml` | Internal behavior tree used only for Gateway-owned exploration goals |
 | `explore_clearance_m` | profile-derived when empty | Minimum candidate clearance computed from footprint, costmap padding and goal tolerance |
 
-If no valid static directory is supplied, the ROS/WebSocket service can still
-start, but static dashboard pages are unavailable.
-
-## Dashboard client
-
-The UI is maintained in the repository's `dashboard/` directory. From the
-repository root, build it with:
-
-```bash
-cd dashboard
-npm ci
-npm run lint
-npm run typecheck
-npm test
-npm run build
-```
-
-Point `static_directory` at `dashboard/dist` and open `http://127.0.0.1:8765/`.
-A dashboard page served from any other port shows a message and makes no
-requests. It is the only operator dashboard.
+RViz uses the shared operator ROS API. The standalone browser dashboard is not
+part of this checkout.
 
 ## Physical-robot boundary
 
@@ -292,8 +252,8 @@ The gateway never talks to the robot directly. Drive commands go through
 `twist_mux` to `vehicle_robot_link`'s `drive_bridge`, which owns the
 authenticated UDP link; the ESP32 makes the final motion decision under its own
 lease and interlocks. In practice the gateway is started by
-`vehicle_bringup/launch/robot_mapping.launch.py`, which sets `robot_mode`,
-`static_directory`, `maps_directory` and the radar URL/token.
+`vehicle_bringup/launch/robot_mapping.launch.py`, which sets `robot_mode`
+and the radar URL/token.
 
 For the repository-wide architecture and current implementation status, see the
 root `README.md`.

@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'ros2_ws/**'
+      - 'config/robot/**'
       - '.github/workflows/ros2-jazzy.yml'
   pull_request:
     paths:
       - 'ros2_ws/**'
+      - 'config/robot/**'
       - '.github/workflows/ros2-jazzy.yml'
   workflow_dispatch:
 

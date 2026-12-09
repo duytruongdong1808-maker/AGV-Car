@@ -5,6 +5,10 @@ integration. It does not implement Android or declare this branch a stable
 release. Keep the Android USB CDC patch on `android-integration`; this Wi-Fi
 branch must not merge, rebase, or rewrite that work.
 
+This handoff includes historical browser-dashboard and Android integration
+notes. The current real-robot entry point and supported operator UI are
+described in the ROS workspace section below.
+
 ## Current system boundary
 
 The ESP32-S3 remains the final motor authority. It owns PS4 input, motor-driver
@@ -79,33 +83,17 @@ and `ros2_ws/install/setup.bash`.
 
 Real-robot launch entry point:
 
-```bash
-ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=<robot-ip> drive:=true nav2:=true explore:=true \
-  static_directory:=<dashboard-dist> maps_directory:=<maps-directory>
-```
-
-Mapping uses `slam:=true`. Pass `explore:=true` to expose the supervised Auto
-Mapping controls; the launch does not start exploration until the operator
-requests it from the Dashboard. Saved-map Localization uses:
+Replace `ESP32_HOST` with the robot's IP address or hostname before running:
 
 ```bash
 ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=<robot-ip> drive:=true nav2:=true slam:=false \
-  map:=<absolute-map-yaml> static_directory:=<dashboard-dist> \
-  maps_directory:=<maps-directory>
+  robot_host:=ESP32_HOST drive:=true nav2:=true rviz:=true
 ```
 
-Localization requires a separately supplied initial pose. Only one
-localization topology may own `map -> odom`. Dynamic mode switching is not
-implemented; stop and relaunch the bringup.
-
-The dashboard is built from `dashboard/` (`npm ci`, lint, typecheck, tests,
-`npm run build`) and served by the ROS gateway from `static_directory`. Its
-Auto Mapping panel exposes Start/Pause/Resume/Stop, exploration state, current
-goal, reachable frontier count, elapsed time and failure reason. Do not give
-Android a second motor authority or bypass the gateway's command and goal
-validation.
+The current real-robot profile uses live SLAM and the RViz operator panel.
+Saved-map localization and exploration are available through separate simulation
+launch paths. Android integration should use the existing operator gateway
+interfaces and preserve their lease and command validation.
 
 ## Maps and persistence
 

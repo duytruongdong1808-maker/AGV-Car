@@ -26,6 +26,17 @@
 # the bench procedure. PlatformIO generates the firmware geometry header from
 # this file; Fusion/photo geometry estimates below still require measurement.
 
+# Quick tuning: verify the real footprint and LiDAR mount before changes.
+# Symmetric footprint includes the conveyor overhang and belt motor.
+footprint_half_length: 0.273  # [m] Fusion/photo estimate, measure
+footprint_half_width: 0.161  # [m] Fusion/photo estimate, measure
+
+# LDS02RR scan plane at world Z = 0.1005; offsets relative to base_link.
+lidar_offset_x: 0.200  # [m] User measurement 2026-11-19 (axis 200 mm ahead of chassis centre)
+lidar_offset_y: 0.0  # [m] User measurement 2026-11-19
+lidar_offset_z: 0.0655  # [m] Fusion/photo estimate, measure
+lidar_offset_yaw: 0.06  # [rad] about Z, owner-tuned on the real robot using a forward target
+
 # Mecanum wheel: OhStem kit includes 60 mm wheels.
 # NOMINAL bán kính hình học = 30 mm.
 # NHƯNG bán kính hiệu dụng (tại điểm tiếp xúc con lăn) khác do công học của bánh mecanum.
@@ -52,10 +63,6 @@ chassis_center_z: 0.035  # [m] Fusion/photo estimate, measure
 wheel_base_x: 0.085  # [m] Restored user-confirmed profile; = chassis_length / 2.
 wheel_base_y: 0.120  # [m] Restored user-confirmed profile; = chassis_width / 2.
 
-# Symmetric footprint includes the conveyor overhang and belt motor.
-footprint_half_length: 0.273  # [m] Fusion/photo estimate, measure
-footprint_half_width: 0.161  # [m] Fusion/photo estimate, measure
-
 # Conveyor geometry and offsets relative to base_link (chassis plate centre).
 conveyor_length: 0.500  # [m] Fusion/photo estimate, measure
 conveyor_width: 0.245  # [m] Fusion/photo estimate, measure
@@ -63,12 +70,6 @@ conveyor_height: 0.084  # [m] Fusion/photo estimate, measure
 conveyor_offset_x: 0.023  # [m] Fusion/photo estimate, measure
 conveyor_offset_z: 0.154  # [m] Fusion: belt underside 47 mm above the scan plane (user measurement 2026-11-19)
 conveyor_support_height: 0.176  # [m] Fusion, follows the raised belt; measure
-
-# LDS02RR scan plane at world Z = 0.1005; offsets relative to base_link.
-lidar_offset_x: 0.200  # [m] User measurement 2026-11-19 (axis 200 mm ahead of chassis centre)
-lidar_offset_y: 0.0  # [m] User measurement 2026-11-19
-lidar_offset_z: 0.0655  # [m] Fusion/photo estimate, measure
-lidar_offset_yaw: 0.06  # [rad] about Z, owner-tuned on the real robot using a forward target
 
 # Mass estimates (for URDF <inertial>, affects dynamics sim if ever added).
 # Phase 3: use scale to measure total mass, then estimate component breakdown.

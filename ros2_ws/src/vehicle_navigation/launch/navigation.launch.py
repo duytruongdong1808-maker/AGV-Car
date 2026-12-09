@@ -27,6 +27,38 @@ from nav2_common.launch import RewrittenYaml
 import yaml
 
 
+# Real-robot Nav2 limits match the firmware PS4/remote envelope
+# (hardware_map.h kRemoteMax*). The wheels run open loop at
+# duty = speed / 0.35 m/s, and 0.10 m/s (~29 % duty) is below motor stiction:
+# the wheels only buzz. MPPI sampling noise scales with the limits.
+REAL_MAX_LINEAR_MPS = 0.35
+REAL_MAX_YAW_RADPS = 1.20
+REAL_PROGRESS_RADIUS_M = 0.08  # progress distance (m); time window is in YAML
+
+
+# Fixed-path tracking settings for the Regulated Pure Pursuit controller.
+def _set_fixed_path_follower(params):
+    """Follow the given path, failing rather than sampling a different route."""
+    controller = params['controller_server']['ros__parameters']
+    controller['failure_tolerance'] = 0.0
+    controller['FollowPath'] = {
+        'plugin': 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController',
+        'desired_linear_vel': 0.3,  # nominal cruise speed (m/s)
+        'lookahead_dist': 0.35,  # path tracking lookahead (m)
+        'min_approach_linear_velocity': 0.11,  # near-goal floor when motion is allowed (m/s)
+        'regulated_linear_scaling_min_speed': 0.11,  # curvature regulation floor (m/s)
+        'rotate_to_heading_angular_vel': 0.55,  # in-place heading rate (rad/s)
+        'max_angular_accel': 1.50,  # angular acceleration limit (rad/s^2)
+        'use_rotate_to_heading': True,
+        'allow_reversing': False,
+        'use_collision_detection': True,
+        'max_allowed_time_to_collision_up_to_carrot': 1.5,  # collision projection (s)
+    }
+    params['planner_server']['ros__parameters']['GridBased'].update(
+        allow_unknown=False, tolerance=0.0,
+    )
+
+
 def _load_robot_params(path: Path) -> dict[str, float]:
     params = yaml.safe_load(path.read_text(encoding='utf-8'))
     if not isinstance(params, dict):
@@ -105,14 +137,6 @@ def _global_costmap_rewrites(slam: bool) -> dict:
     return {'global_costmap.global_costmap.ros__parameters.rolling_window': 'false'}
 
 
-# Real-robot Nav2 limits match the firmware PS4/remote envelope
-# (hardware_map.h kRemoteMax*). The wheels run open loop at
-# duty = speed / 0.35 m/s, and 0.10 m/s (~29 % duty) is below motor stiction:
-# the wheels only buzz. MPPI sampling noise scales with the limits.
-REAL_MAX_LINEAR_MPS = 0.35
-REAL_MAX_YAW_RADPS = 1.20
-
-
 class _RealNav2Params(RewrittenYaml):
     """Preserve array types when configuring the real robot."""
 
@@ -136,28 +160,6 @@ class _RealNav2Params(RewrittenYaml):
 
         if self._fixed_path:
             _set_fixed_path_follower(params)
-
-
-def _set_fixed_path_follower(params):
-    """Follow the given path, failing rather than sampling a different route."""
-    controller = params['controller_server']['ros__parameters']
-    controller['failure_tolerance'] = 0.0
-    controller['FollowPath'] = {
-        'plugin': 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController',
-        'desired_linear_vel': 0.3,
-        'lookahead_dist': 0.35,
-        'min_approach_linear_velocity': 0.11,
-        'regulated_linear_scaling_min_speed': 0.11,
-        'rotate_to_heading_angular_vel': 0.55,
-        'max_angular_accel': 1.50,
-        'use_rotate_to_heading': True,
-        'allow_reversing': False,
-        'use_collision_detection': True,
-        'max_allowed_time_to_collision_up_to_carrot': 1.5,
-    }
-    params['planner_server']['ros__parameters']['GridBased'].update(
-        allow_unknown=False, tolerance=0.0,
-    )
 
 
 class _FixedPathNav2Params(RewrittenYaml):
@@ -217,7 +219,7 @@ def _real_robot_rewrites() -> dict:
         f'{controller}.FollowPath.vx_std': '0.175',
         f'{controller}.FollowPath.vy_std': '0.175',
         f'{controller}.FollowPath.wz_std': '0.40',
-        f'{controller}.progress_checker.required_movement_radius': '0.08',
+        f'{controller}.progress_checker.required_movement_radius': str(REAL_PROGRESS_RADIUS_M),
         f'{behavior}.max_rotational_vel': str(REAL_MAX_YAW_RADPS),
         f'{behavior}.min_rotational_vel': '0.10',
         f'{behavior}.rotational_acc_lim': '1.50',
