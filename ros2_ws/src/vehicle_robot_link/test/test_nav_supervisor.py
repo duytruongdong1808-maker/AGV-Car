@@ -190,7 +190,8 @@ def test_goal_rejection_reports_expired_operator_lease_without_changing_decision
     lane.node._present_until = float('-inf')
 
     assert lane.node._admit_goal(lane.request) == GoalResponse.REJECT
-    assert lane.warnings == ['Navigation goal rejected: operator lease expired']
+    assert len(lane.warnings) == 1
+    assert 'reason=operator_lease_expired' in lane.warnings[0]
 
 
 def test_operator_lease_stop_logs_once_after_zero_and_cancel(lane, monkeypatch):

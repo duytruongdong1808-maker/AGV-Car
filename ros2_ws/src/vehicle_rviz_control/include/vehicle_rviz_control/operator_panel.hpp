@@ -78,6 +78,12 @@ private:
   void setReadOnly(bool read_only);
   void setStatus(const QString & text);
   void refreshMapControls();
+  bool sourceStateFresh() const;
+  bool canSwitchSource(const QString & target) const;
+  void requestSourceSwitch(const QString & target);
+  void finishSourceSwitch(const QString & message);
+  void checkSourceSwitchConfirmation();
+  void refreshSourceControls();
   QString nextRequestId();
   bool hasLease() const;
 
@@ -101,6 +107,12 @@ private:
   QString current_control_source_{QStringLiteral("unavailable")};
   QString source_switch_status_{QStringLiteral("unavailable")};
   QString pending_request_id_;
+  QString source_request_id_;
+  QString source_target_;
+  bool source_acknowledged_{false};
+  bool drive_linked_{false};
+  bool drive_disarmed_and_stopped_{false};
+  bool ps4_neutral_{false};
   quint64 request_counter_{0};
   QJsonObject selected_goal_;
   QJsonObject map_manager_;
@@ -127,6 +139,10 @@ private:
   QLabel * status_label_{};
   QPushButton * claim_button_{};
   QPushButton * release_button_{};
+  QWidget * source_controls_{};
+  QLabel * source_label_{};
+  QPushButton * switch_ps4_button_{};
+  QPushButton * switch_rviz_button_{};
   QLabel * goal_label_{};
   QPushButton * start_button_{};
   QPushButton * lidar_start_button_{};

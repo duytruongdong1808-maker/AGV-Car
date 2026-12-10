@@ -569,10 +569,10 @@ class NavSupervisor(Node):
         return response
 
     def _admit_goal(self, request) -> GoalResponse:
-        stamp = request.pose.header.stamp
-
         def reject(reason: str, detail: str = '') -> GoalResponse:
-            goal_stamp = f'{stamp.sec}.{stamp.nanosec:09d}'
+            header = getattr(getattr(request, 'pose', None), 'header', None)
+            stamp = getattr(header, 'stamp', None)
+            goal_stamp = f'{stamp.sec}.{stamp.nanosec:09d}' if stamp is not None else 'unknown'
             self._warn(
                 'Navigation goal rejected: '
                 f'stage=supervisor_admission reason={reason} '

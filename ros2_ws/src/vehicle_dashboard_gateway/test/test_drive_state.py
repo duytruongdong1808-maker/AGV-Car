@@ -122,7 +122,7 @@ def gateway():
         '_on_set_home_completed',
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',
-        '_record_nav_diagnostic', '_flush_nav_diagnostics',
+        '_record_nav_diagnostic', '_flush_nav_diagnostics', '_log_operator_motion_event',
         '_should_poll_lidar',
         '_change_drive_mode', '_reset_drive_mode_if_needed',
         '_invalidate_mission', '_invalidate_exploration',

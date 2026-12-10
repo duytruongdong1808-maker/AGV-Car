@@ -14,6 +14,8 @@
 
 #include "vehicle_rviz_control/operator_panel.hpp"
 
+#include "vehicle_rviz_control/control_source_switch.hpp"
+
 #include <QApplication>
 #include <QComboBox>
 #include <QDateTime>
@@ -93,6 +95,27 @@ OperatorPanel::OperatorPanel(QWidget * parent)
   ownership_layout->addWidget(ownership_label_);
   ownership_layout->addLayout(ownership_buttons);
   layout->addWidget(ownership);
+
+  auto * source = new QGroupBox(QStringLiteral("Vehicle control source"), content);
+  source_controls_ = source;
+  auto * source_layout = new QVBoxLayout(source);
+  source_label_ = new QLabel(QStringLiteral("Stop/disarm, wait for odometry, and release the PS4 controls."), source);
+  source_label_->setWordWrap(true);
+  source_layout->addWidget(source_label_);
+  auto * source_buttons = new QHBoxLayout();
+  switch_ps4_button_ = makeButton(QStringLiteral("Switch to PS4"), source);
+  switch_rviz_button_ = makeButton(QStringLiteral("Switch to RViz"), source);
+  source_buttons->addWidget(switch_ps4_button_);
+  source_buttons->addWidget(switch_rviz_button_);
+  source_layout->addLayout(source_buttons);
+  source_controls_->hide();
+  layout->addWidget(source);
+  connect(switch_ps4_button_, &QPushButton::clicked, this, [this]() {
+    requestSourceSwitch(QStringLiteral("ps4"));
+  });
+  connect(switch_rviz_button_, &QPushButton::clicked, this, [this]() {
+    requestSourceSwitch(QStringLiteral("rviz"));
+  });
 
   auto * status = new QGroupBox(QStringLiteral("Status"), content);
   auto * status_layout = new QVBoxLayout(status);
@@ -445,7 +468,10 @@ QString OperatorPanel::sendCommand(QJsonObject command)
           guard->remove_request_id_.clear();
         }
         guard->refreshMapControls();
-        if (guard->start_request_id_ == request_id) {
+        if (guard->source_request_id_ == request_id) {
+          guard->finishSourceSwitch(reason.isEmpty() ?
+            QStringLiteral("Source switch was rejected.") : reason);
+        } else if (guard->start_request_id_ == request_id) {
           guard->abortStart(reason);
         } else if (guard->pending_request_id_ == request_id) {
           guard->setStatus(reason.isEmpty() ? QStringLiteral("Command was rejected.") : reason);
@@ -476,6 +502,79 @@ bool OperatorPanel::eventFilter(QObject * watched, QEvent * event)
   return rviz_common::Panel::eventFilter(watched, event);
 }
 
+bool OperatorPanel::sourceStateFresh() const
+{
+  const auto age = QDateTime::currentMSecsSinceEpoch() - gateway_stamp_ms_;
+  return drive_linked_ && age >= 0 && age <= 1500;
+}
+
+bool OperatorPanel::canSwitchSource(const QString & target) const
+{
+  const bool known_source = current_control_source_ == QStringLiteral("rviz") ||
+    current_control_source_ == QStringLiteral("ps4");
+  const bool valid_target = target == QStringLiteral("rviz") || target == QStringLiteral("ps4");
+  const bool busy = start_.busy() || mission_active_ || !source_request_id_.isEmpty() ||
+    source_switch_status_ == QStringLiteral("pending");
+  return current_mode_ == QStringLiteral("robot") && can_request_source_switch(
+    hasLease() && owner_confirmed_ && !read_only_, sourceStateFresh(),
+    drive_disarmed_and_stopped_, ps4_neutral_, busy,
+    known_source && valid_target && target != current_control_source_);
+}
+
+void OperatorPanel::requestSourceSwitch(const QString & target)
+{
+  if (!canSwitchSource(target)) {
+    refreshSourceControls();
+    return;
+  }
+  resetStart();  // Never reuse a goal staged before a change of authority.
+  const auto request_id = sendCommand(QJsonObject{
+    {"type", "set_control_source"}, {"source", target}});
+  if (request_id.isEmpty()) {
+    return;
+  }
+  source_request_id_ = request_id;
+  source_target_ = target;
+  source_acknowledged_ = false;
+  source_label_->setText(QStringLiteral("Waiting for firmware to confirm %1…").arg(target.toUpper()));
+  setReadOnly(read_only_);
+  QTimer::singleShot(8000, this, [this, request_id]() {
+    if (source_request_id_ == request_id) {
+      finishSourceSwitch(QStringLiteral("Source switch was not confirmed. Check the actual source."));
+    }
+  });
+}
+
+void OperatorPanel::finishSourceSwitch(const QString & message)
+{
+  if (pending_request_id_ == source_request_id_) {
+    pending_request_id_.clear();
+  }
+  source_request_id_.clear();
+  source_target_.clear();
+  source_acknowledged_ = false;
+  source_label_->setText(message);
+  setReadOnly(read_only_);
+}
+
+void OperatorPanel::checkSourceSwitchConfirmation()
+{
+  if (!source_request_id_.isEmpty() && is_source_switch_confirmed(
+      source_acknowledged_, sourceStateFresh(),
+      source_switch_status_ == QStringLiteral("confirmed") &&
+      current_control_source_ == source_target_))
+  {
+    const auto target = source_target_.toUpper();
+    finishSourceSwitch(QStringLiteral("Firmware confirmed: %1").arg(target));
+  }
+}
+
+void OperatorPanel::refreshSourceControls()
+{
+  switch_ps4_button_->setEnabled(canSwitchSource(QStringLiteral("ps4")));
+  switch_rviz_button_->setEnabled(canSwitchSource(QStringLiteral("rviz")));
+}
+
 bool OperatorPanel::canStart() const
 {
   const auto age = QDateTime::currentMSecsSinceEpoch() - gateway_stamp_ms_;
@@ -483,7 +582,7 @@ bool OperatorPanel::canStart() const
   const bool source_ready = current_mode_ == QStringLiteral("simulation") ||
     (current_mode_ == QStringLiteral("robot") &&
     current_control_source_ == QStringLiteral("rviz") &&
-    source_switch_status_ != QStringLiteral("pending"));
+    source_switch_status_ != QStringLiteral("pending") && source_request_id_.isEmpty());
   return hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
          navigation_ready_ && !mission_active_ && source_ready &&
          remove_request_id_.isEmpty() &&
@@ -657,6 +756,19 @@ void OperatorPanel::updateState(const QString & json)
   const auto mission = state.value(QStringLiteral("mission")).toObject();
   const auto health = state.value(QStringLiteral("health")).toObject();
   const auto drive_status = state.value(QStringLiteral("drive_status")).toObject();
+  const auto armed_flag = drive_status.value(QStringLiteral("armed"));
+  const auto motion_flag = drive_status.value(QStringLiteral("motion_enabled"));
+  const auto ps4_input = drive_status.value(QStringLiteral("ps4_active"));
+  drive_linked_ = drive_status.value(QStringLiteral("linked")).toBool();
+  const auto velocity = state.value(QStringLiteral("velocity")).toObject();
+  const auto near_zero = [&velocity](const char * axis) {
+      const auto component = velocity.value(QString::fromLatin1(axis));
+      return component.isDouble() && std::abs(component.toDouble()) <= 0.01;
+    };
+  drive_disarmed_and_stopped_ = armed_flag.isBool() && !armed_flag.toBool() &&
+    motion_flag.isBool() && !motion_flag.toBool() &&
+    near_zero("vx") && near_zero("vy") && near_zero("wz");
+  ps4_neutral_ = ps4_input.isBool() && !ps4_input.toBool();
   current_armed_ = drive_status.value(QStringLiteral("armed")).isBool()
     ? drive_status.value(QStringLiteral("armed")).toBool()
     : state.value(QStringLiteral("armed")).toBool();
@@ -758,7 +870,9 @@ void OperatorPanel::updateState(const QString & json)
   }
   lidar_start_button_->setVisible(robot || offline_preview);
   lidar_stop_button_->setVisible(robot || offline_preview);
+  source_controls_->setVisible(robot && !offline_preview);
   setReadOnly(!hasLease());
+  checkSourceSwitchConfirmation();
   advanceStart();
 }
 
@@ -833,6 +947,16 @@ void OperatorPanel::updateReply(const QString & json)
   const auto request_id = reply.value(QStringLiteral("requestId")).toString();
   const auto ok = reply.value(QStringLiteral("ok")).toBool();
   const auto result = reply.value(QStringLiteral("result")).toObject();
+  if (!source_request_id_.isEmpty() && request_id == source_request_id_) {
+    if (ok) {
+      source_acknowledged_ = true;
+      checkSourceSwitchConfirmation();
+    } else {
+      finishSourceSwitch(result.value(QStringLiteral("error")).toString(
+          QStringLiteral("Source switch failed.")));
+    }
+    return;
+  }
   if (request_id == remove_request_id_) {
     remove_request_id_.clear();
   }
@@ -878,7 +1002,8 @@ void OperatorPanel::setReadOnly(bool read_only)
 {
   read_only_ = read_only;
   claim_button_->setEnabled(read_only);
-  release_button_->setEnabled(!read_only);
+  release_button_->setEnabled(!read_only && source_request_id_.isEmpty() &&
+    source_switch_status_ != QStringLiteral("pending"));
   if (read_only) {
     resetStart();
   }
@@ -886,6 +1011,7 @@ void OperatorPanel::setReadOnly(bool read_only)
   lidar_start_button_->setEnabled(!read_only);
   lidar_stop_button_->setEnabled(!read_only);
   stop_button_->setEnabled(!read_only);
+  refreshSourceControls();
   refreshMapControls();
 }
 
@@ -939,7 +1065,8 @@ void OperatorPanel::refreshMapControls()
   const auto uncertain = map_manager_.value(QStringLiteral("workingResetUncertain")).toBool();
   const auto waiting_home = !home_request_id_.isEmpty();
   const auto idle = hasLease() && !read_only_ && !current_armed_ && !mission_active_ &&
-    !start_.busy() && !reset && !waiting_home;
+    !start_.busy() && !reset && !waiting_home && source_request_id_.isEmpty() &&
+    source_switch_status_ != QStringLiteral("pending");
   const auto ready = idle && mapping && !uncertain;
   saved_maps_->setEnabled(ready);
   preview_map_button_->setEnabled(ready && saved_maps_->currentIndex() >= 0 &&

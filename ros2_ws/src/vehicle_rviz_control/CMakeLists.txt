@@ -64,6 +64,13 @@ if(BUILD_TESTING)
   add_executable(test_start_sequence test/start_sequence_test.cpp)
   target_include_directories(test_start_sequence PRIVATE include)
   target_compile_features(test_start_sequence PRIVATE cxx_std_17)
+  add_executable(test_control_source_switch test/control_source_switch_test.cpp)
+  target_include_directories(test_control_source_switch PRIVATE include)
+  target_compile_features(test_control_source_switch PRIVATE cxx_std_17)
+  ament_add_test(rviz_control_source_switch
+    COMMAND $<TARGET_FILE:test_control_source_switch>
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+  )
   ament_add_test(rviz_start_sequence
     COMMAND $<TARGET_FILE:test_start_sequence>
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
