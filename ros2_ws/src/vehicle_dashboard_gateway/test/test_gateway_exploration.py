@@ -14,6 +14,7 @@ import pytest
 from vehicle_dashboard_gateway.exploration import ExplorationRun
 from vehicle_dashboard_gateway.frontier import GridSnapshot, Viewpoint, is_path_clear
 from vehicle_dashboard_gateway.mission_manager import MissionManager
+from vehicle_dashboard_gateway.nav_diagnostics import NavDiagnosticSink
 from vehicle_dashboard_gateway.navigation import NavigationLifecycle
 from vehicle_dashboard_gateway.safety import RosFreshnessGate, TeleopSafety
 
@@ -59,6 +60,7 @@ def gateway():
     )
     scope = {
         'Node': object,
+        'NavDiagnosticSink': NavDiagnosticSink,
         'Any': object,
         'Future': Future,
         'math': math,
@@ -178,6 +180,7 @@ def gateway():
         )),
         get_logger=lambda: logger,
         diagnostic_logger=logger,
+        _nav_diagnostic_sink=SimpleNamespace(submit=logger.warning),
     )
     for method in (
         '_handle_command', '_control_tick', '_send_navigation_goal',
@@ -203,6 +206,7 @@ def gateway():
         '_resume_held_mission_goal', '_mission_tick',
         '_operator_present',
         '_record_nav_diagnostic', '_flush_nav_diagnostics',
+        '_start_nav_diagnostic_sink',
     ):
         if hasattr(cls, method):
             setattr(node, method, getattr(cls, method).__get__(node))
@@ -1334,14 +1338,18 @@ def test_gateway_diagnostic_logger_failure_does_not_interrupt_stop(gateway):
     assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
     _, canceled = accept_navigation_goal(gateway)
     gateway.diagnostic_logger.warning.side_effect = RuntimeError('logger stopped')
-
-    assert command(
-        gateway, 'soft_stop', requestId='rviz-control-rviz-stop-9',
-    ) == {}
-    gateway._control_tick()
+    gateway._start_nav_diagnostic_sink()
+    try:
+        assert command(
+            gateway, 'soft_stop', requestId='rviz-control-rviz-stop-9',
+        ) == {}
+        gateway._control_tick()
+    finally:
+        gateway._nav_diagnostic_sink.close()
 
     assert canceled == [True]
     assert gateway._mission.state == 'canceled'
+    gateway.diagnostic_logger.warning.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -1363,3 +1371,35 @@ def test_collision_stop_reason_distinguishes_invalid_source_from_polygon(
     assert canceled == [True]
     event = gateway.diagnostic_logger.warning.call_args.args[0]
     assert 'reason=' + expected_reason in event
+
+
+def test_control_tick_returns_while_nav_diagnostic_sink_is_blocked(gateway):
+    from threading import Event, Thread
+
+    entered, release, tick_done = Event(), Event(), Event()
+
+    def slow_warning(_message):
+        entered.set()
+        release.wait(timeout=5)
+
+    gateway.diagnostic_logger.warning.side_effect = slow_warning
+    gateway._start_nav_diagnostic_sink()
+    assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
+    accept_navigation_goal(gateway)
+    assert command(gateway, 'soft_stop') == {}
+
+    def tick():
+        gateway._control_tick()
+        tick_done.set()
+
+    control = Thread(target=tick, daemon=True)
+    control.start()
+    try:
+        assert entered.wait(timeout=2), 'the diagnostic must reach the blocked sink'
+        assert tick_done.wait(timeout=0.3), 'diagnostic logging blocked the control tick'
+    finally:
+        release.set()
+        control.join(timeout=2)
+        sink = getattr(gateway, '_nav_diagnostic_sink', None)
+        if sink is not None:
+            sink.close()

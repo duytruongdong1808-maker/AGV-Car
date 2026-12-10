@@ -54,6 +54,7 @@ from .map_catalog import (
 )
 from .mission_manager import MissionManager
 from .lidar_motor import LidarMotorLink
+from .nav_diagnostics import NavDiagnosticSink
 from .navigation import NavigationLifecycle
 from .operator_session import OperatorSession
 from .safety import DASHBOARD_CMD_TOPIC, ROBOT_ROS_MAX_AGE, RosFreshnessGate
@@ -490,6 +491,11 @@ class DashboardGateway(Node):
             )
         if self._lidar_link is not None:
             threading.Thread(target=self._lidar_worker, daemon=True).start()
+        self._start_nav_diagnostic_sink()
+
+    def _start_nav_diagnostic_sink(self) -> None:
+        self._nav_diagnostic_sink = NavDiagnosticSink(self.get_logger().warning)
+
     def _claim_operator(self, client_id: str) -> dict[str, object]:
         return self._operator_sessions.claim(client_id)
 
@@ -1564,10 +1570,7 @@ class DashboardGateway(Node):
                 fields.append(f"stop_command_id={event['stop_command_id']!r}")
             if event['detail']:
                 fields.append(f"detail={event['detail']!r}")
-            try:
-                self.get_logger().warning(' '.join(fields))
-            except Exception:
-                pass
+            self._nav_diagnostic_sink.submit(' '.join(fields))
 
     def _handle_command(
         self,
@@ -5180,6 +5183,8 @@ class DashboardGateway(Node):
             except Exception as exc:
                 self.get_logger().error(f'Could not stop runtime topology: {exc}')
         self._navigate.destroy()
+        self._flush_nav_diagnostics()
+        self._nav_diagnostic_sink.close()
         return super().destroy_node()
 
 
