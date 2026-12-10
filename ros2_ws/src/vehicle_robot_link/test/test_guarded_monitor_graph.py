@@ -130,6 +130,19 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path)
         old = samples[-1]
         send(old)
         until(lambda: any(v > 0.1 for v in output))
+        # A command stream gap must revoke the proof, even if the sender
+        # resumes before the supervisor's next watchdog callback.
+        proof_before_gap = samples[-1]
+        output.clear()
+        time.sleep(0.17)
+        send(proof_before_gap)
+        until(lambda: samples[-1].stop_epoch != proof_before_gap.stop_epoch)
+        assert all(v == 0.0 for v in output)
+        assert_held(proof_before_gap)
+        old = samples[-1]
+        output.clear()
+        send(old)
+        until(lambda: any(v > 0.1 for v in output))
         ranges[:] = [0.15] * 7
         until(lambda: not samples[-1].clear)
         restart_supervisor()

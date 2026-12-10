@@ -312,12 +312,14 @@ def _navigation_actions(context):
     )
 
     if real_robot:
-        return [GroupAction([
+        remaps = [
             SetRemap(src='bt_navigator:navigate_to_pose', dst='/robot/nav2/navigate_to_pose'),
             SetRemap(src='bt_navigator:goal_pose', dst='/robot/nav2/goal_pose'),
             SetRemap(src='docking_server:cmd_vel', dst='cmd_vel_nav'),
-            nav2,
-        ])]
+        ]
+        if fixed_path:
+            remaps.append(SetRemap(src='velocity_smoother:cmd_vel', dst='/robot/nav2/controller_verified'))
+        return [GroupAction([*remaps, nav2])]
     return [nav2]
 
 

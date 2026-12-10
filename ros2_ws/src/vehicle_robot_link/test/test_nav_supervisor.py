@@ -58,12 +58,15 @@ def lane(tmp_path):
         _disarm_next_at=float('-inf'),
         _collision=SimpleNamespace(sample=None),
         _downstream=SimpleNamespace(send_goal_async=send),
+        _smoother_stop=SimpleNamespace(publish=lambda _command: None),
+        _smoother_verified=SimpleNamespace(publish=lambda _command: None),
         _publish_velocity=publish, _fence=GoalFence(tmp_path / "goal"),
         _current_authority=lambda: ("monitor", 0),
         _navigation_missing=lambda **_: (),
         get_logger=lambda: SimpleNamespace(warning=warning),
-        get_publishers_info_by_topic=lambda _topic: [
-            SimpleNamespace(node_name='velocity_smoother', endpoint_gid=b'smoother-writer'),
+        get_publishers_info_by_topic=lambda topic: [
+            SimpleNamespace(node_name=('nav_supervisor' if topic.endswith('controller_verified')
+                                       else 'velocity_smoother'), endpoint_gid=b'smoother-writer'),
         ],
     )
     for name in (
@@ -71,6 +74,8 @@ def lane(tmp_path):
         '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop',
         '_retry_disarm', '_smoother_writer_identity', '_collision_state', '_drive_state_detail', '_warn',
         '_goal_uuid', '_log_goal_stop', '_log_goal_result',
+        '_verified_writer_unique',
+        '_on_controller_velocity_with_info', '_controller_writer_identity',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
     node._goal_uuid = NavSupervisor._goal_uuid
@@ -108,7 +113,13 @@ def test_operator_loss_never_dispatches_home(lane):
     from rclpy.action import GoalResponse
 
     lane.sent[0][1].set_result(lane.handle)
-    lane.node._on_velocity(lane.velocity)
+    lane.node._controller_writer_identity = lambda: b'controller'
+    lane.node._on_controller_velocity_with_info(lane.velocity, {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'controller',
+    })
+    lane.node._on_velocity(lane.velocity, {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'smoother-writer',
+    })
     assert lane.commands[-1].linear.x == 0.25
     lane.node._present_until = float('-inf')
     lane.node._evaluate()
@@ -164,7 +175,17 @@ def test_terminal_goal_holds_fence_until_ordered_fresh_smoother_zero(lane):
     assert lane.node._handoff_pending
     assert lane.node._fence.path.exists()
 
-    lane.node._on_velocity(Twist(), {'source_timestamp': time.time_ns()})
+    for metadata in (
+        {'source_timestamp': time.time_ns()},
+        {'source_timestamp': time.time_ns(), 'publisher_gid': b'wrong-writer'},
+    ):
+        lane.node._on_velocity(Twist(), metadata)
+        assert lane.node._handoff_pending
+        assert lane.node._fence.path.exists()
+
+    lane.node._on_velocity(Twist(), {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'smoother-writer',
+    })
     assert not lane.node._handoff_pending
     assert not lane.node._fence.path.exists()
 
@@ -251,6 +272,131 @@ def test_supervisor_logger_failure_does_not_interrupt_zero_or_cancel(lane):
     assert lane.goal.cancel
     assert lane.cancels == [True]
     assert lane.commands[-1].linear.x == 0.0
+
+
+def test_active_controller_output_timeout_cancels_goal_after_first_command(lane, monkeypatch):
+    from vehicle_robot_link import nav_supervisor
+
+    now = [10.0]
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic', lambda: now[0])
+    lane.node._present_until = 100.0
+    lane.node._drive_at = now[0] + 0.5
+    lane.node._navigation_missing = lambda **_: ()
+    lane.goal.handle = lane.handle
+    lane.goal.controller_output_started = True
+    lane.goal.controller_output_at = now[0]
+    now[0] += 1.01
+
+    lane.node._evaluate()
+
+    assert lane.goal.cancel
+    assert lane.cancels == [True]
+    assert 'reason=controller_output_timeout' in lane.warnings[0]
+
+
+def test_controller_gap_cannot_resume_before_watchdog_tick(lane, monkeypatch):
+    from vehicle_robot_link import nav_supervisor
+    now = [10.0]
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic', lambda: now[0])
+    lane.goal.handle = lane.handle
+    lane.node._controller_writer_identity = lambda: b'controller'
+    info = {'source_timestamp': time.time_ns(), 'publisher_gid': b'controller'}
+    lane.node._on_controller_velocity_with_info(lane.velocity, info)
+    assert lane.goal.controller_output_started
+    now[0] += 1.01
+    info['source_timestamp'] = time.time_ns()
+    lane.node._on_controller_velocity_with_info(lane.velocity, info)
+    lane.node._on_velocity(lane.velocity)
+    assert lane.goal.cancel
+    assert lane.cancels == [True]
+    assert lane.commands[-1].linear.x == 0.0
+
+
+def test_old_or_wrong_controller_sample_does_not_start_motion(lane):
+    lane.goal.handle = lane.handle
+    lane.node._controller_writer_identity = lambda: b'controller'
+    lane.node._on_controller_velocity_with_info(lane.velocity, {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'other',
+    })
+    lane.node._on_controller_velocity_with_info(lane.velocity, {
+        'source_timestamp': time.time_ns() - 2_000_000_000, 'publisher_gid': b'controller',
+    })
+    lane.node._on_velocity(lane.velocity)
+    assert not lane.goal.controller_output_started
+    assert lane.commands[-1].linear.x == 0.0
+
+
+def test_delayed_controller_sample_does_not_extend_its_lifetime(lane, monkeypatch):
+    from vehicle_robot_link import nav_supervisor
+
+    now = [10.0]
+    wall_ns = [20_000_000_000]
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(nav_supervisor.time, 'time_ns', lambda: wall_ns[0])
+    lane.goal.handle = lane.handle
+    lane.goal.controller_start_timestamp_ns = wall_ns[0] - 2_000_000_000
+    lane.node._controller_writer_identity = lambda: b'controller'
+    lane.node._on_controller_velocity_with_info(lane.velocity, {
+        'source_timestamp': wall_ns[0] - 900_000_000, 'publisher_gid': b'controller',
+    })
+    assert lane.goal.controller_output_started
+    now[0] += 0.15
+    wall_ns[0] += 150_000_000
+    lane.node._on_velocity(lane.velocity, {
+        'source_timestamp': wall_ns[0], 'publisher_gid': b'smoother-writer',
+    })
+    assert lane.goal.cancel
+    assert lane.cancels == [True]
+    assert lane.commands[-1].linear.x == 0.0
+
+
+def test_delayed_smoother_sample_does_not_extend_its_lifetime(lane, monkeypatch):
+    from vehicle_robot_link import nav_supervisor
+
+    now = [10.0]
+    wall_ns = [20_000_000_000]
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(nav_supervisor.time, 'time_ns', lambda: wall_ns[0])
+    lane.node._present_until = 100.0
+    lane.goal.handle = lane.handle
+    lane.goal.controller_output_started = True
+    lane.goal.controller_output_at = now[0]
+    lane.goal.controller_start_timestamp_ns = wall_ns[0] - 2_000_000_000
+    lane.node._on_velocity(lane.velocity, {
+        'source_timestamp': wall_ns[0] - 900_000_000, 'publisher_gid': b'smoother-writer',
+    })
+    now[0] += 0.15
+    wall_ns[0] += 150_000_000
+    lane.node._on_velocity(lane.velocity, {
+        'source_timestamp': wall_ns[0], 'publisher_gid': b'smoother-writer',
+    })
+    assert lane.goal.cancel
+    assert lane.cancels == [True]
+    assert lane.commands[-1].linear.x == 0.0
+
+
+def test_compute_path_wait_and_smoother_zero_do_not_start_controller_timeout(
+    lane, monkeypatch,
+):
+    from geometry_msgs.msg import Twist
+    from vehicle_robot_link import nav_supervisor
+
+    now = [60.0]
+    monkeypatch.setattr(nav_supervisor.time, 'monotonic', lambda: now[0])
+    lane.node._present_until = 100.0
+    lane.node._drive_at = now[0]
+    lane.goal.handle = lane.handle
+    lane.node._on_velocity(
+        Twist(), {'source_timestamp': time.time_ns(), 'publisher_gid': b'smoother'},
+    )
+    now[0] += 30.0
+    lane.node._drive_at = now[0]
+
+    lane.node._evaluate()
+
+    assert not getattr(lane.goal, 'controller_output_started', False)
+    assert not lane.goal.cancel
+    assert not lane.cancels
 
 
 @pytest.mark.parametrize('sample, authority, expected', [

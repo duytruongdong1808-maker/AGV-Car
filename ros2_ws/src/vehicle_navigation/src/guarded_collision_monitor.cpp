@@ -56,6 +56,7 @@ class GuardedMonitor final : public Monitor
           return;
         }
         const auto t = steady_ns();
+        expire_command(t);
         const auto & proof = cmd->sample;
         const auto & v = cmd->velocity;
         const bool admitted = last_.clear && proof.clear &&
@@ -69,8 +70,12 @@ class GuardedMonitor final : public Monitor
         evaluate(admitted ? Velocity{v.linear.x, v.linear.y, v.angular.z} : Velocity{});
       });
     timer_ = create_wall_timer(50ms, [this]() {
-          if (process_active_ && steady_ns() - last_command_ns_ >= 150000000) {
-            evaluate(Velocity{});
+          if (process_active_) {
+            if (!expire_command(steady_ns())) {
+              if (!last_command_ns_) {
+                evaluate(Velocity{});
+              }
+            }
           }
       });
     return Result::SUCCESS;
@@ -79,6 +84,7 @@ class GuardedMonitor final : public Monitor
   Result on_activate(const LifecycleState & state) override
   {
     last_ = Sample{};
+    last_command_ns_ = 0;
     std::ifstream uuid("/proc/sys/kernel/random/uuid");
     if (!(uuid >> last_.instance)) {
       return Result::FAILURE;
@@ -120,6 +126,17 @@ class GuardedMonitor final : public Monitor
     last_.steady_ns = t;
     ++last_.sequence;
     samples_->publish(last_);
+  }
+
+  bool expire_command(int64_t t)
+  {
+    if (!last_command_ns_ || t - last_command_ns_ < 150000000) {
+      return false;
+    }
+    last_command_ns_ = 0;
+    ++last_.stop_epoch;
+    evaluate(Velocity{});
+    return true;
   }
 
   int64_t last_command_ns_{0};

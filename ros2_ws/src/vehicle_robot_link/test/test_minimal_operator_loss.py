@@ -52,12 +52,15 @@ class MinimalOperatorLossTest(unittest.TestCase):
         node = SimpleNamespace(
             _drive_at=9.9, _drive={'armed': True}, _present_until=4.0,
             _link_fault=False, _degraded_since=None, _collision_blocked=False,
-            _goal=SimpleNamespace(cancel=False),
+            _goal=SimpleNamespace(
+                cancel=False, controller_output_started=False,
+                smoother_output_at=-math.inf,
+            ),
             _navigation_missing=lambda **_: (),
-            _stop_goal=lambda *_args, **_kwargs: stopped.append(True),
+            _stop_goal=lambda reason, *_args, **_kwargs: stopped.append(reason),
         )
         _method('_evaluate')(node)
-        self.assertEqual(stopped, [True])
+        self.assertEqual(stopped, ['operator_lease_expired'])
 
     def test_goal_is_rejected_until_operator_is_present(self):
         node = SimpleNamespace(

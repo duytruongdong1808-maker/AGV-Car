@@ -7,6 +7,16 @@
 #include "teleop/ps4_mapper.h"
 #include "teleop/remote_lease.h"
 
+struct Ps4DriveDiagnostics {
+    bool scan_fresh = false;
+    bool outputs_safe = false;
+    bool forced_stop = false;
+    bool waiting_neutral_after_stop = false;
+    bool waiting_neutral_after_disconnect = false;
+    bool eligible_at_selection = false;
+    bool proximity_blocked = false;
+};
+
 struct TelemetrySnapshot {
     uint32_t captured_at_us = 0;
     uint32_t control_cycle_us = 0;
@@ -37,6 +47,7 @@ struct TelemetrySnapshot {
     Ps4MapResult teleop{};
     RemoteStatus remote{};
     bool ps4_active = false;
+    Ps4DriveDiagnostics ps4_drive{};
     float motor_duty[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     int conveyor_percent = 0;
     OdometryTelemetry odometry{};

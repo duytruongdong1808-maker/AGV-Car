@@ -245,12 +245,20 @@ private:
                    !sample.gamepad.active() && !sample.gamepad.cross) {
             ps4_source_recovery_pending_ = false;
         }
-        const bool ps4_live = outputs_safe() && calibration_ready_ && health_.ps4_connected &&
+        const bool safe_outputs = outputs_safe();
+        const bool ps4_live = safe_outputs && calibration_ready_ && health_.ps4_connected &&
                               scan_fresh &&
                               remote_.status().selected_source == ControlSource::Ps4 &&
                               !force_stop && !ps4_recovery_pending_ &&
                               !ps4_source_recovery_pending_ &&
                               !remote_.status().auto_locked;
+        auto& ps4_diagnostics = latest_.ps4_drive;
+        ps4_diagnostics.scan_fresh = scan_fresh;
+        ps4_diagnostics.outputs_safe = safe_outputs;
+        ps4_diagnostics.forced_stop = force_stop;
+        ps4_diagnostics.waiting_neutral_after_stop = ps4_recovery_pending_;
+        ps4_diagnostics.waiting_neutral_after_disconnect = ps4_source_recovery_pending_;
+        ps4_diagnostics.eligible_at_selection = ps4_live;
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
             latest_.teleop.twist = remote_.output();
@@ -269,6 +277,7 @@ private:
             if (proximity_scan_fresh(input.proximity, now_us, now_ms) &&
                 proximity_guard_holds(input.proximity, now_us, now_ms,
                                       latest_.teleop.twist)) {
+                ps4_diagnostics.proximity_blocked = true;
                 latest_.teleop = {};
             }
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us,

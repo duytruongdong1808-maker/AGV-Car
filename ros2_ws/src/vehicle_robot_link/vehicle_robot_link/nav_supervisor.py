@@ -62,6 +62,7 @@ MAX_LINEAR_MPS = 0.35
 MAX_YAW_RADPS = 1.20
 DISARM_RETRY_S = 0.5
 DISARM_REPLY_TIMEOUT_S = 1.0
+CONTROLLER_OUTPUT_TIMEOUT_S = 1.0
 
 
 @dataclass
@@ -73,6 +74,13 @@ class _Goal:
     handle: Any = None
     cancel: bool = False
     authority: tuple[str, int] | None = None
+    controller_start_timestamp_ns: int = 0
+    controller_writer: Any = None
+    controller_last_source_ns: int = 0
+    controller_output_started: bool = False
+    controller_output_at: float = -math.inf
+    smoother_output_at: float = -math.inf
+    smoother_last_source_ns: int = 0
 
 
 class NavSupervisor(Node):
@@ -136,9 +144,11 @@ class NavSupervisor(Node):
                 cancel_callback=self._cancel_goal,
             )
             self._velocity = self.create_publisher(GuardedVelocity, '/robot/nav2/cmd_vel_limited', 1)
-            self.create_subscription(
-                Twist, '/cmd_vel_smoothed', self._on_velocity_with_info, 1,
-            )
+            self._smoother_stop = self.create_publisher(Twist, '/cmd_vel_nav', 1)
+            self._smoother_verified = self.create_publisher(Twist, '/robot/nav2/controller_verified', 1)
+            from vehicle_robot_link.velocity_source_reader import VelocitySourceReader
+            self._velocity_source_reader = VelocitySourceReader(self.context.get_domain_id())
+            self.create_timer(0.01, self._read_verified_velocity)
             self.create_subscription(
                 CollisionSample, '/robot/navigation/collision_sample', self._on_sample, 1,
             )
@@ -507,6 +517,12 @@ class NavSupervisor(Node):
         goal = self._goal
         if goal is None or goal.cancel:
             return
+        if goal.controller_output_started and now - goal.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+            self._stop_goal('controller_output_timeout')
+            return
+        if goal.smoother_output_at != -math.inf and now - goal.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+            self._stop_goal('smoother_output_timeout')
+            return
         if not armed:
             if not self._drive:
                 reason = 'drive_status_unavailable'
@@ -575,8 +591,11 @@ class NavSupervisor(Node):
         if time.monotonic() >= self._present_until:
             self._warn('Navigation goal rejected: operator lease expired')
             return GoalResponse.REJECT
-        if self._fence.path.exists() or getattr(self, '_handoff_pending', False):
-            self._warn('Navigation goal rejected: goal fence or smoother handoff is unresolved')
+        if getattr(self, '_handoff_pending', False):
+            self._warn('Navigation goal rejected: smoother handoff is unresolved')
+            return GoalResponse.REJECT
+        if self._fence.path.exists():
+            self._warn('Navigation goal rejected: persistent goal fence is unresolved')
             return GoalResponse.REJECT
         if request.pose.header.frame_id != 'map':
             self._warn('Navigation goal rejected: goal frame is not map')
@@ -627,6 +646,7 @@ class NavSupervisor(Node):
 
     def _send(self, goal: _Goal, request) -> None:
         goal.authority = self._current_authority()
+        goal.controller_start_timestamp_ns = time.time_ns()
         self._goal = goal
         if self._downstream is None:
             self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
@@ -732,6 +752,28 @@ class NavSupervisor(Node):
 
     def _on_velocity(self, velocity: Twist, message_info=None) -> None:
         goal = self._goal
+        now = time.monotonic()
+        if goal is not None and not goal.cancel:
+            if not self._verified_writer_unique():
+                self._stop_goal('verified_velocity_writer_ambiguous')
+            elif goal.controller_output_started and now - goal.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+                self._stop_goal('controller_output_timeout')
+            elif goal.smoother_output_at != -math.inf and now - goal.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+                self._stop_goal('smoother_output_timeout')
+            elif goal.controller_output_started:
+                info = message_info if isinstance(message_info, dict) else {}
+                source_ns = info.get('source_timestamp', 0)
+                writer = self._smoother_writer_identity()
+                wall_ns = time.time_ns()
+                if (writer is None or info.get('publisher_gid') != writer
+                        or type(source_ns) is not int
+                        or source_ns <= goal.controller_start_timestamp_ns
+                        or source_ns <= goal.smoother_last_source_ns
+                        or not 0 <= wall_ns - source_ns <= 1_000_000_000):
+                    self._stop_goal('smoother_source_invalid')
+                else:
+                    goal.smoother_last_source_ns = source_ns
+                    goal.smoother_output_at = now - (wall_ns - source_ns) / 1_000_000_000
         if goal is None and getattr(self, '_handoff_pending', False):
             is_zero = all(math.isfinite(value) and abs(value) <= 1e-9 for value in (
                 velocity.linear.x, velocity.linear.y, velocity.linear.z,
@@ -742,8 +784,13 @@ class NavSupervisor(Node):
                 message_info.get('source_timestamp', 0) if isinstance(message_info, dict)
                 else getattr(message_info, 'source_timestamp', 0)
             )
+            actual_writer = (
+                message_info.get('publisher_gid') if isinstance(message_info, dict)
+                else getattr(message_info, 'publisher_gid', None)
+            )
             if (is_zero and self._handoff_writer is not None
-                    and writer == self._handoff_writer and type(source_ns) is int
+                    and actual_writer == writer == self._handoff_writer
+                    and type(source_ns) is int
                     and self._handoff_barrier_ns <= source_ns <= time.time_ns()):
                 self._handoff_pending = False
                 if getattr(self, '_terminal_fence_pending', False):
@@ -767,6 +814,9 @@ class NavSupervisor(Node):
             self._publish_velocity(Twist())
             return
         if goal is None or goal.cancel or goal.handle is None:
+            self._publish_velocity(Twist())
+            return
+        if not goal.controller_output_started:
             self._publish_velocity(Twist())
             return
         missing = self._navigation_missing(require_auto_locked=True)
@@ -793,9 +843,89 @@ class NavSupervisor(Node):
         else:
             self._publish_velocity(Twist())
 
+    def _read_verified_velocity(self) -> None:
+        # An abort before FollowPath starts can leave an idle smoother silent.
+        # Once the backend is definitively terminal, request only a zero while
+        # waiting for the pinned smoother to acknowledge with its own fresh zero.
+        if self._goal is None and self._handoff_pending and self._terminal_fence_pending:
+            now = time.monotonic()
+            if now >= getattr(self, '_smoother_stop_next_at', -math.inf):
+                self._smoother_stop_next_at = now + 0.1
+                self._smoother_stop.publish(Twist())
+                self._smoother_verified.publish(Twist())
+        try:
+            controller = self._velocity_source_reader.take(0)
+            smoother = self._velocity_source_reader.take(1)
+        except RuntimeError as exc:
+            self._stop_goal('velocity_source_reader_fault', str(exc))
+            self._publish_velocity(Twist())
+            return
+        if controller is not None:
+            self._on_controller_velocity_with_info(*controller)
+        if smoother is not None:
+            self._on_velocity_with_info(*smoother)
+
     def _on_velocity_with_info(self, velocity: Twist, message_info) -> None:
         """Require DDS source metadata for the terminal smoother barrier."""
         self._on_velocity(velocity, message_info)
+
+    def _on_controller_velocity_with_info(self, velocity: Twist, message_info) -> None:
+        """Track only fresh output from the controller_server DDS writer."""
+        goal = self._goal
+        if goal is None or goal.cancel:
+            return
+        now = time.monotonic()
+        if goal.controller_output_started and now - goal.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+            self._stop_goal('controller_output_timeout')
+            return
+        if goal.smoother_output_at != -math.inf and now - goal.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+            self._stop_goal('smoother_output_timeout')
+            return
+        writer = self._controller_writer_identity()
+        source_ns = message_info.get('source_timestamp', 0) if isinstance(message_info, dict) else getattr(message_info, 'source_timestamp', 0)
+        publisher_gid = message_info.get('publisher_gid') if isinstance(message_info, dict) else getattr(message_info, 'publisher_gid', None)
+        wall_ns = time.time_ns()
+        if (writer is None or publisher_gid != writer or type(source_ns) is not int
+                or source_ns <= goal.controller_start_timestamp_ns
+                or source_ns <= goal.controller_last_source_ns
+                or not 0 <= wall_ns - source_ns <= 1_000_000_000):
+            return
+        values = (
+            velocity.linear.x, velocity.linear.y, velocity.linear.z,
+            velocity.angular.x, velocity.angular.y, velocity.angular.z,
+        )
+        if not all(math.isfinite(value) for value in values):
+            return
+        goal.controller_last_source_ns = source_ns
+        if goal.controller_writer is not None and goal.controller_writer != writer:
+            return
+        goal.controller_writer = writer
+        if (not goal.controller_output_started
+                and all(abs(value) <= 1e-6 for value in (
+                    velocity.linear.x, velocity.linear.y, velocity.angular.z,
+                ))):
+            return
+        if not goal.controller_output_started:
+            goal.smoother_output_at = now
+        goal.controller_output_started = True
+        goal.controller_output_at = now - (wall_ns - source_ns) / 1_000_000_000
+        if goal.handle is not None:
+            self._smoother_verified.publish(velocity)
+
+    def _controller_writer_identity(self):
+        """Return the unique controller_server writer for cmd_vel_nav."""
+        try:
+            publishers = self.get_publishers_info_by_topic('/cmd_vel_nav')
+        except (AttributeError, RuntimeError):
+            return None
+        matches = [
+            publisher for publisher in publishers
+            if publisher.node_name.rsplit('/', 1)[-1] == 'controller_server'
+            and publisher.endpoint_gid
+        ]
+        if len(matches) != 1:
+            return None
+        return bytes(matches[0].endpoint_gid)
 
     def _smoother_writer_identity(self):
         """Return the sole real smoother writer, or fail closed if topology differs."""
@@ -806,10 +936,21 @@ class NavSupervisor(Node):
         if (len(publishers) != 1 or publishers[0].node_name != 'velocity_smoother'
                 or not publishers[0].endpoint_gid):
             return None
-        return publishers[0].endpoint_gid
+        return bytes(publishers[0].endpoint_gid)
+
+    def _verified_writer_unique(self):
+        try:
+            publishers = self.get_publishers_info_by_topic('/robot/nav2/controller_verified')
+        except (AttributeError, RuntimeError):
+            return False
+        supervisors = [publisher for publisher in publishers if publisher.node_name == 'nav_supervisor']
+        return len(supervisors) == 1 and bool(supervisors[0].endpoint_gid)
 
     def destroy_node(self) -> bool:
         """Destroy the action endpoints with their owning node."""
+        reader = getattr(self, '_velocity_source_reader', None)
+        if reader is not None:
+            reader.close()
         if self._upstream is not None:
             self._upstream.destroy()
             self._downstream.destroy()

@@ -18,7 +18,16 @@ find_package(ament_cmake REQUIRED)
 find_package(nav2_collision_monitor 1.3.14 EXACT REQUIRED)
 find_package(vehicle_operator_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+add_library(vehicle_velocity_source_reader SHARED src/velocity_source_reader.cpp)
+ament_target_dependencies(vehicle_velocity_source_reader rclcpp geometry_msgs)
+install(TARGETS vehicle_velocity_source_reader LIBRARY DESTINATION lib)
+
 find_package(nav2_bringup REQUIRED)
+find_package(nav2_velocity_smoother REQUIRED)
+add_executable(guarded_velocity_smoother src/guarded_velocity_smoother.cpp)
+ament_target_dependencies(guarded_velocity_smoother nav2_velocity_smoother rclcpp geometry_msgs)
+install(TARGETS guarded_velocity_smoother DESTINATION lib/${PROJECT_NAME})
 add_executable(guarded_collision_monitor src/guarded_collision_monitor.cpp)
 ament_target_dependencies(guarded_collision_monitor
   nav2_collision_monitor rclcpp vehicle_operator_interfaces)
@@ -37,6 +46,16 @@ string(REPLACE "${stock}"
   "package='vehicle_navigation',
                 executable='guarded_collision_monitor',"
   guarded_launch "${upstream_launch}")
+set(stock_smoother "package='nav2_velocity_smoother',
+                executable='velocity_smoother',")
+string(FIND "${guarded_launch}" "${stock_smoother}" smoother_index)
+if(smoother_index EQUAL -1)
+  message(FATAL_ERROR "Unsupported Nav2 navigation launch: missing non-composed velocity smoother")
+endif()
+string(REPLACE "${stock_smoother}"
+  "package='vehicle_navigation',
+                executable='guarded_velocity_smoother',"
+  guarded_launch "${guarded_launch}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/guarded_navigation_launch.py" "${guarded_launch}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/guarded_navigation_launch.py"
   DESTINATION share/${PROJECT_NAME}/launch)

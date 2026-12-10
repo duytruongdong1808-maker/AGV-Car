@@ -38,6 +38,7 @@
   <depend>nav2_collision_monitor</depend>
   <depend>vehicle_operator_interfaces</depend>
   <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
   <build_depend>nav2_bringup</build_depend>
   <exec_depend>nav2_controller</exec_depend>
   <exec_depend>nav2_lifecycle_manager</exec_depend>
@@ -50,7 +51,7 @@
   <exec_depend>nav2_regulated_pure_pursuit_controller</exec_depend>
   <exec_depend>nav2_rviz_plugins</exec_depend>
   <exec_depend>nav2_smoother</exec_depend>
-  <exec_depend>nav2_velocity_smoother</exec_depend>
+  <depend>nav2_velocity_smoother</depend>
   <exec_depend>nav2_waypoint_follower</exec_depend>
   <exec_depend>navigation2</exec_depend>
   <exec_depend>opennav_docking</exec_depend>

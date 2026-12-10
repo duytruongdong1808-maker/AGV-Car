@@ -868,6 +868,9 @@ TEST_F(RuntimeRemoteTest, FreshScanBlocksPs4MotionTowardObstacle) {
     sample.gamepad.leftY = 100;  // full forward, towards the obstacle
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.scan_fresh);
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.eligible_at_selection);
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.proximity_blocked);
     expect_stopped();
 }
 
@@ -889,6 +892,10 @@ TEST_F(RuntimeRemoteTest, MissingScanBlocksPs4ManualMotion) {
     sample.gamepad.leftY = 100;
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.outputs_safe);
+    EXPECT_FALSE(runtime.snapshot().ps4_drive.scan_fresh);
+    EXPECT_FALSE(runtime.snapshot().ps4_drive.eligible_at_selection);
+    EXPECT_FALSE(runtime.snapshot().ps4_drive.proximity_blocked);
     expect_stopped();
 }
 
@@ -1002,11 +1009,15 @@ TEST_F(RuntimeRemoteTest, Ps4SourceNeedsNeutralInputAfterConnectionLoss) {
     sample.gamepad_live = true;
     sample.gamepad_connected = true;
     cycle(140);  // Reconnection with the stick held does not resume motion.
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.waiting_neutral_after_disconnect);
+    EXPECT_FALSE(runtime.snapshot().ps4_drive.eligible_at_selection);
     expect_stopped();
 
     sample.gamepad.leftY = 0;
     sample.gamepad.rightTriggerAnalog = 0;
     cycle(160);  // A neutral report clears the recovery latch.
+    EXPECT_FALSE(runtime.snapshot().ps4_drive.waiting_neutral_after_disconnect);
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.eligible_at_selection);
     expect_stopped();
 
     sample.gamepad.leftY = -100;
@@ -1154,6 +1165,8 @@ TEST_F(RuntimeRemoteTest, DashboardStopRequiresNewPs4PacketBeforeManualDrive) {
 
     sample.gamepad_packet_us = 200000;
     cycle(200);  // A held stick cannot resume motion after the Dashboard STOP.
+    EXPECT_TRUE(runtime.snapshot().ps4_drive.waiting_neutral_after_stop);
+    EXPECT_FALSE(runtime.snapshot().ps4_drive.eligible_at_selection);
     expect_stopped();
     sample.gamepad.leftY = 0;
     sample.gamepad.rightTriggerAnalog = 0;

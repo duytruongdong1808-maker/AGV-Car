@@ -237,7 +237,34 @@ void WifiTelemetryServer::handle_status() {
     // Existing dashboard schema; C++ names use control_watchdog throughout.
     body += F(",\"loop_task_watchdog\":");
     body += (snapshot_.control_watchdog_ready ? F("true") : F("false"));
-    body += F("},\"battery_v\":");
+    body += F("},\"ps4_drive\":");
+    if (snapshot_.stale) {
+        body += F("null");
+    } else {
+        const auto& ps4 = snapshot_.ps4_drive;
+        body += F("{\"selected_source\":");
+        append_json_string(body, snapshot_.remote.selected_source == ControlSource::Ps4
+                                     ? "ps4" : "rviz");
+        body += F(",\"input_active\":");
+        body += snapshot_.ps4_active ? F("true") : F("false");
+        body += F(",\"auto_locked\":");
+        body += snapshot_.remote.auto_locked ? F("true") : F("false");
+        body += F(",\"scan_fresh\":");
+        body += ps4.scan_fresh ? F("true") : F("false");
+        body += F(",\"outputs_safe\":");
+        body += ps4.outputs_safe ? F("true") : F("false");
+        body += F(",\"forced_stop\":");
+        body += ps4.forced_stop ? F("true") : F("false");
+        body += F(",\"waiting_neutral_after_stop\":");
+        body += ps4.waiting_neutral_after_stop ? F("true") : F("false");
+        body += F(",\"waiting_neutral_after_disconnect\":");
+        body += ps4.waiting_neutral_after_disconnect ? F("true") : F("false");
+        body += F(",\"eligible_at_selection\":");
+        body += ps4.eligible_at_selection ? F("true") : F("false");
+        body += F(",\"proximity_blocked\":");
+        body += ps4.proximity_blocked ? F("true}") : F("false}");
+    }
+    body += F(",\"battery_v\":");
     append_json_float(body, snapshot_.battery_v, 2);
     body += F(",\"command\":{\"direction\":");
     append_json_string(body, Ps4Mapper::direction_name(snapshot_.teleop.direction));
