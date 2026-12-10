@@ -1205,6 +1205,7 @@ TEST_F(RuntimeRemoteTest, FreshScanBlocksPs4MotionTowardObstacle) {
     sample.gamepad.leftY = 100;  // full forward, towards the obstacle
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().ps4_drive_gate, Ps4DriveGate::kProximityHold);
     expect_stopped();
 }
 
@@ -1216,6 +1217,7 @@ TEST_F(RuntimeRemoteTest, FreshScanAllowsPs4MotionAwayFromObstacle) {
     sample.gamepad.leftY = -100;  // reversing away from the obstacle
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().ps4_drive_gate, Ps4DriveGate::kAvailable);
     EXPECT_LT(motors.get_commanded_duty(0), 0);
 }
 
@@ -1226,6 +1228,7 @@ TEST_F(RuntimeRemoteTest, MissingScanBlocksPs4ManualMotion) {
     sample.gamepad.leftY = 100;
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().ps4_drive_gate, Ps4DriveGate::kScanMissing);
     expect_stopped();
 }
 
@@ -1233,6 +1236,7 @@ TEST_F(RuntimeRemoteTest, StaleScanBlocksPs4ManualMotion) {
     select_ps4();
     proximity::Scan stale{};
     stale.at_us = 1000;
+    stale.observed_rays = proximity::Scan::kMaxPoints;
     stale.seq = 8;
     scan = &stale;
     sample.gamepad_live = true;
@@ -1240,6 +1244,7 @@ TEST_F(RuntimeRemoteTest, StaleScanBlocksPs4ManualMotion) {
     sample.gamepad.leftY = 100;
     cycle(570);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().ps4_drive_gate, Ps4DriveGate::kScanStale);
     expect_stopped();
 }
 
@@ -1253,6 +1258,7 @@ TEST_F(RuntimeRemoteTest, InvalidScanBlocksPs4ManualMotion) {
     sample.gamepad.leftY = 100;
     cycle(160);
     EXPECT_EQ(runtime.snapshot().remote.selected_source, ControlSource::Ps4);
+    EXPECT_EQ(runtime.snapshot().ps4_drive_gate, Ps4DriveGate::kScanInvalid);
     expect_stopped();
 }
 
@@ -1339,6 +1345,7 @@ TEST_F(RuntimeRemoteTest, Ps4SourceNeedsNeutralInputAfterConnectionLoss) {
     sample.gamepad_live = true;
     sample.gamepad_connected = true;
     cycle(140);  // Reconnection with the stick held does not resume motion.
+    EXPECT_EQ(runtime.snapshot().ps4_drive_gate, Ps4DriveGate::kAwaitingNeutral);
     expect_stopped();
 
     sample.gamepad.leftY = 0;

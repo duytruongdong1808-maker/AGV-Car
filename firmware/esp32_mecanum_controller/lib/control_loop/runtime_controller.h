@@ -221,6 +221,7 @@ private:
                               !force_stop && !ps4_recovery_pending_ &&
                               !ps4_source_recovery_pending_ &&
                               !remote_.status().auto_locked;
+        latest_.ps4_drive_gate = describe_ps4_gate(input.proximity, force_stop, scan_fresh);
         control_.set_agent_connected(ps4_live || remote_.status().motion_enabled);
         if (remote_.status().motion_enabled) {
             latest_.teleop.twist = remote_.output();
@@ -234,11 +235,34 @@ private:
                 proximity_guard_holds(input.proximity, now_us, now_ms,
                                       latest_.teleop.twist)) {
                 latest_.teleop = {};
+                latest_.ps4_drive_gate = Ps4DriveGate::kProximityHold;
             }
             control_.on_command(latest_.teleop.twist, sample.gamepad_packet_us);
         }
         suppress_conveyor_ = force_stop || ps4_recovery_pending_ ||
                              remote_.status().auto_locked;
+    }
+
+    Ps4DriveGate describe_ps4_gate(const proximity::Scan* scan, bool force_stop,
+                                   bool scan_fresh) const {
+        const auto& remote = remote_.status();
+        if (remote.auto_locked) return Ps4DriveGate::kAutoLocked;
+        if (remote.selected_source != ControlSource::Ps4) return Ps4DriveGate::kRvizSelected;
+        if (!outputs_safe() || !calibration_ready_) return Ps4DriveGate::kHardwareInterlock;
+        if (!health_.ps4_connected) {
+            return last_hw_.ps4_receiver_ready ? Ps4DriveGate::kPacketNotFresh
+                                               : Ps4DriveGate::kReceiverUnavailable;
+        }
+        if (force_stop) return Ps4DriveGate::kStopRequested;
+        if (ps4_recovery_pending_ || ps4_source_recovery_pending_) {
+            return Ps4DriveGate::kAwaitingNeutral;
+        }
+        if (!scan_fresh) {
+            if (scan == nullptr || scan->seq == 0) return Ps4DriveGate::kScanMissing;
+            if (scan->observed_rays == 0 && scan->count == 0) return Ps4DriveGate::kScanInvalid;
+            return Ps4DriveGate::kScanStale;
+        }
+        return Ps4DriveGate::kAvailable;
     }
 
     bool proximity_scan_fresh(const proximity::Scan* scan, uint32_t now_us,
@@ -469,6 +493,14 @@ private:
         const bool active = std::fabs(command.vx) > 1e-4f ||
             std::fabs(command.vy) > 1e-4f || std::fabs(command.wz) > 1e-4f;
         latest_.remote = remote_.status();
+        if (latest_.remote.selected_source == ControlSource::Ps4) {
+            if (!outputs_safe() || !calibration_ready_) {
+                latest_.ps4_drive_gate = Ps4DriveGate::kHardwareInterlock;
+            } else if (!health_.ps4_connected) {
+                latest_.ps4_drive_gate = last_hw_.ps4_receiver_ready
+                    ? Ps4DriveGate::kPacketNotFresh : Ps4DriveGate::kReceiverUnavailable;
+            }
+        }
         health_.remote_enabled = latest_.remote.motion_enabled;
         latest_.state = state_machine_.update(diagnostic_, calibration_ready_,
             health_, active && latest_.stop_reason == StopReason::kNone);

@@ -136,6 +136,9 @@ class NavSupervisor(Node):
                 cancel_callback=self._cancel_goal,
             )
             self._velocity = self.create_publisher(GuardedVelocity, '/robot/nav2/cmd_vel_limited', 1)
+            self._admission_diagnostic = self.create_publisher(
+                String, '/robot/navigation/admission_diagnostic', 10,
+            )
             self.create_subscription(
                 Twist, '/cmd_vel_smoothed', self._on_velocity_with_info, 1,
             )
@@ -379,6 +382,7 @@ class NavSupervisor(Node):
                 return True, 'collision_sample_missing', None
             detail = f'instance={sample.instance!r} stop_epoch={sample.stop_epoch}'
             age_ns = now_ns - sample.steady_ns
+            detail += f' age_ms={age_ns / 1_000_000:.1f}'
             if age_ns < 0 or age_ns > 250_000_000:
                 return True, 'collision_sample_stale', detail
             if not sample.clear:
@@ -446,6 +450,9 @@ class NavSupervisor(Node):
             error_code = getattr(result, 'error_code', None)
             if error_code is not None:
                 fields.append(f'error_code={error_code}')
+            error_msg = getattr(result, 'error_msg', '')
+            if error_msg:
+                fields.append(f'nav2_error_msg={error_msg!r}')
             if reason:
                 fields.append(f'reason={reason}')
             if detail:
@@ -562,28 +569,44 @@ class NavSupervisor(Node):
         return response
 
     def _admit_goal(self, request) -> GoalResponse:
-        if self._goal is not None:
-            self._warn('Navigation goal rejected: another goal is active')
-            return GoalResponse.REJECT
-        if self._link_fault:
-            self._warn('Navigation goal rejected: drive link fault is active')
-            return GoalResponse.REJECT
-        if self._collision_blocked:
+        stamp = request.pose.header.stamp
+
+        def reject(reason: str, detail: str = '') -> GoalResponse:
+            goal_stamp = f'{stamp.sec}.{stamp.nanosec:09d}'
             self._warn(
-                'Navigation goal rejected: collision authority is missing, blocked, or stale')
+                'Navigation goal rejected: '
+                f'stage=supervisor_admission reason={reason} '
+                f'goal_stamp={goal_stamp} detail={detail!r}'
+            )
+            try:
+                self._admission_diagnostic.publish(String(data=json.dumps({
+                    'goal_stamp': goal_stamp, 'reason': reason, 'detail': detail[:256],
+                })))
+            except Exception:
+                pass  # A diagnostic publisher cannot affect the admission decision.
             return GoalResponse.REJECT
+
+        if self._goal is not None:
+            return reject('goal_already_active')
+        if self._link_fault:
+            return reject('drive_link_fault')
+        if self._collision_blocked:
+            _, reason, detail = self._collision_state()
+            return reject(reason or 'collision_authority_changed', detail or '')
         if time.monotonic() >= self._present_until:
-            self._warn('Navigation goal rejected: operator lease expired')
-            return GoalResponse.REJECT
-        if self._fence.path.exists() or getattr(self, '_handoff_pending', False):
-            self._warn('Navigation goal rejected: goal fence or smoother handoff is unresolved')
-            return GoalResponse.REJECT
+            return reject('operator_lease_expired')
+        fence_present = self._fence.path.exists()
+        smoother_pending = getattr(self, '_handoff_pending', False)
+        if fence_present or smoother_pending:
+            return reject(
+                'goal_fence_present' if fence_present else 'smoother_handoff_pending',
+                f'fence={self._fence.path} smoother_pending={smoother_pending} '
+                f'smoother_writer_known={getattr(self, "_handoff_writer", None) is not None}',
+            )
         if request.pose.header.frame_id != 'map':
-            self._warn('Navigation goal rejected: goal frame is not map')
-            return GoalResponse.REJECT
+            return reject('invalid_goal_frame')
         if request.behavior_tree:
-            self._warn('Navigation goal rejected: custom behavior tree is not allowed')
-            return GoalResponse.REJECT
+            return reject('custom_tree_not_allowed')
         position = request.pose.pose.position
         orientation = request.pose.pose.orientation
         if (
@@ -594,13 +617,10 @@ class NavSupervisor(Node):
             or max(abs(position.z), abs(orientation.x), abs(orientation.y)) > 1e-6
             or not math.isclose(math.hypot(orientation.z, orientation.w), 1.0, abs_tol=1e-6)
         ):
-            self._warn('Navigation goal rejected: invalid planar pose')
-            return GoalResponse.REJECT
+            return reject('invalid_planar_pose')
         missing = self._navigation_missing(require_auto_locked=True)
         if missing:
-            self._warn(
-                'Navigation goal rejected: ' + ', '.join(missing))
-            return GoalResponse.REJECT
+            return reject('navigation_not_ready', ', '.join(missing))
         return GoalResponse.ACCEPT
 
     def _accept_goal(self, handle) -> None:

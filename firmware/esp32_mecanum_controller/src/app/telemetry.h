@@ -8,7 +8,34 @@
 #include "teleop/ps4_mapper.h"
 #include "teleop/remote_lease.h"
 
+// Observed PS4 drive gate, not a command or a permission token.
+enum class Ps4DriveGate : uint8_t {
+    kUnknown, kRvizSelected, kAutoLocked, kHardwareInterlock, kReceiverUnavailable,
+    kPacketNotFresh, kStopRequested, kAwaitingNeutral, kScanMissing, kScanInvalid,
+    kScanStale, kProximityHold, kAvailable
+};
+
+inline const char* ps4_drive_gate_name(Ps4DriveGate gate) {
+    switch (gate) {
+        case Ps4DriveGate::kRvizSelected: return "rviz-selected";
+        case Ps4DriveGate::kAutoLocked: return "rviz-auto-locked";
+        case Ps4DriveGate::kHardwareInterlock: return "hardware-interlock";
+        case Ps4DriveGate::kReceiverUnavailable: return "receiver-unavailable";
+        case Ps4DriveGate::kPacketNotFresh: return "packet-not-fresh";
+        case Ps4DriveGate::kStopRequested: return "stop-requested";
+        case Ps4DriveGate::kAwaitingNeutral: return "awaiting-neutral-packet";
+        case Ps4DriveGate::kScanMissing: return "scan-missing";
+        case Ps4DriveGate::kScanInvalid: return "scan-invalid";
+        case Ps4DriveGate::kScanStale: return "scan-stale";
+        case Ps4DriveGate::kProximityHold: return "proximity-hold";
+        case Ps4DriveGate::kAvailable: return "available";
+        case Ps4DriveGate::kUnknown: return "unknown";
+    }
+    return "unknown";
+}
+
 struct TelemetrySnapshot {
+    Ps4DriveGate ps4_drive_gate = Ps4DriveGate::kUnknown;
     uint32_t captured_at_us = 0;
     uint32_t control_cycle_us = 0;
     uint32_t control_max_cycle_us = 0;
@@ -58,6 +85,7 @@ inline TelemetrySnapshot telemetry_snapshot_for_read(TelemetrySnapshot snapshot,
                                                       uint32_t now_us) {
     snapshot.stale = now_us - snapshot.captured_at_us >= 250000u;
     if (snapshot.stale) {
+        snapshot.ps4_drive_gate = Ps4DriveGate::kUnknown;
         snapshot.heartbeat_alive = false;
         snapshot.control_deadline_ok = false;
         if (snapshot.state != RuntimeState::kDiagnostic &&

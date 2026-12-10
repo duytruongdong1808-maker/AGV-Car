@@ -547,7 +547,12 @@ void OperatorPanel::onStart()
   const auto generation = ++start_generation_;
   QTimer::singleShot(6000, this, [this, generation]() {
     if (generation == start_generation_ && start_.busy()) {
-      abortStart(QStringLiteral("Start timed out. Select a new goal to try again."));
+      const auto reason = !current_armed_ && current_mode_ == QStringLiteral("robot")
+        ? QStringLiteral("Start timed out waiting for firmware ARM.")
+        : !current_auto_lock_
+        ? QStringLiteral("Start timed out waiting for firmware Auto lock.")
+        : QStringLiteral("Start timed out waiting for the Navigation reply.");
+      abortStart(QStringLiteral("%1 See the ROS log, then select a new goal.").arg(reason));
     }
   });
   advanceStart();
@@ -717,9 +722,32 @@ void OperatorPanel::updateState(const QString & json)
     ? (health.value(QStringLiteral("ros")).toBool()
       ? QStringLiteral("ROS ready") : QStringLiteral("ROS not ready"))
     : QStringLiteral("ROS Unavailable");
-  const auto status_text = QStringLiteral(
+  auto status_text = QStringLiteral(
     "Link %1 · %2 · Battery %3 · LiDAR %4\nSafety %5 · Mission %6 · %7")
     .arg(connection, armed, battery, lidar, safety, mission_label, ros);
+  if (current_mode_ == QStringLiteral("robot") && !offline_preview) {
+    const auto ps4_connected = control_source.value(QStringLiteral("ps4_connected"));
+    const auto ps4 = ps4_connected.isBool()
+      ? (ps4_connected.toBool() ? QStringLiteral("connected") : QStringLiteral("not connected"))
+      : QStringLiteral("unknown");
+    const auto gate = hardware_status.value(QStringLiteral("ps4_drive_gate")).toString();
+    const auto snapshot_stale = hardware_status.value(QStringLiteral("control")).toObject()
+      .value(QStringLiteral("snapshot_stale"));
+    const auto age_s = state.value(QStringLiteral("hardware_status")).toObject()
+      .value(QStringLiteral("age_s"));
+    status_text += QStringLiteral("\nSource %1 · PS4 %2").arg(current_control_source_, ps4);
+    if (!gate.isEmpty() && snapshot_stale.isBool() && !snapshot_stale.toBool() &&
+      age_s.isDouble() && age_s.toDouble() < 1.0)
+    {
+      status_text += QStringLiteral(" · %1").arg(gate);
+    }
+  }
+  const auto admission = state.value(QStringLiteral("last_admission_diagnostic")).toObject();
+  auto admission_reason = admission.value(QStringLiteral("reason")).toString();
+  if (!admission_reason.isEmpty()) {
+    status_text += QStringLiteral("\nLast goal rejected before Nav2: %1").arg(
+      admission_reason.replace(QLatin1Char('_'), QLatin1Char(' ')));
+  }
   const auto mission_reason = mission.value(QStringLiteral("reason")).toString();
   state_label_->setText(mission_reason.isEmpty()
     ? status_text

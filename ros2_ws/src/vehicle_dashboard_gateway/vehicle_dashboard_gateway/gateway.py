@@ -368,6 +368,9 @@ class DashboardGateway(Node):
         self._nav2_lifecycle_states: dict[str, bool] = {}
         self._nav2_lifecycle_updated_at: dict[str, float] = {}
         self._navigate = ActionClient(self, NavigateToPose, '/navigate_to_pose')
+        self.create_subscription(
+            String, '/robot/navigation/admission_diagnostic', self._on_admission_diagnostic, 10,
+        )
         self._compute_path_to_pose = (
             ActionClient(self, ComputePathToPose, '/compute_path_to_pose')
             if self._explore_return_home_on_complete else None
@@ -539,12 +542,13 @@ class DashboardGateway(Node):
         return response
 
     def _on_operator_release(self, request, response):
-        if self._begin_operator_release(request.client_id, request.lease_id) is None:
+        release = self._begin_operator_release(request.client_id, request.lease_id)
+        if release is None:
             response.accepted = False
             response.reason = 'operator lease is missing, expired, replaced, or already releasing'
             return response
         response.accepted = True
-        response.reason = 'handoff started; control remains blocked until stop, cancel, and disarm settle'
+        response.reason = 'Releasing RViz control; firmware source will not change'
         return response
 
     def _on_operator_command(self, request, response):
@@ -566,12 +570,61 @@ class DashboardGateway(Node):
             response.reason = reason
             return response
         request_id = command['requestId']
-        queued.add_done_callback(
-            lambda result: self._publish_operator_reply(request.client_id, request_id, result)
-        )
+
+        def reply(result):
+            if command['type'] in {'drive_arm', 'drive_disarm', 'set_drive_mode',
+                                   'set_control_source', 'navigate_goal'}:
+                try:
+                    error = result.result().get('error')
+                except Exception as exc:
+                    error = str(exc)
+                self._log_operator_motion_event(
+                    f"{command['type']}_reply", request_id, error or 'accepted',
+                )
+            self._publish_operator_reply(request.client_id, request_id, result)
+
+        queued.add_done_callback(reply)
         response.accepted = True
         response.reason = ''
         return response
+
+    def _on_admission_diagnostic(self, message: String) -> None:
+        # Display-only. An unrelated or late action cannot label the active attempt.
+        if len(message.data) > 2048:
+            return
+        try:
+            diagnostic = json.loads(message.data)
+        except (ValueError, RecursionError):
+            return
+        if not isinstance(diagnostic, dict) or any(
+            not isinstance(diagnostic.get(key), str) for key in ('goal_stamp', 'reason', 'detail')
+        ):
+            return
+        with self._lock:
+            attempt = self._current_nav_attempt
+            if attempt is None or diagnostic['goal_stamp'] != attempt.get('goal_stamp'):
+                return
+            self._last_admission_diagnostic = {
+                'request_id': attempt['request_id'],
+                'reason': diagnostic['reason'][:96],
+                'detail': diagnostic['detail'][:256],
+            }
+
+    def _log_operator_motion_event(
+        self, stage: str, request_id: str, detail: str = '',
+    ) -> None:
+        try:
+            drive = self._drive_state.message(time.monotonic())['payload'] or {}
+            snapshot = ' '.join(f'{key}={drive.get(key)!r}' for key in (
+                'linked', 'control_source', 'armed', 'motion_enabled', 'auto_locked',
+                'ps4_receiver_ready', 'ps4_connected', 'ps4_active', 'stop_reason',
+            ))
+            self.get_logger().info(
+                f'operator_motion stage={stage} request_id={request_id!r} '
+                f'{snapshot} detail={detail!r}',
+            )
+        except Exception:
+            pass  # Observability must not alter operator command handling.
 
     def _publish_operator_reply(self, client_id: str, request_id: str, future) -> None:
         try:
@@ -1225,6 +1278,9 @@ class DashboardGateway(Node):
                     ),
                 },
                 'navigation': self._navigation.snapshot(),
+                'last_admission_diagnostic': copy.deepcopy(
+                    getattr(self, '_last_admission_diagnostic', None),
+                ),
                 'mission': self._mission.snapshot(),
                 'exploration': self._exploration.snapshot(
                     can_start=self._exploration.can_start,
@@ -1529,6 +1585,8 @@ class DashboardGateway(Node):
                 f"steady_ns={event['steady_ns']}",
                 f"request_id={event['request_id']!r}",
             ]
+            if attempt.get('goal_stamp'):
+                fields.append(f"goal_stamp={attempt['goal_stamp']}")
             goal_uuid = attempt.get('goal_uuid')
             if goal_uuid:
                 fields.append(f'goal_uuid={goal_uuid}')
@@ -1721,6 +1779,9 @@ class DashboardGateway(Node):
             self._change_drive_mode(command['mode'])
             return {}
         if kind == '_operator_release':
+            self._log_operator_motion_event(
+                'release_begin', command['requestId'], 'source unchanged',
+            )
             self._record_nav_diagnostic(
                 'operator_release', stop_command=kind,
                 stop_command_id=command.get('requestId'),
@@ -1811,6 +1872,7 @@ class DashboardGateway(Node):
         if kind == 'set_initial_pose':
             return self._set_initial_pose(command)
         if kind in {'drive_arm', 'drive_disarm'}:
+            self._log_operator_motion_event(kind, command['requestId'])
             if self._mode != 'robot':
                 return {'error': 'drive control is available on the real robot'}
             if kind == 'drive_disarm':
@@ -4507,6 +4569,7 @@ class DashboardGateway(Node):
             error = self._navigation.begin_goal(command['requestId'])
             if error is None:
                 self._current_nav_attempt = attempt
+                self._last_admission_diagnostic = None
         if error is not None:
             if mission is not None:
                 mission.goal_failed(error)
@@ -4515,6 +4578,12 @@ class DashboardGateway(Node):
         goal.pose = PoseStamped()
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.get_clock().now().to_msg()
+        stamp = goal.pose.header.stamp
+        with self._lock:
+            attempt['goal_stamp'] = f'{stamp.sec}.{stamp.nanosec:09d}'
+        self._log_operator_motion_event(
+            'goal_dispatch', attempt['request_id'], f"goal_stamp={attempt['goal_stamp']}",
+        )
         goal.pose.pose.position.x = command['x']
         goal.pose.pose.position.y = command['y']
         half_yaw = command['yaw'] * 0.5
@@ -4616,7 +4685,12 @@ class DashboardGateway(Node):
         if not handle.accepted:
             with self._lock:
                 response = self._navigation.goal_response(False)
-            rejection = 'Nav2 rejected the navigation goal'
+                diagnostic = getattr(self, '_last_admission_diagnostic', None)
+            rejection = 'Navigation admission rejected; see nav_supervisor in the ROS log'
+            if diagnostic and attempt and diagnostic['request_id'] == attempt['request_id']:
+                rejection = f"Navigation admission rejected: {diagnostic['reason']}"
+            if isinstance(response, dict) and response.get('error'):
+                response['error'] = rejection
             if mission is not None:
                 if resuming or interrupted:
                     mission.goal_failed(rejection)
@@ -4803,6 +4877,9 @@ class DashboardGateway(Node):
                 )
                 self._cancel_managed_return_home()
         detail = f'status={status} state={state} error_code={error_code!r}'
+        error_msg = getattr(getattr(result, 'result', None), 'error_msg', '')
+        if error_msg:
+            detail += f' nav2_error_msg={error_msg!r}'
         if error is not None:
             detail += f' result_error={error!r}'
         if attempt is not None:

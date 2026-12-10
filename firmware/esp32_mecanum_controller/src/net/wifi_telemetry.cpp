@@ -203,6 +203,8 @@ void WifiTelemetryServer::handle_status() {
     body += F(",\"snapshot_stale\":");
     body += snapshot_.stale ? F("true") : F("false");
     body += '}';
+    body += F(",\"ps4_drive_gate\":");
+    append_json_string(body, ps4_drive_gate_name(snapshot_.ps4_drive_gate));
     body += F(",\"encoder_start_assist\":{\"state\":");
     append_json_string(body,
                        encoder_start_assist_state_name(snapshot_.encoder_start_assist_state));

@@ -156,6 +156,8 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(" | PS4_STATUS=0x");
     if (snapshot.ps4_status_byte < 0x10) out_.print("0");
     out_.print(snapshot.ps4_status_byte, HEX);
+    out_.print(" | PS4_DRIVE_GATE=");
+    out_.print(ps4_drive_gate_name(snapshot.ps4_drive_gate));
     out_.print(" | HEARTBEAT=");
     out_.print(status_name(snapshot.heartbeat_alive));
     out_.print(" | CONTROL_WDT=");

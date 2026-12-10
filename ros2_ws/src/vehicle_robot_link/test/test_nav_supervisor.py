@@ -380,3 +380,34 @@ def test_disarmed_drive_callback_requires_matching_bridge_evidence(lane):
     reply(node._fault_id, time.monotonic_ns() + 100000000)
     assert not node._link_fault
     assert lane.goal.cancel
+
+
+def test_rejected_goal_logs_persistent_fence_and_smoother_wait_separately(lane):
+    """Two independent barriers must not collapse into one operator message."""
+    from rclpy.action import GoalResponse
+
+    node = lane.node
+    node._goal = None
+    node._handoff_pending = False
+    assert node._admit_goal(lane.request) == GoalResponse.REJECT
+    assert 'reason=goal_fence_present' in lane.warnings[-1]
+    assert 'smoother_pending=False' in lane.warnings[-1]
+    node._fence.release()
+    node._handoff_pending = True
+    assert node._admit_goal(lane.request) == GoalResponse.REJECT
+    assert 'reason=smoother_handoff_pending' in lane.warnings[-1]
+
+
+def test_rejected_goal_logs_collision_reason_and_goal_stamp(lane):
+    """Keep rejection attributable even when the action never returns a handle."""
+    from rclpy.action import GoalResponse
+
+    lane.node._goal = None
+    lane.node._collision_blocked = True
+    lane.node._collision_state = lambda: (True, 'collision_sample_stale', 'age_ms=300.0')
+    lane.request.pose.header.stamp.sec = 42
+    lane.request.pose.header.stamp.nanosec = 123
+    assert lane.node._admit_goal(lane.request) == GoalResponse.REJECT
+    assert 'reason=collision_sample_stale' in lane.warnings[-1]
+    assert 'goal_stamp=42.000000123' in lane.warnings[-1]
+    assert 'age_ms=300.0' in lane.warnings[-1]
