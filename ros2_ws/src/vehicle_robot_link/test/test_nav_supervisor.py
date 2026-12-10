@@ -190,6 +190,68 @@ def test_terminal_goal_holds_fence_until_ordered_fresh_smoother_zero(lane):
     assert not lane.node._fence.path.exists()
 
 
+
+def test_terminal_handoff_recovers_with_fresh_zero_from_replacement(lane):
+    """Rebind only after terminal Nav2 and an observed sole replacement."""
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import Twist
+    from nav2_msgs.action import NavigateToPose
+
+    lane.sent[0][1].set_result(lane.handle)
+    lane.result.set_result(SimpleNamespace(
+        status=GoalStatus.STATUS_ABORTED, result=NavigateToPose.Result(),
+    ))
+    node = lane.node
+    new_writer = b'replacement-writer'
+    peers = [
+        SimpleNamespace(node_name='velocity_smoother', endpoint_gid=b'smoother-writer'),
+        SimpleNamespace(node_name='velocity_smoother', endpoint_gid=new_writer),
+    ]
+    node.get_publishers_info_by_topic = lambda _: peers
+
+    def sample(velocity, writer, stamp=None):
+        node._on_velocity(velocity, {
+            'publisher_gid': writer,
+            'source_timestamp': time.time_ns() if stamp is None else stamp,
+        })
+        assert lane.commands[-1].linear.x == 0.0
+
+    sample(Twist(), new_writer)
+    assert node._handoff_pending and node._fence.path.exists()
+    peers.pop(0)
+    sample(Twist(), new_writer)
+    assert node._handoff_pending and node._fence.path.exists()
+    sample(Twist(), b'smoother-writer')
+    sample(Twist(), new_writer, node._handoff_barrier_ns - 1)
+    sample(lane.velocity, new_writer)
+    assert node._handoff_pending and node._fence.path.exists()
+
+    sample(Twist(), new_writer)
+    assert not node._handoff_pending
+    assert not node._fence.path.exists()
+    assert len(lane.sent) == 1  # Cannot resubmit the old goal.
+
+def test_replacement_zero_cannot_release_unconfirmed_backend_fence(lane):
+    from geometry_msgs.msg import Twist
+
+    lane.sent[0][1].set_result(lane.handle)
+    lane.result.set_exception(RuntimeError('lost backend result'))
+    node = lane.node
+    assert node._handoff_pending and node._fence.path.exists()
+
+    new_writer = b'replacement-writer'
+    node.get_publishers_info_by_topic = lambda _: [
+        SimpleNamespace(node_name='velocity_smoother', endpoint_gid=new_writer),
+    ]
+    for _ in range(2):
+        node._on_velocity(Twist(), {
+            'publisher_gid': new_writer, 'source_timestamp': time.time_ns(),
+        })
+    assert node._handoff_pending and node._fence.path.exists()
+    assert node._handoff_writer == b'smoother-writer'
+    assert len(lane.sent) == 1
+
+
 def test_fault_recovery_never_resends_goal(lane):
     """Loss of collision authority cancels the outstanding goal permanently."""
     lane.sent[0][1].set_result(lane.handle)

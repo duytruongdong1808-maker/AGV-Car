@@ -9,13 +9,22 @@ root="${CI_LOG_DIR:-$(mktemp -d /tmp/agv-sensor-faults.XXXXXX)}"
 echo "Sensor acceptance logs: $root"
 original_pythonpath="${PYTHONPATH:-}"
 failed=0
-for mode in drop tf-skew; do
+modes=(drop tf-skew)
+if (( $# > 0 )); then
+  if (( $# != 1 )) || [[ "$1" != tf-delay ]]; then
+    echo "Usage: $0 [tf-delay]" >&2
+    exit 2
+  fi
+  modes=("$1")
+fi
+for mode in "${modes[@]}"; do
   export GZ_PARTITION="agv_minimal_nav_${mode}_$$_${RANDOM}"
   export CI_LOG_DIR="$root/$mode" ROS_HOME="$root/$mode/ros-home"
   mkdir -p "$ROS_HOME"
   export PYTHONPATH="$original_pythonpath"
   prepare_environment
   # Scope the publisher remap to the isolated ros2 launch process only.
+  export AGV_SENSOR_FAULT_CASE="$mode"
   export PYTHONPATH="$script_dir/fixtures/sensor_fault_overlay:${PYTHONPATH:-}"
   install_cleanup_traps
   start_stack "sensor-$mode" vehicle_bringup bringup.launch.py \

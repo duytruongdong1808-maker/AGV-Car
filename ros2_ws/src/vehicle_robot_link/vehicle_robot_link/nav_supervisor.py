@@ -788,12 +788,23 @@ class NavSupervisor(Node):
                 message_info.get('publisher_gid') if isinstance(message_info, dict)
                 else getattr(message_info, 'publisher_gid', None)
             )
-            if (is_zero and self._handoff_writer is not None
-                    and actual_writer == writer == self._handoff_writer
-                    and type(source_ns) is int
-                    and self._handoff_barrier_ns <= source_ns <= time.time_ns()):
+            wall_ns = time.time_ns()
+            verified_zero = (
+                is_zero and writer is not None and actual_writer == writer
+                and type(source_ns) is int
+                and self._handoff_barrier_ns <= source_ns <= wall_ns
+            )
+            terminal = getattr(self, '_terminal_fence_pending', False)
+            if verified_zero and writer != self._handoff_writer:
+                # The previous backend goal must be definitively terminal.
+                # Observe the sole replacement, then require another zero that
+                # was published after this new barrier before releasing the fence.
+                if terminal and self._fence.owned and wall_ns - source_ns <= 1_000_000_000:
+                    self._handoff_writer = writer
+                    self._handoff_barrier_ns = wall_ns
+            elif verified_zero:
                 self._handoff_pending = False
-                if getattr(self, '_terminal_fence_pending', False):
+                if terminal:
                     self._fence.release()
                     self._terminal_fence_pending = False
             self._publish_velocity(Twist())
