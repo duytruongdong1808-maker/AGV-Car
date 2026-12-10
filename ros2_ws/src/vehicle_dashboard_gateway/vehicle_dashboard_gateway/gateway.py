@@ -34,7 +34,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import JointState, LaserScan
-from slam_toolbox.srv import DeserializePoseGraph, SaveMap, SerializePoseGraph
+from slam_toolbox.srv import DeserializePoseGraph, Reset, SaveMap, SerializePoseGraph
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
@@ -435,6 +435,10 @@ class DashboardGateway(Node):
         self._slam_graph_edges: list[dict[str, float]] | None = None
         self._slam_graph_updated_at = -math.inf
         self._map_base_stamp_ns = 0
+        self._working_home: dict[str, float] | None = None
+        self._working_reset: dict[str, Any] | None = None
+        self._working_reset_uncertain = False
+        self._working_reset_client = self.create_client(Reset, '/slam_toolbox/reset')
         self._save_map_client = self.create_client(SaveMap, '/slam_toolbox/save_map')
         self._serialize_map_client = self.create_client(
             SerializePoseGraph, '/slam_toolbox/serialize_map'
@@ -514,6 +518,7 @@ class DashboardGateway(Node):
         if getattr(self, '_terminal_obstacle_stop', False) and command['type'] not in {
             'set_drive_mode', 'drive_arm', 'drive_disarm', 'lidar_motor',
             'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal',
+            'save_map', 'preview_map', 'remove_working_map', 'set_home', 'stage_home',
         }:
             return False, 'command is not supported by the live Nav Goal profile', None
         if not self._operator_sessions.renew(client_id, lease_id):
@@ -1464,6 +1469,8 @@ class DashboardGateway(Node):
         if getattr(self, '_map_extend_pending', None) is not None:
             self._supervise_map_extend(time.monotonic())
         self._supervise_control_source_switch()
+        if getattr(self, '_working_reset', None) is not None:
+            self._poll_working_reset(time.monotonic())
 
         with self._lock:
             freshness = dict(self._last_seen)
@@ -1561,6 +1568,12 @@ class DashboardGateway(Node):
             )
             if drive is not None and drive.get('control_source') == 'ps4':
                 return {'error': 'PS4 is the selected motion source'}
+        if (getattr(self, '_working_reset_uncertain', False)
+                or getattr(self, '_working_reset', None) is not None) and kind in {
+            'drive_arm', 'navigate_goal', 'set_drive_mode', 'teleop_heartbeat',
+            'save_map', 'preview_map', 'stage_home', 'set_home',
+        }:
+            return {'error': 'Wait for a fresh working map or retry Remove map'}
         runtime_error = self._runtime_mode_command_error(kind)
         if runtime_error is not None:
             return {'error': runtime_error}
@@ -1775,7 +1788,20 @@ class DashboardGateway(Node):
             self._lidar_wake.set()
             return None
         if kind == 'save_map':
+            if getattr(self, '_terminal_obstacle_stop', False):
+                with self._lock:
+                    if (not self._map['data']
+                            or time.monotonic() - self._last_seen.get('map', -math.inf)
+                            >= EXPLORATION_MAP_MAX_AGE):
+                        return {'error': 'Wait for a fresh working SLAM map before saving'}
             return self._save_map(completion)
+        if kind == 'remove_working_map':
+            return self._remove_working_map(completion)
+        if kind == 'stage_home' or (
+            kind == 'set_home'
+            and (self._mode == 'simulation' or getattr(self, '_terminal_obstacle_stop', False))
+        ):
+            return self._working_home_pose(kind)
         if kind == 'load_map':
             return self._load_saved_map(command['name'], completion)
         if kind == 'preview_map':
@@ -3904,6 +3930,105 @@ class DashboardGateway(Node):
             except Exception:
                 pass
 
+    def _stationary_mapping_error(self, now: float) -> str | None:
+        error = self._map_operation_error(now, required_mode='mapping')
+        if error is not None:
+            return error
+        with self._lock:
+            stationary = self._teleop.gate.is_fresh('odom', now, self._last_seen) and all(
+                abs(self._velocity[axis]) <= 0.01 for axis in ('vx', 'vy', 'wz')
+            )
+        if not stationary:
+            return 'Stop the robot and wait for fresh odometry'
+        if self._mode == 'robot':
+            drive = self._drive_state.message(now)['payload']
+            if drive is None or drive.get('ps4_active', False):
+                return 'Release the PS4 controls first'
+        return None
+
+    def _working_home_pose(self, kind: str) -> dict[str, Any]:
+        now = time.monotonic()
+        error = self._stationary_mapping_error(now)
+        if error is not None:
+            return {'error': error}
+        with self._lock:
+            if (not self._map['data']
+                    or now - self._last_seen.get('map', -math.inf) >= EXPLORATION_MAP_MAX_AGE
+                    or not self._teleop.gate.is_fresh('map_to_base', now, self._last_seen)):
+                return {'error': 'Wait for a fresh working map and robot pose'}
+            if kind == 'set_home':
+                self._working_home = dict(self._pose)
+        home = self._working_home
+        if home is None:
+            return {'error': 'Set Home on the current working map first'}
+        return {'home': dict(home)}
+
+    def _remove_working_map(
+        self, completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        now = time.monotonic()
+        if self._working_reset is not None:
+            return {'error': 'A working map reset is already in progress'}
+        error = self._stationary_mapping_error(now)
+        if error is not None:
+            return {'error': error}
+        if not self._working_reset_client.service_is_ready():
+            return {'error': '/slam_toolbox/reset service is unavailable'}
+        if not completion.set_running_or_notify_cancel():
+            return None
+        with self._lock:
+            graph_receipt = self._slam_graph_receipt
+        self._working_home = None
+        self._working_reset_uncertain = True
+        self._working_reset = {
+            'completion': completion,
+            'deadline': now + 20.0,
+            'graph_receipt': graph_receipt,
+            'confirmed_at': None,
+        }
+        try:
+            self._working_reset['future'] = self._working_reset_client.call_async(
+                Reset.Request(pause_new_measurements=False),
+            )
+        except Exception as exc:
+            self._finish_working_reset(f'SLAM reset could not be sent: {exc}')
+        return None
+
+    def _poll_working_reset(self, now: float) -> None:
+        reset = self._working_reset
+        if reset is None:
+            return
+        if now >= reset['deadline']:
+            self._finish_working_reset('SLAM did not confirm a fresh working map after reset')
+            return
+        if reset['confirmed_at'] is None:
+            future = reset['future']
+            if not future.done():
+                return
+            try:
+                if future.result().result != Reset.Response.RESULT_SUCCESS:
+                    self._finish_working_reset('SLAM Toolbox rejected the reset')
+                    return
+            except Exception as exc:
+                self._finish_working_reset(f'SLAM reset failed: {exc}')
+                return
+            reset['confirmed_at'] = self.get_clock().now().nanoseconds
+        with self._lock:
+            fresh_map = (
+                (self._map_ros_stamp_ns or 0) > reset['confirmed_at']
+                and bool(self._map['data'])
+                and self._slam_graph_receipt > reset['graph_receipt']
+                and self._slam_graph_node_count == 1
+            )
+        if fresh_map:
+            self._finish_working_reset(None)
+
+    def _finish_working_reset(self, error: str | None) -> None:
+        reset = self._working_reset
+        self._working_reset = None
+        self._working_reset_uncertain = error is not None
+        reset['completion'].set_result({'error': error} if error else {})
+
     def _save_map(self, completion: Future[dict[str, Any]]) -> dict[str, Any] | None:
         now = time.monotonic()
         if self._map_save_pending is not None:
@@ -4996,6 +5121,9 @@ class DashboardGateway(Node):
                     'requiresMappingRestart': getattr(self, '_map_extend_lockout', False),
                 },
                 'maps': list(self._map_catalog_cache),
+                'workingHomeSet': getattr(self, '_working_home', None) is not None,
+                'workingResetPending': getattr(self, '_working_reset', None) is not None,
+                'workingResetUncertain': getattr(self, '_working_reset_uncertain', False),
                 'catalogError': self._map_catalog_error,
                 'canLoad': load_error is None,
                 'loadReason': load_error,

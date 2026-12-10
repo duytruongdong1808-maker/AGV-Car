@@ -90,6 +90,11 @@ def _mapping_actions(context):
         else bringup / 'rviz' / 'robot_mapping.rviz'
     )
     actions = [
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(localization / 'launch' / 'map_preview.launch.py')),
+            condition=IfCondition(LaunchConfiguration('gateway')),
+            launch_arguments={'use_sim_time': 'false'}.items(),
+        ),
         ExecuteProcess(
             cmd=[ExecutableInPackage(package='vehicle_lidar', executable='radar'),
                  '--robot-host', host, '--robot-port', value('robot_port')], output='screen',

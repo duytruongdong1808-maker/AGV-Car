@@ -50,9 +50,23 @@ ros2 launch vehicle_bringup robot_mapping.launch.py \
    goal. After removing the obstacle, verify that the wheels stay stopped
    until the next explicit Start.
 
-The waypoint is not persisted and the fixed-path profile does not use
-automatic recovery maneuvers or Return Home. STOP, watchdogs, speed limits,
-LiDAR masking and firmware proximity protection remain active.
+The fixed-path profile ends a blocked goal and requires a new explicit Start.
+STOP, watchdogs, speed limits, LiDAR masking and firmware proximity protection
+remain active.
+
+## Map and Home in RViz
+
+- With control claimed, use **Save map** after a manual mapping run. The gateway
+  writes the map image, YAML and SLAM pose graph under `~/maps`.
+- Select a saved map and click **Preview saved map**. RViz displays it on a
+  separate layer. The live SLAM map remains the source used by Nav2.
+- With the robot stopped and disarmed, **Remove map** asks for confirmation
+  before resetting the working SLAM session. Saved maps stay on disk. Wait for
+  a fresh scan and map before selecting another goal.
+- **Set Home** records the stationary robot pose in the current live map.
+  **Return Home** stages that pose. Press **Start** to follow the supervised
+  Nav2 path. **Cancel home** clears a staged Home or stops an active return.
+  Restarting the gateway or removing the working map clears Home.
 
 ## Verification
 

@@ -15,6 +15,7 @@
 #include "vehicle_rviz_control/operator_panel.hpp"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDateTime>
 #include <QEvent>
 #include <QGroupBox>
@@ -23,6 +24,9 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QMessageBox>
+#include <QSignalBlocker>
+#include <QStringList>
 #include <QLabel>
 #include <QMetaObject>
 #include <QPointer>
@@ -123,6 +127,76 @@ OperatorPanel::OperatorPanel(QWidget * parent)
   drive_layout->addWidget(goal_label_);
   layout->addWidget(drive);
 
+  auto * maps = new QGroupBox(QStringLiteral("Map and Home"), content);
+  map_panel_ = maps;
+  auto * map_layout = new QVBoxLayout(maps);
+  saved_maps_ = new QComboBox(maps);
+  saved_maps_->setPlaceholderText(QStringLiteral("Select map"));
+  map_layout->addWidget(saved_maps_);
+  preview_map_button_ = makeButton(QStringLiteral("Preview saved map"), maps);
+  map_layout->addWidget(preview_map_button_);
+  auto * map_buttons = new QHBoxLayout();
+  save_map_button_ = makeButton(QStringLiteral("Save map"), maps);
+  remove_map_button_ = makeButton(QStringLiteral("Remove map"), maps);
+  map_buttons->addWidget(save_map_button_);
+  map_buttons->addWidget(remove_map_button_);
+  map_layout->addLayout(map_buttons);
+  auto * home_buttons = new QHBoxLayout();
+  set_home_button_ = makeButton(QStringLiteral("Set Home"), maps);
+  return_home_button_ = makeButton(QStringLiteral("Return Home"), maps);
+  home_buttons->addWidget(set_home_button_);
+  home_buttons->addWidget(return_home_button_);
+  map_layout->addLayout(home_buttons);
+  cancel_home_button_ = makeButton(QStringLiteral("Cancel home"), maps);
+  map_layout->addWidget(cancel_home_button_);
+  map_status_ = new QLabel(maps);
+  map_status_->setWordWrap(true);
+  map_layout->addWidget(map_status_);
+  layout->addWidget(maps);
+  map_panel_->hide();
+
+  connect(saved_maps_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+    refreshMapControls();
+  });
+  connect(preview_map_button_, &QPushButton::clicked, this, [this]() {
+    sendCommand(QJsonObject{{"type", "preview_map"}, {"name", saved_maps_->currentText()}});
+  });
+  connect(save_map_button_, &QPushButton::clicked, this, [this]() {
+    sendCommand(QJsonObject{{"type", "save_map"}});
+  });
+  connect(remove_map_button_, &QPushButton::clicked, this, [this]() {
+    if (QMessageBox::question(this, QStringLiteral("Remove working map"),
+      QStringLiteral("Discard the current working map and start a new scan? Saved maps are kept."),
+      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+    {
+      return;
+    }
+    if (!remove_map_button_->isEnabled()) {
+      return;
+    }
+    resetStart();
+    remove_request_id_ = sendCommand(QJsonObject{{"type", "remove_working_map"}});
+    refreshMapControls();
+  });
+  connect(set_home_button_, &QPushButton::clicked, this, [this]() {
+    if (home_goal_) {
+      resetStart();
+    }
+    sendCommand(QJsonObject{{"type", "set_home"}});
+  });
+  connect(return_home_button_, &QPushButton::clicked, this, [this]() {
+    resetStart();
+    home_request_id_ = sendCommand(QJsonObject{{"type", "stage_home"}});
+    refreshMapControls();
+  });
+  connect(cancel_home_button_, &QPushButton::clicked, this, [this]() {
+    if (home_goal_ && (start_.busy() || selected_goal_.isEmpty())) {
+      onStop();
+    } else {
+      resetStart();
+    }
+    refreshMapControls();
+  });
   layout->addStretch(1);
 
   connect(claim_button_, &QPushButton::clicked, this, &OperatorPanel::onClaim);
@@ -175,6 +249,13 @@ void OperatorPanel::onInitialize()
       }
       Q_EMIT guard->stateMessage(QString::fromStdString(message->data));
     });
+  map_manager_subscriber_ = node_->create_subscription<std_msgs::msg::String>(
+    "/robot/operator/map_manager", state_qos,
+    [guard](const std_msgs::msg::String::ConstSharedPtr message) {
+      if (guard) {
+        Q_EMIT guard->mapManagerMessage(QString::fromStdString(message->data));
+      }
+    });
   nav_goal_candidate_subscriber_ = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
     "/operator/rviz_goal_candidate", rclcpp::QoS(1).reliable(),
     [guard](const geometry_msgs::msg::PoseStamped::ConstSharedPtr message) {
@@ -199,6 +280,8 @@ void OperatorPanel::onInitialize()
       Q_EMIT guard->replyMessage(QString::fromStdString(message->data));
     });
   connect(this, &OperatorPanel::stateMessage, this, &OperatorPanel::updateState,
+    Qt::QueuedConnection);
+  connect(this, &OperatorPanel::mapManagerMessage, this, &OperatorPanel::updateMapManager,
     Qt::QueuedConnection);
   connect(this, &OperatorPanel::replyMessage, this, &OperatorPanel::updateReply,
     Qt::QueuedConnection);
@@ -355,6 +438,13 @@ QString OperatorPanel::sendCommand(QJsonObject command)
         if (!guard) {
           return;
         }
+        if (guard->home_request_id_ == request_id) {
+          guard->home_request_id_.clear();
+        }
+        if (guard->remove_request_id_ == request_id) {
+          guard->remove_request_id_.clear();
+        }
+        guard->refreshMapControls();
         if (guard->start_request_id_ == request_id) {
           guard->abortStart(reason);
         } else if (guard->pending_request_id_ == request_id) {
@@ -395,7 +485,10 @@ bool OperatorPanel::canStart() const
     current_control_source_ == QStringLiteral("rviz") &&
     source_switch_status_ != QStringLiteral("pending"));
   return hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
-         navigation_ready_ && !mission_active_ && source_ready;
+         navigation_ready_ && !mission_active_ && source_ready &&
+         remove_request_id_.isEmpty() &&
+         !map_manager_.value(QStringLiteral("workingResetPending")).toBool() &&
+         !map_manager_.value(QStringLiteral("workingResetUncertain")).toBool();
 }
 
 void OperatorPanel::showGoalPreview()
@@ -435,6 +528,8 @@ void OperatorPanel::resetStart()
   if (node_) {
     candidate_cutoff_ns_ = node_->get_clock()->now().nanoseconds();
   }
+  home_request_id_.clear();
+  home_goal_ = false;
   start_.reset();
   start_seen_armed_ = false;
   start_request_id_.clear();
@@ -652,7 +747,11 @@ void OperatorPanel::updateNavGoalCandidate(const QString & json)
     setStatus(QStringLiteral("RViz Nav Goal must use the map frame."));
     return;
   }
-  if (!node_ || !hasLease() || mission_active_ || start_.busy()) {
+  if (!node_ || !hasLease() || mission_active_ || start_.busy() ||
+    !remove_request_id_.isEmpty() ||
+    map_manager_.value(QStringLiteral("workingResetPending")).toBool() ||
+    map_manager_.value(QStringLiteral("workingResetUncertain")).toBool())
+  {
     return;
   }
   const auto ns = static_cast<qint64>(candidate.value(QStringLiteral("stamp_sec")).toInt()) *
@@ -681,6 +780,8 @@ void OperatorPanel::updateNavGoalCandidate(const QString & json)
   const auto normalized_w = qw / quaternion_norm;
   const auto yaw = std::atan2(
     2.0 * normalized_w * normalized_z, 1.0 - 2.0 * normalized_z * normalized_z);
+  home_goal_ = false;
+  home_request_id_.clear();
   selected_goal_ = QJsonObject{
     {"type", "navigate_goal"}, {"x", x}, {"y", y}, {"yaw", yaw}};
   goal_label_->setText(QStringLiteral("Goal selected (%1, %2) · Waiting for Start")
@@ -704,6 +805,25 @@ void OperatorPanel::updateReply(const QString & json)
   const auto request_id = reply.value(QStringLiteral("requestId")).toString();
   const auto ok = reply.value(QStringLiteral("ok")).toBool();
   const auto result = reply.value(QStringLiteral("result")).toObject();
+  if (request_id == remove_request_id_) {
+    remove_request_id_.clear();
+  }
+  if (request_id == home_request_id_) {
+    home_request_id_.clear();
+    if (ok && hasLease() && !mission_active_ && !start_.busy()) {
+      const auto home = result.value(QStringLiteral("home")).toObject();
+      if (home.value("x").isDouble() && home.value("y").isDouble() && home.value("yaw").isDouble()) {
+        selected_goal_ = QJsonObject{
+          {"type", "navigate_goal"}, {"x", home.value("x")}, {"y", home.value("y")},
+          {"yaw", home.value("yaw")}};
+        home_goal_ = true;
+        showGoalPreview();
+        goal_label_->setText(QStringLiteral("Home selected. Press Start to return."));
+        start_button_->setEnabled(canStart());
+      }
+    }
+  }
+  refreshMapControls();
   if (request_id == start_request_id_) {
     start_request_id_.clear();
     if (!ok) {
@@ -738,6 +858,72 @@ void OperatorPanel::setReadOnly(bool read_only)
   lidar_start_button_->setEnabled(!read_only);
   lidar_stop_button_->setEnabled(!read_only);
   stop_button_->setEnabled(!read_only);
+  refreshMapControls();
+}
+
+void OperatorPanel::updateMapManager(const QString & json)
+{
+  const auto payload = QJsonDocument::fromJson(json.toUtf8()).object()
+    .value(QStringLiteral("payload")).toObject();
+  if (payload.isEmpty()) {
+    return;
+  }
+  map_manager_ = payload;
+  QStringList names;
+  for (const auto & entry : payload.value(QStringLiteral("maps")).toArray()) {
+    const auto name = entry.toObject().value(QStringLiteral("name")).toString();
+    if (!name.isEmpty()) {
+      names.append(name);
+    }
+  }
+  QStringList displayed;
+  for (int i = 0; i < saved_maps_->count(); ++i) {
+    displayed.append(saved_maps_->itemText(i));
+  }
+  if (names != displayed) {
+    const QSignalBlocker blocker(saved_maps_);
+    const auto selected = saved_maps_->currentText();
+    saved_maps_->clear();
+    saved_maps_->addItems(names);
+    saved_maps_->setCurrentIndex(saved_maps_->findText(selected));
+  }
+  const auto reset = payload.value(QStringLiteral("workingResetPending")).toBool();
+  const auto uncertain = payload.value(QStringLiteral("workingResetUncertain")).toBool();
+  if ((reset || uncertain) && !start_.busy() && !selected_goal_.isEmpty()) {
+    resetStart();
+  }
+  const auto preview_message = payload.value(QStringLiteral("previewMessage")).toString();
+  map_status_->setText(reset ? QStringLiteral("Waiting for a fresh SLAM map.") :
+    uncertain ? QStringLiteral("Map reset was not confirmed. Retry Remove map.") :
+    preview_message.isEmpty() ? payload.value(QStringLiteral("catalogError")).toString() :
+    preview_message);
+  map_panel_->show();
+  start_button_->setEnabled(canStart() && !selected_goal_.isEmpty() && !start_.busy());
+  refreshMapControls();
+}
+
+void OperatorPanel::refreshMapControls()
+{
+  const auto mapping = map_manager_.value(QStringLiteral("mode")).toString() ==
+    QStringLiteral("mapping");
+  const auto reset = !remove_request_id_.isEmpty() ||
+    map_manager_.value(QStringLiteral("workingResetPending")).toBool();
+  const auto uncertain = map_manager_.value(QStringLiteral("workingResetUncertain")).toBool();
+  const auto waiting_home = !home_request_id_.isEmpty();
+  const auto idle = hasLease() && !read_only_ && !current_armed_ && !mission_active_ &&
+    !start_.busy() && !reset && !waiting_home;
+  const auto ready = idle && mapping && !uncertain;
+  saved_maps_->setEnabled(ready);
+  preview_map_button_->setEnabled(ready && saved_maps_->currentIndex() >= 0 &&
+    map_manager_.value(QStringLiteral("canPreview")).toBool());
+  save_map_button_->setEnabled(ready);
+  remove_map_button_->setEnabled(idle && mapping);
+  set_home_button_->setEnabled(ready);
+  return_home_button_->setEnabled(ready &&
+    map_manager_.value(QStringLiteral("workingHomeSet")).toBool());
+  cancel_home_button_->setEnabled(hasLease() && !read_only_ &&
+    (waiting_home || (home_goal_ && (start_.busy() || mission_active_ ||
+    !selected_goal_.isEmpty()))));
 }
 
 void OperatorPanel::setStatus(const QString & text)

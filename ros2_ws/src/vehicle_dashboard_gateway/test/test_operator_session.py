@@ -73,7 +73,7 @@ def test_expired_owner_is_revoked_and_requires_safety_completion():
 
 
 def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
-    """A valid lease does not expose old motion or map features on this profile."""
+    """Map commands use the lease while legacy motion commands remain disabled."""
     import ast
     from pathlib import Path
     from types import SimpleNamespace
@@ -92,11 +92,12 @@ def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
         dispatch=sent.append,
     )
     submit = ns['_submit_operator_command']
-    for command in ('return_home', 'set_control_source', 'start_exploration', 'save_map'):
+    for command in ('return_home', 'set_control_source', 'start_exploration', 'load_map'):
         ok, reason, _ = submit(gateway, {'type': command}, 'operator', 'lease')
         assert not ok and 'not supported' in reason
     assert not sent
-    for command in ('navigate_goal', 'soft_stop', 'teleop_heartbeat', 'drive_disarm'):
+    for command in ('navigate_goal', 'soft_stop', 'teleop_heartbeat', 'drive_disarm',
+                    'save_map', 'preview_map', 'remove_working_map', 'set_home', 'stage_home'):
         ok, _, _ = submit(gateway, {'type': command}, 'operator', 'lease')
         assert ok
-    assert len(sent) == 4
+    assert len(sent) == 9

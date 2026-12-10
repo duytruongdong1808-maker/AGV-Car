@@ -60,6 +60,7 @@ def validate_command(message: Any) -> dict[str, Any]:
     if kind in {
         'cancel_navigation', 'cancel_return_home', 'drive_arm', 'drive_disarm',
         'return_home', 'save_map', 'set_home', 'soft_stop',
+        'remove_working_map', 'stage_home',
         'claim_operator', 'release_operator',
         'start_exploration', 'cancel_exploration', 'pause_exploration',
         'resume_exploration',

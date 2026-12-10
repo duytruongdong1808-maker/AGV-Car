@@ -132,3 +132,75 @@ def test_simulation_saves_map_when_slam_services_are_available(gateway):
     assert gateway._save_map_client.response.callback_registered.wait(2)
     gateway._save_map_client.response.set_result(SimpleNamespace(result=1))
     assert 'no map' in completion.result(timeout=2)['error']
+
+
+@pytest.fixture
+def working_map(gateway):
+    import time
+
+    from vehicle_dashboard_gateway.gateway import DashboardGateway
+    from vehicle_dashboard_gateway.safety import RosFreshnessGate
+
+    gateway._working_home = None
+    gateway._working_reset = None
+    gateway._working_reset_uncertain = False
+    gateway._working_reset_client = _Client()
+    gateway._slam_graph_receipt = 8
+    gateway._map = {'data': (0, 100)}
+    gateway._map_ros_stamp_ns = 10
+    gateway._last_seen = dict.fromkeys(('map', 'map_to_base', 'odom'), time.monotonic())
+    gateway._pose = {'x': 1.0, 'y': 2.0, 'yaw': 0.2}
+    gateway._velocity = dict.fromkeys(('vx', 'vy', 'wz'), 0.0)
+    gateway._teleop = SimpleNamespace(gate=RosFreshnessGate())
+    gateway._drive_state = SimpleNamespace(message=lambda _: {'payload': {'ps4_active': False}})
+    gateway._map_operation_error = lambda *_args, **_kwargs: None
+    gateway.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=10))
+    gateway._terminal_obstacle_stop = True
+    for method in (
+        '_stationary_mapping_error', '_working_home_pose', '_remove_working_map',
+        '_poll_working_reset', '_finish_working_reset',
+    ):
+        setattr(gateway, method, getattr(DashboardGateway, method).__get__(gateway))
+    return gateway
+
+
+@pytest.mark.parametrize('mode', ['robot', 'simulation'])
+def test_home_is_recorded_only_while_stationary_and_staging_uses_recorded_pose(working_map, mode):
+    working_map._mode = mode
+    working_map._terminal_obstacle_stop = mode == 'robot'
+    assert 'Set Home' in working_map._handle_command({'type': 'stage_home'}, Future())['error']
+    working_map._velocity['vx'] = 0.1
+    assert 'Stop the robot' in working_map._handle_command({'type': 'set_home'}, Future())['error']
+    working_map._velocity['vx'] = 0.0
+    home = working_map._handle_command({'type': 'set_home'}, Future())['home']
+    working_map._pose['x'] += 3.0
+    assert working_map._handle_command({'type': 'stage_home'}, Future()) == {'home': home}
+
+
+def test_remove_working_map_invalidates_home_and_waits_for_fresh_graph(working_map):
+    from slam_toolbox.srv import Reset
+
+    working_map._handle_command({'type': 'set_home'}, Future())
+    completion = Future()
+    assert working_map._handle_command({'type': 'remove_working_map'}, completion) is None
+    assert working_map._working_home is None
+    assert 'fresh working map' in working_map._handle_command({'type': 'drive_arm'}, Future())['error']
+    working_map._working_reset_client.response.set_result(
+        SimpleNamespace(result=Reset.Response.RESULT_SUCCESS),
+    )
+    working_map._map_ros_stamp_ns = 11
+    working_map._slam_graph_node_count = 1
+    working_map._poll_working_reset(working_map._working_reset['deadline'] - 1)
+    assert not completion.done()
+    working_map._slam_graph_receipt += 1
+    working_map._poll_working_reset(working_map._working_reset['deadline'] - 1)
+    assert completion.result() == {}
+    assert not working_map._working_reset_uncertain
+
+
+def test_unconfirmed_reset_leaves_autonomous_start_blocked(working_map):
+    completion = Future()
+    working_map._handle_command({'type': 'remove_working_map'}, completion)
+    working_map._poll_working_reset(working_map._working_reset['deadline'])
+    assert 'did not confirm' in completion.result()['error']
+    assert 'fresh working map' in working_map._handle_command({'type': 'navigate_goal'}, Future())['error']

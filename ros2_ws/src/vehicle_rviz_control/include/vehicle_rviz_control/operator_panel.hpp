@@ -29,6 +29,7 @@
 #include <vehicle_operator_interfaces/srv/renew_operator.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
+class QComboBox;
 class QLabel;
 class QPushButton;
 class QTimer;
@@ -58,11 +59,13 @@ private Q_SLOTS:
   void onStop();
   void updateState(const QString & json);
   void updateReply(const QString & json);
+  void updateMapManager(const QString & json);
   void updateNavGoalCandidate(const QString & json);
 
 Q_SIGNALS:
   void stateMessage(const QString & json);
   void replyMessage(const QString & json);
+  void mapManagerMessage(const QString & json);
   void navGoalCandidateMessage(const QString & json);
 
 private:
@@ -74,6 +77,7 @@ private:
   bool canStart() const;
   void setReadOnly(bool read_only);
   void setStatus(const QString & text);
+  void refreshMapControls();
   QString nextRequestId();
   bool hasLease() const;
 
@@ -84,6 +88,7 @@ private:
   rclcpp::Client<vehicle_operator_interfaces::srv::OperatorCommand>::SharedPtr command_client_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_subscriber_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr reply_subscriber_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr map_manager_subscriber_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr
     nav_goal_candidate_subscriber_;
 
@@ -98,6 +103,10 @@ private:
   QString pending_request_id_;
   quint64 request_counter_{0};
   QJsonObject selected_goal_;
+  QJsonObject map_manager_;
+  QString home_request_id_;
+  QString remove_request_id_;
+  bool home_goal_{false};
   QString start_request_id_;
   StartSequence start_;
   quint64 start_generation_{0};
@@ -123,6 +132,15 @@ private:
   QPushButton * lidar_start_button_{};
   QPushButton * lidar_stop_button_{};
   QPushButton * stop_button_{};
+  QWidget * map_panel_{};
+  QComboBox * saved_maps_{};
+  QLabel * map_status_{};
+  QPushButton * preview_map_button_{};
+  QPushButton * save_map_button_{};
+  QPushButton * remove_map_button_{};
+  QPushButton * set_home_button_{};
+  QPushButton * return_home_button_{};
+  QPushButton * cancel_home_button_{};
   QTimer * renew_timer_{};
 };
 

@@ -102,9 +102,8 @@ def test_robot_mapping_uses_wall_clock(mapping_module):
     assert nodes
     assert all(node['parameters'][0]['use_sim_time'] is False for node in nodes)
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
-    assert len(includes) == 2
+    assert len(includes) == 3
     assert all(args['use_sim_time'] == 'false' for args in includes)
-    assert includes[1]['use_sim_time'] == 'false'
 
 
 @pytest.mark.parametrize(
@@ -322,10 +321,18 @@ def test_real_launch_declares_no_removed_features():
     src = Path(__file__).resolve().parents[1] / 'launch/robot_mapping.launch.py'
     source = src.read_text()
     forbidden = (
-        'map_preview.launch.py', 'localization.launch.py', 'exploration_nav.xml',
+        'localization.launch.py', 'exploration_nav.xml',
         "'runtime_mode_manager'", "'explore'", "'maps_directory'",
     )
     assert not [value for value in forbidden if value in source]
+
+
+@pytest.mark.parametrize('enabled', ['true', 'false'])
+def test_robot_mapping_gates_saved_map_preview_with_operator_gateway(mapping_module, enabled):
+    context = _context(gateway=enabled)
+    preview, = [args for kind, args in _actions(mapping_module, context)
+                if kind == 'include' and args['source'].endswith('map_preview.launch.py')]
+    assert preview['condition'].evaluate(context) == (enabled == 'true')
 
 
 def test_minimal_drive_has_one_guarded_velocity_path_and_readiness_failure_shuts_down(

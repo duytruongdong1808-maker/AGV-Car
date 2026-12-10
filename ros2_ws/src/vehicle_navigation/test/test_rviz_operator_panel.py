@@ -38,10 +38,10 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertNotIn('Topic: /initialpose', content)
         self.assertIn('Class: vehicle_rviz_control/GuardedNavGoalTool', content)
 
-    def test_real_profiles_have_no_saved_map_tool_or_display(self):
+    def test_real_profiles_display_saved_map_on_separate_topic(self):
         for profile in PROFILES:
             content = profile.read_text(encoding='utf-8')
-            self.assertNotIn('/operator/saved_map', content)
+            self.assertIn('/operator/saved_map', content)
             self.assertNotIn('/operator/map_alignment_pose', content)
             self.assertNotIn('Class: rviz_default_plugins/SetInitialPose', content)
 
@@ -55,13 +55,23 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
 
     def test_panel_exposes_only_live_mapping_and_supervised_motion(self):
         source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
-        for command in ('save_map', 'load_map', 'extend_map', 'return_home',
+        for command in ('load_map', 'extend_map', 'return_home',
                         'start_exploration', 'set_control_source'):
             self.assertNotIn('"' + command + '"', source)
         for command in ('soft_stop', 'lidar_motor', 'drive_arm', 'drive_disarm', 'navigate_goal'):
             self.assertIn('"' + command + '"', source)
         self.assertIn('key_event->key() == Qt::Key_Space', source)
         self.assertNotIn('"teleop_heartbeat"', source)
+
+    def test_map_actions_use_the_operator_panel_and_guarded_goal(self):
+        source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text(
+            encoding='utf-8',
+        )
+        for command in ('save_map', 'preview_map', 'remove_working_map', 'set_home', 'stage_home'):
+            self.assertIn('"' + command + '"', source)
+        self.assertIn('/robot/operator/map_manager', source)
+        self.assertIn('QMessageBox::question', source)
+        self.assertIn('Cancel home', source)
 
     def test_waiting_mission_blocks_start_without_resuming(self):
         source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()

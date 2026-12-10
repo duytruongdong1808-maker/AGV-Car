@@ -61,7 +61,7 @@ def test_real_mapping_navigation_starts_only_live_slam_as_map_to_odom_authority(
         "localization / 'launch' / 'slam.launch.py'",
     ) == 1
     assert "'localization.launch.py'" not in mapping_launch
-    assert "'map_preview.launch.py'" not in mapping_launch
+    assert mapping_launch.count("'map_preview.launch.py'") == 1
     assert "package='nav2_amcl'" not in mapping_launch
     assert "'launch', 'navigation_launch.py'" in navigation_launch
     assert "'launch', 'bringup_launch.py'" not in navigation_launch
