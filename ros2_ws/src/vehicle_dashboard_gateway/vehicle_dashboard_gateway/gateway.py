@@ -519,7 +519,7 @@ class DashboardGateway(Node):
         if not self._operator_sessions.authorize(client_id, lease_id):
             return False, 'operator lease is missing, expired, or replaced', None
         if getattr(self, '_terminal_obstacle_stop', False) and command['type'] not in {
-            'set_drive_mode', 'drive_arm', 'drive_disarm', 'lidar_motor',
+            'set_drive_mode', 'set_control_source', 'drive_arm', 'drive_disarm', 'lidar_motor',
             'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal',
             'save_map', 'preview_map', 'remove_working_map', 'set_home', 'stage_home',
         }:

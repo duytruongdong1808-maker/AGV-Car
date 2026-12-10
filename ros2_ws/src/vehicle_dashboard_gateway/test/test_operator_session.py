@@ -92,7 +92,7 @@ def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
         dispatch=sent.append,
     )
     submit = ns['_submit_operator_command']
-    for command in ('return_home', 'set_control_source', 'start_exploration', 'load_map'):
+    for command in ('return_home', 'start_exploration', 'load_map'):
         ok, reason, _ = submit(gateway, {'type': command}, 'operator', 'lease')
         assert not ok and 'not supported' in reason
     assert not sent
@@ -101,3 +101,13 @@ def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
         ok, _, _ = submit(gateway, {'type': command}, 'operator', 'lease')
         assert ok
     assert len(sent) == 9
+
+    for source in ('ps4', 'rviz'):
+        switch = {'type': 'set_control_source', 'source': source}
+        assert submit(gateway, switch, 'operator', 'lease')[0]
+        assert sent[-1] == switch
+
+    gateway._operator_sessions.authorize = lambda *_: False
+    ok, reason, _ = submit(gateway, switch, 'operator', 'invalid-lease')
+    assert not ok and 'lease' in reason
+    assert len(sent) == 11
