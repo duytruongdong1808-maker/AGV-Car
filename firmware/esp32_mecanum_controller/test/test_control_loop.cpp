@@ -101,6 +101,47 @@ TEST_F(ControlLoopTest, FollowsFreshCommand) {
     }
 }
 
+TEST_F(ControlLoopTest, StartupDutyFloorPreservesZeroWheelsAndRatios) {
+    loop_.on_command({0.10f, 0.10f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000, 0.70f, 0.0f), StopReason::kNone);
+
+    EXPECT_FLOAT_EQ(motors_.get_commanded_duty(0), 0.0f);
+    EXPECT_GT(motors_.get_commanded_duty(1), 0.0f);
+    EXPECT_GT(motors_.get_commanded_duty(2), 0.0f);
+    EXPECT_FLOAT_EQ(motors_.get_commanded_duty(3), 0.0f);
+    EXPECT_NEAR(motors_.get_commanded_duty(1), 0.70f, 1e-6f);
+    EXPECT_FLOAT_EQ(motors_.get_commanded_duty(1), motors_.get_commanded_duty(2));
+}
+
+TEST_F(ControlLoopTest, StartupDutyFloorKeepsHigherNominalDuty) {
+    loop_.on_command({0.80f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000, 0.70f, 0.0f), StopReason::kNone);
+
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        EXPECT_FLOAT_EQ(motors_.get_commanded_duty(wheel), 0.80f);
+    }
+}
+
+TEST_F(ControlLoopTest, StartupDutyFloorDoesNotAmplifyAnExactZeroCommand) {
+    loop_.on_command({}, 1000);
+    ASSERT_EQ(loop_.update(1000, 0.70f, 0.0f), StopReason::kNone);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, StartupDutyHandbackRampsToCurrentNominalDuty) {
+    loop_.on_command({0.10f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000, 0.70f, 0.0f), StopReason::kNone);
+    const float nominal = 0.10f / kMaxWheel;
+    EXPECT_NEAR(motors_.get_commanded_duty(0), 0.70f, 1e-6f);
+
+    ASSERT_EQ(loop_.update(2000, 0.70f, 0.5f), StopReason::kNone);
+    const float halfway = nominal + (0.70f - nominal) * 0.5f;
+    EXPECT_NEAR(motors_.get_commanded_duty(0), halfway, 1e-6f);
+
+    ASSERT_EQ(loop_.update(3000, 0.70f, 1.0f), StopReason::kNone);
+    EXPECT_NEAR(motors_.get_commanded_duty(0), nominal, 1e-6f);
+}
+
 TEST_F(ControlLoopTest, Ps4DirectionsMatchBenchFeedbackRelativeToForward) {
     struct DirectionCase {
         const char* name;

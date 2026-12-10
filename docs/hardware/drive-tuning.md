@@ -8,6 +8,7 @@ others are active. Constants live in
 |---|---|---|
 | Motor feedforward (per-wheel deadband and gain) | off | `MotorFeedforward`, `lib/control_loop/control_loop.h` |
 | Gyro yaw-rate loop (body level, `lib/pid`) | off | `YawRateLoopConfig`, same file |
+| Encoder-assisted Auto startup | off | `EncoderStartAssist`, `lib/control_loop/encoder_start_assist.h`; trial profile `s3_start_assist_trial` |
 | Standstill gyro bias + yaw hold | on | `lib/odometry/odometry.h` |
 | Battery guard, 2S pack | on | `lib/control_loop/battery_guard.h` |
 | LiDAR directional guard for remote and PS4 Manual motion with fresh scans | on | `lib/lidar/proximity_guard.h`, `lib/control_loop/runtime_controller.h` |
@@ -135,3 +136,50 @@ The software threshold is 0.25 m through 0.25 m/s and increases to 0.29 m at
 physical stopping distance. On the bench, command toward a box and record both
 the software hold point and the physical stopping gap. In Auto, Nav2's
 Collision Monitor may stop the robot sooner.
+
+## 6. Encoder-assisted Auto startup
+
+Experimental and disabled in the normal `s3_serial` image. The explicit
+`s3_start_assist_trial` PlatformIO environment enables it for a supervised
+first trial. The assist applies only to a fresh, guarded RViz Auto command with
+`vx >= 0.10 m/s`, `abs(vy) <= 0.01 m/s`, and `abs(wz) <= 0.05 rad/s`. Reverse,
+strafe, turns, mixed commands, PS4 Manual, and smaller forward targets keep the
+normal control path.
+
+After a fresh zero command and arm, the firmware requires at least 100 ms of
+valid stationary E1/E2 odometry. It then applies a common wheel duty floor of
+70%, stepping to 80%, 90%, and 100% every 2 s only while neither rear encoder
+shows forward ticks. A single moving wheel holds the current floor. Both
+polarity-corrected rear encoders must each report at least two net forward
+ticks across two distinct samples. Once confirmed, the floor releases to
+nominal output over 250 ms. If movement is not confirmed within 8 s, the
+firmware stops and disarms with `encoder-startup-stall`. Invalid or stale
+feedback aborts and stops. Zero, STOP, lease, watchdog, battery, odometry,
+source, and proximity protection keep priority; an interrupted attempt cannot
+restart until a new arm and stationary baseline.
+
+The 70/80/90/100% schedule is a provisional software calibration, not evidence
+of motor, driver, battery, or wheel thermal safety. Encoder ticks confirm wheel
+rotation only; they do not prove chassis displacement, traction, or a completed
+Nav2 goal. Do not start floor testing until the E1/E2 polarity and scale are
+calibrated and an operator has checked current, motor/driver temperature, stop
+response, and braking behavior under the intended payload.
+
+Commissioning sequence:
+
+1. Secure the vehicle and verify STOP, control watchdog, drive lease expiry,
+   and terminal zero before any floor run. Keep an operator at the power cutoff.
+2. Confirm both rear encoders report forward ticks for a guarded Auto forward
+   command. Monitor measured battery voltage, motor current, and motor/driver
+   temperatures with the approved equipment and limits for the installed
+   hardware.
+3. Only if those checks remain within the vehicle's approved limits, run a
+   short supervised floor trial in a clear area. Stop if duty causes a surge,
+   wheel slip, excessive heating, or unpredictable stopping/braking.
+4. Record the requested and observed duty, E1/E2 deltas, battery voltage,
+   current, temperatures, Auto goal result, and independently measured chassis
+   displacement. Repeat at representative payload before changing the
+   provisional schedule.
+
+The 8 s deadline bounds one attempt; it does not validate temperature rise or
+make a high-duty start suitable for longer operation.

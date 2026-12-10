@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control_loop/control_loop.h"
+#include "control_loop/encoder_start_assist.h"
 #include "odometry/odometry.h"
 #include "control_loop/runtime_state.h"
 #include "diagnostic/resource_metrics.h"
@@ -15,6 +16,10 @@ struct TelemetrySnapshot {
     bool stale = true;
     // Current-cycle interlock, separate from the cumulative diagnostic count.
     bool control_deadline_ok = false;
+    EncoderStartAssistState encoder_start_assist_state =
+        EncoderStartAssistState::kDisabled;
+    float encoder_start_assist_duty_floor = 0.0f;
+    bool encoder_start_assist_stalled = false;
     RuntimeState state = RuntimeState::kCalibrationLocked;
     RuntimeFault fault = RuntimeFault::kCalibration;
     StopReason stop_reason = StopReason::kNeverCommanded;

@@ -46,6 +46,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kMotorIoFailure: return "motor-driver-io-failure";
         case StopReason::kControlDeadlineMissed: return "control-deadline-missed";
         case StopReason::kInvalidCommand: return "invalid-motor-command";
+        case StopReason::kEncoderStartupStall: return "encoder-startup-stall";
     }
     return "unknown";
 }
@@ -201,6 +202,14 @@ void WifiTelemetryServer::handle_status() {
     append_json_uint32(body, snapshot_.control_deadline_misses);
     body += F(",\"snapshot_stale\":");
     body += snapshot_.stale ? F("true") : F("false");
+    body += '}';
+    body += F(",\"encoder_start_assist\":{\"state\":");
+    append_json_string(body,
+                       encoder_start_assist_state_name(snapshot_.encoder_start_assist_state));
+    body += F(",\"duty_floor\":");
+    append_json_float(body, snapshot_.encoder_start_assist_duty_floor, 4);
+    body += F(",\"startup_stall\":");
+    body += snapshot_.encoder_start_assist_stalled ? F("true") : F("false");
     body += '}';
     body += F(",\"calibration\":{\"drive_ready\":");
     body += (snapshot_.drive_calibration_ready ? F("true") : F("false"));

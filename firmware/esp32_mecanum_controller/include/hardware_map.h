@@ -78,6 +78,27 @@ constexpr float kRemoteMaxYawAccelRadps2 = 1.5f;
 constexpr uint16_t kRemoteLeaseStopMs = 200;
 constexpr uint16_t kRemoteLeaseDisarmMs = 1000;
 
+// Experimental encoder-assisted startup is disabled in normal firmware.
+// Build the supervised first-trial image with
+// `pio run -e s3_start_assist_trial` to opt in explicitly.
+#if defined(ORC_ENCODER_START_ASSIST) && ORC_ENCODER_START_ASSIST
+constexpr bool kEncoderStartAssistEnabled = true;
+#else
+constexpr bool kEncoderStartAssistEnabled = false;
+#endif
+constexpr float kEncoderStartAssistMinVxMps = 0.10f;
+constexpr float kEncoderStartAssistMaxAbsVyMps = 0.01f;
+constexpr float kEncoderStartAssistMaxAbsWzRadps = 0.05f;
+constexpr float kEncoderStartAssistInitialDuty = 0.70f;
+constexpr float kEncoderStartAssistDutyStep = 0.10f;
+constexpr uint32_t kEncoderStartAssistStepUs = 2000000u;
+constexpr uint32_t kEncoderStartAssistDeadlineUs = 8000000u;
+constexpr uint32_t kEncoderStartAssistBaselineUs = 100000u;
+constexpr uint32_t kEncoderStartAssistMaxSampleAgeUs = 100000u;
+constexpr uint32_t kEncoderStartAssistHandbackUs = 250000u;
+constexpr uint8_t kEncoderStartAssistMinForwardTicks = 2;
+constexpr uint8_t kEncoderStartAssistMinForwardSamples = 2;
+
 // Plausibility ceilings for sensor-fault rejection.  These are safety limits,
 // not vehicle measurements and never unlock the drivetrain or odometry.
 constexpr float kEncoderSafetyMaxWheelVelocityMps = 3.0f;

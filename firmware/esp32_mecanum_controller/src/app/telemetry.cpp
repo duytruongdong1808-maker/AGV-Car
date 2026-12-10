@@ -15,6 +15,7 @@ const char* stop_reason_name(StopReason reason) {
         case StopReason::kMotorIoFailure: return "motor driver I/O failure";
         case StopReason::kControlDeadlineMissed: return "control deadline missed";
         case StopReason::kInvalidCommand: return "invalid motor command";
+        case StopReason::kEncoderStartupStall: return "encoder startup stall";
     }
     return "unknown";
 }
@@ -128,6 +129,13 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(snapshot.control_deadline_misses);
     out_.print(" | snapshot=");
     out_.println(snapshot.stale ? "STALE" : "FRESH");
+
+    out_.print("START ASSIST: state=");
+    out_.print(encoder_start_assist_state_name(snapshot.encoder_start_assist_state));
+    out_.print(" | duty floor=");
+    out_.print(snapshot.encoder_start_assist_duty_floor, 3);
+    out_.print(" | startup stall=");
+    out_.println(snapshot.encoder_start_assist_stalled ? "YES" : "NO");
 
     out_.print("CALIBRATION: drive=");
     out_.print(snapshot.drive_calibration_ready ? "READY" : "REQUIRED");

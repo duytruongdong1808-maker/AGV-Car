@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "control_loop/ps4_link.h"
+#include "control_loop/encoder_start_assist.h"
 #include "hardware_map.h"
 #include "control_loop/runtime_policy.h"
 #include "app/runtime_sample.h"
@@ -48,10 +49,13 @@ public:
 
     RuntimeController(IMotors& motors, IConveyor& conveyor,
                       ControlLoop& control, Odometry& odometry,
-                      Ps4Mapper& mapper, bool calibration_ready, bool diagnostic)
+                      Ps4Mapper& mapper, bool calibration_ready, bool diagnostic,
+                      bool encoder_start_assist_enabled =
+                          orc_profile::kEncoderStartAssistEnabled)
         : motors_(motors), conveyor_(conveyor), control_(control),
           odometry_(odometry), mapper_(mapper),
           conveyor_control_(conveyor, mapper),
+          encoder_start_assist_(encoder_start_assist_enabled),
           calibration_ready_(calibration_ready), diagnostic_(diagnostic) {}
 
     void begin(uint32_t now_us) { heartbeat_.feed(now_us); }
@@ -68,7 +72,7 @@ public:
             (!health_.ps4_connected && !remote_.status().motion_enabled)) {
             control_.set_agent_connected(false);
         }
-        update_actuators(input.sample, actuation_us);
+        update_actuators(input, actuation_us);
         refresh_snapshot(input.current_us());
     }
 
@@ -319,20 +323,69 @@ private:
         }
     }
 
-    void update_actuators(const OrcHardwareSample& sample, uint32_t now_us) {
+    static bool twist_is_zero(const TwistCmd& command) {
+        return command.vx == 0.0f && command.vy == 0.0f && command.wz == 0.0f;
+    }
+
+    EncoderStartAssistInput startup_assist_input(
+        const ControlCycleInput& input, uint32_t now_us) const {
+        const RemoteStatus& status = remote_.status();
+        const TwistCmd& target = remote_.target();
+        const OdometryTelemetry& odometry = odometry_.telemetry();
+        EncoderStartAssistInput assist_input;
+        assist_input.now_us = now_us;
+        assist_input.encoder_sample_us = input.sample.encoder_sample_us;
+        assist_input.armed = status.armed;
+        assist_input.auto_motion_allowed =
+            outputs_safe() && calibration_ready_ &&
+            !input.remote.stop && !input.remote.invalid && !input.remote.replaced &&
+            status.selected_source == ControlSource::Rviz && status.armed &&
+            status.auto_locked && status.motion_enabled &&
+            status.reason == RemoteReason::None &&
+            status.age_ms < orc_profile::kRemoteLeaseStopMs;
+        assist_input.zero_command = twist_is_zero(target) &&
+                                    twist_is_zero(remote_.output());
+        assist_input.encoder_sample_valid = input.sample.encoder_sample_valid;
+        assist_input.odometry_valid = odometry.valid;
+        assist_input.odometry_outlier = odometry.outlier;
+        assist_input.delta_e1_ticks = odometry.delta_e1_ticks;
+        assist_input.delta_e2_ticks = odometry.delta_e2_ticks;
+        assist_input.target = target;
+        return assist_input;
+    }
+
+    void update_actuators(const ControlCycleInput& input, uint32_t now_us) {
+        const OrcHardwareSample& sample = input.sample;
         if (diagnostic_) {
             request_stop(StopReason::kDiagnosticMode);
         } else {
-            latest_.stop_reason = control_.update(now_us);
-            if (latest_.stop_reason == StopReason::kHardwareNotMeasured ||
-                latest_.stop_reason == StopReason::kInvalidCommand) {
-                remote_.disarm(RemoteReason::Interlock);
-            }
-            wheel_stop_attempted_ = control_.stop_attempted();
-            motor_faulted_ = latest_.stop_reason == StopReason::kMotorIoFailure;
-            update_conveyor(sample);
-            if (!health_.control_deadline_ok) {
-                request_stop(StopReason::kControlDeadlineMissed);
+            encoder_start_assist_output_ = encoder_start_assist_.update(
+                startup_assist_input(input, now_us));
+            if (encoder_start_assist_output_.new_arm_episode)
+                startup_assist_stall_latched_ = false;
+            if (encoder_start_assist_output_.startup_stall)
+                startup_assist_stall_latched_ = true;
+
+            if (encoder_start_assist_output_.stop_and_disarm) {
+                const bool startup_stall = encoder_start_assist_output_.startup_stall;
+                request_stop(startup_stall ? StopReason::kEncoderStartupStall
+                                           : StopReason::kAgentDisconnected,
+                             startup_stall ? RemoteReason::Interlock
+                                           : RemoteReason::OdomFault);
+            } else {
+                latest_.stop_reason = control_.update(
+                    now_us, encoder_start_assist_output_.duty_floor,
+                    encoder_start_assist_output_.release_progress);
+                if (latest_.stop_reason == StopReason::kHardwareNotMeasured ||
+                    latest_.stop_reason == StopReason::kInvalidCommand) {
+                    remote_.disarm(RemoteReason::Interlock);
+                }
+                wheel_stop_attempted_ = control_.stop_attempted();
+                motor_faulted_ = latest_.stop_reason == StopReason::kMotorIoFailure;
+                update_conveyor(sample);
+                if (!health_.control_deadline_ok) {
+                    request_stop(StopReason::kControlDeadlineMissed);
+                }
             }
         }
         if (motor_faulted_) handle_motor_failure();
@@ -356,9 +409,16 @@ private:
 
     // The only full-stop policy in this controller. Lower-level stop attempts
     // are recorded, including failures; retry is on the next control cycle.
-    void request_stop(StopReason reason) {
-        remote_.disarm(RemoteReason::Interlock);
+    void request_stop(StopReason reason,
+                      RemoteReason remote_reason = RemoteReason::Interlock) {
+        remote_.disarm(remote_reason);
         control_.set_agent_connected(false);
+        control_.reset_startup_duty_floor();
+        encoder_start_assist_.abort_attempt();
+        encoder_start_assist_output_.state = encoder_start_assist_.state();
+        encoder_start_assist_output_.duty_floor = 0.0f;
+        encoder_start_assist_output_.release_progress = 1.0f;
+        encoder_start_assist_output_.startup_stall = startup_assist_stall_latched_;
         if (!wheel_stop_attempted_) {
             wheel_stop_attempted_ = true;
             if (!motors_.stop_all()) motor_faulted_ = true;
@@ -404,6 +464,13 @@ private:
         latest_.imu_ready = last_hw_.imu_ready;
         latest_.odometry_calibration_ready = odometry_.calibration_valid();
         latest_.odometry = odometry_.telemetry();
+        latest_.encoder_start_assist_state = encoder_start_assist_output_.state;
+        latest_.encoder_start_assist_duty_floor = control_.last_startup_duty_floor();
+        latest_.encoder_start_assist_stalled = startup_assist_stall_latched_;
+        if (startup_assist_stall_latched_ &&
+            latest_.stop_reason != StopReason::kMotorIoFailure) {
+            latest_.stop_reason = StopReason::kEncoderStartupStall;
+        }
         for (int i = 0; i < 4; ++i) latest_.motor_duty[i] = motors_.get_commanded_duty(i);
         latest_.conveyor_percent = conveyor_.get_commanded_percent();
     }
@@ -414,6 +481,7 @@ private:
     Odometry& odometry_;
     Ps4Mapper& mapper_;
     ConveyorControl conveyor_control_;
+    EncoderStartAssist encoder_start_assist_;
     RemoteLease remote_;
     BatteryGuard battery_{orc_profile::kBatteryLowV, orc_profile::kBatteryCriticalV};
     // Two missed revolutions at the 5 Hz scan rate.
@@ -452,6 +520,8 @@ private:
     bool conveyor_stop_attempted_ = false;
     bool motor_faulted_ = false;
     bool deadline_counted_ = false;
+    EncoderStartAssistOutput encoder_start_assist_output_{};
+    bool startup_assist_stall_latched_ = false;
     uint32_t max_cycle_us_ = 0;
     uint32_t deadline_misses_ = 0;
 };

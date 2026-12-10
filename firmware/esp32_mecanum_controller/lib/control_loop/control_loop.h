@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -61,6 +62,7 @@ enum class StopReason : uint8_t {
     kMotorIoFailure,    // a wheel command or stop was not accepted by hardware
     kControlDeadlineMissed,
     kInvalidCommand,    // command or derived wheel outputs are not finite
+    kEncoderStartupStall,
 };
 
 // Open-loop duty correction per wheel, from a bench duty->speed sweep:
@@ -124,6 +126,9 @@ public:
 
     void set_feedforward(const MotorFeedforward& feedforward) { feedforward_ = feedforward; }
 
+    float last_startup_duty_floor() const { return last_startup_duty_floor_; }
+    void reset_startup_duty_floor() { last_startup_duty_floor_ = 0.0f; }
+
     void set_yaw_rate_loop(const YawRateLoopConfig& config) {
         yaw_config_ = config;
         yaw_pid_ = PidController(config.kp, config.ki, config.kd,
@@ -139,7 +144,8 @@ public:
     // Drive one control cycle.  Safe to call at any rate; the caller decides
     // the period.  Returns the reason the wheels are stopped, or kNone when a
     // live command is being followed.
-    StopReason update(uint32_t now_us) {
+    StopReason update(uint32_t now_us, float startup_duty_floor = 0.0f,
+                      float startup_release_progress = 1.0f) {
         stop_attempted_ = false;
         const StopReason reason = evaluate(now_us);
         if (reason != StopReason::kNone) {
@@ -157,7 +163,7 @@ public:
 
         const WheelVelocities wheels =
             desaturate_wheel_velocities(raw_wheels, max_wheel_velocity_);
-        const float duties[4] = {
+        float duties[4] = {
             feedforward_.apply(0, wheels.v0 / max_wheel_velocity_),
             feedforward_.apply(1, wheels.v1 / max_wheel_velocity_),
             feedforward_.apply(2, wheels.v2 / max_wheel_velocity_),
@@ -166,6 +172,14 @@ public:
         if (!wheel_velocities_are_finite(wheels) ||
             !std::isfinite(duties[0]) || !std::isfinite(duties[1]) ||
             !std::isfinite(duties[2]) || !std::isfinite(duties[3])) {
+            last_stop_reason_ = stop_all(StopReason::kInvalidCommand);
+            return last_stop_reason_;
+        }
+
+        float effective_startup_floor = 0.0f;
+        if (!apply_startup_duty_floor(duties, startup_duty_floor,
+                                      startup_release_progress,
+                                      effective_startup_floor)) {
             last_stop_reason_ = stop_all(StopReason::kInvalidCommand);
             return last_stop_reason_;
         }
@@ -182,6 +196,7 @@ public:
             return last_stop_reason_;
         }
 
+        last_startup_duty_floor_ = effective_startup_floor;
         last_stop_reason_ = StopReason::kNone;
         return StopReason::kNone;
     }
@@ -211,6 +226,7 @@ private:
     StopReason stop_all(StopReason requested_reason) {
         yaw_pid_.reset();
         have_last_update_ = false;
+        last_startup_duty_floor_ = 0.0f;
         stop_attempted_ = true;
         return motors_.stop_all() ? requested_reason
                                   : StopReason::kMotorIoFailure;
@@ -245,6 +261,29 @@ private:
                kinematics_.geometry_is_valid();
     }
 
+    static bool apply_startup_duty_floor(float (&duties)[4], float floor,
+                                         float release_progress,
+                                         float& effective_floor) {
+        effective_floor = 0.0f;
+        if (!std::isfinite(floor) || !std::isfinite(release_progress)) return false;
+        const float bounded_floor = std::clamp(floor, 0.0f, 1.0f);
+        const float release = std::clamp(release_progress, 0.0f, 1.0f);
+        float nominal_peak = 0.0f;
+        for (float duty : duties)
+            nominal_peak = std::max(nominal_peak, std::fabs(duty));
+        if (bounded_floor <= 0.0f || nominal_peak <= 0.0f) return true;
+
+        effective_floor = nominal_peak +
+            (bounded_floor - nominal_peak) * (1.0f - release);
+        effective_floor = std::max(effective_floor, nominal_peak);
+        if (effective_floor <= nominal_peak) return true;
+        const float scale = effective_floor / nominal_peak;
+        for (float& duty : duties) {
+            if (duty != 0.0f) duty *= scale;
+        }
+        return true;
+    }
+
     IMotors& motors_;
     MecanumKinematics kinematics_;
     float max_wheel_velocity_;
@@ -264,4 +303,5 @@ private:
     bool measured_wz_valid_ = false;
     uint32_t last_update_us_ = 0;
     bool have_last_update_ = false;
+    float last_startup_duty_floor_ = 0.0f;
 };
