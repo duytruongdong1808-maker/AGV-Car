@@ -110,13 +110,23 @@ void WifiTelemetryServer::begin(Print& log) {
 
 void WifiTelemetryServer::service() {
     const uint32_t now_ms = millis();
+    const bool network_connected = configured_ && WiFi.status() == WL_CONNECTED;
+    const IPAddress current_ip = network_connected ? WiFi.localIP() : IPAddress();
+    if (!network_status_initialized_ ||
+        network_connected != last_network_connected_ ||
+        (network_connected && current_ip != last_ip_)) {
+        const String ip_text = network_connected ? current_ip.toString() : String();
+        telemetry_.publish_wifi_status(network_connected, ip_text.c_str());
+        network_status_initialized_ = true;
+        last_network_connected_ = network_connected;
+        last_ip_ = current_ip;
+    }
     if (deadline_reached(now_ms, next_link_report_ms_)) {
         next_link_report_ms_ = now_ms + kLinkReportPeriodMs;
         if (!configured_) {
             log_->println("WiFi telemetry: disabled");
-        } else if (WiFi.status() == WL_CONNECTED) {
-            log_->print("WiFi telemetry IP: ");
-            log_->println(WiFi.localIP());
+        } else if (network_connected) {
+            log_->println("WiFi telemetry: connected");
         } else {
             log_->print("WiFi telemetry: waiting for network, status=");
             log_->println(static_cast<int>(WiFi.status()));
@@ -124,7 +134,7 @@ void WifiTelemetryServer::service() {
     }
     if (!configured_) return;
 
-    if (WiFi.status() == WL_CONNECTED) {
+    if (network_connected) {
         if (!connected_) announce_connection();
         start_http_server();
         server_.handleClient();
@@ -155,12 +165,11 @@ void WifiTelemetryServer::announce_connection() {
     if (!mdns_started_) mdns_started_ = MDNS.begin(kHostname);
 
     if (log_ == nullptr) return;
-    log_->print("WiFi telemetry IP: ");
-    log_->println(WiFi.localIP());
+    log_->println("WiFi telemetry connected.");
     if (mdns_started_) {
         log_->println("WiFi telemetry: http://orc-k2.local/status");
     } else {
-        log_->println("WiFi telemetry: use the IP address above with /status");
+        log_->println("WiFi telemetry: use the IP in ORC K2 STATUS with /status");
     }
 }
 

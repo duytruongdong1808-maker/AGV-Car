@@ -155,6 +155,11 @@ void TelemetryReporter::print(const TelemetrySnapshot& snapshot) const {
     out_.print(status_name(snapshot.heartbeat_alive));
     out_.print(" | CONTROL_WDT=");
     out_.println(status_name(snapshot.control_watchdog_ready));
+    out_.print("WiFi telemetry IP: ");
+    if (snapshot.wifi_telemetry_connected && snapshot.wifi_telemetry_ip[0] != '\0')
+        out_.println(snapshot.wifi_telemetry_ip);
+    else
+        out_.println("NOT CONNECTED");
     print_battery(out_, snapshot.battery_v);
 
     out_.print("COMMAND   : ");

@@ -32,6 +32,8 @@ struct TelemetrySnapshot {
     bool control_watchdog_ready = false;
 
     float battery_v = 0.0f;
+    bool wifi_telemetry_connected = false;
+    char wifi_telemetry_ip[16] = {};
     Ps4MapResult teleop{};
     RemoteStatus remote{};
     bool ps4_active = false;
@@ -45,6 +47,11 @@ class ITelemetrySource {
 public:
     virtual ~ITelemetrySource() = default;
     virtual TelemetrySnapshot read_snapshot(uint32_t now_us) const = 0;
+};
+
+class ITelemetryMailbox : public ITelemetrySource {
+public:
+    virtual void publish_wifi_status(bool connected, const char* ip_address) = 0;
 };
 
 // Consumers must not advertise a live control task from an old snapshot.

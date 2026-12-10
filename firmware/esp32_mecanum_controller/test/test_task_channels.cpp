@@ -15,6 +15,27 @@ TEST(TelemetryMailboxTest, EmptyMailboxRemainsStaleEvenAtBootTime) {
     EXPECT_FALSE(snapshot.drive_calibration_ready);
 }
 
+TEST(TelemetryMailboxTest, WifiStatusIsPublishedAndClearedAtomically) {
+    TelemetryMailbox<std::mutex> mailbox;
+    mailbox.publish_wifi_status(true, "192.168.1.42");
+    auto snapshot = mailbox.read_snapshot(0);
+    EXPECT_TRUE(snapshot.wifi_telemetry_connected);
+    EXPECT_STREQ(snapshot.wifi_telemetry_ip, "192.168.1.42");
+
+    TelemetrySnapshot control;
+    control.captured_at_us = 1;
+    control.heartbeat_alive = true;
+    mailbox.publish_control(control);
+    snapshot = mailbox.read_snapshot(2);
+    EXPECT_TRUE(snapshot.wifi_telemetry_connected);
+    EXPECT_STREQ(snapshot.wifi_telemetry_ip, "192.168.1.42");
+
+    mailbox.publish_wifi_status(false, nullptr);
+    snapshot = mailbox.read_snapshot(2);
+    EXPECT_FALSE(snapshot.wifi_telemetry_connected);
+    EXPECT_STREQ(snapshot.wifi_telemetry_ip, "");
+}
+
 TEST(TelemetryMailboxTest, IndependentProducersPreserveEachOthersFieldsAndAging) {
     TelemetryMailbox<std::mutex> mailbox;
     ResourceTelemetry resources;
