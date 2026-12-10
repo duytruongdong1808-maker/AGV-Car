@@ -246,6 +246,26 @@ TEST_F(RemoteLeaseTest, MailboxKeepsTheLatestAutoFlagWhenCommandsCoalesce) {
     EXPECT_FALSE(lease.status().auto_locked);
 }
 
+TEST_F(RemoteLeaseTest, MailboxPreservesAssistInterruptionsAcrossCoalescedCommands) {
+    start();
+    box.command({++seq, 120, {0.10f, 0.0f, 0.0f}, true});
+    box.command({++seq, 121, {}, true});
+    box.command({++seq, 122, {0.10f, 0.0f, 0.0f}, true});
+    RemoteInput input = box.take();
+    EXPECT_EQ(input.latest.seq, seq);
+    EXPECT_TRUE(input.startup_assist_interrupted);
+
+    box.command({++seq, 130, {0.10f, 0.0f, 0.0f}, false});
+    box.command({++seq, 131, {0.10f, 0.0f, 0.0f}, true});
+    input = box.take();
+    EXPECT_TRUE(input.startup_assist_interrupted);
+
+    box.command({++seq, 140, {-0.10f, 0.0f, 0.0f}, true});
+    box.command({++seq, 141, {0.10f, 0.0f, 0.0f}, true});
+    input = box.take();
+    EXPECT_TRUE(input.startup_assist_interrupted);
+}
+
 TEST_F(RemoteLeaseTest, TimelyRefreshIsPreservedWhenTwoCommandsArriveBeforeTick) {
     start();
     tick(1090);

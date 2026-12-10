@@ -179,6 +179,33 @@ TEST(EncoderStartAssistTest, ConfirmationAtDeadlineBoundaryWinsOverStall) {
     EXPECT_FLOAT_EQ(confirmed.duty_floor, 0.70f);
 }
 
+TEST(EncoderStartAssistTest, ConfirmationSampleAfterDeadlineCannotBeatStall) {
+    EncoderStartAssist assist(true);
+    uint32_t now_us = 100000;
+    establish_baseline(assist, now_us);
+    now_us += 20000;
+    ASSERT_EQ(begin_forward(assist, now_us).state,
+              EncoderStartAssistState::kBoosting);
+
+    EncoderStartAssistInput input = stopped_sample(now_us + 7980000);
+    input.zero_command = false;
+    input.auto_motion_allowed = true;
+    input.target = {0.10f, 0.0f, 0.0f};
+    input.delta_e1_ticks = 1;
+    input.delta_e2_ticks = 1;
+    ASSERT_EQ(assist.update(input).state, EncoderStartAssistState::kBoosting);
+
+    input.now_us = now_us + 8000500;
+    input.encoder_sample_us = input.now_us;
+    input.delta_e1_ticks = 1;
+    input.delta_e2_ticks = 1;
+    const auto late = assist.update(input);
+    EXPECT_EQ(late.state, EncoderStartAssistState::kStalled);
+    EXPECT_TRUE(late.startup_stall);
+    EXPECT_TRUE(late.stop_and_disarm);
+    EXPECT_FLOAT_EQ(late.duty_floor, 0.0f);
+}
+
 TEST(EncoderStartAssistTest, PartialMovementHoldsTheCurrentDutyTier) {
     EncoderStartAssist assist(true);
     uint32_t now_us = 100000;
@@ -298,6 +325,29 @@ TEST(EncoderStartAssistTest, RequiresFreshBaselineAndEligibleAutoForwardTarget) 
     candidate.encoder_sample_us += 20000;
     EXPECT_NE(assist.update(candidate).state,
               EncoderStartAssistState::kBoosting);
+}
+
+TEST(EncoderStartAssistTest, RetainsStationaryBaselineThroughSubthresholdForwardRamp) {
+    EncoderStartAssist assist(true);
+    uint32_t now_us = 100000;
+    establish_baseline(assist, now_us);
+
+    const float ramp[] = {0.025f, 0.050f, 0.075f};
+    for (float vx : ramp) {
+        now_us += 20000;
+        EncoderStartAssistInput input = stopped_sample(now_us);
+        input.zero_command = false;
+        input.auto_motion_allowed = true;
+        input.target = {vx, 0.0f, 0.0f};
+        const auto result = assist.update(input);
+        EXPECT_EQ(result.state, EncoderStartAssistState::kReady);
+        EXPECT_FLOAT_EQ(result.duty_floor, 0.0f);
+    }
+
+    now_us += 20000;
+    const auto start = begin_forward(assist, now_us);
+    EXPECT_EQ(start.state, EncoderStartAssistState::kBoosting);
+    EXPECT_FLOAT_EQ(start.duty_floor, 0.70f);
 }
 
 TEST(EncoderStartAssistTest, ZeroResumeCannotStartAgainUntilANewArmAndBaseline) {

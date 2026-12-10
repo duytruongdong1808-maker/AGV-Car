@@ -56,6 +56,9 @@ struct RemoteInput {
     RemoteCommand latest{};
     bool set_source = false;
     ControlSource source = ControlSource::Rviz;
+    // True when commands coalesced in one mailbox drain included a zero,
+    // non-Auto mode, or a target outside the start-assist envelope.
+    bool startup_assist_interrupted = false;
 };
 
 class RemoteLease {
@@ -82,11 +85,35 @@ public:
         output_ = {};
     }
 
+    bool lease_gap_stopped() const { return lease_gap_stopped_; }
+
+    // Recheck expiry immediately before actuation because a control cycle may
+    // spend enough time in selection or guards to cross the lease boundary.
+    bool refresh_lease_expiry(uint64_t now) {
+        const uint64_t age = last_.seq ? now - last_.received_ms : UINT16_MAX;
+        status_.age_ms = last_.seq ? std::min<uint64_t>(age, UINT16_MAX - 1)
+                                   : UINT16_MAX;
+        if (!status_.armed) return false;
+        if (age >= orc_profile::kRemoteLeaseDisarmMs) {
+            disarm(RemoteReason::LeaseDisarm);
+            return true;
+        }
+        if (age >= orc_profile::kRemoteLeaseStopMs) {
+            status_.motion_enabled = false;
+            status_.auto_locked = false;
+            status_.reason = RemoteReason::LeaseStop;
+            output_ = {};
+            return true;
+        }
+        return false;
+    }
+
     void update(const RemoteInput& in, uint64_t now, bool healthy,
                 bool ps4_active, uint64_t ps4_packet_ms, bool ps4_estop = false,
                 bool odom_ok = true, bool battery_autonomous_ok = true,
                 bool battery_ok = true) {
         using namespace orc_profile;
+        lease_gap_stopped_ = false;
         const float dt = std::min<uint64_t>(now - last_tick_ms_,
             1000 / kControlLoopFrequencyHz) * 0.001f;
         last_tick_ms_ = now;
@@ -170,8 +197,13 @@ private:
         if (!cmd.seq) return;
         if (status_.armed && last_.seq) {
             const uint64_t gap = cmd.first_ms - last_.received_ms;
-            if (gap >= orc_profile::kRemoteLeaseDisarmMs) disarm(RemoteReason::LeaseDisarm);
-            else if (gap >= orc_profile::kRemoteLeaseStopMs) output_ = {};
+            if (gap >= orc_profile::kRemoteLeaseStopMs) {
+                lease_gap_stopped_ = true;
+                if (gap >= orc_profile::kRemoteLeaseDisarmMs)
+                    disarm(RemoteReason::LeaseDisarm);
+                else
+                    output_ = {};
+            }
         }
         last_ = cmd;
     }
@@ -204,4 +236,5 @@ private:
     uint64_t last_ps4_ms_ = 0;
     bool have_ps4_ = false;
     bool interlock_since_drain_ = false;
+    bool lease_gap_stopped_ = false;
 };

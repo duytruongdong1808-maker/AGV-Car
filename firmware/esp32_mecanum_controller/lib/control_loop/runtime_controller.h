@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
 #include "control_loop/ps4_link.h"
@@ -327,8 +328,19 @@ private:
         return command.vx == 0.0f && command.vy == 0.0f && command.wz == 0.0f;
     }
 
+    bool startup_boost_clearance_allowed(const ControlCycleInput& input,
+                                        uint32_t now_us, uint64_t now_ms,
+                                        const TwistCmd& target) {
+        if (!proximity_scan_fresh(input.proximity, now_us, now_ms)) return false;
+        TwistCmd boost_envelope = target;
+        boost_envelope.vx = std::max(target.vx,
+                                     orc_profile::kWheelDutyReferenceMps);
+        return !proximity::blocks(*input.proximity, boost_envelope,
+                                  proximity_geometry_);
+    }
+
     EncoderStartAssistInput startup_assist_input(
-        const ControlCycleInput& input, uint32_t now_us) const {
+        const ControlCycleInput& input, uint32_t now_us, uint64_t now_ms) {
         const RemoteStatus& status = remote_.status();
         const TwistCmd& target = remote_.target();
         const OdometryTelemetry& odometry = odometry_.telemetry();
@@ -343,6 +355,10 @@ private:
             status.auto_locked && status.motion_enabled &&
             status.reason == RemoteReason::None &&
             status.age_ms < orc_profile::kRemoteLeaseStopMs;
+        assist_input.boost_clearance_allowed = startup_boost_clearance_allowed(
+            input, now_us, now_ms, target);
+        assist_input.command_interrupted =
+            input.remote.startup_assist_interrupted || remote_.lease_gap_stopped();
         assist_input.zero_command = twist_is_zero(target) &&
                                     twist_is_zero(remote_.output());
         assist_input.encoder_sample_valid = input.sample.encoder_sample_valid;
@@ -359,8 +375,13 @@ private:
         if (diagnostic_) {
             request_stop(StopReason::kDiagnosticMode);
         } else {
+            const uint64_t now_ms = input.clock_ms ? input.clock_ms() : now_us / 1000;
+            if (remote_.refresh_lease_expiry(now_ms)) {
+                latest_.teleop = {};
+                control_.set_agent_connected(false);
+            }
             encoder_start_assist_output_ = encoder_start_assist_.update(
-                startup_assist_input(input, now_us));
+                startup_assist_input(input, now_us, now_ms));
             if (encoder_start_assist_output_.new_arm_episode)
                 startup_assist_stall_latched_ = false;
             if (encoder_start_assist_output_.startup_stall)
@@ -467,10 +488,6 @@ private:
         latest_.encoder_start_assist_state = encoder_start_assist_output_.state;
         latest_.encoder_start_assist_duty_floor = control_.last_startup_duty_floor();
         latest_.encoder_start_assist_stalled = startup_assist_stall_latched_;
-        if (startup_assist_stall_latched_ &&
-            latest_.stop_reason != StopReason::kMotorIoFailure) {
-            latest_.stop_reason = StopReason::kEncoderStartupStall;
-        }
         for (int i = 0; i < 4; ++i) latest_.motor_duty[i] = motors_.get_commanded_duty(i);
         latest_.conveyor_percent = conveyor_.get_commanded_percent();
     }

@@ -1,13 +1,26 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
+
 #include "control_loop/runtime_controller.h"
 #include "drivers/motor_command_adapter.h"
 #include "teleop/remote_mailbox.h"
 
 namespace {
 uint64_t g_runtime_clock_ms = 0;
+uint64_t g_runtime_clock_sequence_values[4] = {};
+size_t g_runtime_clock_sequence_size = 0;
+size_t g_runtime_clock_sequence_index = 0;
 
 uint64_t runtime_clock_ms() { return g_runtime_clock_ms; }
+uint64_t runtime_clock_sequence_ms() {
+    if (g_runtime_clock_sequence_size == 0) return g_runtime_clock_ms;
+    const size_t index = std::min(g_runtime_clock_sequence_index,
+                                  g_runtime_clock_sequence_size - 1);
+    ++g_runtime_clock_sequence_index;
+    return g_runtime_clock_sequence_values[index];
+}
 
 class RuntimeDriver {
 public:
@@ -422,6 +435,28 @@ protected:
                       runtime_clock_ms, current_scan});
         runtime.finish({now_us + 1000});
     }
+    void cycle_with_lease_age_straddling(uint32_t sample_ms,
+                                         uint64_t selection_ms,
+                                         uint64_t actuation_ms) {
+        g_runtime_clock_sequence_values[0] = selection_ms;
+        g_runtime_clock_sequence_values[1] = actuation_ms;
+        g_runtime_clock_sequence_size = 2;
+        g_runtime_clock_sequence_index = 0;
+        const uint32_t now_us = sample_ms * 1000;
+        sample.gamepad_packet_us = now_us;
+        sample.encoder_sample_us = now_us;
+        clear_scan = {};
+        clear_scan.at_us = now_us;
+        clear_scan.seq = 9001;
+        clear_scan.observed_rays = proximity::Scan::kMaxPoints;
+        scan = nullptr;
+        scan_absent = false;
+        runtime.step({now_us, now_us, sample, hw, true, false, nullptr, box.take(),
+                      runtime_clock_sequence_ms, &clear_scan});
+        runtime.finish({now_us + 1000});
+        g_runtime_clock_sequence_size = 0;
+        g_runtime_clock_sequence_index = 0;
+    }
     void drive(bool auto_mode = false) {
         box.replace_session(41);
         cycle(100);
@@ -500,6 +535,25 @@ TEST_F(RuntimeStartAssistTest, OnlyGuardedRvizAutoForwardUsesTheStartupFloor) {
         EXPECT_NEAR(motors.get_commanded_duty(wheel), 0.70f, 1e-6f);
 }
 
+TEST_F(RuntimeStartAssistTest, SubthresholdVelocityRampPreservesTheStationaryBaseline) {
+    arm_and_wait_for_baseline();
+    uint32_t sequence = 20;
+    uint32_t ms = 260;
+    for (float vx : {0.025f, 0.050f, 0.075f}) {
+        command_auto(ms, sequence, {vx, 0.0f, 0.0f});
+        EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+                  EncoderStartAssistState::kReady);
+        EXPECT_LT(runtime.snapshot().encoder_start_assist_duty_floor, 0.70f);
+        ms += 20;
+        sequence += 2;
+    }
+
+    command_auto(ms, sequence, {0.10f, 0.0f, 0.0f});
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+    EXPECT_NEAR(runtime.snapshot().encoder_start_assist_duty_floor, 0.70f, 1e-6f);
+}
+
 TEST_F(RuntimeStartAssistTest, RvizManualAndUnsupportedReverseStayOnNormalControl) {
     arm_and_wait_for_baseline();
     command_auto(260, 20, {0.10f, 0.0f, 0.0f}, false);
@@ -548,6 +602,80 @@ TEST_F(RuntimeStartAssistTest, ObstacleGuardRunsBeforeTheStartupFloor) {
     EXPECT_NE(runtime.snapshot().encoder_start_assist_state,
               EncoderStartAssistState::kBoosting);
     expect_stopped();
+}
+
+TEST_F(RuntimeStartAssistTest, BoostWaitsForFullTrialSpeedStoppingClearance) {
+    arm_and_wait_for_baseline();
+    proximity::Scan nearby = obstacle_ahead(0.45f, 260000);
+    scan = &nearby;
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::None);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kReady);
+    EXPECT_LT(std::fabs(motors.get_commanded_duty(0)), 0.70f);
+}
+
+TEST_F(RuntimeStartAssistTest, NewObstacleInsideBoostClearanceCancelsBoostToNominalControl) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    ASSERT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+
+    proximity::Scan nearby = obstacle_ahead(0.45f, 280000);
+    scan = &nearby;
+    command_auto(280, 22, {0.10f, 0.0f, 0.0f});
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::None);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kAborted);
+    EXPECT_LT(std::fabs(motors.get_commanded_duty(0)), 0.70f);
+}
+
+TEST_F(RuntimeStartAssistTest, CoalescedZeroCommandInterruptsAnActiveAttempt) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    ASSERT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+
+    box.command({22, 267, {}, true});
+    box.command({24, 270, {0.10f, 0.0f, 0.0f}, true});
+    cycle(280);
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kAborted);
+    EXPECT_LT(std::fabs(motors.get_commanded_duty(0)), 0.70f);
+}
+
+TEST_F(RuntimeStartAssistTest, CoalescedManualModeCommandInterruptsAnActiveAttempt) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    ASSERT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+
+    box.command({22, 267, {0.10f, 0.0f, 0.0f}, false});
+    box.command({24, 270, {0.10f, 0.0f, 0.0f}, true});
+    cycle(280);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kAborted);
+    EXPECT_LT(std::fabs(motors.get_commanded_duty(0)), 0.70f);
+}
+
+TEST_F(RuntimeStartAssistTest, CoalescedOutOfEnvelopeCommandInterruptsAnActiveAttempt) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    ASSERT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+
+    box.command({22, 267, {-0.10f, 0.0f, 0.0f}, true});
+    box.command({24, 270, {0.10f, 0.0f, 0.0f}, true});
+    cycle(280);
+    EXPECT_TRUE(runtime.snapshot().remote.auto_locked);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kAborted);
+    EXPECT_LT(std::fabs(motors.get_commanded_duty(0)), 0.70f);
 }
 
 TEST_F(RuntimeStartAssistTest, InvalidEncoderFeedbackDisarmsAndStopsBoosting) {
@@ -611,6 +739,34 @@ TEST_F(RuntimeStartAssistTest, LeaseExpiryCancelsTheAssistAndStopsMotion) {
     expect_stopped();
 }
 
+TEST_F(RuntimeStartAssistTest, RenewalCannotContinueAssistAcrossAnExpiredLeaseGap) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    for (uint32_t ms = 280; ms <= 440; ms += 20) cycle(ms);
+    ASSERT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+
+    command_auto(461, 22, {0.10f, 0.0f, 0.0f});
+    EXPECT_TRUE(runtime.snapshot().remote.motion_enabled);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kAborted);
+    EXPECT_LT(std::fabs(motors.get_commanded_duty(0)), 0.70f);
+}
+
+TEST_F(RuntimeStartAssistTest, LeaseExpiringBetweenSelectionAndActuationStopsTheWheels) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    ASSERT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kBoosting);
+
+    cycle_with_lease_age_straddling(459, 459, 461);
+    EXPECT_EQ(runtime.snapshot().remote.reason, RemoteReason::LeaseStop);
+    EXPECT_EQ(runtime.snapshot().remote.age_ms, 201);
+    EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
+              EncoderStartAssistState::kAborted);
+    expect_stopped();
+}
+
 TEST_F(RuntimeStartAssistTest, BatteryGuardCancelsBoostBeforeAnyFurtherDutyIncrease) {
     arm_and_wait_for_baseline();
     command_auto(260, 20, {0.10f, 0.0f, 0.0f});
@@ -657,7 +813,7 @@ TEST_F(RuntimeStartAssistTest, StartupStallRemainsVisibleUntilANewAuthorizedArm)
 
     command_auto(8360, sequence, {0.10f, 0.0f, 0.0f});
     EXPECT_FALSE(runtime.snapshot().remote.armed);
-    EXPECT_EQ(runtime.snapshot().stop_reason, StopReason::kEncoderStartupStall);
+    EXPECT_NE(runtime.snapshot().stop_reason, StopReason::kEncoderStartupStall);
     EXPECT_TRUE(runtime.snapshot().encoder_start_assist_stalled);
 
     box.command({sequence + 2, 8380, {}});
@@ -675,6 +831,29 @@ TEST_F(RuntimeStartAssistTest, StartupStallRemainsVisibleUntilANewAuthorizedArm)
     command_auto(8500, zero_sequence, {0.10f, 0.0f, 0.0f});
     EXPECT_EQ(runtime.snapshot().encoder_start_assist_state,
               EncoderStartAssistState::kBoosting);
+}
+
+TEST_F(RuntimeStartAssistTest, HistoricalStallDoesNotMaskManualOrDeadlineStatus) {
+    arm_and_wait_for_baseline();
+    command_auto(260, 20, {0.10f, 0.0f, 0.0f});
+    uint32_t sequence = 22;
+    for (uint32_t ms = 360; ms <= 8260; ms += 100, sequence += 2)
+        command_auto(ms, sequence, {0.10f, 0.0f, 0.0f});
+    ASSERT_EQ(runtime.snapshot().stop_reason, StopReason::kEncoderStartupStall);
+    ASSERT_TRUE(runtime.snapshot().encoder_start_assist_stalled);
+
+    select_ps4(8280);
+    sample.gamepad.leftY = 100;
+    cycle(8300);
+    EXPECT_EQ(runtime.snapshot().state, RuntimeState::kDriving);
+    EXPECT_EQ(runtime.snapshot().stop_reason, StopReason::kNone);
+    EXPECT_TRUE(runtime.snapshot().encoder_start_assist_stalled);
+    EXPECT_GT(motors.get_commanded_duty(0), 0.0f);
+
+    cycle(8320, true, true);
+    EXPECT_EQ(runtime.snapshot().stop_reason, StopReason::kControlDeadlineMissed);
+    EXPECT_TRUE(runtime.snapshot().encoder_start_assist_stalled);
+    expect_stopped();
 }
 
 TEST_F(RuntimeStartAssistTest, OldAutoGoalCannotRetryUntilNewArmAndStoppedBaseline) {

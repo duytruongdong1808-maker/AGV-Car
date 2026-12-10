@@ -39,6 +39,8 @@ struct EncoderStartAssistInput {
     uint32_t encoder_sample_us = 0;
     bool armed = false;
     bool auto_motion_allowed = false;
+    bool boost_clearance_allowed = true;
+    bool command_interrupted = false;
     bool zero_command = false;
     bool encoder_sample_valid = false;
     bool odometry_valid = false;
@@ -97,17 +99,20 @@ public:
         if (attempt_consumed_) return current_output(output, new_arm_episode);
 
         if (state_ == EncoderStartAssistState::kReady && !input.zero_command) {
-            if (target_is_eligible(input.target) && input.auto_motion_allowed &&
-                accept_stationary_sample(input) &&
+            if (target_is_assist_forward_shape(input.target) &&
+                input.auto_motion_allowed && accept_stationary_sample(input) &&
                 input.delta_e1_ticks == 0 && input.delta_e2_ticks == 0) {
-                attempt_started_us_ = input.now_us;
-                duty_floor_ = orc_profile::kEncoderStartAssistInitialDuty;
-                attempted_motion_e1_ticks_ = 0;
-                attempted_motion_e2_ticks_ = 0;
-                e1_forward_samples_ = 0;
-                e2_forward_samples_ = 0;
-                attempt_consumed_ = true;
-                state_ = EncoderStartAssistState::kBoosting;
+                if (target_is_eligible(input.target) &&
+                    input.boost_clearance_allowed) {
+                    attempt_started_us_ = input.now_us;
+                    duty_floor_ = orc_profile::kEncoderStartAssistInitialDuty;
+                    attempted_motion_e1_ticks_ = 0;
+                    attempted_motion_e2_ticks_ = 0;
+                    e1_forward_samples_ = 0;
+                    e2_forward_samples_ = 0;
+                    attempt_consumed_ = true;
+                    state_ = EncoderStartAssistState::kBoosting;
+                }
             } else {
                 reset_baseline();
             }
@@ -115,7 +120,12 @@ public:
         }
 
         if (!input.zero_command) {
-            reset_baseline();
+            if (input.auto_motion_allowed &&
+                target_is_assist_forward_shape(input.target)) {
+                update_baseline(input);
+            } else {
+                reset_baseline();
+            }
             return current_output(output, new_arm_episode);
         }
 
@@ -159,12 +169,17 @@ private:
                state_ == EncoderStartAssistState::kHandback;
     }
 
-    static bool target_is_eligible(const TwistCmd& target) {
+    static bool target_is_assist_forward_shape(const TwistCmd& target) {
         return std::isfinite(target.vx) && std::isfinite(target.vy) &&
                std::isfinite(target.wz) &&
-               target.vx >= orc_profile::kEncoderStartAssistMinVxMps &&
+               target.vx > 0.0f &&
                std::fabs(target.vy) <= orc_profile::kEncoderStartAssistMaxAbsVyMps &&
                std::fabs(target.wz) <= orc_profile::kEncoderStartAssistMaxAbsWzRadps;
+    }
+
+    static bool target_is_eligible(const TwistCmd& target) {
+        return target_is_assist_forward_shape(target) &&
+               target.vx >= orc_profile::kEncoderStartAssistMinVxMps;
     }
 
     bool sample_is_fresh(const EncoderStartAssistInput& input) const {
@@ -218,7 +233,8 @@ private:
     void update_attempt(const EncoderStartAssistInput& input,
                         EncoderStartAssistOutput& output) {
         output_now_us_ = input.now_us;
-        if (!input.auto_motion_allowed || !target_is_eligible(input.target)) {
+        if (input.command_interrupted || !input.auto_motion_allowed ||
+            !input.boost_clearance_allowed || !target_is_eligible(input.target)) {
             abort_attempt();
             return;
         }
@@ -228,18 +244,21 @@ private:
         }
 
         const bool distinct = sample_is_distinct(input);
+        const bool sample_within_deadline =
+            input.encoder_sample_us - attempt_started_us_ <=
+            orc_profile::kEncoderStartAssistDeadlineUs;
         if (distinct) {
             if (!input.odometry_valid || input.odometry_outlier ||
                 input.delta_e1_ticks < 0 || input.delta_e2_ticks < 0) {
                 abort_for_feedback_failure(output);
                 return;
             }
-            if (input.delta_e1_ticks > 0) {
+            if (sample_within_deadline && input.delta_e1_ticks > 0) {
                 attempted_motion_e1_ticks_ +=
                     static_cast<uint64_t>(input.delta_e1_ticks);
                 if (e1_forward_samples_ < UINT16_MAX) ++e1_forward_samples_;
             }
-            if (input.delta_e2_ticks > 0) {
+            if (sample_within_deadline && input.delta_e2_ticks > 0) {
                 attempted_motion_e2_ticks_ +=
                     static_cast<uint64_t>(input.delta_e2_ticks);
                 if (e2_forward_samples_ < UINT16_MAX) ++e2_forward_samples_;

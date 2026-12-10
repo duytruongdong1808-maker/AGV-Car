@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cmath>
 #include <mutex>
 
 #include "teleop/remote_lease.h"
@@ -23,6 +24,8 @@ public:
             pending_.invalid = true;
             return;
         }
+        pending_.startup_assist_interrupted =
+            pending_.startup_assist_interrupted || command_interrupts_start_assist(cmd);
         const uint64_t first = pending_.latest.seq ? pending_.latest.first_ms : cmd.received_ms;
         pending_.latest = cmd;
         pending_.latest.first_ms = first;
@@ -37,6 +40,7 @@ public:
         pending_.session = session;
         pending_.replaced = replaced;
         pending_.invalid = invalid;
+        pending_.startup_assist_interrupted = true;
         pending_.set_source = true;
         pending_.source = source;
     }
@@ -65,6 +69,13 @@ public:
     }
 
 private:
+    static bool command_interrupts_start_assist(const RemoteCommand& cmd) {
+        return !cmd.auto_mode ||
+               cmd.twist.vx < orc_profile::kEncoderStartAssistMinVxMps ||
+               std::fabs(cmd.twist.vy) > orc_profile::kEncoderStartAssistMaxAbsVyMps ||
+               std::fabs(cmd.twist.wz) > orc_profile::kEncoderStartAssistMaxAbsWzRadps;
+    }
+
     Lock lock_;
     std::atomic<bool> stop_{false};
     RemoteInput pending_{};
