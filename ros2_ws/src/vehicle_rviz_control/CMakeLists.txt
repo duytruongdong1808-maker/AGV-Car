@@ -68,6 +68,15 @@ if(BUILD_TESTING)
     COMMAND $<TARGET_FILE:test_start_sequence>
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
   )
+  add_executable(test_operator_handoff test/operator_handoff_test.cpp)
+  target_link_libraries(test_operator_handoff vehicle_rviz_control Qt5::Widgets)
+  ament_target_dependencies(test_operator_handoff
+    geometry_msgs rclcpp rviz_common std_msgs vehicle_operator_interfaces visualization_msgs)
+  ament_add_test(rviz_operator_handoff
+    COMMAND $<TARGET_FILE:test_operator_handoff>
+    APPEND_ENV QT_QPA_PLATFORM=offscreen ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    GENERATE_RESULT_FOR_RETURN_CODE_ZERO
+  )
 endif()
 
 ament_package()

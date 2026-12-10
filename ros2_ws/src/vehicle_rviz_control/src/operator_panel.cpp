@@ -82,7 +82,7 @@ OperatorPanel::OperatorPanel(QWidget * parent)
   auto * ownership_layout = new QVBoxLayout(ownership);
   ownership_label_ = new QLabel(QStringLiteral("Connecting to the operator service…"), ownership);
   auto * ownership_buttons = new QHBoxLayout();
-  claim_button_ = makeButton(QStringLiteral("Claim control"), ownership);
+  claim_button_ = makeButton(QStringLiteral("Take control"), ownership);
   release_button_ = makeButton(QStringLiteral("Release control"), ownership);
   ownership_buttons->addWidget(claim_button_);
   ownership_buttons->addWidget(release_button_);
@@ -216,6 +216,13 @@ void OperatorPanel::onInitialize()
 
 void OperatorPanel::onClaim()
 {
+  if (!source_target_.isEmpty()) {
+    return;
+  }
+  if (hasLease()) {
+    beginSourceHandoff(QStringLiteral("rviz"));
+    return;
+  }
   if (!claim_client_ || !claim_client_->service_is_ready()) {
     setStatus(QStringLiteral("Operator claim service is unavailable."));
     return;
@@ -241,7 +248,11 @@ void OperatorPanel::onClaim()
           guard->owner_confirmed_ = false;
           guard->setReadOnly(false);
           guard->ownership_label_->setText(QStringLiteral("Exclusive operator lease active."));
-          guard->setStatus(QStringLiteral("Control claimed."));
+          if (guard->current_mode_ == QStringLiteral("robot")) {
+            guard->beginSourceHandoff(QStringLiteral("rviz"));
+          } else {
+            guard->setStatus(QStringLiteral("Control claimed."));
+          }
         } else {
           guard->setStatus(reason.isEmpty() ? QStringLiteral("Control claim was denied.") : reason);
         }
@@ -250,6 +261,84 @@ void OperatorPanel::onClaim()
 }
 
 void OperatorPanel::onRelease()
+{
+  if (!source_target_.isEmpty()) {
+    return;
+  }
+  if (current_mode_ == QStringLiteral("robot")) {
+    beginSourceHandoff(QStringLiteral("ps4"));
+  } else {
+    releaseLease();
+  }
+}
+
+void OperatorPanel::beginSourceHandoff(const QString & target)
+{
+  if (!hasLease() || current_mode_ != QStringLiteral("robot")) {
+    return;
+  }
+  resetStart();
+  source_target_ = target;
+  source_reply_ok_ = false;
+  setReadOnly(false);
+  setStatus(QStringLiteral("Switching control to %1…").arg(target.toUpper()));
+  const auto generation = ++source_generation_;
+  QTimer::singleShot(8500, this, [this, generation]() {
+    if (source_generation_ == generation && !source_target_.isEmpty()) {
+      finishSourceHandoff(QStringLiteral("Control switch timed out; source not confirmed."));
+    }
+  });
+  advanceSourceHandoff();
+}
+
+void OperatorPanel::advanceSourceHandoff()
+{
+  if (source_target_.isEmpty()) {
+    return;
+  }
+  if (!hasLease()) {
+    finishSourceHandoff(QStringLiteral("Control switch canceled: operator lease lost."));
+    return;
+  }
+  const auto age = QDateTime::currentMSecsSinceEpoch() - gateway_stamp_ms_;
+  if (!owner_confirmed_ || age < 0 || age > 1500) {
+    return;
+  }
+  if (source_request_id_.isEmpty()) {
+    source_request_id_ = sendCommand(QJsonObject{
+      {"type", "set_control_source"}, {"source", source_target_}});
+    if (source_request_id_.isEmpty()) {
+      finishSourceHandoff(QStringLiteral("Control switch service unavailable."));
+    }
+    return;
+  }
+  if (source_reply_ok_ && current_control_source_ == source_target_ &&
+    source_switch_status_ == QStringLiteral("confirmed"))
+  {
+    finishSourceHandoff({});
+  }
+}
+
+void OperatorPanel::finishSourceHandoff(const QString & error)
+{
+  const auto target = source_target_;
+  if (pending_request_id_ == source_request_id_) {
+    pending_request_id_.clear();
+  }
+  source_target_.clear();
+  source_request_id_.clear();
+  source_reply_ok_ = false;
+  setReadOnly(!hasLease());
+  if (!error.isEmpty()) {
+    setStatus(error);
+  } else if (target == QStringLiteral("ps4")) {
+    releaseLease();
+  } else {
+    setStatus(QStringLiteral("RViz control confirmed. Select a new goal, then press Start."));
+  }
+}
+
+void OperatorPanel::releaseLease()
 {
   if (!hasLease() || !release_client_ || !release_client_->service_is_ready()) {
     setStatus(QStringLiteral("Operator release service is unavailable."));
@@ -355,7 +444,10 @@ QString OperatorPanel::sendCommand(QJsonObject command)
         if (!guard) {
           return;
         }
-        if (guard->start_request_id_ == request_id) {
+        if (guard->source_request_id_ == request_id) {
+          guard->finishSourceHandoff(reason.isEmpty()
+            ? QStringLiteral("Control switch was rejected.") : reason);
+        } else if (guard->start_request_id_ == request_id) {
           guard->abortStart(reason);
         } else if (guard->pending_request_id_ == request_id) {
           guard->setStatus(reason.isEmpty() ? QStringLiteral("Command was rejected.") : reason);
@@ -394,7 +486,7 @@ bool OperatorPanel::canStart() const
     (current_mode_ == QStringLiteral("robot") &&
     current_control_source_ == QStringLiteral("rviz") &&
     source_switch_status_ != QStringLiteral("pending"));
-  return hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
+  return source_target_.isEmpty() && hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
          navigation_ready_ && !mission_active_ && source_ready;
 }
 
@@ -636,6 +728,7 @@ void OperatorPanel::updateState(const QString & json)
   lidar_start_button_->setVisible(robot || offline_preview);
   lidar_stop_button_->setVisible(robot || offline_preview);
   setReadOnly(!hasLease());
+  advanceSourceHandoff();
   advanceStart();
 }
 
@@ -652,7 +745,7 @@ void OperatorPanel::updateNavGoalCandidate(const QString & json)
     setStatus(QStringLiteral("RViz Nav Goal must use the map frame."));
     return;
   }
-  if (!node_ || !hasLease() || mission_active_ || start_.busy()) {
+  if (!node_ || !hasLease() || mission_active_ || start_.busy() || !source_target_.isEmpty()) {
     return;
   }
   const auto ns = static_cast<qint64>(candidate.value(QStringLiteral("stamp_sec")).toInt()) *
@@ -704,6 +797,16 @@ void OperatorPanel::updateReply(const QString & json)
   const auto request_id = reply.value(QStringLiteral("requestId")).toString();
   const auto ok = reply.value(QStringLiteral("ok")).toBool();
   const auto result = reply.value(QStringLiteral("result")).toObject();
+  if (!source_request_id_.isEmpty() && request_id == source_request_id_) {
+    if (!ok) {
+      finishSourceHandoff(result.value(QStringLiteral("error"))
+        .toString(QStringLiteral("Control switch failed.")));
+    } else {
+      source_reply_ok_ = true;
+      advanceSourceHandoff();
+    }
+    return;
+  }
   if (request_id == start_request_id_) {
     start_request_id_.clear();
     if (!ok) {
@@ -729,8 +832,10 @@ void OperatorPanel::updateReply(const QString & json)
 void OperatorPanel::setReadOnly(bool read_only)
 {
   read_only_ = read_only;
-  claim_button_->setEnabled(read_only);
-  release_button_->setEnabled(!read_only);
+  const auto switching = !source_target_.isEmpty();
+  claim_button_->setEnabled(!switching && (read_only ||
+    (current_mode_ == QStringLiteral("robot") && current_control_source_ != QStringLiteral("rviz"))));
+  release_button_->setEnabled(!switching && !read_only);
   if (read_only) {
     resetStart();
   }

@@ -74,6 +74,23 @@ def gateway_method(name):
 
 
 class ControlSourceCommandTest(unittest.TestCase):
+    def test_live_profile_accepts_source_switch_only_with_operator_lease(self):
+        sessions = OperatorSession()
+        lease = sessions.claim('rviz-panel')['lease_id']
+        dispatched = []
+        node = SimpleNamespace(
+            _operator_sessions=sessions,
+            _terminal_obstacle_stop=True,
+            dispatch=lambda command: dispatched.append(command) or Future(),
+        )
+        submit = gateway_method('_submit_operator_command')
+        command = {'type': 'set_control_source', 'source': 'rviz'}
+        accepted, _, _ = submit(node, command, 'rviz-panel', 'invalid')
+        self.assertFalse(accepted)
+        accepted, reason, _ = submit(node, command, 'rviz-panel', lease)
+        self.assertTrue(accepted, reason)
+        self.assertEqual(dispatched, [dict(command, _source_operator=('rviz-panel', lease))])
+
     def test_source_switch_accepts_only_rviz_or_ps4(self):
         for source in ('rviz', 'ps4'):
             try:
@@ -215,6 +232,25 @@ class ControlSourceCommandTest(unittest.TestCase):
         )
 
     def test_gateway_waits_for_disarm_and_neutral_ps4_before_authoritative_confirmation(self):
+        for target in ('rviz', 'ps4'):
+            with self.subTest(target=target):
+                self._verify_source_confirmation(target)
+
+    def test_source_switch_expired_lease_never_calls_firmware(self):
+        completion = Future()
+        node = SimpleNamespace(
+            _source_switch={'target': 'ps4', 'completion': completion, 'stage': 'awaiting_stop',
+                            'operator_binding': ('rviz', 'expired'), 'deadline': time.monotonic()+3},
+            _operator_sessions=SimpleNamespace(authorize=lambda *_: False),
+        )
+        node._finish_control_source_switch = MethodType(
+            gateway_method('_finish_control_source_switch'), node,
+        )
+        gateway_method('_supervise_control_source_switch')(node)
+        self.assertIn('lease lost', completion.result()['error'])
+        self.assertIsNone(node._source_switch)
+
+    def _verify_source_confirmation(self, target):
         disarm_future = Future()
         source_future = Future()
         disarm_requests = []
@@ -234,12 +270,13 @@ class ControlSourceCommandTest(unittest.TestCase):
 
         drive = {
             'linked': True, 'armed': True, 'motion_enabled': True,
-            'ps4_active': True, 'control_source': 'rviz',
+            'ps4_active': True, 'control_source': 'rviz' if target == 'ps4' else 'ps4',
+            'ps4_receiver_ready': True, 'ps4_connected': True,
             'stop_reason': 'none',
         }
         node = SimpleNamespace(
             _source_switch={
-                'target': 'ps4', 'completion': Future(), 'stage': 'request_disarm',
+                'target': target, 'completion': Future(), 'stage': 'request_disarm',
                 'deadline': time.monotonic() + 10.0, 'disarm_requested_at': None,
                 'source_requested_at': None, 'service_future': None, 'reason': '',
             },
@@ -248,7 +285,8 @@ class ControlSourceCommandTest(unittest.TestCase):
             _drive_source_control=Client(source_requests, source_future),
             _drive_state=SimpleNamespace(message=lambda _now: {'payload': drive}),
             _last_seen={'drive_state': time.monotonic()},
-            _lock=Lock(),
+            _lock=Lock(), _stop_needed=False, _goal_handle=None, _motion_pending=set(),
+            _navigation=SimpleNamespace(state='active'),
         )
         supervise = gateway_method('_supervise_control_source_switch')
         supervise.__globals__['SetBool'] = SimpleNamespace(
@@ -270,13 +308,18 @@ class ControlSourceCommandTest(unittest.TestCase):
         drive['ps4_active'] = False
         node._last_seen['drive_state'] = time.monotonic()
         supervise(node)
+        self.assertEqual(source_requests, [])
+        node._navigation.state = 'idle'
+        supervise(node)
 
-        self.assertTrue(source_requests[0].data)
+        self.assertEqual(source_requests[0].data, target == 'ps4')
         source_future.set_result(SimpleNamespace(success=True, message=''))
         supervise(node)
         self.assertFalse(node._source_switch['completion'].done())
         completion = node._source_switch['completion']
-        drive['control_source'] = 'ps4'
+        drive['control_source'] = target
+        supervise(node)
+        self.assertFalse(completion.done())  # Matching but pre-request telemetry.
         node._last_seen['drive_state'] = node._source_switch['source_requested_at'] + 0.1
         supervise(node)
         self.assertEqual(node._last_source_switch_result['status'], 'confirmed')

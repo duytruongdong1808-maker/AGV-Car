@@ -92,7 +92,7 @@ def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
         dispatch=sent.append,
     )
     submit = ns['_submit_operator_command']
-    for command in ('return_home', 'set_control_source', 'start_exploration', 'save_map'):
+    for command in ('return_home', 'start_exploration', 'save_map'):
         ok, reason, _ = submit(gateway, {'type': command}, 'operator', 'lease')
         assert not ok and 'not supported' in reason
     assert not sent

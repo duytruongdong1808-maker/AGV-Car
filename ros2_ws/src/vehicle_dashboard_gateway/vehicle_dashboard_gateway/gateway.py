@@ -513,11 +513,15 @@ class DashboardGateway(Node):
             return False, 'operator lease is missing, expired, or replaced', None
         if getattr(self, '_terminal_obstacle_stop', False) and command['type'] not in {
             'set_drive_mode', 'drive_arm', 'drive_disarm', 'lidar_motor',
-            'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal',
+            'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal', 'set_control_source',
         }:
             return False, 'command is not supported by the live Nav Goal profile', None
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
+        if command['type'] == 'set_control_source':
+            if command.get('source') not in {'rviz', 'ps4'}:
+                return False, 'invalid control source', None
+            command = dict(command, _source_operator=(client_id, lease_id))
         return True, '', self.dispatch(command)
 
     def _on_operator_claim(self, request, response):
@@ -1270,7 +1274,17 @@ class DashboardGateway(Node):
             'ps4_receiver_ready', 'ps4_connected', 'ps4_active',
         )):
             return {'error': 'fresh firmware PS4 receiver and connection status is required'}
-        if drive['control_source'] == command['source']:
+        binding = command.get('_source_operator')
+        if binding is not None and not self._operator_sessions.authorize(*binding):
+            return {'error': 'operator lease lost before control switch'}
+        target_ready = command['source'] != 'ps4' or (
+            drive['ps4_receiver_ready'] and drive['ps4_connected']
+        )
+        if target_ready and drive['control_source'] == command['source'] and not (
+            drive.get('armed') or drive.get('motion_enabled') or drive['ps4_active']
+        ) and not self._stop_needed and self._goal_handle is None and not self._motion_pending \
+                and self._navigation.state not in {'pending', 'active', 'canceling'}:
+            self._last_source_switch_result = {'status': 'confirmed', 'reason': ''}
             return {}
 
         self._teleop.watchdog.stop(force=True)
@@ -1283,6 +1297,7 @@ class DashboardGateway(Node):
             self._change_drive_mode('manual')
         self._source_switch = {
             'target': command['source'],
+            'operator_binding': binding,
             'completion': completion,
             'stage': 'request_disarm',
             'deadline': now + 3.0,
@@ -1312,6 +1327,10 @@ class DashboardGateway(Node):
         if transition is None:
             return
         now = time.monotonic()
+        binding = transition.get('operator_binding')
+        if binding is not None and not self._operator_sessions.authorize(*binding):
+            self._finish_control_source_switch({'error': 'operator lease lost during switch'})
+            return
         if now >= transition['deadline']:
             drive = self._drive_state.message(now)['payload']
             if transition['stage'] == 'awaiting_stop' and drive is not None and drive.get('ps4_active'):
@@ -1361,7 +1380,16 @@ class DashboardGateway(Node):
                 drive is None or not drive['linked']
                 or drive_seen < transition['disarm_requested_at']
                 or drive['armed'] or drive['motion_enabled'] or drive['ps4_active']
+                or self._stop_needed or self._goal_handle is not None or self._motion_pending
+                or self._navigation.state in {'pending', 'active', 'canceling'}
             ):
+                return
+            if transition['target'] == 'ps4' and not (
+                drive.get('ps4_receiver_ready') and drive.get('ps4_connected')
+            ):
+                self._finish_control_source_switch({
+                    'error': 'connect the PS4 controller before releasing to PS4',
+                })
                 return
             client = getattr(self, '_drive_source_control', None)
             if client is None or not client.service_is_ready():
@@ -1400,7 +1428,11 @@ class DashboardGateway(Node):
                 drive is not None and drive['linked']
                 and drive_seen >= transition['source_requested_at']
             ):
-                if drive['control_source'] == transition['target']:
+                if (
+                    drive['control_source'] == transition['target']
+                    and not drive['armed'] and not drive['motion_enabled']
+                    and drive['ps4_active'] is False
+                ):
                     self._finish_control_source_switch({})
                     return
                 if drive['stop_reason'] == 'control_source_rejected':

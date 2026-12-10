@@ -56,8 +56,12 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
     def test_panel_exposes_only_live_mapping_and_supervised_motion(self):
         source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
         for command in ('save_map', 'load_map', 'extend_map', 'return_home',
-                        'start_exploration', 'set_control_source'):
+                        'start_exploration'):
             self.assertNotIn('"' + command + '"', source)
+        self.assertIn('beginSourceHandoff(QStringLiteral("rviz"))', source)
+        self.assertIn('beginSourceHandoff(QStringLiteral("ps4"))', source)
+        self.assertIn('source_reply_ok_ && current_control_source_ == source_target_', source)
+        self.assertIn('return source_target_.isEmpty() && hasLease()', source)
         for command in ('soft_stop', 'lidar_motor', 'drive_arm', 'drive_disarm', 'navigate_goal'):
             self.assertIn('"' + command + '"', source)
         self.assertIn('key_event->key() == Qt::Key_Space', source)

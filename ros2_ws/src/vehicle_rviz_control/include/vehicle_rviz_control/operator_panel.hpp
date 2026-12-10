@@ -66,8 +66,13 @@ Q_SIGNALS:
   void navGoalCandidateMessage(const QString & json);
 
 private:
+  friend class OperatorPanelHandoffTest;
   QString sendCommand(QJsonObject command);
   void resetStart();
+  void beginSourceHandoff(const QString & target);
+  void advanceSourceHandoff();
+  void finishSourceHandoff(const QString & error);
+  void releaseLease();
   void showGoalPreview();
   void abortStart(const QString & reason);
   void advanceStart();
@@ -96,6 +101,10 @@ private:
   QString current_control_source_{QStringLiteral("unavailable")};
   QString source_switch_status_{QStringLiteral("unavailable")};
   QString pending_request_id_;
+  QString source_target_;
+  QString source_request_id_;
+  bool source_reply_ok_{false};
+  quint64 source_generation_{0};
   quint64 request_counter_{0};
   QJsonObject selected_goal_;
   QString start_request_id_;
