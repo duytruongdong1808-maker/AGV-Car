@@ -108,9 +108,6 @@ class NavSupervisor(Node):
         """Set up an optional Nav2 proxy and its motion checks."""
         super().__init__('nav_supervisor')
         nav2 = self.declare_parameter('nav2', False).value
-        self._localization_mode = self.declare_parameter('localization_mode', 'slam').value
-        if self._localization_mode not in {'slam', 'amcl'}:
-            raise ValueError('localization_mode must be slam or amcl')
         self._drive: dict = {}
         self._drive_at = -math.inf
         self._hardware_status: dict | None = None
@@ -123,8 +120,6 @@ class NavSupervisor(Node):
         self._odometry_at = -math.inf
         self._odometry_age_s = math.inf
         self._map_valid = False
-        self._localization_guard: dict | None = None
-        self._localization_guard_at: float | None = None
         self._lifecycle_clients: dict[str, Any] = {}
         self._lifecycle_pending: dict[str, Any] = {}
         self._lifecycle_pending_at: dict[str, float] = {}
@@ -174,14 +169,9 @@ class NavSupervisor(Node):
             self.create_subscription(
                 CollisionSample, '/robot/navigation/collision_sample', self._on_sample, 1,
             )
-            names = set(SINGLE_GOAL_NODES)
-            if self._localization_mode == 'slam':
-                names.add('slam_toolbox')
-            else:
-                names.update({'map_server', 'amcl'})
             self._lifecycle_clients = {
                 name: self.create_client(GetState, f'/{name}/get_state')
-                for name in sorted(names)
+                for name in sorted(set(SINGLE_GOAL_NODES) | {'slam_toolbox'})
             }
             map_qos = QoSProfile(
                 depth=1,
@@ -194,11 +184,6 @@ class NavSupervisor(Node):
                                      qos_profile_sensor_data)
             self.create_subscription(OccupancyGrid, '/map', self._on_map, map_qos)
             self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
-            if self._localization_mode == 'amcl':
-                self.create_subscription(
-                    String, '/localization_guard/state', self._on_localization_guard,
-                    QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-                )
             self._lifecycle_readiness_pub = self.create_publisher(
                 String, '/robot/navigation/lifecycle_readiness', 1,
             )
@@ -282,21 +267,6 @@ class NavSupervisor(Node):
         self._hardware_status = status
         self._hardware_age_s = float(age)
         self._hardware_at = time.monotonic()
-
-    def _on_localization_guard(self, message: String) -> None:
-        try:
-            sample = json.loads(message.data)
-            valid = (
-                isinstance(sample, dict)
-                and type(sample.get('lost')) is bool
-                and all(type(sample.get(name)) in (int, float)
-                        and math.isfinite(sample[name]) and sample[name] >= 0.0
-                        for name in ('xy_std_m', 'yaw_std_rad'))
-            )
-        except (TypeError, ValueError, OverflowError, RecursionError):
-            valid = False
-        self._localization_guard = sample if valid else None
-        self._localization_guard_at = time.monotonic() if valid else None
 
     def _lifecycle_tick(self) -> None:
         self._poll_lifecycle()
@@ -385,10 +355,6 @@ class NavSupervisor(Node):
     def _navigation_missing(self, require_auto_locked: bool) -> tuple[str, ...]:
         """Fail closed unless the live robot, localizer, TF, and Nav2 are ready."""
         now = time.monotonic()
-        localizer_names = (
-            {'slam_toolbox'} if self._localization_mode == 'slam'
-            else {'map_server', 'amcl'}
-        )
         tf_ready = self._pose() is not None and all(
             self._tf.can_transform(target, source, Time())
             for target, source in (
@@ -410,10 +376,7 @@ class NavSupervisor(Node):
             odometry_at=self._odometry_at,
             odometry_age_s=self._odometry_age_s,
             map_valid=self._map_valid,
-            localization_mode=self._localization_mode,
-            localizer_active=self._lifecycle_active(localizer_names),
-            localization_guard=self._localization_guard,
-            localization_guard_at=self._localization_guard_at,
+            localizer_active=self._lifecycle_active({'slam_toolbox'}),
             transforms_ready=tf_ready,
             nav2_active=self._lifecycle_active(set(SINGLE_GOAL_NODES)),
             action_ready=(self._downstream is not None

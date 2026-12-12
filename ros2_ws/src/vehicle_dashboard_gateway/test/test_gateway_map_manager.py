@@ -27,7 +27,7 @@ def test_gateway_does_not_manage_saved_map_loading_or_initial_pose():
         '/slam_toolbox/save_map', '/slam_toolbox/serialize_map',
         '/slam_toolbox/graph_visualization',
     })
-    assert {'_on_map', '_on_amcl_state'} <= names
+    assert '_on_map' in names and '_on_amcl_state' not in names
 
 
 

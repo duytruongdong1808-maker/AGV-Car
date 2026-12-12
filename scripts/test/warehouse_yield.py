@@ -7,7 +7,17 @@ GATE_X_MIN = 3.55
 GATE_X_MAX = 4.25
 GATE_Y_MIN = -0.94
 GATE_Y_MAX = -0.40
-CART_SCAN_REFERENCE_FRAME = 'map'
+# Gazebo spawn is (0, -1, yaw 0); the simulated wheel odometry starts at zero.
+WORLD_FROM_ODOM_Y = -1.0
+CART_SCAN_REFERENCE_FRAME = 'odom'
+
+
+def world_to_odom(x, y):
+    return x, y - WORLD_FROM_ODOM_Y
+
+
+def odom_to_world(x, y):
+    return x, y + WORLD_FROM_ODOM_Y
 CART_SCAN_MAX_SKEW_S = 0.15
 SIMULATED_LIDAR_RANGE_NOISE_STDDEV_M = 0.01
 

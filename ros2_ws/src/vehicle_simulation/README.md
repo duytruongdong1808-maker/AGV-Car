@@ -24,7 +24,7 @@ origin, aligned with `base_link`. The 0.05 s IMU freshness and 0.1 s joint
 sample-gap limits are simulation software timing guards, not physical sensor
 calibration values.
 
-The package owns simulation only. It does not start SLAM, AMCL, Nav2, teleop
+The package owns simulation only. It does not start SLAM, Nav2, teleop
 arbitration, or a physical ROS-to-ESP32 bridge.
 
 ## Launch
@@ -62,13 +62,11 @@ Run the measured staging, yield, and delivery mission from the repository root:
 bash scripts/test/acceptance_warehouse.sh
 ```
 
-The runner generates a static map from the warehouse SDF and initializes AMCL
-at the start bay. The map contains the fixed layout. Live LiDAR observes the
-cart for the costmaps and for the hold upstream of the crossing. Gazebo
+The runner uses Live SLAM. The test converts the warehouse's world-frame waypoints to the robot's startup odom frame, and compares LiDAR returns with the cart in Gazebo world coordinates. Gazebo
 odometry scores cart and robot envelopes throughout staging, waiting, crossing,
 and delivery. Each cart phase (0°, 120°, and 240°) starts with a fresh Gazebo
 and Nav2 stack. Pass one or more phases as arguments to reproduce a run.
-Generated maps, launch logs, and trajectories are saved under
+Launch logs and trajectories are saved under
 `logs/ci/warehouse/` by default.
 
 ## Mecanum challenge courses

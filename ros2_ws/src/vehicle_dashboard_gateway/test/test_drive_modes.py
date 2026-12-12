@@ -95,7 +95,6 @@ def operator_snapshot(gateway, monkeypatch):
                 '_pose': {},
                 '_velocity': {},
                 '_controller_active': False,
-                '_localization_active': False,
                 '_mission': SimpleNamespace(snapshot=dict),
                 '_operator_sessions': SimpleNamespace(state=lambda **_: {}),
             }.items():

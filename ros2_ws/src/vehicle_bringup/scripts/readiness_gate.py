@@ -17,8 +17,7 @@
 Fail-fast readiness gate for the simulated and Wi-Fi connected robot stacks.
 
 The gate exits zero only after the drivetrain, lidar and transform chain are
-usable. In localization mode it also publishes the configured initial pose so
-AMCL can establish map -> odom before Nav2 is activated. A steady-clock
+usable. Live SLAM must provide the map -> odom transform. A steady-clock
 deadline keeps the timeout meaningful even while the simulation clock is
 starting.
 """
@@ -31,9 +30,6 @@ import sys
 import time
 
 from controller_manager_msgs.srv import ListControllers
-from geometry_msgs.msg import PoseWithCovarianceStamped
-from lifecycle_msgs.msg import State
-from lifecycle_msgs.srv import GetState
 from nav_msgs.msg import OccupancyGrid
 import rclpy
 from rclpy.clock import Clock, ClockType
@@ -57,33 +53,20 @@ class ReadinessGate(Node):
         self,
         mode: str,
         timeout: float,
-        initial_pose_x: float,
-        initial_pose_y: float,
-        initial_pose_yaw: float,
-        wait_for_initial_pose: bool = False,
     ) -> None:
         super().__init__('readiness_gate')
         self.mode = mode
         self.require_controllers = not mode.startswith('real_')
-        self.wait_for_initial_pose = wait_for_initial_pose
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError('readiness timeout must be finite and non-negative')
         self.deadline = time.monotonic() + timeout if timeout else None
-        self.initial_pose = (
-            initial_pose_x,
-            initial_pose_y,
-            initial_pose_yaw,
-        )
         self.exit_code: int | None = None
         self.scan_freshness = ScanFreshness()
         self.map_received = False
         self.controllers_active = not self.require_controllers
-        self.amcl_active = False
         self._controller_future = None
         self._controller_requested_at: float | None = None
-        self._amcl_future = None
         self._last_missing: tuple[str, ...] = ()
-        self._last_pose_publish = 0.0
 
         self.tf_buffer = Buffer(cache_time=Duration(seconds=30.0))
         self.tf_listener = TransformListener(self.tf_buffer, self, spin_thread=False)
@@ -104,11 +87,6 @@ class ReadinessGate(Node):
         self.controller_client = self.create_client(
             ListControllers, '/controller_manager/list_controllers'
         )
-        self.amcl_state_client = self.create_client(GetState, '/amcl/get_state')
-        self.initial_pose_publisher = self.create_publisher(
-            PoseWithCovarianceStamped, '/initialpose', 10
-        )
-
         # A steady timer prevents a missing /clock from making the deadline
         # meaningless. The node still honours use_sim_time for message stamps.
         self.create_timer(
@@ -164,22 +142,6 @@ class ReadinessGate(Node):
             )
             self._controller_requested_at = now
 
-    def _check_amcl(self) -> None:
-        if self._amcl_future is not None:
-            if not self._amcl_future.done():
-                return
-            try:
-                response = self._amcl_future.result()
-                self.amcl_active = (
-                    response.current_state.id == State.PRIMARY_STATE_ACTIVE
-                )
-            except Exception as exc:  # pragma: no cover - middleware failure path
-                self.get_logger().warning(f'AMCL state query failed: {exc}')
-            self._amcl_future = None
-
-        if self._amcl_future is None and self.amcl_state_client.service_is_ready():
-            self._amcl_future = self.amcl_state_client.call_async(GetState.Request())
-
     def _can_transform(self, target: str, source: str) -> bool:
         try:
             return self.tf_buffer.can_transform(
@@ -190,30 +152,6 @@ class ReadinessGate(Node):
             )
         except Exception:  # TF may be unavailable while a node is starting.
             return False
-
-    def _publish_initial_pose(self) -> None:
-        now = time.monotonic()
-        if now - self._last_pose_publish < 0.5:
-            return
-        try:
-            odom_transform = self.tf_buffer.lookup_transform(
-                'odom', 'base_footprint', Time(),
-            )
-        except Exception:  # TF may briefly lag the simulation clock.
-            return
-        self._last_pose_publish = now
-        x, y, yaw = self.initial_pose
-        message = PoseWithCovarianceStamped()
-        message.header.stamp = odom_transform.header.stamp
-        message.header.frame_id = 'map'
-        message.pose.pose.position.x = x
-        message.pose.pose.position.y = y
-        message.pose.pose.orientation.z = math.sin(yaw / 2.0)
-        message.pose.pose.orientation.w = math.cos(yaw / 2.0)
-        message.pose.covariance[0] = 0.05
-        message.pose.covariance[7] = 0.05
-        message.pose.covariance[35] = 0.10
-        self.initial_pose_publisher.publish(message)
 
     def _missing_requirements(self) -> list[str]:
         missing: list[str] = []
@@ -231,12 +169,6 @@ class ReadinessGate(Node):
             missing.append('TF odom -> base_footprint')
         if not self.map_received:
             missing.append('/map data')
-        if self.mode in ('localization', 'real_localization'):
-            if not self.amcl_active:
-                missing.append('AMCL active lifecycle state')
-            if (self.mode == 'localization' and not self.wait_for_initial_pose
-                    and self.map_received and self.amcl_active):
-                self._publish_initial_pose()
         if not self._can_transform('map', 'odom'):
             missing.append('TF map -> odom')
         return missing
@@ -246,8 +178,6 @@ class ReadinessGate(Node):
             return
         if self.require_controllers:
             self._check_controller()
-        if self.mode in ('localization', 'real_localization'):
-            self._check_amcl()
 
         missing = self._missing_requirements()
         missing_tuple = tuple(missing)
@@ -273,16 +203,9 @@ class ReadinessGate(Node):
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=(
-        'mapping', 'localization', 'real_mapping', 'real_localization',
+        'mapping', 'real_mapping',
     ), required=True)
     parser.add_argument('--timeout', type=float, default=60.0)
-    parser.add_argument('--initial-pose-x', type=float, default=0.0)
-    parser.add_argument('--initial-pose-y', type=float, default=-1.0)
-    parser.add_argument('--initial-pose-yaw', type=float, default=0.0)
-    parser.add_argument(
-        '--wait-for-initial-pose', action='store_true',
-        help='do not publish a default pose; wait for a pose estimate from RViz or a client',
-    )
     parsed, _unknown = parser.parse_known_args(argv)
     return parsed
 
@@ -293,10 +216,6 @@ def main(argv: list[str] | None = None) -> int:
     node = ReadinessGate(
         options.mode,
         options.timeout,
-        options.initial_pose_x,
-        options.initial_pose_y,
-        options.initial_pose_yaw,
-        wait_for_initial_pose=options.wait_for_initial_pose,
     )
     try:
         rclpy.spin(node)

@@ -27,7 +27,6 @@ The gateway currently consumes data from:
 - TF, including `map -> base_footprint`
 - `/clock`
 - controller-manager state
-- AMCL lifecycle state
 - Nav2 `/navigate_to_pose`
 - robot mode only: `/robot/hardware_status` and `/robot/drive_state`
 
@@ -125,9 +124,7 @@ select one Nav Goal, and press Start. STOP cancels the owned goal. Release
 returns control to PS4. The Gateway does not run autonomous exploration,
 save maps or pose graphs, or manage saved-map catalogs.
 
-SLAM Toolbox owns `map -> odom` in mapping. Separate localization profiles
-can still use the native map server and AMCL, including RViz’s native
-initial-pose tool. Existing map files and simulation fixtures are unchanged.
+SLAM Toolbox owns `map -> odom` in both Gazebo and on the robot. Existing map files and simulation fixtures are unchanged.
 
 ## Launch
 

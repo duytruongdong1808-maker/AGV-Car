@@ -320,7 +320,6 @@ def test_gateway_does_not_poll_nav2_lifecycle_services_before_navigation_is_read
             return Future()
 
     gateway._controllers = SimpleNamespace(service_is_ready=lambda: False)
-    gateway._amcl_state = SimpleNamespace(service_is_ready=lambda: False)
     gateway._nav2_lifecycle_clients = {
         name: ServiceClient() for name in gateway._nav2_lifecycle_clients
     }
@@ -350,7 +349,6 @@ def test_gateway_polls_other_lifecycle_servers_only_after_bt_navigator_is_active
             return Future()
 
     gateway._controllers = SimpleNamespace(service_is_ready=lambda: False)
-    gateway._amcl_state = SimpleNamespace(service_is_ready=lambda: False)
     gateway._nav2_lifecycle_clients = {
         name: ServiceClient(name) for name in names
     }

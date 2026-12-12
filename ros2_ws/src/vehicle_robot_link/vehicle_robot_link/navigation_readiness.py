@@ -25,7 +25,6 @@ DRIVE_MAX_AGE_SECONDS = 1.0
 HARDWARE_MAX_AGE_SECONDS = 1.5
 SCAN_MAX_AGE_SECONDS = 1.5
 ODOMETRY_MAX_AGE_SECONDS = 0.45
-LOCALIZATION_GUARD_MAX_AGE_SECONDS = 2.0
 NAV2_LIFECYCLE_MAX_AGE_SECONDS = 1.0
 STAMP_FUTURE_TOLERANCE_SECONDS = 0.1
 
@@ -247,10 +246,7 @@ def navigation_readiness_missing(
     odometry_at: float,
     odometry_age_s: float,
     map_valid: bool,
-    localization_mode: str,
     localizer_active: bool,
-    localization_guard: object,
-    localization_guard_at: float | None,
     transforms_ready: bool,
     nav2_active: bool,
     action_ready: bool,
@@ -297,18 +293,8 @@ def navigation_readiness_missing(
         missing.append('fresh valid odometry')
     if not map_valid:
         missing.append('usable occupancy map')
-    if localization_mode not in {'slam', 'amcl'} or not localizer_active or not transforms_ready:
+    if not localizer_active or not transforms_ready:
         missing.append('active localization and TF')
-    if localization_mode == 'amcl':
-        guard_ready = (
-            isinstance(localization_guard, Mapping)
-            and localization_guard.get('lost') is False
-            and _fresh(
-                localization_guard_at, now, LOCALIZATION_GUARD_MAX_AGE_SECONDS
-            )
-        )
-        if not guard_ready:
-            missing.append('healthy AMCL localization estimate')
     if not nav2_active:
         missing.append('all required Nav2 lifecycle nodes active')
     if not action_ready:

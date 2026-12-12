@@ -83,8 +83,6 @@ def _format_stop_box(params: dict[str, float], margin: float = 0.05) -> str:
 
 
 _NAV2_USE_SIM_TIME_PATHS = (
-    'amcl.ros__parameters.use_sim_time',
-    'map_server.ros__parameters.use_sim_time',
     'controller_server.ros__parameters.use_sim_time',
     'local_costmap.local_costmap.ros__parameters.use_sim_time',
     'global_costmap.global_costmap.ros__parameters.use_sim_time',
@@ -104,8 +102,7 @@ def _nav2_use_sim_time_rewrites(use_sim_time) -> dict:
     }
 
 
-def _nav2_param_rewrites(use_sim_time, footprint: str, params: dict[str, float],
-                         slam: bool = True) -> dict:
+def _nav2_param_rewrites(use_sim_time, footprint: str, params: dict[str, float]) -> dict:
     rewrites = _nav2_use_sim_time_rewrites(use_sim_time)
     rewrites.update({
         'local_costmap.local_costmap.ros__parameters.footprint': footprint,
@@ -116,18 +113,7 @@ def _nav2_param_rewrites(use_sim_time, footprint: str, params: dict[str, float],
             'navigation_no_recovery.xml',
         ),
     })
-    rewrites.update(_global_costmap_rewrites(slam))
     return rewrites
-
-
-def _global_costmap_rewrites(slam: bool) -> dict:
-    # The YAML default rolls a window with the robot, which SLAM needs: the
-    # first map can exclude base_footprint. A window is centred on the robot,
-    # so it cannot plan a route that leaves it. With a saved map (AMCL), size
-    # the costmap to that map so any reachable goal can be planned.
-    if slam:
-        return {}
-    return {'global_costmap.global_costmap.ros__parameters.rolling_window': 'false'}
 
 
 class _RealNav2Params(RewrittenYaml):
@@ -201,8 +187,7 @@ def _navigation_actions(context):
     robot_params_path = Path(LaunchConfiguration('robot_params_file').perform(context))
     params = _load_robot_params(robot_params_path)
     footprint = _format_footprint(params)
-    slam = context.launch_configurations.get('slam', 'true').strip().lower() != 'false'
-    rewrites = _nav2_param_rewrites(use_sim_time, footprint, params, slam)
+    rewrites = _nav2_param_rewrites(use_sim_time, footprint, params)
     if real_robot:
         rewrites.update(_real_robot_rewrites())
     if fixed_path:
@@ -262,10 +247,6 @@ def generate_launch_description():
             default_value='default',
             choices=['default', 'Omni', 'DiffDrive'],
             description='Override the Nav2 motion model and lateral limits in simulation.',
-        ),
-        DeclareLaunchArgument(
-            'slam', default_value='true',
-            description='false when a saved map is localized with AMCL',
         ),
         DeclareLaunchArgument(
             'robot_params_file',

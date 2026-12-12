@@ -143,8 +143,7 @@ def _mapping_actions(context):
                               'single_goal': nav2,
                               'publish_odometry': not telemetry_url, 'use_sim_time': False}]),
             Node(package='vehicle_robot_link', executable='nav_supervisor', output='screen',
-                 parameters=[{'use_sim_time': False, 'nav2': nav2,
-                              'localization_mode': 'slam'}]),
+                 parameters=[{'use_sim_time': False, 'nav2': nav2}]),
         ])
     if nav2:
         navigation_action = IncludeLaunchDescription(
@@ -152,7 +151,6 @@ def _mapping_actions(context):
             launch_arguments={
                 'use_sim_time': 'false', 'real_robot': 'true',
                 'robot_params_file': str(robot_params),
-                'slam': 'true',
                 'fixed_path': 'true',
             }.items(),
         )

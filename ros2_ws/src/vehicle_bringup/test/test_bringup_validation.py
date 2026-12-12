@@ -79,7 +79,6 @@ def _launch_context(
     sim: str = 'true',
     nav2: str = 'true',
     slam: str = 'true',
-    map_value: str = '',
     readiness_timeout: str = '60.0',
 ):
     from launch import LaunchContext
@@ -89,117 +88,20 @@ def _launch_context(
         'sim': sim,
         'nav2': nav2,
         'slam': slam,
-        'map': map_value,
         'readiness_timeout': readiness_timeout,
     })
     return context
 
 
-@pytest.mark.parametrize(
-    (
-        'case_name',
-        'nav2',
-        'slam',
-        'readiness_timeout',
-        'map_content',
-        'expected_message',
-    ),
-    [
-        (
-            'missing map YAML',
-            'true',
-            'false',
-            '60.0',
-            None,
-            'map YAML does not exist',
-        ),
-        (
-            'missing image entry',
-            'true',
-            'false',
-            '60.0',
-            'resolution: 0.05\norigin: [0, 0, 0]\n',
-            'has no image entry',
-        ),
-        (
-            'missing image file',
-            'true',
-            'false',
-            '60.0',
-            'image: missing.pgm\nresolution: 0.05\n',
-            'map image does not exist',
-        ),
-        (
-            'package image URI',
-            'true',
-            'false',
-            '60.0',
-            'image: package://vehicle_navigation/maps/demo_map.pgm\n',
-            'must be a local relative or absolute path',
-        ),
-        (
-            'negative readiness timeout',
-            'true',
-            'true',
-            '-0.1',
-            None,
-            'positive number',
-        ),
-        (
-            'invalid nav2 value',
-            'maybe',
-            'true',
-            '60.0',
-            None,
-            "nav2 must be 'true' or 'false'",
-        ),
-        (
-            'invalid slam value',
-            'true',
-            'maybe',
-            '60.0',
-            None,
-            "slam must be 'true' or 'false'",
-        ),
-    ],
-    ids=[
-        'missing_map_yaml',
-        'missing_image_entry',
-        'missing_image_file',
-        'package_image_uri',
-        'negative_readiness_timeout',
-        'invalid_nav2_value',
-        'invalid_slam_value',
-    ],
-)
-def test_validate_mode_rejects_invalid_configuration(
-    tmp_path,
-    bringup_module,
-    case_name,
-    nav2,
-    slam,
-    readiness_timeout,
-    map_content,
-    expected_message,
-):
-    map_path = tmp_path / f'{case_name.replace(" ", "_")}.yaml'
-    if map_content is not None:
-        map_path.write_text(map_content, encoding='utf-8')
-
-    context = _launch_context(
-        nav2=nav2,
-        slam=slam,
-        map_value=str(map_path),
-        readiness_timeout=readiness_timeout,
-    )
-    with pytest.raises(RuntimeError, match=expected_message):
-        bringup_module._validate_mode(context)
-
-
-def test_validate_mode_requires_map_for_localization(bringup_module):
-    context = _launch_context(nav2='true', slam='false', map_value='')
-
-    with pytest.raises(RuntimeError, match='requires map'):
+@pytest.mark.parametrize(('nav2', 'slam', 'timeout', 'error'), [
+    ('true', 'false', '60', 'requires Live SLAM'),
+    ('true', 'true', '-0.1', 'positive number'),
+    ('maybe', 'true', '60', 'nav2 must be'),
+    ('true', 'maybe', '60', 'slam must be'),
+])
+def test_validate_mode_rejects_invalid_configuration(bringup_module, nav2, slam, timeout, error):
+    context = _launch_context(nav2=nav2, slam=slam, readiness_timeout=timeout)
+    with pytest.raises(RuntimeError, match=error):
         bringup_module._validate_mode(context)
 
 
@@ -218,7 +120,9 @@ def test_bringup_does_not_expose_explore_flag(bringup_module):
     description = bringup_module.generate_launch_description()
     context = LaunchContext()
     assert all(
-        action.name != 'explore'
+        action.name not in {
+            'explore', 'map', 'initial_pose_x', 'initial_pose_y', 'initial_pose_yaw',
+        }
         for action in description.entities if isinstance(action, DeclareLaunchArgument)
     )
     handler_action = next(
@@ -229,26 +133,6 @@ def test_bringup_does_not_expose_explore_flag(bringup_module):
     arguments = dict(include.launch_arguments)
 
     assert 'explore' not in arguments
-
-
-def test_validate_mode_allows_localization_with_existing_map_and_image(
-    tmp_path,
-    bringup_module,
-):
-    image_path = tmp_path / 'map.pgm'
-    image_path.write_bytes(b'P5\n1 1\n255\n\x00')
-    map_path = tmp_path / 'map.yaml'
-    map_path.write_text(
-        'image: map.pgm\nresolution: 0.05\n',
-        encoding='utf-8',
-    )
-    context = _launch_context(
-        nav2='true',
-        slam='false',
-        map_value=str(map_path),
-    )
-
-    assert bringup_module._validate_mode(context) == []
 
 
 @pytest.mark.parametrize(

@@ -2,8 +2,7 @@
 
 Nav2 assets for the mecanum simulation: `nav2_mecanum.yaml`, the checked-in
 demo map, and the RViz configuration. `navigation.launch.py` starts Nav2's
-navigation servers only; map server, AMCL, SLAM, Gazebo, and command arbitration
-belong to other packages.
+navigation servers only. SLAM Toolbox supplies the live map. Gazebo and command arbitration belong to other packages.
 
 The launch file reads the installed shared robot parameters and injects the
 resulting footprint plus a typed `use_sim_time` value into the Nav2 parameter

@@ -120,7 +120,6 @@ class DashboardGateway(Node):
         self._map_ros_stamp_ns: int | None = None
         self._lidar: list[dict[str, float]] = []
         self._controller_active = False
-        self._localization_active = False
         self._map_base_stamp = TransformStampTracker()
         self._sim_tf_observation: tuple[float, str] | None = None
         self._navigation = NavigationLifecycle()
@@ -215,9 +214,7 @@ class DashboardGateway(Node):
             ListControllers,
             '/controller_manager/list_controllers',
         )
-        self._amcl_state = self.create_client(GetState, '/amcl/get_state')
         self._controller_request: Any = None
-        self._amcl_request: Any = None
         servers = SINGLE_GOAL_NODES
         self._supervisor_lifecycle_nodes: tuple[str, ...] = ()
         self._supervisor_lifecycle: tuple[float, dict[str, tuple[bool, float | None]]] | None = None
@@ -784,7 +781,6 @@ class DashboardGateway(Node):
                     'odometry': odometry_fresh,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
                     'localization': pose_fresh,
-                    'amcl': self._localization_active,
                     'nav2_unready': (
                         self._nav2_lifecycle_unready(now)
                         if getattr(self, '_terminal_obstacle_stop', False) else None
@@ -1974,11 +1970,6 @@ class DashboardGateway(Node):
         ):
             self._controller_request = self._controllers.call_async(ListControllers.Request())
             self._controller_request.add_done_callback(self._on_controllers)
-        if self._amcl_state.service_is_ready() and (
-            self._amcl_request is None or self._amcl_request.done()
-        ):
-            self._amcl_request = self._amcl_state.call_async(GetState.Request())
-            self._amcl_request.add_done_callback(self._on_amcl_state)
         if getattr(self, '_supervisor_lifecycle_nodes', ()):
             return
         if not getattr(self, '_terminal_obstacle_stop', False):
@@ -2058,14 +2049,6 @@ class DashboardGateway(Node):
                 self._last_seen['controller'] = time.monotonic()
             else:
                 self._last_seen.pop('controller', None)
-
-    def _on_amcl_state(self, future: Any) -> None:
-        try:
-            active = future.result().current_state.id == 3
-        except Exception:
-            active = False
-        with self._lock:
-            self._localization_active = active
 
     def _should_poll_lidar(self) -> bool:
         now = time.monotonic()

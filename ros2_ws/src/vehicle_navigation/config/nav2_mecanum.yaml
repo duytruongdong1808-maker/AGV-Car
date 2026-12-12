@@ -16,10 +16,7 @@
 # Warehouse acceptance explicitly selects Omni to exercise the mecanum base.
 # navigation.launch.py applies the separate real-robot speed limits.
 #
-# In mapping mode slam_toolbox owns map -> odom. In localization mode this same
-# file is reused by vehicle_localization/localization.launch.py, where map_server and
-# AMCL own the map and map -> odom edges instead. Only one mode is launched at
-# a time, so the TF ownership stays unambiguous.
+# SLAM Toolbox owns map -> odom.
 
 # Quick tuning: goal tolerance and progress checks. Real launch overrides the
 # movement radius and the fixed-path controller settings; see navigation.launch.py.
@@ -138,43 +135,6 @@ controller_server:
         twirling_cost_power: 1
         twirling_cost_weight: 10.0
 
-amcl:
-  ros__parameters:
-    alpha1: 0.15
-    alpha2: 0.15
-    alpha3: 0.15
-    alpha4: 0.15
-    alpha5: 0.10
-    base_frame_id: base_footprint
-    global_frame_id: map
-    odom_frame_id: odom
-    scan_topic: /scan
-    map_topic: /map
-    robot_model_type: nav2_amcl::OmniMotionModel
-    laser_model_type: likelihood_field
-    laser_min_range: 0.12
-    laser_max_range: 12.0
-    max_beams: 120
-    min_particles: 500
-    max_particles: 2000
-    pf_err: 0.05
-    pf_z: 0.99
-    recovery_alpha_fast: 0.0
-    recovery_alpha_slow: 0.0
-    resample_interval: 1
-    update_min_d: 0.05
-    update_min_a: 0.05
-    tf_broadcast: true
-    transform_tolerance: 1.0
-    set_initial_pose: false
-    first_map_only: true
-
-map_server:
-  ros__parameters:
-    yaml_filename: ''
-    topic_name: map
-    frame_id: map
-
 local_costmap:
   local_costmap:
     ros__parameters:
@@ -227,8 +187,7 @@ global_costmap:
       # 6 m LDS02RR the first map can exclude base_footprint (the LiDAR sits
       # ahead of it), which left the start pose outside the costmap and made
       # the planner abort. The window is centred on the robot, so SLAM plans
-      # are limited to routes within +/-10 m of it; navigation.launch.py turns
-      # rolling off for AMCL (slam:=false) so the costmap covers the saved map.
+      # are limited to routes within +/-10 m of it.
       rolling_window: true
       width: 20
       height: 20

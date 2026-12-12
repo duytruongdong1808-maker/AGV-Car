@@ -8,7 +8,7 @@ Gazebo Harmonic
                                              ├─ joint_state_broadcaster
                                              └─ mecanum_drive_controller
 
-slam_toolbox (mapping) OR map_server + AMCL (localization)
+slam_toolbox (live mapping)
   └─ map -> odom
 
 Nav2
@@ -39,16 +39,11 @@ PS4 controller -> ESP32 firmware (Manual: takeover; Auto: Cross stops + disarms)
 
 The top-level launch starts the simulator and command path immediately, then
 holds Nav2 behind `readiness_gate.py`. The gate waits on live controller state,
-sensor data, the static and dynamic TF edges, and a usable map. Localization
-also waits for AMCL to be active and periodically sends the configured initial
-pose before accepting `map -> odom`.
-
-Only one of SLAM or AMCL is launched in a run. This avoids two authorities for
+sensor data, the static and dynamic TF edges, and a usable map. SLAM Toolbox is the only authority for
 `map -> odom`. Gazebo ground truth is bridged solely for tests and never feeds
 Nav2.
 
-The real-robot Nav Goal profile starts live SLAM. Saved-map localization and
-runtime topology switching remain available through simulation launch paths.
+Both the physical AGV and Gazebo navigate using live SLAM. Saved map assets are retained, but the project does not launch saved-map localization.
 
 ## Scope boundary
 
@@ -73,14 +68,12 @@ The firmware also holds remote motion that would enter a LiDAR return within
 Auto and return home on a low 2S pack and disarms remote motion on a critical
 one (`battery_low`). CMD flag bit 1 applies the Auto odometry check to return home. Nav2's
 MPPI prefers forward travel and penalises travel into the LiDAR's blind rear
-sectors (`vehicle_mppi_critics/VisibilityCritic`). With a saved map, the global
-costmap covers the whole map, and `localization_guard` cancels goals while AMCL
-is uncertain. Details: [`docs/hardware/drive-tuning.md`](../hardware/drive-tuning.md).
+sectors (`vehicle_mppi_critics/VisibilityCritic`) in the simulation MPPI profile. Details: [`docs/hardware/drive-tuning.md`](../hardware/drive-tuning.md).
 
 ## Simulation clock ownership
 
 In simulation, the launch system passes `use_sim_time` to Nav2, slam_toolbox,
-AMCL, map_server, twist_mux, the command adapter and robot_state_publisher;
+twist_mux, the command adapter and robot_state_publisher;
 their parameter files are rewritten at launch time so the selected value is a
 typed boolean. Gazebo owns `/controller_manager`, `/joint_state_broadcaster`,
 and `/mecanum_drive_controller`: gz_ros2_control creates them inside Gazebo,

@@ -25,8 +25,6 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 NAV2_NODES = frozenset({
-    '/amcl',
-    '/map_server',
     '/controller_server',
     '/local_costmap',
     '/global_costmap',
@@ -138,24 +136,6 @@ def _node_use_sim_time(node, context) -> str:
     )
 
 
-def _node_rewritten_use_sim_time(node, context) -> str:
-    for parameter in _node_parameters(node):
-        if parameter.__class__.__name__ != 'ParameterFile':
-            continue
-        for rewritten in getattr(parameter, '_ParameterFile__param_file'):
-            if rewritten.__class__.__name__ != 'RewrittenYaml':
-                continue
-            for path, value in getattr(
-                rewritten,
-                '_RewrittenYaml__param_rewrites',
-            ).items():
-                if path.endswith('.use_sim_time'):
-                    return _perform_substitutions(context, value)
-    raise AssertionError(
-        f'{_node_name(node, context)} has no rewritten use_sim_time parameter'
-    )
-
-
 def _include_use_sim_time(include, context) -> str:
     for name, value in include.launch_arguments:
         if _perform_substitutions(context, name) == 'use_sim_time':
@@ -177,10 +157,6 @@ def launch_modules():
             'vehicle_slam_launch',
             'ros2_ws/src/vehicle_localization/launch/slam.launch.py',
         ),
-        'localization': _load_launch_module(
-            'vehicle_localization_launch',
-            'ros2_ws/src/vehicle_localization/launch/localization.launch.py',
-        ),
         'bringup': _load_launch_module(
             'vehicle_bringup_launch',
             'ros2_ws/src/vehicle_bringup/launch/bringup.launch.py',
@@ -199,8 +175,6 @@ def launch_modules():
             'navigation',
             '_nav2_use_sim_time_rewrites',
             (
-                'amcl.ros__parameters.use_sim_time',
-                'map_server.ros__parameters.use_sim_time',
                 'controller_server.ros__parameters.use_sim_time',
                 'local_costmap.local_costmap.ros__parameters.use_sim_time',
                 'global_costmap.global_costmap.ros__parameters.use_sim_time',
@@ -214,14 +188,6 @@ def launch_modules():
             'slam',
             '_slam_param_rewrites',
             ('slam_toolbox.ros__parameters.use_sim_time',),
-        ),
-        (
-            'localization',
-            '_localization_param_rewrites',
-            (
-                'map_server.ros__parameters.use_sim_time',
-                'amcl.ros__parameters.use_sim_time',
-            ),
         ),
     ],
 )
@@ -287,7 +253,6 @@ def test_direct_launch_nodes_receive_selected_sim_time(
     context = LaunchContext()
     context.launch_configurations.update({
         'use_sim_time': requested_value,
-        'map': '/tmp/test-map.yaml',
         'autostart': 'true',
         'params_file': '/tmp/test-nav2-params.yaml',
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
@@ -304,14 +269,10 @@ def test_direct_launch_nodes_receive_selected_sim_time(
         launch_modules['navigation']._navigation_actions(context)
     )
     slam_actions = launch_modules['slam'].generate_launch_description().entities
-    localization_actions = launch_modules['localization']._start_localization(
-        context
-    )
     direct_nodes = _direct_nodes_by_name(
         [
             *bringup_actions,
             *simulation_actions,
-            *localization_actions,
         ],
         context,
     )
@@ -321,19 +282,10 @@ def test_direct_launch_nodes_receive_selected_sim_time(
         '/cmd_vel_stamped_adapter',
         '/robot_state_publisher',
     }
-    rewritten_parameter_nodes = {
-        '/map_server',
-        '/amcl',
-    }
-    assert direct_value_nodes | rewritten_parameter_nodes <= LAUNCH_OWNED_NODES
-    assert set(direct_nodes) >= direct_value_nodes | rewritten_parameter_nodes
+    assert direct_value_nodes <= LAUNCH_OWNED_NODES
+    assert set(direct_nodes) >= direct_value_nodes
     for node_name in direct_value_nodes:
         assert _node_use_sim_time(direct_nodes[node_name], context) == requested_value
-    for node_name in rewritten_parameter_nodes:
-        assert (
-            _node_rewritten_use_sim_time(direct_nodes[node_name], context)
-            == requested_value
-        )
 
     navigation_include = next(
         action
@@ -432,14 +384,12 @@ def test_stop_box_uses_selected_robot_profile(launch_modules, tmp_path):
     ]
 
 
-@pytest.mark.parametrize('slam, rolling', [('true', True), ('false', False)])
-def test_global_costmap_rolls_only_while_mapping(launch_modules, slam, rolling):
-    """AMCL plans over the whole saved map; SLAM keeps the robot-centred window."""
+def test_global_costmap_rolls_in_live_slam(launch_modules):
     from launch import LaunchContext
 
     context = LaunchContext()
     context.launch_configurations.update({
-        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false', 'slam': slam,
+        'use_sim_time': 'true', 'autostart': 'true', 'real_robot': 'false',
         'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
     })
@@ -450,7 +400,7 @@ def test_global_costmap_rolls_only_while_mapping(launch_modules, slam, rolling):
     finally:
         path.unlink()
     costmap = params['global_costmap']['global_costmap']['ros__parameters']
-    assert costmap['rolling_window'] is rolling
+    assert costmap['rolling_window'] is True
 
 
 def test_simulation_navigation_defaults_to_omni():

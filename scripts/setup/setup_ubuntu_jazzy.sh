@@ -82,9 +82,7 @@ fi
   ros-${EXPECTED_ROS_DISTRO}-gz-ros2-control \
   ros-${EXPECTED_ROS_DISTRO}-ros-gz \
   ros-${EXPECTED_ROS_DISTRO}-navigation2 \
-  ros-${EXPECTED_ROS_DISTRO}-nav2-amcl \
   ros-${EXPECTED_ROS_DISTRO}-nav2-bringup \
-  ros-${EXPECTED_ROS_DISTRO}-nav2-map-server \
   ros-${EXPECTED_ROS_DISTRO}-nav2-mppi-controller \
   ros-${EXPECTED_ROS_DISTRO}-slam-toolbox \
   ros-${EXPECTED_ROS_DISTRO}-teleop-twist-keyboard \

@@ -27,6 +27,8 @@ from warehouse_yield import (
     CartReleaseGate,
     cart_gate_returns,
     cart_position_tolerance,
+    odom_to_world,
+    world_to_odom,
 )
 
 
@@ -109,9 +111,11 @@ class WarehouseAcceptance(NavigationAcceptance):
         self.dynamic_obstacle_xy = cart_xy
 
     def _navigate(self, goal, deadline):
-        self.goal_x, self.goal_y = goal
+        self.goal_x, self.goal_y = world_to_odom(*goal)
+        request = self._goal_message()
+        request.pose.header.frame_id = CART_SCAN_REFERENCE_FRAME
         handle = self._wait_for_future(
-            self.action_client.send_goal_async(self._goal_message()), deadline,
+            self.action_client.send_goal_async(request), deadline,
         )
         if handle is None or not handle.accepted:
             raise RuntimeError(f'Nav2 rejected the {self.phase} goal {goal}')
@@ -167,7 +171,8 @@ class WarehouseAcceptance(NavigationAcceptance):
                 returns = cart_gate_returns(
                     self.scan.ranges, self.scan.angle_min, self.scan.angle_increment,
                     self.scan.range_min, self.scan.range_max,
-                    (transform.translation.x, transform.translation.y, yaw(transform.rotation)),
+                    (*odom_to_world(transform.translation.x, transform.translation.y),
+                     yaw(transform.rotation)),
                     self.dynamic_obstacle_xy, self.cart_radius, tolerance,
                 )
                 if returns is not None:

@@ -116,10 +116,7 @@ def _ready(**overrides):
         'odometry_at': 100.0,
         'odometry_age_s': 0.05,
         'map_valid': True,
-        'localization_mode': 'slam',
         'localizer_active': True,
-        'localization_guard': None,
-        'localization_guard_at': None,
         'transforms_ready': True,
         'nav2_active': True,
         'action_ready': True,
@@ -195,22 +192,6 @@ def test_return_home_keeps_manual_recovery_policy_without_auto_lock_bypass():
 ])
 def test_each_required_readiness_input_fails_closed(changes, expected):
     assert expected in _ready(**changes)
-
-
-def test_amcl_requires_a_fresh_non_lost_localization_guard_state():
-    assert _ready(localization_mode='amcl') == ('healthy AMCL localization estimate',)
-    assert _ready(
-        localization_mode='amcl', localization_guard={'lost': False},
-        localization_guard_at=100.0,
-    ) == ()
-    assert _ready(
-        localization_mode='amcl', localization_guard={'lost': True},
-        localization_guard_at=100.0,
-    ) == ('healthy AMCL localization estimate',)
-    assert _ready(
-        localization_mode='amcl', localization_guard={'lost': False},
-        localization_guard_at=97.9,
-    ) == ('healthy AMCL localization estimate',)
 
 
 def test_scan_validator_accepts_valid_returns_and_no_return_ranges():

@@ -166,7 +166,7 @@ rmdir "$LOG_DIR"
 ''')
         self.assertNotIn('child-int', output)
 
-    def test_failed_motion_still_runs_mux_mapping_and_localization(self):
+    def test_failed_motion_still_runs_mux_mapping(self):
         stdout = self.run_shell('''
 REPO_ROOT="$(mktemp -d)"
 mkdir -p "$REPO_ROOT/scripts/test"
@@ -187,12 +187,11 @@ run_acceptance
         self.assertIn('[FAIL] mecanum motion (exit 3)', stdout)
         self.assertIn('ran mux', stdout)
         self.assertIn('ran validate_nav_goal.py for mapping', stdout)
-        self.assertIn('ran validate_nav_goal.py for localization', stdout)
-        for stage in ('drivetrain', 'mapping', 'localization'):
+        for stage in ('drivetrain', 'mapping'):
             self.assertIn(f'cleaned up {stage}', stdout)
         self.assertNotIn('ALL HEADLESS ACCEPTANCE CASES PASS', stdout)
 
-    def test_missing_action_still_checks_mapping_and_localization_tf(self):
+    def test_missing_action_still_checks_mapping_tf(self):
         stdout = self.run_shell('''
 REPO_ROOT=/repo
 WORKSPACE=/workspace
@@ -201,11 +200,9 @@ start_stack() { current_stage="$1"; }
 wait_for_action() { return 3; }
 python3() { echo "ran ${1##*/} for $current_stage"; }
 run_check 'mapping setup' run_mapping
-run_check 'localization setup' run_localization
-[[ "$acceptance_failures" == 2 ]]
+[[ "$acceptance_failures" == 1 ]]
 ''', source_runner=True)
         self.assertIn('ran validate_map_tf.py for mapping', stdout)
-        self.assertIn('ran validate_map_tf.py for localization', stdout)
         self.assertNotIn('validate_nav_goal.py', stdout)
 
     def test_action_graph_probe_respects_the_stage_deadline(self):

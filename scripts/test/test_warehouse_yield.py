@@ -7,6 +7,8 @@ from warehouse_yield import (
     CartReleaseGate,
     cart_gate_returns,
     cart_position_tolerance,
+    odom_to_world,
+    world_to_odom,
 )
 
 
@@ -17,10 +19,14 @@ class WarehouseYieldTest(unittest.TestCase):
         )
 
         self.assertIn('nav_motion_model:=Omni', script)
+        self.assertIn('slam:=true', script)
+        self.assertNotIn('slam:=false', script)
         self.assertNotIn('nav_motion_model:=DiffDrive', script)
 
-    def test_scan_points_and_cart_ground_truth_share_the_map_frame(self):
-        self.assertEqual(CART_SCAN_REFERENCE_FRAME, 'map')
+    def test_scan_points_are_transformed_from_odom_to_gazebo_world(self):
+        self.assertEqual(CART_SCAN_REFERENCE_FRAME, 'odom')
+        self.assertEqual(world_to_odom(0.0, -1.0), (0.0, 0.0))
+        self.assertEqual(odom_to_world(0.0, 0.0), (0.0, -1.0))
 
     def test_cart_hit_does_not_correlate_with_local_odom_origin_offset(self):
         cart = (3.866, -0.630)

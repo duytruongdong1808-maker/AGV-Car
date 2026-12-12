@@ -12,11 +12,6 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST
 export GZ_PARTITION="${GZ_PARTITION:-warehouse_$$}"
 
 WORLD="$(ros2 pkg prefix vehicle_simulation)/share/vehicle_simulation/worlds/warehouse_demo.sdf"
-MAP_DIR="$(realpath "${LOG_DIR}")"
-# Localize against the warehouse's static geometry. The moving cart stays
-# visible to live LiDAR and costmaps without becoming part of the saved map.
-python3 "${REPO_ROOT}/tools/simulation/generate_map_from_world.py" \
-  --world "${WORLD}" --pgm "${MAP_DIR}/warehouse.pgm" --yaml "${MAP_DIR}/warehouse.yaml"
 
 phases=("$@")
 if (( ${#phases[@]} == 0 )); then
@@ -57,7 +52,7 @@ PY
 
   echo "=== warehouse cart spawn phase ${phase} degrees ==="
   start_stack "${label}" vehicle_bringup bringup.launch.py \
-    world:="${phase_world}" slam:=false map:="${MAP_DIR}/warehouse.yaml" \
+    world:="${phase_world}" slam:=true \
     nav2:=true nav_motion_model:=Omni \
     headless:=true rviz:=false readiness_timeout:=120.0
   if wait_for_action /navigate_to_pose 150 && \

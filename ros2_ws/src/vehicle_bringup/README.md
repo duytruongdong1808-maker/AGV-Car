@@ -34,21 +34,7 @@ ros2 launch vehicle_bringup bringup.launch.py \
   slam:=true nav2:=true headless:=false rviz:=true
 ```
 
-This is the default mode.
-
-### Map-based localization
-
-A map YAML is required when `slam:=false nav2:=true`.
-
-```bash
-ros2 launch vehicle_bringup bringup.launch.py \
-  slam:=false nav2:=true \
-  map:=/absolute/path/to/map.yaml \
-  initial_pose_x:=0.0 initial_pose_y:=-1.0 initial_pose_yaw:=0.0
-```
-
-The launch file validates both the YAML file and its referenced image before
-starting localization.
+This is the default mode. Nav2 requires a live SLAM session; saved-map localization is not launched. Existing map assets are retained.
 
 ### Drivetrain-only simulation
 
@@ -174,7 +160,7 @@ For drivetrain runtime checks, see the repository scripts under
 ## Related packages
 
 - `vehicle_simulation`: Gazebo world and simulated robot startup
-- `vehicle_localization`: SLAM Toolbox and AMCL launch
+- `vehicle_localization`: SLAM Toolbox launch
 - `vehicle_navigation`: Nav2 configuration and map assets
 - `vehicle_control`: mecanum ros2_control configuration
 - `vehicle_dashboard_gateway`: local dashboard-to-ROS gateway

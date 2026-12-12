@@ -28,5 +28,5 @@ def generate_launch_description():
             }.items(),
         ),
         Node(package='vehicle_robot_link', executable='nav_supervisor', output='screen',
-             parameters=[{'use_sim_time': True, 'nav2': True, 'localization_mode': 'slam'}]),
+             parameters=[{'use_sim_time': True, 'nav2': True}]),
     ])

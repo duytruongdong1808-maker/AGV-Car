@@ -87,7 +87,7 @@ def test_minimal_profile_polls_nav2_without_exploration(navigation_ready):
     )
     absent = SimpleNamespace(service_is_ready=lambda: False)
     node = SimpleNamespace(
-        _controllers=absent, _amcl_state=absent,
+        _controllers=absent,
         _explore_enabled=False,
         _terminal_obstacle_stop=True,
         _navigate=SimpleNamespace(server_is_ready=lambda: navigation_ready),

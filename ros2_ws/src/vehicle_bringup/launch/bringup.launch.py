@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import os
-import re
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -41,7 +40,6 @@ def _validate_mode(context, *args, **kwargs):
     fixed_path_value = context.perform_substitution(
         LaunchConfiguration('fixed_path', default='false')
     ).lower()
-    map_value = context.perform_substitution(LaunchConfiguration('map')).strip()
     timeout_value = context.perform_substitution(
         LaunchConfiguration('readiness_timeout')
     ).strip()
@@ -66,38 +64,7 @@ def _validate_mode(context, *args, **kwargs):
         raise RuntimeError('fixed_path requires simulated live SLAM and Nav2')
 
     if nav2_value == 'true' and slam_value == 'false':
-        if not map_value:
-            raise RuntimeError(
-                'Localization requires map:=<map.yaml> when slam:=false. '
-                'Use slam:=true for mapping or nav2:=false for drivetrain-only.'
-            )
-        map_path = os.path.abspath(os.path.expanduser(map_value))
-        if not os.path.isfile(map_path):
-            raise RuntimeError(f'Localization map YAML does not exist: {map_path}')
-
-        image_value = None
-        with open(map_path, encoding='utf-8') as map_file:
-            for line in map_file:
-                match = re.match(r'^\s*image\s*:\s*(.*?)\s*(?:#.*)?$', line)
-                if match:
-                    image_value = match.group(1).strip().strip("'\"")
-                    break
-        if not image_value:
-            raise RuntimeError(
-                f'Localization map YAML has no image entry: {map_path}'
-            )
-        if image_value.startswith(('package://', 'file://')):
-            raise RuntimeError(
-                'Localization map image must be a local relative or absolute path '
-                f'(got {image_value!r}).'
-            )
-        image_path = os.path.abspath(
-            os.path.join(os.path.dirname(map_path), image_value)
-        )
-        if not os.path.isfile(image_path):
-            raise RuntimeError(
-                f'Localization map image does not exist: {image_path}'
-            )
+        raise RuntimeError('Nav2 requires Live SLAM; use slam:=true or nav2:=false')
     if nav2_value == 'false' and slam_value == 'true':
         return [
             LogInfo(
@@ -121,11 +88,7 @@ def generate_launch_description():
     rviz = LaunchConfiguration('rviz')
     headless = LaunchConfiguration('headless')
     world = LaunchConfiguration('world')
-    map_yaml = LaunchConfiguration('map')
     readiness_timeout = LaunchConfiguration('readiness_timeout')
-    initial_pose_x = LaunchConfiguration('initial_pose_x')
-    initial_pose_y = LaunchConfiguration('initial_pose_y')
-    initial_pose_yaw = LaunchConfiguration('initial_pose_yaw')
 
     args = [
         DeclareLaunchArgument(
@@ -154,18 +117,10 @@ def generate_launch_description():
             description='Gazebo world file.',
         ),
         DeclareLaunchArgument(
-            'map',
-            default_value='',
-            description='Map YAML for localization when slam:=false.',
-        ),
-        DeclareLaunchArgument(
             'readiness_timeout',
             default_value='60.0',
             description='Seconds before startup readiness fails.',
         ),
-        DeclareLaunchArgument('initial_pose_x', default_value='0.0'),
-        DeclareLaunchArgument('initial_pose_y', default_value='-1.0'),
-        DeclareLaunchArgument('initial_pose_yaw', default_value='0.0'),
     ]
 
     simulation = IncludeLaunchDescription(
@@ -231,32 +186,12 @@ def generate_launch_description():
         ),
     )
 
-    localization = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(loc_share, 'launch', 'localization.launch.py')
-        ),
-        launch_arguments={
-            'use_sim_time': use_sim_time,
-            'map': map_yaml,
-        }.items(),
-        condition=IfCondition(
-            PythonExpression([
-                "'",
-                slam,
-                "'.lower() == 'false' and '",
-                nav2,
-                "'.lower() == 'true'",
-            ])
-        ),
-    )
-
     navigation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(nav_share, 'launch', 'navigation.launch.py')
         ),
         launch_arguments={
             'use_sim_time': use_sim_time,
-            'slam': slam,
             'fixed_path': fixed_path,
             'nav_motion_model': LaunchConfiguration('nav_motion_model'),
         }.items(),
@@ -275,24 +210,15 @@ def generate_launch_description():
         condition=IfCondition(fixed_path),
     )
 
-    readiness_mode = PythonExpression(
-        ["'mapping' if '", slam, "'.lower() == 'true' else 'localization'"]
-    )
     readiness_gate = Node(
         package='vehicle_bringup',
         executable='readiness_gate.py',
         name='readiness_gate',
         arguments=[
             '--mode',
-            readiness_mode,
+            'mapping',
             '--timeout',
             readiness_timeout,
-            '--initial-pose-x',
-            initial_pose_x,
-            '--initial-pose-y',
-            initial_pose_y,
-            '--initial-pose-yaw',
-            initial_pose_yaw,
         ],
         parameters=[{'use_sim_time': use_sim_time}],
         condition=IfCondition(nav2),
@@ -332,7 +258,6 @@ def generate_launch_description():
             mux,
             adapter,
             mapping,
-            localization,
             operator,
             readiness_gate,
             RegisterEventHandler(

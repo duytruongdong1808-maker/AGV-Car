@@ -237,20 +237,6 @@ run_mapping() {
     --goal-x 2.8 --goal-y 1.0 --timeout 120 --max-error 0.35
 }
 
-run_localization() {
-  local map_file="${WORKSPACE}/src/vehicle_navigation/maps/demo_map.yaml" readiness=0
-  start_stack localization vehicle_bringup bringup.launch.py \
-    slam:=false nav2:=true map:="${map_file}" \
-    initial_pose_x:=0.0 initial_pose_y:=-1.0 initial_pose_yaw:=0.0 \
-    headless:=true rviz:=false readiness_timeout:=120.0 || return
-  wait_for_action /navigate_to_pose 150 || readiness=$?
-  run_check 'restarted map and TF' python3 "${REPO_ROOT}/scripts/test/validate_map_tf.py" \
-    --min-width 250 --min-height 250 --timeout 45
-  (( readiness == 0 )) || return "${readiness}"
-  run_check 'AMCL navigation' python3 "${REPO_ROOT}/scripts/test/validate_nav_goal.py" \
-    --goal-x -2.0 --goal-y -2.0 --timeout 120 --max-error 0.35
-}
-
 run_acceptance() {
   local acceptance_failures=0
   prepare_environment || return
@@ -265,11 +251,6 @@ run_acceptance() {
   run_check 'mapping setup' run_mapping
   stop_stack
   echo "=== mapping stack stopped ==="
-
-  echo "=== map restart, AMCL localization and navigation ==="
-  run_check 'localization setup' run_localization
-  stop_stack
-  echo "=== localization stack stopped ==="
 
   if (( acceptance_failures > 0 )); then
     echo "${acceptance_failures} HEADLESS ACCEPTANCE CHECK(S) FAILED"
