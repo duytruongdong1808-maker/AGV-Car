@@ -49,7 +49,7 @@ from .navigation_readiness import (
     DRIVE_MAX_AGE_SECONDS,
     DRIVE_STATE_FIELDS,
     fresh_message_stamp,
-    NAV2_LIFECYCLE_NODES,
+    SINGLE_GOAL_NODES,
     navigation_readiness_missing,
     valid_linked_drive_sample,
     usable_map,
@@ -83,6 +83,13 @@ class _Goal:
     controller_output_at: float = -math.inf
     smoother_output_at: float = -math.inf
     smoother_last_source_ns: int = 0
+
+    def output_timeout(self, now: float) -> str | None:
+        if self.controller_output_started and now - self.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+            return 'controller_output_timeout'
+        if self.smoother_output_at != -math.inf and now - self.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
+            return 'smoother_output_timeout'
+        return None
 
 
 class NavSupervisor(Node):
@@ -150,7 +157,6 @@ class NavSupervisor(Node):
                 cancel_callback=self._cancel_goal,
             )
             self._velocity = self.create_publisher(GuardedVelocity, '/robot/nav2/cmd_vel_limited', 1)
-            self._smoother_stop = self.create_publisher(Twist, '/cmd_vel_nav', 1)
             self._smoother_verified = self.create_publisher(Twist, '/robot/nav2/controller_verified', 1)
             from vehicle_robot_link.velocity_source_reader import VelocitySourceReader
             self._velocity_source_reader = VelocitySourceReader(self.context.get_domain_id())
@@ -158,7 +164,7 @@ class NavSupervisor(Node):
             self.create_subscription(
                 CollisionSample, '/robot/navigation/collision_sample', self._on_sample, 1,
             )
-            names = set(NAV2_LIFECYCLE_NODES)
+            names = set(SINGLE_GOAL_NODES)
             if self._localization_mode == 'slam':
                 names.add('slam_toolbox')
             else:
@@ -280,8 +286,15 @@ class NavSupervisor(Node):
         self._localization_guard_at = time.monotonic() if valid else None
 
     def _poll_lifecycle(self) -> None:
+        # BT Navigator activates last. Leave lifecycle transitions to Nav2
+        # during bringup, then monitor the whole single-goal stack.
+        if not self._downstream.server_is_ready():
+            return
         now = time.monotonic()
+        navigator_active = self._lifecycle_active({'bt_navigator'})
         for name, client in self._lifecycle_clients.items():
+            if not navigator_active and name != 'bt_navigator':
+                continue
             pending = self._lifecycle_pending.get(name)
             if pending is not None and not pending.done():
                 if now - self._lifecycle_pending_at.get(name, now) <= 1.5:
@@ -360,7 +373,7 @@ class NavSupervisor(Node):
             localization_guard=self._localization_guard,
             localization_guard_at=self._localization_guard_at,
             transforms_ready=tf_ready,
-            nav2_active=self._lifecycle_active(set(NAV2_LIFECYCLE_NODES)),
+            nav2_active=self._lifecycle_active(set(SINGLE_GOAL_NODES)),
             action_ready=(self._downstream is not None
                           and self._downstream.server_is_ready()),
             require_auto_locked=require_auto_locked,
@@ -403,7 +416,7 @@ class NavSupervisor(Node):
             detail = f'instance={sample.instance!r} stop_epoch={sample.stop_epoch}'
             age_ns = now_ns - sample.steady_ns
             if age_ns < 0 or age_ns > 250_000_000:
-                return True, 'collision_sample_stale', detail
+                return True, 'collision_sample_stale', f'{detail} age_ms={age_ns / 1e6:.1f}'
             if not sample.clear:
                 return True, 'collision_sample_blocked', detail
             return True, 'collision_authority_invalid', detail
@@ -530,11 +543,8 @@ class NavSupervisor(Node):
         goal = self._goal
         if goal is None or goal.cancel:
             return
-        if goal.controller_output_started and now - goal.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
-            self._stop_goal('controller_output_timeout')
-            return
-        if goal.smoother_output_at != -math.inf and now - goal.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
-            self._stop_goal('smoother_output_timeout')
+        if reason := goal.output_timeout(now):
+            self._stop_goal(reason)
             return
         if not armed:
             if not self._drive:
@@ -818,10 +828,8 @@ class NavSupervisor(Node):
         if goal is not None and not goal.cancel:
             if not self._verified_writer_unique():
                 self._stop_goal('verified_velocity_writer_ambiguous')
-            elif goal.controller_output_started and now - goal.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
-                self._stop_goal('controller_output_timeout')
-            elif goal.smoother_output_at != -math.inf and now - goal.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
-                self._stop_goal('smoother_output_timeout')
+            elif reason := goal.output_timeout(now):
+                self._stop_goal(reason)
             elif goal.controller_output_started:
                 info = message_info if isinstance(message_info, dict) else {}
                 source_ns = info.get('source_timestamp', 0)
@@ -878,7 +886,7 @@ class NavSupervisor(Node):
             detail = self._drive_state_detail()
         else:
             blocked, collision_reason, collision_detail = self._collision_state()
-            if blocked or self._collision_blocked:
+            if blocked:
                 reason, detail = collision_reason or 'collision_authority_invalid', collision_detail
             elif time.monotonic() >= self._present_until:
                 reason = 'operator_lease_expired'
@@ -924,7 +932,6 @@ class NavSupervisor(Node):
             now = time.monotonic()
             if now >= getattr(self, '_smoother_stop_next_at', -math.inf):
                 self._smoother_stop_next_at = now + 0.1
-                self._smoother_stop.publish(Twist())
                 self._smoother_verified.publish(Twist())
         try:
             controller = self._velocity_source_reader.take(0)
@@ -936,11 +943,7 @@ class NavSupervisor(Node):
         if controller is not None:
             self._on_controller_velocity_with_info(*controller)
         if smoother is not None:
-            self._on_velocity_with_info(*smoother)
-
-    def _on_velocity_with_info(self, velocity: Twist, message_info) -> None:
-        """Require DDS source metadata for the terminal smoother barrier."""
-        self._on_velocity(velocity, message_info)
+            self._on_velocity(*smoother)
 
     def _on_controller_velocity_with_info(self, velocity: Twist, message_info) -> None:
         """Track only fresh output from the controller_server DDS writer."""
@@ -948,11 +951,8 @@ class NavSupervisor(Node):
         if goal is None or goal.cancel:
             return
         now = time.monotonic()
-        if goal.controller_output_started and now - goal.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
-            self._stop_goal('controller_output_timeout')
-            return
-        if goal.smoother_output_at != -math.inf and now - goal.smoother_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
-            self._stop_goal('smoother_output_timeout')
+        if reason := goal.output_timeout(now):
+            self._stop_goal(reason)
             return
         writer = self._controller_writer_identity()
         source_ns = message_info.get('source_timestamp', 0) if isinstance(message_info, dict) else getattr(message_info, 'source_timestamp', 0)

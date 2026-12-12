@@ -36,15 +36,17 @@ DRIVE_STATE_FIELDS = {
 
 # These are lifecycle nodes configured by this repository's Nav2 bringup.
 # A goal is admitted only when every server on the robot's active stack responds.
+SINGLE_GOAL_NODES = (
+    'controller_server', 'planner_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
+)
 NAV2_LIFECYCLE_NODES = frozenset({
     'controller_server', 'smoother_server', 'planner_server', 'route_server',
     'behavior_server', 'velocity_smoother', 'collision_monitor', 'bt_navigator',
     'waypoint_follower', 'docking_server',
 })
 
-# Match firmware/include/hardware_map.h. The drive firmware remains the final
-# authority and has a two-second low-voltage hold; this ROS gate stops earlier
-# when telemetry is already below the autonomous threshold.
+# Instantaneous ROS floor. Firmware independently blocks Auto below 7.2 V
+# after its two-second hold. Always honor its stop even above this floor.
 AUTONOMOUS_MIN_BATTERY_V = 6.5
 
 

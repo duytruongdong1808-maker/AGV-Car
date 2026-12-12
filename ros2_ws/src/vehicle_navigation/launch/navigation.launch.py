@@ -298,7 +298,7 @@ def _navigation_actions(context):
     nav2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(get_package_share_directory('vehicle_navigation'), 'launch',
-                         'guarded_navigation_launch.py') if real_robot and fixed_path
+                         'single_goal.launch.py') if real_robot and fixed_path
             else os.path.join(nav2_bringup_share, 'launch', 'navigation_launch.py')
         ),
         launch_arguments={
@@ -311,14 +311,12 @@ def _navigation_actions(context):
         }.items(),
     )
 
-    if real_robot:
+    if real_robot and not fixed_path:
         remaps = [
             SetRemap(src='bt_navigator:navigate_to_pose', dst='/robot/nav2/navigate_to_pose'),
             SetRemap(src='bt_navigator:goal_pose', dst='/robot/nav2/goal_pose'),
             SetRemap(src='docking_server:cmd_vel', dst='cmd_vel_nav'),
         ]
-        if fixed_path:
-            remaps.append(SetRemap(src='velocity_smoother:cmd_vel', dst='/robot/nav2/controller_verified'))
         return [GroupAction([*remaps, nav2])]
     return [nav2]
 

@@ -42,7 +42,7 @@ TWIST_COVARIANCE = planar_covariance([0.1, 0.1, 0.2])
 
 
 class DriveBridge(Node):
-    """Connect the robot drive link to the mux and ROS feedback consumers."""
+    """Connect the robot drive link to ROS velocity and feedback topics."""
 
     def __init__(self) -> None:
         """Set up the link, topic endpoints and arm/disarm services."""
@@ -61,12 +61,17 @@ class DriveBridge(Node):
         self._tf = TransformBroadcaster(self) if publish_odom else None
         self._status = self.create_publisher(String, '/robot/drive_state', 1)
         self._shutdown_disarm = self.create_publisher(UInt64, '/robot/drive/disarm_sample_ns', 1)
-        self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
+        self._stop_until = 0.0
+        if self.declare_parameter('single_goal', False).value:
+            self.create_subscription(Twist, '/cmd_vel_navigation', self._on_command, 1)
+            self.create_subscription(Twist, '/cmd_vel_dashboard', self._on_gateway_stop, 1)
+        else:
+            self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
+            self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
         self.create_subscription(
             Bool, '/robot/drive/auto', self._on_auto,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
-        self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
         self.create_service(Trigger, '/robot/drive/arm', self._arm)
         self.create_service(Trigger, '/robot/drive/disarm', self._disarm)
         self.create_service(ConfirmDisarm, '/robot/drive/confirm_disarm', self._confirm_disarm)
@@ -80,8 +85,14 @@ class DriveBridge(Node):
             self.create_timer(0.01, self._poll_feedback)
         self.create_timer(0.1, self._publish_status)
 
+    def _on_gateway_stop(self, _: Twist) -> None:
+        # Preserve the mux's 0.5 s stop priority without accepting dashboard motion.
+        self._stop_until = time.monotonic() + 0.5
+        self._link.set_command(0.0, 0.0, 0.0)
+
     def _on_command(self, message: Twist) -> None:
-        self._link.set_command(message.linear.x, message.linear.y, message.angular.z)
+        if time.monotonic() >= self._stop_until:
+            self._link.set_command(message.linear.x, message.linear.y, message.angular.z)
 
     def _on_auto(self, message: Bool) -> None:
         self._link.set_auto(message.data)

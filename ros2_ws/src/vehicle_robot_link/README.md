@@ -16,7 +16,9 @@ increasing sequence numbers).
 
 | Interface | Type | Purpose |
 | --- | --- | --- |
-| `/cmd_vel` (sub) | `geometry_msgs/Twist` | `twist_mux` output; the bridge is its only consumer on the real robot |
+| `/cmd_vel_navigation` (sub) | `geometry_msgs/Twist` | Single-goal mode takes velocity directly from Collision Monitor |
+| `/cmd_vel_dashboard` (sub) | `geometry_msgs/Twist` | Single-goal mode treats every message as a stop with 0.5 s priority |
+| `/cmd_vel` (sub) | `geometry_msgs/Twist` | Mux output when single-goal mode is off |
 | `/robot/drive/auto` (sub) | `std_msgs/Bool`, transient-local depth 1 | Gateway's requested Auto mode; defaults to false |
 | `/odom` (pub) | `nav_msgs/Odometry` | From the robot's 20 Hz STATE stream, stamped at receipt |
 | `odom -> base_footprint` (TF) | | Same source; the single odometry authority with `drive:=true` |
@@ -24,7 +26,7 @@ increasing sequence numbers).
 | `/robot/drive/arm`, `/robot/drive/disarm` | `std_srvs/Trigger` | Arm / disarm (STOP burst) |
 | `/robot/drive/set_armed` | `std_srvs/SetBool` | Ordered arm/disarm used by the gateway |
 
-Behaviour: re-HELLO after 1 s without STATE; while armed, send `/cmd_vel` at
+Behaviour: re-HELLO after 1 s without STATE; while armed, send velocity at
 20 Hz if it is at most 0.25 s old, otherwise a zero keepalive, never a stale
 non-zero command; ARM is sent only after the robot has echoed a recent zero
 CMD; STOP is sent four times on disarm and on shutdown; a new `boot_id` resets

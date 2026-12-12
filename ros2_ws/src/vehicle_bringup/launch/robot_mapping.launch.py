@@ -131,13 +131,17 @@ def _mapping_actions(context):
              arguments=['-d', str(rviz_config)],
              parameters=[{'use_sim_time': False}]),
     ]
+    if drive and not nav2:
+        actions.append(Node(
+            package='twist_mux', executable='twist_mux', name='twist_mux', output='screen',
+            parameters=[str(bringup / 'config' / 'twist_mux.yaml'), {'use_sim_time': False}],
+            remappings=[('cmd_vel_out', '/cmd_vel')],
+        ))
     if drive:
         actions.extend([
-            Node(package='twist_mux', executable='twist_mux', name='twist_mux', output='screen',
-                 parameters=[str(bringup / 'config' / 'twist_mux.yaml'), {'use_sim_time': False}],
-                 remappings=[('cmd_vel_out', '/cmd_vel')]),
             Node(package='vehicle_robot_link', executable='drive_bridge', output='screen',
                  parameters=[{'robot_host': host, 'secret_file': value('secret_file'),
+                              'single_goal': nav2,
                               'publish_odometry': not telemetry_url, 'use_sim_time': False}]),
             Node(package='vehicle_robot_link', executable='nav_supervisor', output='screen',
                  parameters=[{'use_sim_time': False, 'nav2': nav2,

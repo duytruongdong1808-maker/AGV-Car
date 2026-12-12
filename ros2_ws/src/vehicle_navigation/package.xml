@@ -39,7 +39,6 @@
   <depend>vehicle_operator_interfaces</depend>
   <depend>rclcpp</depend>
   <depend>geometry_msgs</depend>
-  <build_depend>nav2_bringup</build_depend>
   <exec_depend>nav2_controller</exec_depend>
   <exec_depend>nav2_lifecycle_manager</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>

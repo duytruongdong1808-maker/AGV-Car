@@ -52,10 +52,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
         node = SimpleNamespace(
             _drive_at=9.9, _drive={'armed': True}, _present_until=4.0,
             _link_fault=False, _degraded_since=None, _collision_blocked=False,
-            _goal=SimpleNamespace(
-                cancel=False, controller_output_started=False,
-                smoother_output_at=-math.inf,
-            ),
+            _goal=SimpleNamespace(cancel=False, output_timeout=lambda now: None),
             _navigation_missing=lambda **_: (),
             _stop_goal=lambda reason, *_args, **_kwargs: stopped.append(reason),
         )

@@ -16,8 +16,10 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "nav2_collision_monitor/collision_monitor_node.hpp"
+#include "nav2_collision_monitor/scan.hpp"
 #include "vehicle_operator_interfaces/msg/collision_sample.hpp"
 #include "vehicle_operator_interfaces/msg/guarded_velocity.hpp"
 
@@ -30,6 +32,7 @@ using Velocity = nav2_collision_monitor::Velocity;
 using Result = nav2_util::CallbackReturn;
 using LifecycleState = rclcpp_lifecycle::State;
 using namespace std::chrono_literals;
+constexpr int64_t kCommandTimeoutNs = 150000000;
 
 int64_t steady_ns()
 {
@@ -37,12 +40,54 @@ int64_t steady_ns()
     std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// The drive bridge timestamps odometry before receipt. Waiting for a transform
+// at now() on every command serializes the monitor behind the next STATE packet.
+class OdomAlignedScan final : public nav2_collision_monitor::Scan
+{
+public:
+  using Scan::Scan;
+
+  bool getData(
+    const rclcpp::Time & now, std::vector<nav2_collision_monitor::Point> & points) override
+  {
+    if (!data_ || !sourceValid(data_->header.stamp, now)) {
+      return false;
+    }
+    try {
+      const auto pose = tf_buffer_->lookupTransform(
+        global_frame_id_, base_frame_id_, tf2::TimePointZero);
+      const rclcpp::Time stamp(pose.header.stamp, now.get_clock_type());
+      const auto age = (now - stamp).nanoseconds();
+      // Never use a pose older than the command watchdog. Keep Nav2's
+      // scan-time to base-time motion correction through odom.
+      if (age < 0 || age >= kCommandTimeoutNs || stamp.nanoseconds() == 0) {
+        return false;
+      }
+      return Scan::getData(stamp, points);
+    } catch (const tf2::TransformException &) {
+      return false;
+    }
+  }
+};
+
 class GuardedMonitor final : public Monitor
 {
   Result on_configure(const LifecycleState & state) override
   {
     if (Monitor::on_configure(state) != Result::SUCCESS) {
       return Result::FAILURE;
+    }
+    if (get_parameter("base_shift_correction").as_bool()) {
+      for (auto & source : sources_) {
+        if (std::dynamic_pointer_cast<nav2_collision_monitor::Scan>(source)) {
+          auto scan = std::make_shared<OdomAlignedScan>(
+            shared_from_this(), source->getSourceName(), tf_buffer_,
+            get_parameter("base_frame_id").as_string(), get_parameter("odom_frame_id").as_string(),
+            tf2::Duration::zero(), source->getSourceTimeout(), true);
+          scan->configure();
+          source = scan;
+        }
+      }
     }
     // The native polygon/source evaluation and mux output stay in process().
     // Eliminate the unlabelled input and runtime disable service on this lane.
@@ -130,7 +175,7 @@ class GuardedMonitor final : public Monitor
 
   bool expire_command(int64_t t)
   {
-    if (!last_command_ns_ || t - last_command_ns_ < 150000000) {
+    if (!last_command_ns_ || t - last_command_ns_ < kCommandTimeoutNs) {
       return false;
     }
     last_command_ns_ = 0;

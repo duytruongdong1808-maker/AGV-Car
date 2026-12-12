@@ -109,7 +109,13 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         self.assertIn('/operator/rviz_goal_candidate', tool)
         self.assertIn('vehicle_rviz_control/GuardedNavGoalTool', navigation_config)
         self.assertIn('OFFLINE PREVIEW', panel)
-        self.assertNotIn('set_control_source', panel)
+        self.assertIn("'mode': 'offline_preview'", mock)
+        handoff = panel.split('void OperatorPanel::beginSourceHandoff', 1)[1].split(
+            'void OperatorPanel::advanceSourceHandoff', 1)[0]
+        self.assertRegex(handoff, (
+            r'if \(!hasLease\(\) \|\| current_mode_ != QStringLiteral\("robot"\)\)'
+            r'\s*\{\s*return;\s*\}'
+        ))
         self.assertIn('current_armed_', panel)
         self.assertIn('OperatorPanel::onStart', panel)
         self.assertIn('QEvent::WindowDeactivate', panel)

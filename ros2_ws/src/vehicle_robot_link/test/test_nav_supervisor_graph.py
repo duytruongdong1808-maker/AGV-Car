@@ -68,6 +68,11 @@ def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch,
         return NavigateToPose.Result()
 
     try:
+        assert set(supervisor._lifecycle_clients) == {
+            'slam_toolbox', 'controller_server', 'planner_server', 'velocity_smoother',
+            'collision_monitor', 'bt_navigator',
+        }
+        assert not supervisor.get_publishers_info_by_topic('/cmd_vel_nav')
         upstream_action = ActionServer(
             backend, NavigateToPose, '/robot/nav2/navigate_to_pose',
             execute, cancel_callback=cancel,

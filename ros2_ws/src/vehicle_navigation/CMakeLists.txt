@@ -23,7 +23,6 @@ add_library(vehicle_velocity_source_reader SHARED src/velocity_source_reader.cpp
 ament_target_dependencies(vehicle_velocity_source_reader rclcpp geometry_msgs)
 install(TARGETS vehicle_velocity_source_reader LIBRARY DESTINATION lib)
 
-find_package(nav2_bringup REQUIRED)
 find_package(nav2_velocity_smoother REQUIRED)
 add_executable(guarded_velocity_smoother src/guarded_velocity_smoother.cpp)
 ament_target_dependencies(guarded_velocity_smoother nav2_velocity_smoother rclcpp geometry_msgs)
@@ -32,33 +31,6 @@ add_executable(guarded_collision_monitor src/guarded_collision_monitor.cpp)
 ament_target_dependencies(guarded_collision_monitor
   nav2_collision_monitor rclcpp vehicle_operator_interfaces)
 install(TARGETS guarded_collision_monitor DESTINATION lib/${PROJECT_NAME})
-
-# Keep Jazzy's node list, remaps and lifecycle manager. Change only its
-# non-composed monitor executable for the dedicated real launch.
-file(READ "${nav2_bringup_DIR}/../launch/navigation_launch.py" upstream_launch)
-set(stock "package='nav2_collision_monitor',
-                executable='collision_monitor',")
-string(FIND "${upstream_launch}" "${stock}" monitor_index)
-if(monitor_index EQUAL -1)
-  message(FATAL_ERROR "Unsupported Nav2 navigation launch: missing non-composed monitor")
-endif()
-string(REPLACE "${stock}"
-  "package='vehicle_navigation',
-                executable='guarded_collision_monitor',"
-  guarded_launch "${upstream_launch}")
-set(stock_smoother "package='nav2_velocity_smoother',
-                executable='velocity_smoother',")
-string(FIND "${guarded_launch}" "${stock_smoother}" smoother_index)
-if(smoother_index EQUAL -1)
-  message(FATAL_ERROR "Unsupported Nav2 navigation launch: missing non-composed velocity smoother")
-endif()
-string(REPLACE "${stock_smoother}"
-  "package='vehicle_navigation',
-                executable='guarded_velocity_smoother',"
-  guarded_launch "${guarded_launch}")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/guarded_navigation_launch.py" "${guarded_launch}")
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/guarded_navigation_launch.py"
-  DESTINATION share/${PROJECT_NAME}/launch)
 
 install(DIRECTORY config launch maps rviz DESTINATION share/${PROJECT_NAME})
 

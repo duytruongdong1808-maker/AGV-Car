@@ -765,6 +765,21 @@ def test_exploration_state_reports_why_start_is_not_ready(gateway):
     assert payload['readinessReason'] == 'LiDAR scan is stale'
 
 
+def test_single_goal_only_waits_for_launched_servers(gateway):
+    gateway._nav2_lifecycle_clients = {
+        name: object() for name in (
+            'planner_server', 'controller_server', 'velocity_smoother',
+            'collision_monitor', 'bt_navigator',
+        )
+    }
+    gateway._nav2_lifecycle_states.clear()
+    assert set(gateway._nav2_lifecycle_unready(100.0)) == set(gateway._nav2_lifecycle_clients)
+    gateway._nav2_lifecycle_states.update(dict.fromkeys(gateway._nav2_lifecycle_clients, True))
+    assert gateway._nav2_lifecycle_unready(100.0) == []
+    gateway._nav2_lifecycle_states['collision_monitor'] = False
+    assert gateway._nav2_lifecycle_unready(100.0) == ['collision_monitor']
+
+
 def test_exploration_readiness_identifies_inactive_nav2_lifecycle_server(gateway):
     gateway._nav2_lifecycle_states['docking_server'] = False
 

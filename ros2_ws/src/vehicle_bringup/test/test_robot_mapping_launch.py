@@ -177,7 +177,7 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     assert nodes['drive_bridge']['package'] == 'vehicle_robot_link'
     assert nodes['drive_bridge']['parameters'] == [{
         'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
-        'publish_odometry': True,
+        'publish_odometry': True, 'single_goal': False,
     }]
     assert nodes['nav_supervisor']['parameters'] == [{
         'use_sim_time': False, 'nav2': False, 'localization_mode': 'slam',
@@ -333,13 +333,11 @@ def test_minimal_drive_has_one_guarded_velocity_path_and_readiness_failure_shuts
 ):
     actions = _actions(mapping_module, _context(drive='true', nav2='true'))
     nodes = [args for kind, args in actions if kind == 'node']
-    for name in ('drive_bridge', 'nav_supervisor', 'twist_mux', 'readiness_gate.py'):
+    for name in ('drive_bridge', 'nav_supervisor', 'readiness_gate.py'):
         assert sum(node['executable'] == name for node in nodes) == 1
-    final_publishers = [
-        node['executable'] for node in nodes
-        if any(dst == '/cmd_vel' for _, dst in node.get('remappings', []))
-    ]
-    assert final_publishers == ['twist_mux']
+    assert not any(node['executable'] == 'twist_mux' for node in nodes)
+    bridge = next(node for node in nodes if node['executable'] == 'drive_bridge')
+    assert bridge['parameters'][0]['single_goal'] is True
     handler = next(args for kind, args in actions if kind == 'handler')
     blocked, = handler['on_exit'](type('Event', (), {'returncode': 1})(), None)
     assert isinstance(blocked, mapping_module.EmitEvent)

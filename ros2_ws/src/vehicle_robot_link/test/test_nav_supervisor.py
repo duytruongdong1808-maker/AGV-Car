@@ -58,7 +58,6 @@ def lane(tmp_path):
         _disarm_next_at=float('-inf'),
         _collision=SimpleNamespace(sample=None),
         _downstream=SimpleNamespace(send_goal_async=send),
-        _smoother_stop=SimpleNamespace(publish=lambda _command: None),
         _smoother_verified=SimpleNamespace(publish=lambda _command: None),
         _publish_velocity=publish, _fence=GoalFence(tmp_path / "goal"),
         _current_authority=lambda: ("monitor", 0),
@@ -106,6 +105,69 @@ def lane(tmp_path):
         cancels=cancels, terminal=terminal, result=result, velocity=velocity,
         warnings=warnings, events=events,
     )
+
+
+def test_single_goal_bridge_accepts_only_navigation_and_honors_gateway_stop(monkeypatch):
+    rclpy = pytest.importorskip('rclpy')
+    from geometry_msgs.msg import Twist
+    from vehicle_robot_link import drive_bridge
+
+    commands = []
+    now = [10.0]
+    monkeypatch.setattr(drive_bridge, 'read_secret', lambda _: b'test')
+    monkeypatch.setattr(drive_bridge, 'DriveSession', lambda *_: SimpleNamespace(
+        set_command=lambda *args: commands.append(args), close=lambda: None,
+    ))
+    monkeypatch.setattr(drive_bridge, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setenv('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
+    monkeypatch.delenv('ROS_STATIC_PEERS', raising=False)
+    rclpy.init(args=['--ros-args', '-p', 'single_goal:=true'], domain_id=181)
+    try:
+        node = drive_bridge.DriveBridge()
+        try:
+            subs = {sub.topic_name: sub.callback for sub in node.subscriptions}
+            assert '/cmd_vel' not in subs and '/cmd_vel_teleop' not in subs
+            assert '/robot/return_home_state' not in subs
+            drive = subs['/cmd_vel_navigation']
+            stop = subs['/cmd_vel_dashboard']
+            cmd = Twist()
+            cmd.linear.x = 0.2
+            drive(cmd)
+            stop(cmd)
+            now[0] += 0.4
+            drive(cmd)
+            assert commands == [(0.2, 0., 0.), (0., 0., 0.)]
+            now[0] += 0.11
+            drive(cmd)
+            assert commands[-1] == (0.2, 0., 0.)
+        finally:
+            node.destroy_node()
+    finally:
+        rclpy.shutdown()
+
+
+def test_supervisor_waits_for_navigator_before_polling_managed_servers():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    polls = []
+    client = SimpleNamespace(service_is_ready=lambda: polls.append('poll') or False)
+    node = SimpleNamespace(
+        _downstream=SimpleNamespace(server_is_ready=lambda: False),
+        _lifecycle_clients={'collision_monitor': client, 'bt_navigator': client},
+        _lifecycle_pending={}, _lifecycle_states={},
+    )
+    node._lifecycle_active = NavSupervisor._lifecycle_active.__get__(node)
+    NavSupervisor._poll_lifecycle(node)
+    assert not polls
+    node._downstream.server_is_ready = lambda: True
+    NavSupervisor._poll_lifecycle(node)
+    assert len(polls) == 1
+    node._lifecycle_states['bt_navigator'] = (True, time.monotonic())
+    polls.clear()
+    NavSupervisor._poll_lifecycle(node)
+    assert len(polls) == 2
 
 
 def test_operator_loss_never_dispatches_home(lane):
@@ -477,10 +539,12 @@ def test_collision_authority_stop_classification(lane, monkeypatch, sample, auth
     lane.node._current_authority = lambda: authority
     lane.goal.authority = ('monitor', 0)
 
-    blocked, reason, _ = lane.node._collision_state()
+    blocked, reason, detail = lane.node._collision_state()
 
     assert blocked
     assert reason == expected
+    if reason == 'collision_sample_stale':
+        assert 'age_ms=300.0' in detail
 
 
 def test_nav2_result_is_logged_after_terminal_actions(lane):

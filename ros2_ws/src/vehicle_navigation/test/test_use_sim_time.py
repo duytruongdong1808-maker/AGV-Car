@@ -550,6 +550,19 @@ def test_fixed_path_profile_keeps_forward_tracking_and_terminal_failure(
     assert Path(navigator['default_nav_to_pose_bt_xml']).name == 'navigation_fixed_path.xml'
 
 
+def test_single_goal_launch_only_starts_fixed_path_servers(launch_modules):
+    from launch import LaunchContext
+
+    module = _load_launch_module(
+        'single_goal_launch', 'ros2_ws/src/vehicle_navigation/launch/single_goal.launch.py',
+    )
+    nodes = _direct_nodes_by_name(module.generate_launch_description().entities, LaunchContext())
+    assert set(nodes) == {
+        '/controller_server', '/planner_server', '/velocity_smoother',
+        '/collision_monitor', '/bt_navigator', '/lifecycle_manager_navigation',
+    }
+
+
 def test_fixed_path_tree_checks_original_route_without_retry():
     path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/navigation_fixed_path.xml'
     sequence = ET.parse(path).getroot().find('./BehaviorTree/Sequence')

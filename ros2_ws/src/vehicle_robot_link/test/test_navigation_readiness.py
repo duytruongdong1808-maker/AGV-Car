@@ -141,9 +141,17 @@ def test_http_hardware_status_accepts_exact_no_stop_values(stop_reason):
 @pytest.mark.parametrize('stop_reason', ['no-ps4-command', 'unknown', 'none/driving-now'])
 def test_http_hardware_status_rejects_stops_and_unrecognized_values(stop_reason):
     assert _ready(hardware_status=_hardware(stop_reason=stop_reason)) == (
-        'hardware interlock or low battery: battery_v=7.8 min_battery_v=7.2 '
+        'hardware interlock or low battery: battery_v=7.8 min_battery_v=6.5 '
         f"fault='none' hardware_stop_reason={stop_reason!r}",
     )
+
+
+def test_voltage_dip_does_not_override_firmware_battery_stop():
+    for volts in (6.5, 7.1):
+        assert _ready(hardware_status=_hardware(battery_v=volts)) == ()
+        assert 'drive safety stop' in _ready(
+            hardware_status=_hardware(battery_v=volts), drive=_drive(stop_reason='battery_low'),
+        )
 
 
 def test_ps4_selected_blocks_navigation_readiness():
@@ -170,10 +178,10 @@ def test_return_home_keeps_manual_recovery_policy_without_auto_lock_bypass():
     ({'hardware_age_s': 2.0}, 'fresh hardware status'),
     ({'now': 100.2, 'hardware_age_s': 1.4}, 'fresh hardware status'),
     ({'hardware_status': _hardware(fault='motor-driver')},
-     'hardware interlock or low battery: battery_v=7.8 min_battery_v=7.2 '
+     'hardware interlock or low battery: battery_v=7.8 min_battery_v=6.5 '
      "fault='motor-driver' hardware_stop_reason='none'"),
-    ({'hardware_status': _hardware(battery_v=7.1)},
-     'hardware interlock or low battery: battery_v=7.1 min_battery_v=7.2 '
+    ({'hardware_status': _hardware(battery_v=6.49)},
+     'hardware interlock or low battery: battery_v=6.49 min_battery_v=6.5 '
      "fault='none' hardware_stop_reason='none'"),
     ({'scan_at': 98.4}, 'fresh usable LiDAR scan'),
     ({'now': 100.2, 'scan_age_s': 1.4}, 'fresh usable LiDAR scan'),

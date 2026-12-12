@@ -360,9 +360,13 @@ class DashboardGateway(Node):
         self._amcl_state = self.create_client(GetState, '/amcl/get_state')
         self._controller_request: Any = None
         self._amcl_request: Any = None
+        servers = EXPLORATION_NAV2_LIFECYCLE_NODES
+        if self._mode == 'robot' and self._terminal_obstacle_stop:
+            from vehicle_robot_link.navigation_readiness import SINGLE_GOAL_NODES
+            servers = SINGLE_GOAL_NODES
         self._nav2_lifecycle_clients = {
             name: self.create_client(GetState, f'/{name}/get_state')
-            for name in EXPLORATION_NAV2_LIFECYCLE_NODES
+            for name in servers
         }
         self._nav2_lifecycle_pending: dict[str, Any] = {}
         self._nav2_lifecycle_requested_at: dict[str, float] = {}
@@ -2597,7 +2601,7 @@ class DashboardGateway(Node):
         if not self._nav2_lifecycle_clients:
             return list(EXPLORATION_NAV2_LIFECYCLE_NODES)
         return [
-            name for name in EXPLORATION_NAV2_LIFECYCLE_NODES
+            name for name in self._nav2_lifecycle_clients
             if self._nav2_lifecycle_states.get(name) is not True
             or now - self._nav2_lifecycle_updated_at.get(name, -math.inf) > 1.0
         ]

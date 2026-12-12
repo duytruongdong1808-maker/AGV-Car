@@ -33,7 +33,7 @@ ros2 launch vehicle_bringup robot_mapping.launch.py robot_host:=ESP32_HOST drive
 1. In RViz, claim control and select **Start LiDAR**. While disarmed, verify
    fresh `/scan` and `/odom`, the TF chain
    `map → odom → base_footprint → lidar_link`, active Nav2, and a single
-   `/cmd_vel` publisher from `twist_mux`.
+   `/cmd_vel_navigation` publisher from Collision Monitor feeding `drive_bridge` directly.
 2. With the wheels off the floor, select **Guarded Nav Goal** and drag a short
    goal in mapped free space. Confirm the preview arrow and check that staging
    the goal leaves the wheels stopped. Press **Start** to request arm, Auto,
