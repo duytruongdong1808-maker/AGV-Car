@@ -37,7 +37,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.task import Future
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, String, UInt64
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -46,6 +46,7 @@ from vehicle_operator_interfaces.srv import ConfirmDisarm
 
 from .collision_authority import CollisionAuthority, GoalFence
 from .navigation_readiness import (
+    DRIVE_MAX_AGE_SECONDS,
     DRIVE_STATE_FIELDS,
     fresh_message_stamp,
     NAV2_LIFECYCLE_NODES,
@@ -63,6 +64,7 @@ MAX_YAW_RADPS = 1.20
 DISARM_RETRY_S = 0.5
 DISARM_REPLY_TIMEOUT_S = 1.0
 CONTROLLER_OUTPUT_TIMEOUT_S = 1.0
+SHUTDOWN_SETTLE_TIMEOUT_S = 10.0
 
 
 @dataclass
@@ -128,6 +130,10 @@ class NavSupervisor(Node):
         ros_home = Path(os.environ.get('ROS_HOME', '~/.ros')).expanduser()
         domain = os.environ.get('ROS_DOMAIN_ID', '0')
         self._fence = GoalFence(ros_home / f'nav_supervisor-{domain}.unresolved')
+        self._shutdown_deadline: float | None = None
+        self._shutdown_disarm_sample_ns = 0
+        if nav2 and self._fence.path.exists():
+            self._warn('recovery_required: persistent goal fence from a previous session')
         self._disarm_pending = None
         self._disarm_sent_at = -math.inf
         self._disarm_next_at = -math.inf
@@ -181,6 +187,13 @@ class NavSupervisor(Node):
         self.create_subscription(String, '/robot/drive_state', self._on_drive, 1)
         self.create_subscription(Bool, '/robot/operator_present', self._on_operator, 1)
         self.create_service(Trigger, '/robot/navigation/stop', self._stop)
+        if nav2:
+            self.create_subscription(
+                UInt64, '/robot/drive/disarm_sample_ns', self._on_shutdown_disarm, 1,
+            )
+            self.create_service(
+                Trigger, '/robot/navigation/prepare_shutdown', self._prepare_shutdown,
+            )
         self.create_timer(0.1, self._evaluate)
 
     def _pose(self) -> dict[str, float] | None:
@@ -577,7 +590,56 @@ class NavSupervisor(Node):
         response.message = 'Navigation stopped'
         return response
 
+    def _on_shutdown_disarm(self, message: UInt64) -> None:
+        self._shutdown_disarm_sample_ns = message.data
+
+    def _prepare_shutdown(self, _, response):
+        """Close goal admission and report when the current run may be stopped."""
+        now = time.monotonic()
+        if getattr(self, '_shutdown_deadline', None) is None:
+            self._shutdown_started_ns = time.monotonic_ns()
+            self._shutdown_deadline = now + SHUTDOWN_SETTLE_TIMEOUT_S
+            self._stop_goal('prepare_shutdown')
+
+        state_age = self._drive.get('state_age_s')
+        sample_ns = getattr(self, '_shutdown_disarm_sample_ns', 0)
+        now_ns = time.monotonic_ns()
+        disarmed = (
+            not self._link_fault
+            and self._drive.get('linked') is True
+            and self._drive.get('armed') is False
+            and self._drive.get('motion_enabled') is False
+            and self._drive.get('ps4_active') is False
+            and type(state_age) in (int, float)
+            and 0.0 <= state_age <= DRIVE_MAX_AGE_SECONDS
+            and self._shutdown_started_ns < sample_ns <= now_ns
+            and now_ns - sample_ns <= int(DRIVE_MAX_AGE_SECONDS * 1e9)
+            and now - self._drive_at + state_age <= DRIVE_MAX_AGE_SECONDS
+        )
+        fence_exists = self._fence.path.exists()
+        if fence_exists and not self._fence.owned:
+            response.message = 'recovery_required: previous session fence is unresolved'
+            return response
+
+        pending = []
+        if self._goal is not None:
+            pending.append('Nav2 terminal result')
+        elif getattr(self, '_handoff_pending', False) or fence_exists:
+            pending.append('verified terminal handoff')
+        if not disarmed:
+            pending.append('fresh drive disarm')
+        if not pending:
+            response.success = True
+            response.message = 'navigation_settled: stop the launch now'
+        else:
+            status = 'recovery_required' if now >= self._shutdown_deadline else 'waiting'
+            response.message = status + ': ' + ', '.join(pending)
+        return response
+
     def _admit_goal(self, request) -> GoalResponse:
+        if getattr(self, '_shutdown_deadline', None) is not None:
+            self._warn('Navigation goal rejected: shutdown preparation is active')
+            return GoalResponse.REJECT
         if self._goal is not None:
             self._warn('Navigation goal rejected: another goal is active')
             return GoalResponse.REJECT

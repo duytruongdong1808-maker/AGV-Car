@@ -588,3 +588,142 @@ def test_disarmed_drive_callback_requires_matching_bridge_evidence(lane):
     reply(node._fault_id, time.monotonic_ns() + 100000000)
     assert not node._link_fault
     assert lane.goal.cancel
+
+def test_prepare_shutdown_waits_for_terminal_result_and_fresh_zero(lane):
+    from action_msgs.msg import GoalStatus
+    from geometry_msgs.msg import Twist
+    from nav2_msgs.action import NavigateToPose
+    from rclpy.action import GoalResponse
+    from std_srvs.srv import Trigger
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    node = lane.node
+    prepare = NavSupervisor._prepare_shutdown.__get__(node)
+    assert not prepare(Trigger.Request(), Trigger.Response()).success
+    assert lane.commands[-1].linear.x == 0.0
+    deadline = node._shutdown_deadline
+    lane.sent[0][1].set_result(lane.handle)
+    assert lane.cancels == [True]
+    lane.result.set_result(SimpleNamespace(
+        status=GoalStatus.STATUS_CANCELED, result=NavigateToPose.Result(),
+    ))
+    node._drive.update(armed=False, motion_enabled=False, ps4_active=False, state_age_s=0.0)
+    node._drive_at = time.monotonic()
+    node._shutdown_disarm_sample_ns = time.monotonic_ns()
+    assert not prepare(Trigger.Request(), Trigger.Response()).success
+    assert node._shutdown_deadline == deadline
+    assert node._fence.path.exists()
+    node._on_velocity(Twist(), {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'smoother-writer',
+    })
+    assert prepare(Trigger.Request(), Trigger.Response()).success
+    assert not node._fence.path.exists()
+    lane.request.pose.header.frame_id = 'map'
+    lane.request.pose.pose.orientation.w = 1.0
+    assert node._admit_goal(lane.request) == GoalResponse.REJECT
+    assert any('shutdown' in warning for warning in lane.warnings)
+    assert len(lane.sent) == 1
+
+
+def test_prepare_shutdown_never_clears_unconfirmed_fence(lane):
+    from geometry_msgs.msg import Twist
+    from std_srvs.srv import Trigger
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    node = lane.node
+    prepare = NavSupervisor._prepare_shutdown.__get__(node)
+    lane.sent[0][1].set_result(lane.handle)
+    assert not prepare(Trigger.Request(), Trigger.Response()).success
+    lane.result.set_exception(RuntimeError('lost backend result'))
+    node._on_velocity(Twist(), {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'smoother-writer',
+    })
+    node._drive.update(armed=False, motion_enabled=False, ps4_active=False, state_age_s=0.0)
+    node._drive_at = time.monotonic()
+    node._shutdown_deadline = time.monotonic() - 1.0
+    response = prepare(Trigger.Request(), Trigger.Response())
+    assert not response.success and 'recovery_required' in response.message
+    assert node._fence.path.exists()
+    assert lane.cancels == [True]
+    assert len(lane.sent) == 1
+
+@pytest.mark.parametrize('issue', [
+    'stale', 'cached', 'motion', 'ps4', 'unknown_ps4', 'fault', 'missing_age',
+])
+def test_prepare_shutdown_refuses_insufficient_disarm(lane, issue):
+    from std_srvs.srv import Trigger
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    node = lane.node
+    # An explicit downstream rejection removes the current fence.
+    lane.sent[0][1].set_result(SimpleNamespace(accepted=False))
+    prepare = NavSupervisor._prepare_shutdown.__get__(node)
+    assert not prepare(Trigger.Request(), Trigger.Response()).success
+    node._drive.update(armed=False, linked=True, motion_enabled=False, ps4_active=False,
+                       state_age_s=0.0)
+    node._drive_at = time.monotonic()
+    node._shutdown_disarm_sample_ns = time.monotonic_ns()
+    if issue == 'stale':
+        node._drive_at -= 0.6
+        node._drive['state_age_s'] = 0.5
+    elif issue == 'cached':
+        # Delivery can be fresh even though the bridge sample predates prepare.
+        node._shutdown_disarm_sample_ns = node._shutdown_started_ns - 1
+    elif issue == 'motion':
+        node._drive['motion_enabled'] = True
+    elif issue == 'ps4':
+        node._drive['ps4_active'] = True
+    elif issue == 'unknown_ps4':
+        node._drive['ps4_active'] = None
+    elif issue == 'fault':
+        node._link_fault = True
+    elif issue == 'missing_age':
+        node._drive.pop('state_age_s')
+    response = prepare(Trigger.Request(), Trigger.Response())
+    assert not response.success and 'disarm' in response.message
+
+
+def test_prepare_shutdown_preserves_marker_owned_by_previous_run(lane):
+    from geometry_msgs.msg import Twist
+    from std_srvs.srv import Trigger
+    from vehicle_robot_link.collision_authority import GoalFence
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    node = lane.node
+    node._fence = GoalFence(node._fence.path)
+    node._goal = None
+    prepare = NavSupervisor._prepare_shutdown.__get__(node)
+    assert not prepare(Trigger.Request(), Trigger.Response()).success
+    node._drive.update(armed=False, motion_enabled=False, ps4_active=False, state_age_s=0.0)
+    node._drive_at = time.monotonic()
+    node._on_velocity(Twist(), {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'smoother-writer',
+    })
+    response = prepare(Trigger.Request(), Trigger.Response())
+    assert not response.success and 'previous session fence' in response.message
+    assert node._fence.path.exists()
+    assert not node._fence.owned
+
+
+def test_disarm_sample_uses_bridge_clock_and_clears_when_motion_enabled(monkeypatch):
+    from types import SimpleNamespace
+
+    pytest.importorskip('rclpy')
+    from vehicle_robot_link import drive_bridge
+
+    stamps = []
+    statuses = []
+    state = dict(linked=True, armed=False, motion_enabled=False,
+                 ps4_active=False, state_age_s=0.2)
+    bridge = SimpleNamespace(
+        _link=SimpleNamespace(status=lambda: state),
+        _status=SimpleNamespace(publish=statuses.append),
+        _shutdown_disarm=SimpleNamespace(publish=lambda msg: stamps.append(msg.data)),
+    )
+    monkeypatch.setattr(drive_bridge.time, 'monotonic_ns', lambda: 2_000_000_000)
+    drive_bridge.DriveBridge._publish_status(bridge)
+    state['motion_enabled'] = True
+    drive_bridge.DriveBridge._publish_status(bridge)
+
+    assert stamps == [1_800_000_000, 0]
+    assert len(statuses) == 2

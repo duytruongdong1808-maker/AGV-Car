@@ -16,6 +16,7 @@
 
 import json
 import math
+import time
 
 from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
@@ -25,14 +26,14 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, String, UInt64
 from vehicle_operator_interfaces.srv import ConfirmDisarm
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
 from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
 from .odometry_covariance import planar_covariance
-from .navigation_readiness import ODOMETRY_MAX_AGE_SECONDS
+from .navigation_readiness import DRIVE_MAX_AGE_SECONDS, ODOMETRY_MAX_AGE_SECONDS
 from .session import DriveSession, PERIOD
 
 
@@ -59,6 +60,7 @@ class DriveBridge(Node):
         self._odometry = self.create_publisher(Odometry, '/odom', 10) if publish_odom else None
         self._tf = TransformBroadcaster(self) if publish_odom else None
         self._status = self.create_publisher(String, '/robot/drive_state', 1)
+        self._shutdown_disarm = self.create_publisher(UInt64, '/robot/drive/disarm_sample_ns', 1)
         self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
         self.create_subscription(
             Bool, '/robot/drive/auto', self._on_auto,
@@ -126,7 +128,20 @@ class DriveBridge(Node):
             self._publish_odometry(sample)
 
     def _publish_status(self) -> None:
-        self._status.publish(String(data=json.dumps(self._link.status())))
+        before_ns = time.monotonic_ns()
+        status = self._link.status()
+        self._status.publish(String(data=json.dumps(status)))
+        age = status['state_age_s']
+        sample_ns = 0
+        if (
+            status['linked'] and not status['armed'] and not status['motion_enabled']
+            and status['ps4_active'] is False
+            and age is not None and 0.0 <= age <= DRIVE_MAX_AGE_SECONDS
+        ):
+            # Bridge and supervisor share the host monotonic clock. Taking
+            # the timestamp before status() gives a conservative sample time.
+            sample_ns = max(0, before_ns - math.ceil(age * 1e9))
+        self._shutdown_disarm.publish(UInt64(data=sample_ns))
 
     def _publish_odometry(self, sample: State) -> None:
         message = Odometry()

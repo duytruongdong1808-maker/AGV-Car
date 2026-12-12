@@ -116,3 +116,32 @@ the backend, controller, smoother and monitor, and confirm those processes and
 their velocity publishers have exited. Only then remove that domain's marker
 and start the full stack. Recovery requires a fresh guard evaluation, operator
 lease, explicit arm and a new goal.
+
+### Planned shutdown with a connected robot
+
+Stop and disarm the robot in the operator panel first. Before pressing Ctrl+C,
+keep the current launch running and use a second, sourced ROS 2 terminal in
+the same domain:
+
+```bash
+ros2 service call /robot/navigation/prepare_shutdown std_srvs/srv/Trigger '{}'
+```
+
+This is a one-way preparation for shutdown: the first call closes navigation
+goal admission and requests cancellation. The service returns immediately.
+If it reports `waiting`, call it again while the same launch remains active.
+Do not restart or stop individual nodes while it is waiting. Only
+`navigation_settled` confirms fresh linked disarm and that the supervisor has
+no unresolved goal or handoff. The disarm sample must originate at the drive
+bridge after the first request; this procedure assumes bridge and supervisor
+run on the same host. Then stop the whole launch. A new launch and
+explicit arm are required for another goal.
+
+After 10 seconds without proof, the service reports `recovery_required` with
+the missing check. A later poll can still report success if the original run
+subsequently supplies all the required evidence. If the missing check is
+disarm feedback, verify the vehicle is stopped and not armed at the robot;
+there may be no marker to remove. Follow the unresolved-action recovery
+above only if an unresolved marker remains. The service never removes a
+marker from an earlier session, and locks only Nav2 goal admission. Do not
+re-arm or use another control source during this shutdown procedure.
