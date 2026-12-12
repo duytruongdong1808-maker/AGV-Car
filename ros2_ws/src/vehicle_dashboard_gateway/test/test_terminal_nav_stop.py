@@ -45,20 +45,19 @@ def test_obstacle_stop_is_terminal_from_either_guard(guard):
     """A clear sample before the next tick cannot make the stopped goal resume."""
     from threading import Lock
 
-    mission = MissionManager(clearance_dwell_s=1.0)
+    mission = MissionManager()
     assert mission.start('one', {'x': 1.0, 'y': 0.0, 'yaw': 0.0}, source='navigation')
     cancel = []
     sample = {'boot_id': 1, 'stop_reason': 'proximity_stop'}
     node = SimpleNamespace(
-        _terminal_obstacle_stop=True, _mission=mission, _lock=Lock(), _last_seen={},
-        _drive_boot_id=1, _scan_receipt=1,
+        _mission=mission, _lock=Lock(), _last_seen={},
+        _drive_boot_id=1,
         _drive_state=SimpleNamespace(
             update=lambda *_: True, message=lambda *_: {'payload': sample}, linked=True,
         ),
         _reset_drive_mode_if_needed=lambda *_: None,
         _record_nav_diagnostic=lambda *_args, **_kwargs: None,
-        _request_mission_goal_cancel=lambda **kw: cancel.append(kw.get('force', False)),
-        _resume_held_mission_goal=lambda: pytest.fail('Canceled goal was resubmitted'),
+        _request_mission_goal_cancel=lambda: cancel.append(True),
         _mission_readiness_error=lambda *_: pytest.fail('Terminal mission ticked for resume'),
     )
     node._invalidate_mission = _callback('_invalidate_mission').__get__(node)
@@ -89,7 +88,6 @@ def test_minimal_profile_polls_nav2_without_exploration(navigation_ready):
     node = SimpleNamespace(
         _controllers=absent,
         _explore_enabled=False,
-        _terminal_obstacle_stop=True,
         _navigate=SimpleNamespace(server_is_ready=lambda: navigation_ready),
         _nav2_lifecycle_clients={'bt_navigator': client},
         _nav2_lifecycle_states={}, _nav2_lifecycle_updated_at={},

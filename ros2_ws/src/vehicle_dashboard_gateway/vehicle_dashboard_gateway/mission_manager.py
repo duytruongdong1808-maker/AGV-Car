@@ -1,4 +1,4 @@
-"""Track a logical navigation mission across a supervised obstacle wait."""
+"""Track a single navigation goal through a terminal result."""
 
 from __future__ import annotations
 
@@ -7,36 +7,16 @@ from typing import Mapping
 
 
 class MissionManager:
-    """Hold one goal while the gateway settles and verifies obstacle clearance."""
+    """Track one explicit goal; safety stops never resume it."""
 
     _TERMINAL_STATES = {'goal_reached', 'blocked', 'canceled', 'fault'}
 
-    def __init__(self, *, clearance_dwell_s: float) -> None:
-        dwell = float(clearance_dwell_s)
-        if not math.isfinite(dwell) or dwell <= 0.0:
-            raise ValueError('obstacle clearance dwell must be positive and finite')
-        self._clearance_dwell_s = dwell
+    def __init__(self) -> None:
         self.state = 'idle'
         self.mission_id: str | None = None
         self.goal: dict[str, float] | None = None
         self.source: str | None = None
         self.reason: str | None = None
-        self.needs_cancel = False
-        self._cancel_settled = False
-        self._clear_since: float | None = None
-        self._last_observation_id: int | None = None
-        self._resume_allowed = False
-        self._pause_requires_clearance = False
-        self._pause_clearance_since: float | None = None
-        self._pause_clearance_verified = False
-
-    @property
-    def resume_allowed(self) -> bool:
-        return self._resume_allowed and self.state == 'verifying_clearance'
-
-    @property
-    def pause_requires_clearance(self) -> bool:
-        return self._pause_requires_clearance
 
     def start(self, mission_id: str, goal: Mapping[str, float], *, source: str) -> bool:
         if self.state not in {'idle', *self._TERMINAL_STATES}:
@@ -53,167 +33,31 @@ class MissionManager:
         self.goal = normalized
         self.source = source
         self.reason = None
-        self.needs_cancel = False
-        self._cancel_settled = False
-        self._clear_since = None
-        self._last_observation_id = None
-        self._resume_allowed = False
-        self._pause_requires_clearance = False
-        self._pause_clearance_since = None
-        self._pause_clearance_verified = False
         return True
 
     def goal_accepted(self) -> bool:
-        if self.state not in {'planning', 'resuming'}:
+        if self.state != 'planning':
             return False
         self.state = 'navigating'
         self.reason = None
-        self.needs_cancel = False
-        self._cancel_settled = False
-        self._clear_since = None
-        self._resume_allowed = False
         return True
 
     def goal_rejected(self, reason: str) -> bool:
-        if self.state not in {'planning', 'resuming'}:
+        if self.state != 'planning':
             return False
         self._invalidate('blocked', reason)
         return False
 
     def goal_failed(self, reason: str) -> bool:
-        if self.state not in {
-            'planning', 'navigating', 'waiting_for_obstacle', 'verifying_clearance',
-            'resuming', 'paused',
-        }:
+        if self.state not in {'planning', 'navigating'}:
             return False
         self._invalidate('blocked', reason)
         return True
 
     def goal_reached(self) -> bool:
-        if self.state not in {
-            'navigating', 'waiting_for_obstacle', 'paused',
-        }:
+        if self.state != 'navigating':
             return False
         self._invalidate('goal_reached', None)
-        return True
-
-    def obstacle_detected(self, *, now: float) -> bool:
-        if self.state not in {'planning', 'navigating', 'resuming'} or not math.isfinite(now):
-            return False
-        self.state = 'waiting_for_obstacle'
-        self.reason = 'route is blocked by the Collision Monitor'
-        self.needs_cancel = True
-        self._cancel_settled = False
-        self._clear_since = None
-        self._last_observation_id = None
-        self._resume_allowed = False
-        return True
-
-    def cancellation_settled(self) -> bool:
-        if self.state not in {'waiting_for_obstacle', 'paused'} or not self.needs_cancel:
-            return False
-        self.needs_cancel = False
-        self._cancel_settled = True
-        return True
-
-    def observe_clearance(
-        self,
-        *,
-        valid: bool,
-        clear: bool,
-        now: float,
-        observation_id: int,
-    ) -> bool:
-        waiting = self.state == 'waiting_for_obstacle'
-        paused_for_obstacle = (
-            self.state == 'paused' and self._pause_requires_clearance
-        )
-        if (
-            not (waiting or paused_for_obstacle)
-            or not self._cancel_settled
-            or not math.isfinite(now)
-            or isinstance(observation_id, bool)
-            or not isinstance(observation_id, int)
-            or observation_id < 0
-        ):
-            return False
-        if (
-            self._last_observation_id is not None
-            and observation_id <= self._last_observation_id
-        ):
-            return False
-        self._last_observation_id = observation_id
-        if not valid:
-            self._invalidate('fault', 'obstacle clearance observation is stale or invalid')
-            return False
-        if not clear:
-            if waiting:
-                self._clear_since = None
-            else:
-                self._pause_clearance_since = None
-                self._pause_clearance_verified = False
-            return False
-        if waiting:
-            if self._clear_since is None:
-                self._clear_since = now
-                return False
-            if now - self._clear_since < self._clearance_dwell_s:
-                return False
-            self.state = 'verifying_clearance'
-            self.reason = None
-            self._resume_allowed = True
-            return True
-        if self._pause_clearance_since is None:
-            self._pause_clearance_since = now
-            return False
-        if now - self._pause_clearance_since < self._clearance_dwell_s:
-            return False
-        self._pause_clearance_verified = True
-        return True
-
-    def begin_resume(self, *, readiness_ok: bool) -> bool:
-        if self.state != 'verifying_clearance' or not self.resume_allowed:
-            return False
-        if not readiness_ok:
-            self._invalidate('fault', 'mission readiness was lost before resume')
-            return False
-        self.state = 'resuming'
-        self._resume_allowed = False
-        self.reason = None
-        return True
-
-    def pause(self) -> bool:
-        if self.state not in {
-            'planning', 'navigating', 'waiting_for_obstacle', 'verifying_clearance',
-        }:
-            return False
-        active_goal = self.state in {'planning', 'navigating'}
-        self._pause_requires_clearance = self.state in {
-            'waiting_for_obstacle', 'verifying_clearance',
-        }
-        self._pause_clearance_since = None
-        self._pause_clearance_verified = False
-        self.state = 'paused'
-        self.reason = 'operator paused the mission'
-        self.needs_cancel = active_goal or self.needs_cancel
-        self._cancel_settled = not self.needs_cancel
-        self._clear_since = None
-        self._resume_allowed = False
-        return True
-
-    def resume_explicit(self, *, readiness_ok: bool) -> bool:
-        if self.state != 'paused' or not self._cancel_settled:
-            return False
-        if self._pause_requires_clearance and not self._pause_clearance_verified:
-            return False
-        if not readiness_ok:
-            self._invalidate('fault', 'mission readiness is not valid for explicit resume')
-            return False
-        self.state = 'resuming'
-        self.reason = None
-        self._pause_requires_clearance = False
-        self._pause_clearance_since = None
-        self._pause_clearance_verified = False
         return True
 
     def invalidate(self, cause: str, *, terminal_state: str) -> None:
@@ -243,7 +87,7 @@ class MissionManager:
             'source': self.source,
             'goal': dict(self.goal) if self.goal is not None else None,
             'reason': self.reason,
-            'resumeAllowed': self.resume_allowed,
+            'resumeAllowed': False,
         }
 
     @staticmethod
@@ -265,8 +109,3 @@ class MissionManager:
     def _invalidate(self, state: str, reason: str | None) -> None:
         self.state = state
         self.reason = reason
-        self._resume_allowed = False
-        self._clear_since = None
-        self._pause_requires_clearance = False
-        self._pause_clearance_since = None
-        self._pause_clearance_verified = False

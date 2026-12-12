@@ -208,7 +208,7 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     actions = _actions(mapping_module, _context(drive='true', nav2='true'))
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
     assert includes[-1]['robot_mode'] == 'robot'
-    assert includes[-1]['terminal_obstacle_stop'] == 'true'
+    assert 'terminal_obstacle_stop' not in includes[-1]
     assert 'robot_params_file' not in includes[-1]
     handler = next(args for kind, args in actions if kind == 'handler')
     navigation = handler['on_exit'](

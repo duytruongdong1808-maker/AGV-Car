@@ -85,7 +85,6 @@ class ControlSourceCommandTest(unittest.TestCase):
         dispatched = []
         node = SimpleNamespace(
             _operator_sessions=sessions,
-            _terminal_obstacle_stop=True,
             dispatch=lambda command: dispatched.append(command) or Future(),
         )
         submit = gateway_method('_submit_operator_command')
@@ -259,7 +258,7 @@ class ControlSourceCommandTest(unittest.TestCase):
 
     def test_source_switch_stops_before_canceling_and_disarming(self):
         calls = []
-        mission = MissionManager(clearance_dwell_s=1.0)
+        mission = MissionManager()
         self.assertTrue(mission.start('goal', {'x': 1.0, 'y': 0.0, 'yaw': 0.0},
                                       source='navigation'))
 

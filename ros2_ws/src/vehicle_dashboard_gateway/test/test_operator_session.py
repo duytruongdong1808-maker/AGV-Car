@@ -87,7 +87,6 @@ def test_fixed_path_profile_rejects_out_of_scope_operator_commands():
     exec(compile(ast.Module(body=[stmt, node], type_ignores=[]), str(path), 'exec'), ns)
     sent = []
     gateway = SimpleNamespace(
-        _terminal_obstacle_stop=True,
         _operator_sessions=SimpleNamespace(authorize=lambda *_: True, renew=lambda *_: True),
         dispatch=sent.append,
     )

@@ -205,7 +205,6 @@ def generate_launch_description():
         launch_arguments={
             'robot_mode': 'simulation',
             'use_sim_time': use_sim_time,
-            'terminal_obstacle_stop': 'true',
         }.items(),
         condition=IfCondition(fixed_path),
     )

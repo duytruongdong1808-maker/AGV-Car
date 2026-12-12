@@ -121,7 +121,6 @@ def _mapping_actions(context):
             PythonLaunchDescriptionSource(str(gateway / 'launch' / 'dashboard_gateway.launch.py')),
             condition=IfCondition(LaunchConfiguration('gateway')),
             launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
-                              'terminal_obstacle_stop': 'true',
                               'lidar_radar_url': 'http://127.0.0.1:8768/',
                               'lidar_radar_token': radar_token}.items(),
         ),

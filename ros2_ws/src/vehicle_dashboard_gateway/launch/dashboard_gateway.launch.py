@@ -13,9 +13,6 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'robot_mode': LaunchConfiguration('robot_mode'),
-            'terminal_obstacle_stop': ParameterValue(
-                LaunchConfiguration('terminal_obstacle_stop'), value_type=bool,
-            ),
             'use_sim_time': ParameterValue(
                 LaunchConfiguration('use_sim_time'), value_type=bool,
             ),
@@ -24,7 +21,6 @@ def generate_launch_description():
         }],
     )
     return LaunchDescription([
-        DeclareLaunchArgument('terminal_obstacle_stop', default_value='false'),
         DeclareLaunchArgument('robot_mode', default_value='simulation'),
         DeclareLaunchArgument('use_sim_time', default_value='true'),
         # Robot mode only: local radar bridge that owns the LiDAR motor.

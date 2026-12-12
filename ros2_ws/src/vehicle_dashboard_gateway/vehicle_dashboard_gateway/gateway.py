@@ -60,7 +60,6 @@ from .protocol import ProtocolError, validate_command
 MAP_MAX_AGE_S = 3.0
 SCAN_MAX_AGE_S = 1.5
 MAP_FUTURE_TOLERANCE_NS = 100_000_000
-MISSION_CLEARANCE_DWELL_S = 1.0
 RUNTIME_MODE_STOP_TIMEOUT_S = 5.0
 RUNTIME_MODE_DISARM_TIMEOUT_S = 3.0
 
@@ -69,7 +68,6 @@ class DashboardGateway(Node):
     def __init__(self) -> None:
         super().__init__('vehicle_dashboard_gateway')
         self.declare_parameter('robot_mode', 'simulation')
-        self.declare_parameter('terminal_obstacle_stop', False)
         self.declare_parameter('max_lidar_points', 360)
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
@@ -79,7 +77,6 @@ class DashboardGateway(Node):
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
-        self._terminal_obstacle_stop = self.get_parameter('terminal_obstacle_stop').value
         self._operator_sessions = OperatorSession(
             float(self.get_parameter('operator_lease_timeout').value)
         )
@@ -123,17 +120,10 @@ class DashboardGateway(Node):
         self._map_base_stamp = TransformStampTracker()
         self._sim_tf_observation: tuple[float, str] | None = None
         self._navigation = NavigationLifecycle()
-        self._mission = MissionManager(
-            clearance_dwell_s=MISSION_CLEARANCE_DWELL_S,
-        )
-        self._mission_wait_started_at = -math.inf
-        self._mission_last_scan_receipt = 0
+        self._mission = MissionManager()
         self._mission_cancel_future: Any = None
         self._mission_cancel_retry_at = -math.inf
         self._mission_cancel_pending = False
-        self._collision_monitor_action_type: int | None = None
-        self._collision_monitor_polygon_name: str | None = None
-        self._collision_monitor_updated_at = -math.inf
         self._source_switch: dict[str, Any] | None = None
         self._last_source_switch_result = {'status': 'unavailable', 'reason': ''}
         self._goal_handle: Any = None
@@ -218,7 +208,7 @@ class DashboardGateway(Node):
         servers = SINGLE_GOAL_NODES
         self._supervisor_lifecycle_nodes: tuple[str, ...] = ()
         self._supervisor_lifecycle: tuple[float, dict[str, tuple[bool, float | None]]] | None = None
-        if self._mode == 'robot' and self._terminal_obstacle_stop:
+        if self._mode == 'robot':
             servers = ()
             self._supervisor_lifecycle_nodes = tuple(SINGLE_GOAL_NODES)
             self.create_subscription(
@@ -249,7 +239,6 @@ class DashboardGateway(Node):
             self._hardware_status = HardwareStatusCache()
             self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
 
-        self._scan_receipt = 0
 
         self.create_timer(0.05, self._control_tick)
         self.create_timer(
@@ -304,7 +293,7 @@ class DashboardGateway(Node):
     ) -> tuple[bool, str, Future[dict[str, Any]] | None]:
         if not self._operator_sessions.authorize(client_id, lease_id):
             return False, 'operator lease is missing, expired, or replaced', None
-        if getattr(self, '_terminal_obstacle_stop', False) and command['type'] not in {
+        if command['type'] not in {
             'set_drive_mode', 'drive_arm', 'drive_disarm', 'lidar_motor',
             'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal', 'set_control_source',
         }:
@@ -521,7 +510,7 @@ class DashboardGateway(Node):
                     self._last_seen['drive_state'] = now
                 else:
                     self._last_seen.pop('drive_state', None)
-        if proximity_stop and getattr(self, '_terminal_obstacle_stop', False):
+        if proximity_stop:
             self._record_nav_diagnostic(
                 'esp32_proximity_stop', detail='stop_reason=proximity_stop',
             )
@@ -682,7 +671,6 @@ class DashboardGateway(Node):
             self._lidar = map_points
             self._last_seen['scan'] = time.monotonic()
             self._last_scan_rejection = None
-            self._scan_receipt += 1
 
     def _discard_scan(self, reason: str = 'invalid or stale scan') -> None:
         """Clear stale map points and remove LiDAR from the freshness gate."""
@@ -781,10 +769,7 @@ class DashboardGateway(Node):
                     'odometry': odometry_fresh,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
                     'localization': pose_fresh,
-                    'nav2_unready': (
-                        self._nav2_lifecycle_unready(now)
-                        if getattr(self, '_terminal_obstacle_stop', False) else None
-                    ),
+                    'nav2_unready': self._nav2_lifecycle_unready(now),
                 },
                 'navigation': self._navigation.snapshot(),
                 'mission': self._mission.snapshot(),
@@ -1275,15 +1260,7 @@ class DashboardGateway(Node):
                 'explicit_cancel', stop_command=kind,
                 stop_command_id=command.get('requestId'),
             )
-            mission = getattr(self, '_mission', None)
-            canceling_held_goal = (
-                mission is not None
-                and mission.state in {'waiting_for_obstacle', 'paused'}
-                and self._navigation.state not in {'pending', 'active', 'canceling'}
-            )
             self._invalidate_mission('cancel', terminal_state='canceled')
-            if canceling_held_goal:
-                return {}
             with self._lock:
                 error = self._navigation.begin_cancel(command['requestId'])
                 goal_handle = self._goal_handle
@@ -1453,7 +1430,6 @@ class DashboardGateway(Node):
         return superseded
 
     def _on_collision_monitor_state(self, message: CollisionMonitorState) -> None:
-        now = time.monotonic()
         action = message.action_type
         polygon = message.polygon_name
         known_actions = {
@@ -1472,14 +1448,10 @@ class DashboardGateway(Node):
                 'stale_sensors', 'Collision Monitor published an invalid state',
             )
             return
-        self._collision_monitor_action_type = action
-        self._collision_monitor_polygon_name = polygon
-        self._collision_monitor_updated_at = now
         mission = getattr(self, '_mission', None)
         if mission is None:
             return
-        if (action == CollisionMonitorState.STOP
-                and getattr(self, '_terminal_obstacle_stop', False)):
+        if action == CollisionMonitorState.STOP:
             cause = 'stale_sensors' if polygon == 'invalid source' else 'hardware_fault'
             self._record_nav_diagnostic(
                 'collision_monitor_invalid_source' if polygon == 'invalid source'
@@ -1487,26 +1459,6 @@ class DashboardGateway(Node):
                 f'polygon={polygon!r}',
             )
             self._mission_safety_fault(cause, f'Collision Monitor STOP: {polygon}')
-        elif action == CollisionMonitorState.STOP and polygon == 'PolygonStop':
-            if mission.obstacle_detected(now=now):
-                self._record_nav_diagnostic(
-                    'collision_monitor_polygon_stop', f'polygon={polygon!r}',
-                )
-                self._mission_wait_started_at = now
-                with self._lock:
-                    self._mission_last_scan_receipt = self._scan_receipt
-                self._request_mission_goal_cancel()
-        elif action == CollisionMonitorState.STOP:
-            cause = 'stale_sensors' if polygon == 'invalid source' else 'hardware_fault'
-            self._record_nav_diagnostic(
-                'collision_monitor_invalid_source' if polygon == 'invalid source'
-                else 'collision_monitor_stop',
-                f'polygon={polygon!r}',
-            )
-            self._mission_safety_fault(
-                cause, f'Collision Monitor stopped on {polygon or "an unknown polygon"}',
-            )
-
     def _mission_readiness_error(
         self,
         source: str,
@@ -1561,24 +1513,18 @@ class DashboardGateway(Node):
 
     def _invalidate_mission(self, cause: str, *, terminal_state: str) -> None:
         mission = getattr(self, '_mission', None)
-        if mission is None or mission.state not in {
-            'planning', 'navigating', 'waiting_for_obstacle',
-            'verifying_clearance', 'resuming', 'paused',
-        }:
+        if mission is None or mission.state not in {'planning', 'navigating'}:
             return
         self._record_nav_diagnostic(cause)
         mission.invalidate(cause, terminal_state=terminal_state)
 
     def _mission_safety_fault(self, cause: str, reason: str) -> None:
         mission = getattr(self, '_mission', None)
-        if mission is None or mission.state not in {
-            'planning', 'navigating', 'waiting_for_obstacle',
-            'verifying_clearance', 'resuming', 'paused',
-        }:
+        if mission is None or mission.state not in {'planning', 'navigating'}:
             return
         self._record_nav_diagnostic(cause, reason)
         self._invalidate_mission(cause, terminal_state='fault')
-        self._request_mission_goal_cancel(force=True)
+        self._request_mission_goal_cancel()
         if cause == 'localization_loss' and getattr(self, '_mode', None) == 'simulation':
             self._log_sim_localization_fault(reason)
 
@@ -1601,9 +1547,9 @@ class DashboardGateway(Node):
             f'map={map_width}x{map_height}, cells={map_cells}',
         )
 
-    def _request_mission_goal_cancel(self, *, force: bool = False) -> None:
+    def _request_mission_goal_cancel(self) -> None:
         mission = getattr(self, '_mission', None)
-        if mission is None or (not force and not mission.needs_cancel):
+        if mission is None:
             return
         now = time.monotonic()
         if now < getattr(self, '_mission_cancel_retry_at', -math.inf):
@@ -1649,82 +1595,19 @@ class DashboardGateway(Node):
             math.inf if accepted else time.monotonic() + 0.25
         )
 
-    def _resume_held_mission_goal(self) -> dict[str, Any] | None:
-        if getattr(self, '_terminal_obstacle_stop', False):
-            self._mission_safety_fault('hardware_fault', 'A new Nav Goal is required')
-            return {'error': 'A new Nav Goal is required'}
-        mission = self._mission
-        if mission.goal is None or mission.mission_id is None:
-            return {'error': 'held mission has no valid original goal'}
-        result = self._send_navigation_goal(
-            {'type': 'navigate_goal', 'requestId': mission.mission_id, **mission.goal},
-            Future(),
-            mission_source=mission.source,
-        )
-        if result is not None:
-            reason = result.get('error', 'Nav2 rejected the resumed goal')
-            mission.goal_failed(str(reason))
-            return result
-        return None
-
     def _mission_tick(self) -> None:
         mission = getattr(self, '_mission', None)
         if mission is None:
             return
         if getattr(self, '_mission_cancel_pending', False):
-            self._request_mission_goal_cancel(force=True)
+            self._request_mission_goal_cancel()
             return
-        if mission.state not in {
-            'planning', 'navigating', 'waiting_for_obstacle',
-            'verifying_clearance', 'resuming', 'paused',
-        }:
+        if mission.state not in {'planning', 'navigating'}:
             return
         now = time.monotonic()
         readiness = self._mission_readiness_error(mission.source or 'navigation', now)
         if readiness is not None:
             self._mission_safety_fault(*readiness)
-            return
-        if getattr(self, '_terminal_obstacle_stop', False) and mission.state in {
-            'waiting_for_obstacle', 'verifying_clearance', 'resuming', 'paused',
-        }:
-            self._mission_safety_fault('hardware_fault', 'A new Nav Goal is required')
-            return
-        if mission.needs_cancel:
-            self._request_mission_goal_cancel()
-        if mission.state not in {'waiting_for_obstacle', 'paused'}:
-            return
-        if mission.state == 'paused' and not mission.pause_requires_clearance:
-            return
-        if mission.needs_cancel:
-            return
-        with self._lock:
-            scan_receipt = self._scan_receipt
-            scan_fresh = (
-                now - self._last_seen.get('scan', -math.inf)
-                <= SCAN_MAX_AGE_S
-            )
-        if scan_receipt <= self._mission_last_scan_receipt:
-            return
-        clear_state = (
-            self._collision_monitor_action_type == CollisionMonitorState.DO_NOTHING
-            and self._collision_monitor_polygon_name == ''
-            and self._collision_monitor_updated_at > self._mission_wait_started_at
-        )
-        self._mission_last_scan_receipt = scan_receipt
-        mission.observe_clearance(
-            valid=scan_fresh,
-            clear=clear_state,
-            now=now,
-            observation_id=scan_receipt,
-        )
-        if mission.state != 'verifying_clearance':
-            return
-        readiness = self._mission_readiness_error(mission.source or 'navigation', now)
-        if readiness is not None:
-            self._mission_safety_fault(*readiness)
-            return
-        if mission.begin_resume(readiness_ok=True):
-            self._resume_held_mission_goal()
 
     def _send_navigation_goal(
         self,
@@ -1737,7 +1620,6 @@ class DashboardGateway(Node):
         if not self._navigate.server_is_ready():
             return {'error': 'Nav2 navigate_to_pose action is unavailable'}
         mission = getattr(self, '_mission', None)
-        resuming = mission is not None and mission.state == 'resuming'
         source = mission_source or 'navigation'
         if mission is not None:
             readiness = self._mission_readiness_error(source, time.monotonic())
@@ -1746,17 +1628,10 @@ class DashboardGateway(Node):
         requested_goal = {
             'x': command['x'], 'y': command['y'], 'yaw': command['yaw'],
         }
-        if mission is not None:
-            if resuming:
-                if (
-                    mission.mission_id != command['requestId']
-                    or mission.goal != requested_goal
-                ):
-                    return {'error': 'mission resume must use its original goal'}
-            elif not mission.start(
-                command['requestId'], requested_goal, source=source,
-            ):
-                return {'error': 'another mission is active or the goal is invalid'}
+        if mission is not None and not mission.start(
+            command['requestId'], requested_goal, source=source,
+        ):
+            return {'error': 'another mission is active or the goal is invalid'}
         attempt = {
             'request_id': command['requestId'],
             'goal_uuid': None,
@@ -1809,10 +1684,6 @@ class DashboardGateway(Node):
     ) -> None:
         steady_ns = time.monotonic_ns()
         mission = getattr(self, '_mission', None)
-        resuming = mission is not None and mission.state == 'resuming'
-        interrupted = mission is not None and mission.state in {
-            'waiting_for_obstacle', 'paused',
-        }
         canceled_for_mode = future in self._mode_canceled_goals
         self._mode_canceled_goals.discard(future)
         superseded = self._motion_response(future)
@@ -1823,10 +1694,7 @@ class DashboardGateway(Node):
             with self._lock:
                 response = self._navigation.goal_response(False, str(exc))
             if mission is not None:
-                if resuming or interrupted:
-                    mission.goal_failed(str(exc))
-                else:
-                    mission.goal_rejected(str(exc))
+                mission.goal_rejected(str(exc))
             if self._mission_cancel_pending:
                 self._mission_cancel_pending = False
                 self._mission_cancel_retry_at = -math.inf
@@ -1843,10 +1711,7 @@ class DashboardGateway(Node):
                 response = self._navigation.goal_response(False)
             rejection = 'Nav2 rejected the navigation goal'
             if mission is not None:
-                if resuming or interrupted:
-                    mission.goal_failed(rejection)
-                else:
-                    mission.goal_rejected(rejection)
+                mission.goal_rejected(rejection)
             if self._mission_cancel_pending:
                 self._mission_cancel_pending = False
                 self._mission_cancel_retry_at = -math.inf
@@ -1866,15 +1731,15 @@ class DashboardGateway(Node):
                 except Exception:
                     attempt['goal_uuid'] = None
             response = self._navigation.goal_response(True)
-        if mission is not None and mission.state in {'planning', 'resuming'}:
+        if mission is not None and mission.state == 'planning':
             mission.goal_accepted()
         if not completion.done():
             completion.set_result(
                 {'error': 'command superseded by Stop'} if superseded else
                 {'error': 'command superseded by Manual mode'} if canceled_for_mode else response
             )
-        if mission is not None and (mission.needs_cancel or self._mission_cancel_pending):
-            self._request_mission_goal_cancel(force=self._mission_cancel_pending)
+        if mission is not None and self._mission_cancel_pending:
+            self._request_mission_goal_cancel()
         elif canceled_for_mode:
             self._handle_command({
                 'type': 'cancel_navigation', 'requestId': 'drive-mode',
@@ -1937,18 +1802,7 @@ class DashboardGateway(Node):
         self._mission_cancel_retry_at = -math.inf
         self._mission_cancel_future = None
         mission = getattr(self, '_mission', None)
-        held = (
-            mission is not None
-            and state == 'canceled'
-            and mission.state in {'waiting_for_obstacle', 'paused'}
-        )
-        if held:
-            mission.cancellation_settled()
-            self._mission_cancel_future = None
-            self._mission_cancel_retry_at = -math.inf
-        elif mission is not None and mission.state in {
-            'navigating', 'waiting_for_obstacle', 'paused',
-        }:
+        if mission is not None and mission.state == 'navigating':
             if state == 'succeeded':
                 mission.goal_reached()
             elif state == 'failed':
@@ -1971,8 +1825,6 @@ class DashboardGateway(Node):
             self._controller_request = self._controllers.call_async(ListControllers.Request())
             self._controller_request.add_done_callback(self._on_controllers)
         if getattr(self, '_supervisor_lifecycle_nodes', ()):
-            return
-        if not getattr(self, '_terminal_obstacle_stop', False):
             return
         # Nav2 creates its action endpoint while configuring BT Navigator.
         # Poll only that lifecycle state until it is active; querying every

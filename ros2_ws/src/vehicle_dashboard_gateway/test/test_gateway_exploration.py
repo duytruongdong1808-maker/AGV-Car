@@ -79,7 +79,6 @@ def gateway():
         'MAP_MAX_AGE_S': 3.0,
         'SCAN_MAX_AGE_S': 1.5,
         'MAP_FUTURE_TOLERANCE_NS': 100_000_000,
-        'MISSION_CLEARANCE_DWELL_S': 1.0,
         'CollisionMonitorState': SimpleNamespace(
             DO_NOTHING=0, STOP=1, SLOWDOWN=2, APPROACH=3, LIMIT=4,
         ),
@@ -94,16 +93,13 @@ def gateway():
     logger = SimpleNamespace(warning=Mock(), error=Mock(), info=Mock())
     node.__dict__.update(
         _mode='simulation', drive_mode='auto', _lock=RLock(), _commands=deque(),
-        _mission=MissionManager(clearance_dwell_s=1.0),
-        _mission_wait_started_at=-math.inf,
-        _mission_last_scan_receipt=0,
+        _mission=MissionManager(),
         _mission_cancel_future=None,
         _mission_cancel_retry_at=-math.inf,
         _mission_cancel_pending=False,
         _collision_monitor_action_type=None,
         _collision_monitor_polygon_name=None,
         _collision_monitor_updated_at=-math.inf,
-        _scan_receipt=0,
         _map_receipt=1,
         _map_ros_stamp_ns=100_000_000_000, _last_seen={
             'map': now[0], 'scan': now[0], 'odom': now[0],
@@ -152,7 +148,7 @@ def gateway():
         '_on_collision_monitor_state', '_mission_readiness_error',
         '_mission_safety_fault', '_invalidate_mission',
         '_request_mission_goal_cancel', '_on_mission_cancel_response',
-        '_resume_held_mission_goal', '_mission_tick',
+        '_mission_tick',
         '_operator_present',
         '_record_nav_diagnostic', '_flush_nav_diagnostics',
         '_start_nav_diagnostic_sink',
@@ -182,7 +178,7 @@ def accept_navigation_goal(gateway):
     return result, canceled
 
 
-def test_navigation_obstacle_wait_resubmits_the_original_pose(gateway):
+def test_navigation_obstacle_stop_requires_new_explicit_goal(gateway):
     gateway._mission_readiness_error = lambda *_: None
     assert command(gateway, 'navigate_goal', x=2.0, y=3.0, yaw=0.5) is None
     first_result, cancel_response = Future(), Future()
@@ -192,37 +188,29 @@ def test_navigation_obstacle_wait_resubmits_the_original_pose(gateway):
     )
     gateway.action_futures[0].set_result(handle)
     assert gateway._mission.state == 'navigating'
-    first_goal = gateway.sent[0]
 
     gateway._on_collision_monitor_state(
         SimpleNamespace(action_type=1, polygon_name='PolygonStop'),
     )
+    assert gateway._mission.state == 'fault'
+    assert gateway._navigation.state == 'canceling'
     cancel_response.set_result(SimpleNamespace(goals_canceling=[handle]))
     first_result.set_result(SimpleNamespace(status=5))
-    assert gateway._mission.state == 'waiting_for_obstacle'
 
-    gateway.now[0] = 100.1
-    gateway._on_collision_monitor_state(
-        SimpleNamespace(action_type=0, polygon_name=''),
-    )
-    gateway._scan_receipt += 1
-    gateway._mission_tick()
-    gateway.now[0] = 101.2
-    gateway._scan_receipt += 1
-    gateway._mission_tick()
+    for ts in (100.1, 101.2):
+        gateway.now[0] = ts
+        gateway._on_collision_monitor_state(SimpleNamespace(action_type=0, polygon_name=''))
+        gateway._mission_tick()
 
-    assert gateway._mission.state == 'resuming'
+    assert gateway._mission.state == 'fault'
+    assert gateway._mission.snapshot()['resumeAllowed'] is False
+    assert len(gateway.sent) == 1
+    assert gateway._handle_command({
+        'type': 'navigate_goal', 'requestId': 'another-explicit-goal',
+        'x': 3.0, 'y': 3.0, 'yaw': 0.5,
+    }, Future()) is None
     assert len(gateway.sent) == 2
-    assert gateway.sent[1].pose.pose.position.x == first_goal.pose.pose.position.x
-    assert gateway.sent[1].pose.pose.position.y == first_goal.pose.pose.position.y
-    assert gateway.sent[1].pose.pose.orientation.z == first_goal.pose.pose.orientation.z
-    assert gateway.sent[1].pose.pose.orientation.w == first_goal.pose.pose.orientation.w
-
-    second_result = Future()
-    gateway.action_futures[1].set_result(SimpleNamespace(
-        accepted=True, get_result_async=lambda: second_result,
-    ))
-    assert gateway._mission.state == 'navigating'
+    assert gateway._mission.mission_id == 'another-explicit-goal'
 
 
 def test_same_tick_stop_supersedes_queued_auto_mode_request(gateway):
@@ -308,7 +296,6 @@ def test_single_goal_only_waits_for_launched_servers(gateway):
 
 
 def test_gateway_does_not_poll_nav2_lifecycle_services_before_navigation_is_ready(gateway):
-    gateway._terminal_obstacle_stop = True
     calls = []
 
     class ServiceClient:
@@ -333,7 +320,6 @@ def test_gateway_does_not_poll_nav2_lifecycle_services_before_navigation_is_read
 
 
 def test_gateway_polls_other_lifecycle_servers_only_after_bt_navigator_is_active(gateway):
-    gateway._terminal_obstacle_stop = True
     calls = []
     names = tuple(gateway._nav2_lifecycle_clients)
 
@@ -430,7 +416,7 @@ def test_canceled_pending_goal_does_not_cancel_next_mission(
     pending_goal = gateway.action_futures[-1]
 
     gateway._invalidate_mission('stop', terminal_state='canceled')
-    gateway._request_mission_goal_cancel(force=True)
+    gateway._request_mission_goal_cancel()
 
     assert gateway._mission_cancel_pending
     if response_error:
@@ -477,7 +463,7 @@ def test_late_goal_stop_retries_cancel_send_failure(gateway):
         Future(),
     ) is None
     gateway._invalidate_mission('stop', terminal_state='canceled')
-    gateway._request_mission_goal_cancel(force=True)
+    gateway._request_mission_goal_cancel()
     handle = SimpleNamespace(
         accepted=True,
         cancel_goal_async=cancel_goal,
@@ -606,7 +592,6 @@ def test_collision_stop_reason_distinguishes_invalid_source_from_polygon(
 ):
     assert command(gateway, 'navigate_goal', x=2.0, y=2.0, yaw=0.0) is None
     _, canceled = accept_navigation_goal(gateway)
-    gateway._terminal_obstacle_stop = True
 
     gateway._on_collision_monitor_state(SimpleNamespace(action_type=1, polygon_name=polygon))
     gateway._flush_nav_diagnostics()

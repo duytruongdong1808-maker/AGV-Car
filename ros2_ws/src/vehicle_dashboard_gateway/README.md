@@ -151,7 +151,6 @@ Launch arguments:
 | --- | --- | --- |
 | `robot_mode` | `simulation` | `simulation` or `robot` (enables the robot-only inputs and commands) |
 | `use_sim_time` | `true` | Use ROS simulation clock |
-| `terminal_obstacle_stop` | `false` | True requires a new goal after an obstacle stop; real-robot bringup enables it |
 | `lidar_radar_url` / `lidar_radar_token` | empty | Local radar bridge for LiDAR motor control (set by `robot_mapping.launch.py`) |
 
 RViz uses the shared operator ROS API. The standalone browser dashboard is not

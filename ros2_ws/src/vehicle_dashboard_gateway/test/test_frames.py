@@ -163,7 +163,6 @@ def test_gateway_waits_for_exact_scan_transform_with_bounded_timeout():
         _last_seen={},
         _lidar=[],
         _last_scan_rejection='no valid LiDAR scan received',
-        _scan_receipt=0,
         _max_lidar_points=1000,
         _tf_buffer=TransformBuffer(),
         get_clock=lambda: clock,
@@ -187,7 +186,6 @@ def test_gateway_waits_for_exact_scan_transform_with_bounded_timeout():
 
     node._on_scan(scan)
 
-    assert node._scan_receipt == 1
     assert node._lidar == [{'x': 2.0, 'y': 2.0}]
     assert 'scan' in node._last_seen
     assert node._last_scan_rejection is None

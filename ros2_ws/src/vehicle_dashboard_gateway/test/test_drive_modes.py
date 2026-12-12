@@ -21,6 +21,7 @@ import pytest
 from vehicle_dashboard_gateway.drive_state import DriveStateCache
 from vehicle_dashboard_gateway.navigation import NavigationLifecycle
 from vehicle_dashboard_gateway.safety import ROBOT_ROS_MAX_AGE, RosFreshnessGate, TeleopSafety
+from vehicle_robot_link.navigation_readiness import SINGLE_GOAL_NODES
 
 
 STATE = {
@@ -42,6 +43,7 @@ def gateway():
     now = [10.0]
     scope = {
         'Node': object, 'Future': Future, 'json': json, 'math': math, 'copy': copy,
+        'SINGLE_GOAL_NODES': SINGLE_GOAL_NODES,
         'time': SimpleNamespace(
             monotonic=lambda: now[0], monotonic_ns=lambda: 123456789,
             time=lambda: now[0],
@@ -95,6 +97,7 @@ def operator_snapshot(gateway, monkeypatch):
                 '_pose': {},
                 '_velocity': {},
                 '_controller_active': False,
+                '_nav2_lifecycle_clients': {},
                 '_mission': SimpleNamespace(snapshot=dict),
                 '_operator_sessions': SimpleNamespace(state=lambda **_: {}),
             }.items():
