@@ -19,6 +19,7 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import time
 from typing import Any
 
@@ -30,10 +31,11 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry
 import rclpy
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
-from rclpy.executors import ExternalShutdownException
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from rclpy.task import Future
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
@@ -48,6 +50,7 @@ from .collision_authority import CollisionAuthority, GoalFence
 from .navigation_readiness import (
     DRIVE_MAX_AGE_SECONDS,
     DRIVE_STATE_FIELDS,
+    NAV2_LIFECYCLE_MAX_AGE_SECONDS,
     fresh_message_stamp,
     SINGLE_GOAL_NODES,
     navigation_readiness_missing,
@@ -65,6 +68,12 @@ DISARM_RETRY_S = 0.5
 DISARM_REPLY_TIMEOUT_S = 1.0
 CONTROLLER_OUTPUT_TIMEOUT_S = 1.0
 SHUTDOWN_SETTLE_TIMEOUT_S = 10.0
+LOCALIZER_LIFECYCLE_MAX_AGE_SECONDS = 1.5
+
+
+def _lifecycle_max_age(name: str) -> float:
+    return (NAV2_LIFECYCLE_MAX_AGE_SECONDS if name in SINGLE_GOAL_NODES
+            else LOCALIZER_LIFECYCLE_MAX_AGE_SECONDS)
 
 
 @dataclass
@@ -120,6 +129,7 @@ class NavSupervisor(Node):
         self._lifecycle_pending: dict[str, Any] = {}
         self._lifecycle_pending_at: dict[str, float] = {}
         self._lifecycle_states: dict[str, tuple[bool, float]] = {}
+        self._lifecycle_sampled_at: dict[str, float] = {}
         self._present_until = -math.inf
         self._goal: _Goal | None = None
         # The smoother has no goal identifier on its Twist output.  After a
@@ -189,7 +199,10 @@ class NavSupervisor(Node):
                     String, '/localization_guard/state', self._on_localization_guard,
                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
                 )
-            self.create_timer(0.5, self._poll_lifecycle)
+            self._lifecycle_readiness_pub = self.create_publisher(
+                String, '/robot/navigation/lifecycle_readiness', 1,
+            )
+            self.create_timer(0.5, self._lifecycle_tick)
         self.create_subscription(String, '/robot/drive_state', self._on_drive, 1)
         self.create_subscription(Bool, '/robot/operator_present', self._on_operator, 1)
         self.create_service(Trigger, '/robot/navigation/stop', self._stop)
@@ -285,6 +298,25 @@ class NavSupervisor(Node):
         self._localization_guard = sample if valid else None
         self._localization_guard_at = time.monotonic() if valid else None
 
+    def _lifecycle_tick(self) -> None:
+        self._poll_lifecycle()
+        self._publish_lifecycle_readiness()
+
+    def _publish_lifecycle_readiness(self) -> None:
+        # Same-host consumers apply their own freshness budget to actual GetState
+        # samples. Republishing a snapshot must not make its samples newer.
+        action_ready = self._downstream.server_is_ready()
+        nodes = {
+            name: {
+                'active': action_ready and self._lifecycle_states.get(name, (False,))[0],
+                'sampled_at_monotonic': self._lifecycle_sampled_at.get(name),
+            }
+            for name in SINGLE_GOAL_NODES
+        }
+        self._lifecycle_readiness_pub.publish(
+            String(data=json.dumps({'version': 1, 'nodes': nodes})),
+        )
+
     def _poll_lifecycle(self) -> None:
         # BT Navigator activates last. Leave lifecycle transitions to Nav2
         # during bringup, then monitor the whole single-goal stack.
@@ -297,7 +329,7 @@ class NavSupervisor(Node):
                 continue
             pending = self._lifecycle_pending.get(name)
             if pending is not None and not pending.done():
-                if now - self._lifecycle_pending_at.get(name, now) <= 1.5:
+                if now - self._lifecycle_pending_at.get(name, now) <= _lifecycle_max_age(name):
                     continue
                 self._lifecycle_pending.pop(name, None)
                 self._lifecycle_pending_at.pop(name, None)
@@ -323,20 +355,30 @@ class NavSupervisor(Node):
     def _on_lifecycle_state(self, name: str, future: Any) -> None:
         if self._lifecycle_pending.get(name) is not future:
             return
-        try:
-            active = future.result().current_state.id == State.PRIMARY_STATE_ACTIVE
-        except Exception:
-            active = False
-        self._lifecycle_states[name] = (active, time.monotonic())
-        self._lifecycle_pending.pop(name, None)
-        self._lifecycle_pending_at.pop(name, None)
+        now = time.monotonic()
+        self._lifecycle_pending.pop(name)
+        requested_at = self._lifecycle_pending_at.pop(name, None)
+        active, sampled_at = False, now
+        # GetState has no source timestamp. Bound its age by request time,
+        # not by the potentially delayed executor callback.
+        if requested_at is not None and 0.0 <= now - requested_at <= _lifecycle_max_age(name):
+            try:
+                active = future.result().current_state.id == State.PRIMARY_STATE_ACTIVE
+            except Exception:
+                pass
+            else:
+                sampled_at = requested_at
+                self._lifecycle_sampled_at[name] = sampled_at
+        self._lifecycle_states[name] = (active, sampled_at)
+        if not self._lifecycle_pending and getattr(self, '_lifecycle_readiness_pub', None):
+            self._publish_lifecycle_readiness()
 
     def _lifecycle_active(self, names: set[str]) -> bool:
         now = time.monotonic()
         return all(
             name in self._lifecycle_states
             and self._lifecycle_states[name][0]
-            and 0.0 <= now - self._lifecycle_states[name][1] <= 1.5
+            and 0.0 <= now - self._lifecycle_states[name][1] <= _lifecycle_max_age(name)
             for name in names
         )
 
@@ -879,6 +921,9 @@ class NavSupervisor(Node):
                     self._terminal_fence_pending = False
             self._publish_velocity(Twist())
             return
+        if goal is None or goal.cancel:
+            self._publish_velocity(Twist())
+            return
         reason = None
         detail = None
         if self._link_fault:
@@ -894,10 +939,7 @@ class NavSupervisor(Node):
             self._stop_goal(reason, detail)
             self._publish_velocity(Twist())
             return
-        if goal is None or goal.cancel or goal.handle is None:
-            self._publish_velocity(Twist())
-            return
-        if not goal.controller_output_started:
+        if goal.handle is None or not goal.controller_output_started:
             self._publish_velocity(Twist())
             return
         missing = self._navigation_missing(require_auto_locked=True)
@@ -909,7 +951,7 @@ class NavSupervisor(Node):
             self._publish_velocity(Twist())
             return
         # The smoother bounds each axis. Bound the vector and recovery motions
-        # before Collision Monitor predicts the path and publishes to the mux.
+        # before Collision Monitor predicts the path and publishes /cmd_vel_navigation.
         x, y, yaw = velocity.linear.x, velocity.linear.y, velocity.angular.z
         if all(math.isfinite(value) for value in (x, y, yaw)):
             length = math.hypot(x, y)
@@ -1032,15 +1074,32 @@ class NavSupervisor(Node):
 
 def main(args: list[str] | None = None) -> None:
     """Run the supervisor on a single executor thread."""
-    rclpy.init(args=args)
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
     node = None
+    executor = None
+    stop_requested = False
+    previous_handlers = {}
+
+    def request_stop(_signum, _frame):
+        nonlocal stop_requested
+        stop_requested = True
+
     try:
+        # Let in-flight callbacks finish before invalidating the ROS context.
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[signum] = signal.signal(signum, request_stop)
         node = NavSupervisor()
-        rclpy.spin(node)
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+        while not stop_requested and rclpy.ok():
+            executor.spin_once(timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if executor is not None:
+            executor.shutdown()
         if node is not None:
             node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        rclpy.try_shutdown()
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)

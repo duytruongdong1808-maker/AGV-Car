@@ -52,7 +52,6 @@ class RvizOperatorPreviewMock(Node):
         self._drive_mode = 'manual'
         self._armed = False
         self._motion_enabled = False
-        self._map_mode = 'mapping'
         self._navigation_state = 'idle'
         self._mission_state = 'idle'
         self._mission_source = 'navigation'
@@ -70,9 +69,6 @@ class RvizOperatorPreviewMock(Node):
         )
         self._state_publisher = self.create_publisher(
             String, '/robot/operator/state', state_qos,
-        )
-        self._map_manager_publisher = self.create_publisher(
-            String, '/robot/operator/map_manager', state_qos,
         )
         self._reply_publisher = self.create_publisher(String, '/robot/operator/replies', 10)
         self._map_publisher = self.create_publisher(OccupancyGrid, '/map', state_qos)
@@ -215,33 +211,6 @@ class RvizOperatorPreviewMock(Node):
                 'RViz motion is blocked while PS4 is selected'
                 if self._source == 'ps4' else 'Mock robot is disarmed'
             )
-        elif kind in {'return_home', 'start_exploration', 'resume_exploration'}:
-            response.accepted = self._source == 'rviz'
-            if not response.accepted:
-                response.reason = 'Autonomous motion is blocked while PS4 is selected'
-            elif kind == 'start_exploration':
-                self._exploration_state = 'running'
-                self._mission_state = 'running'
-                self._mission_source = 'exploration'
-            elif kind == 'resume_exploration':
-                self._exploration_state = 'running'
-                self._mission_state = 'running'
-            else:
-                self._navigation_state = 'navigating'
-                self._mission_state = 'navigating'
-                self._mission_source = 'return_home'
-        elif kind == 'pause_exploration':
-            self._exploration_state = 'paused'
-            self._mission_state = 'paused'
-        elif kind in {'cancel_exploration', 'cancel_return_home'}:
-            self._exploration_state = 'idle'
-            self._navigation_state = 'idle'
-            self._mission_state = 'idle'
-        elif kind == 'switch_map_mode':
-            self._map_mode = command.get('mode', self._map_mode)
-        elif kind in {'save_map', 'load_map', 'preview_map', 'extend_map',
-                      'set_home', 'set_initial_pose'}:
-            pass
         else:
             response.accepted = False
             response.reason = 'hardware commands are disabled in OFFLINE PREVIEW'
@@ -455,40 +424,6 @@ class RvizOperatorPreviewMock(Node):
         message = String()
         message.data = json.dumps({'type': 'operator_state', 'payload': payload})
         self._state_publisher.publish(message)
-        map_manager = String()
-        map_manager.data = json.dumps({
-            'type': 'map_manager',
-            'payload': {
-                'mode': self._map_mode,
-                'runtimeMode': {
-                    'enabled': True, 'state': 'ready', 'mode': self._map_mode,
-                    'reason': '', 'transitioning': False,
-                    'requiresMappingRestart': False,
-                },
-                'maps': [],
-                'catalogError': 'Offline preview has no saved map catalog',
-                'canLoad': False,
-                'loadReason': 'Unavailable in the offline preview',
-                'canSetInitialPose': False,
-                'initialPoseReason': 'Unavailable in the offline preview',
-                'canPreview': False,
-                'previewReason': 'Unavailable in the offline preview',
-                'previewStatus': 'unavailable',
-                'previewMessage': 'Offline preview uses a fixed map fixture',
-                'previewMap': None,
-                'previewMapId': None,
-                'canExtend': False,
-                'extendReason': 'Unavailable in the offline preview',
-                'extendStatus': 'unavailable',
-                'extendMessage': None,
-                'loadStatus': 'unavailable',
-                'loadMessage': None,
-                'loadedMap': None,
-                'homeRequiresRevalidation': False,
-                'initialPoseApplied': False,
-            },
-        })
-        self._map_manager_publisher.publish(map_manager)
 
 
 def main(args=None):

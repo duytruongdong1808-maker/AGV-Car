@@ -67,7 +67,6 @@ class DriveBridge(Node):
             self.create_subscription(Twist, '/cmd_vel_dashboard', self._on_gateway_stop, 1)
         else:
             self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
-            self.create_subscription(String, '/robot/return_home_state', self._on_return_home, 1)
         self.create_subscription(
             Bool, '/robot/drive/auto', self._on_auto,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
@@ -96,16 +95,6 @@ class DriveBridge(Node):
 
     def _on_auto(self, message: Bool) -> None:
         self._link.set_auto(message.data)
-
-    def _on_return_home(self, message: String) -> None:
-        # Return home drives without Auto; ask the firmware to stop it if the
-        # IMU or odometry fails. Unreadable state keeps the last request.
-        try:
-            state = json.loads(message.data)
-        except ValueError:
-            return
-        if isinstance(state, dict) and isinstance(state.get('returning'), bool):
-            self._link.set_odom_required(state['returning'])
 
     def _arm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
         response.success = self._link.arm()

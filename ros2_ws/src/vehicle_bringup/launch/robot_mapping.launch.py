@@ -122,7 +122,6 @@ def _mapping_actions(context):
             condition=IfCondition(LaunchConfiguration('gateway')),
             launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
                               'terminal_obstacle_stop': 'true',
-                              'robot_params_file': str(robot_params),
                               'lidar_radar_url': 'http://127.0.0.1:8768/',
                               'lidar_radar_token': radar_token}.items(),
         ),
@@ -166,7 +165,9 @@ def _mapping_actions(context):
             parameters=[{'use_sim_time': False}],
         )
 
-        def start_navigation(event, _context):
+        def start_navigation(event, context):
+            if context.is_shutdown:
+                return []
             if event.returncode == 0:
                 return [navigation_action]
             return [EmitEvent(event=Shutdown(

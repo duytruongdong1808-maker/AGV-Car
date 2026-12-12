@@ -49,3 +49,15 @@ def test_dashboard_gateway_exposes_the_shared_operator_ros_api():
     assert "'/robot/operator/replies'" in gateway
     assert 'self._operator_sessions.authorize' in gateway
     assert 'vehicle_operator_interfaces' in (PACKAGE_ROOT / 'package.xml').read_text()
+
+
+def test_gateway_keeps_live_map_without_saved_map_manager_publisher():
+    gateway = (PACKAGE_ROOT / 'vehicle_dashboard_gateway/gateway.py').read_text()
+    assert "OccupancyGrid, '/map', self._on_map" in gateway
+    assert "'/robot/operator/map_manager'" not in gateway
+
+
+def test_simulated_gateway_polls_same_five_servers_as_nav_supervisor():
+    gateway = (PACKAGE_ROOT / 'vehicle_dashboard_gateway/gateway.py').read_text()
+    assert 'servers = SINGLE_GOAL_NODES' in gateway
+    assert 'EXPLORATION_NAV2_LIFECYCLE_NODES' not in gateway

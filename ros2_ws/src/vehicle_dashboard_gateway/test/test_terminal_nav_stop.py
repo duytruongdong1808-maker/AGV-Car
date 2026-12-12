@@ -15,6 +15,7 @@
 """Exercise the real-profile stop callbacks without network or ROS I/O."""
 
 import ast
+import json
 import math
 from pathlib import Path
 import time
@@ -32,7 +33,8 @@ def _callback(name):
     gateway = Path(__file__).resolve().parents[1] / 'vehicle_dashboard_gateway/gateway.py'
     tree = ast.parse(gateway.read_text())
     method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
-    namespace = dict(time=time, math=math, CollisionMonitorState=MONITOR, String=object,
+    namespace = dict(time=time, math=math, json=json, CollisionMonitorState=MONITOR, String=object,
+                     NAV2_LIFECYCLE_MAX_AGE_SECONDS=1.0,
                      GetState=SimpleNamespace(Request=object))
     exec(compile(ast.Module(body=[method], type_ignores=[]), str(gateway), 'exec'), namespace)
     return namespace[name]
@@ -86,7 +88,7 @@ def test_minimal_profile_polls_nav2_without_exploration(navigation_ready):
     absent = SimpleNamespace(service_is_ready=lambda: False)
     node = SimpleNamespace(
         _controllers=absent, _amcl_state=absent,
-        _explore_enabled=False, _runtime_mode_enabled=False,
+        _explore_enabled=False,
         _terminal_obstacle_stop=True,
         _navigate=SimpleNamespace(server_is_ready=lambda: navigation_ready),
         _nav2_lifecycle_clients={'bt_navigator': client},
@@ -95,3 +97,37 @@ def test_minimal_profile_polls_nav2_without_exploration(navigation_ready):
     )
     _callback('_health_tick')(node)
     assert calls == (['bt_navigator'] if navigation_ready else [])
+
+
+def test_real_profile_keeps_stale_supervisor_samples_unready(monkeypatch):
+    nodes = ('planner_server', 'bt_navigator')
+    clock = [10.0]
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0])
+    node = SimpleNamespace(
+        _supervisor_lifecycle_nodes=nodes, _supervisor_lifecycle=None,
+        _nav2_lifecycle_clients={},
+    )
+    unavailable = _callback('_nav2_lifecycle_unready').__get__(node)
+    receive = _callback('_on_supervisor_lifecycle_readiness').__get__(node)
+    sample = {'version': 1, 'nodes': {
+        name: {'active': True, 'sampled_at_monotonic': 9.5} for name in nodes
+    }}
+
+    def feed(data):
+        receive(SimpleNamespace(data=json.dumps(data)))
+
+    assert unavailable(10.0) == list(nodes)
+    feed(sample)
+    assert unavailable(10.0) == []
+    clock[0] = 10.6
+    feed(sample)
+    assert unavailable(10.6) == list(nodes)
+    clock[0] = 11.0
+    for state in sample['nodes'].values():
+        state['sampled_at_monotonic'] = 10.9
+    sample['nodes']['bt_navigator']['active'] = False
+    feed(sample)
+    assert unavailable(11.0) == ['bt_navigator']
+    sample['nodes'].pop('planner_server')
+    feed(sample)
+    assert unavailable(11.0) == list(nodes)

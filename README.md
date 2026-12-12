@@ -30,24 +30,25 @@ independent power cutoff. Use the ESP32 host from the lab setup:
 ros2 launch vehicle_bringup robot_mapping.launch.py robot_host:=ESP32_HOST drive:=true slam:=true nav2:=true rviz:=true mirror_scan:=false mirror_scan_left_right:=true
 ```
 
-1. In RViz, claim control and select **Start LiDAR**. While disarmed, verify
-   fresh `/scan` and `/odom`, the TF chain
-   `map → odom → base_footprint → lidar_link`, active Nav2, and a single
-   `/cmd_vel_navigation` publisher from Collision Monitor feeding `drive_bridge` directly.
-2. With the wheels off the floor, select **Guarded Nav Goal** and drag a short
-   goal in mapped free space. Confirm the preview arrow and check that staging
-   the goal leaves the wheels stopped. Press **Start** to request arm, Auto,
-   and then navigation. If Start fails, check the reported reason and confirm
-   the drive has disarmed before selecting a fresh goal.
-3. On the stand, test **STOP**, the independent power cutoff, lease expiry,
-   Wi-Fi loss, and loss of scan or TF. Confirm wheel standstill and a terminal
-   goal in each case, including after restoring the input. Verify that a new
-   goal cannot pick up motion left over from the previous goal.
-4. After the stand tests pass, run three short supervised goals in a clear
-   test area and record actual standstill after each. In a separate controlled
-   run, confirm that an obstacle on the active path halts motion and ends the
-   goal. After removing the obstacle, verify that the wheels stay stopped
-   until the next explicit Start.
+1. Start LiDAR while the vehicle is stationary. If using the RViz
+   **Start LiDAR** button, take control to start it, then use **Release
+   control** and confirm actual PS4 authority before using the controller.
+   Verify fresh `/scan` and `/odom`, the TF chain
+   `map -> odom -> base_footprint -> lidar_link`, active Nav2, and a single
+   `/cmd_vel_navigation` publisher from Collision Monitor.
+2. With the wheels off the floor, take RViz control and select **Guarded
+   Nav Goal**. Confirm that staging a goal does not turn the wheels. Test
+   **Start**, **Stop**, and **Release control**. Test lease expiry, Wi-Fi
+   loss, and loss of scan or TF. Check wheel standstill, a terminal goal,
+   and that motion does not resume when the input returns.
+3. After the stand tests pass, use PS4 to build the live map in a clear
+   supervised area. Stop the vehicle, leave the same SLAM session running,
+   select **Take control** in RViz and confirm RViz authority. Drag one
+   short goal in known free space, then press **Start**.
+4. Run three short supervised goals and record actual standstill and
+   final error. In a separate controlled run, confirm an obstacle halts
+   motion and ends the goal; removing it must not resume motion. End with
+   **Stop**, then **Release control**, and confirm actual PS4 authority.
 
 The waypoint is not persisted and the fixed-path profile does not use
 automatic recovery maneuvers or Return Home. STOP, watchdogs, speed limits,

@@ -24,7 +24,6 @@ if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
   ament_lint_auto_find_test_dependencies()
   ament_add_pytest_test(test_localization_policy test/test_localization_policy.py)
-  ament_add_pytest_test(test_map_preview_launch test/test_map_preview_launch.py)
 endif()
 
 ament_package()

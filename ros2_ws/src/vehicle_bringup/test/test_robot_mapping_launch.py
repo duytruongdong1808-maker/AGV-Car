@@ -14,6 +14,7 @@
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -208,8 +209,10 @@ def test_nav2_uses_real_robot_profile_on_wall_time(mapping_module):
     includes = [dict(args['launch_arguments']) for kind, args in actions if kind == 'include']
     assert includes[-1]['robot_mode'] == 'robot'
     assert includes[-1]['terminal_obstacle_stop'] == 'true'
+    assert 'robot_params_file' not in includes[-1]
     handler = next(args for kind, args in actions if kind == 'handler')
-    navigation = handler['on_exit'](type('Event', (), {'returncode': 0})(), None)[0]
+    navigation = handler['on_exit'](
+        SimpleNamespace(returncode=0), SimpleNamespace(is_shutdown=False))[0]
     assert dict(navigation[1]['launch_arguments']) == {
         'use_sim_time': 'false', 'real_robot': 'true',
         'robot_params_file': str(
@@ -339,6 +342,23 @@ def test_minimal_drive_has_one_guarded_velocity_path_and_readiness_failure_shuts
     bridge = next(node for node in nodes if node['executable'] == 'drive_bridge')
     assert bridge['parameters'][0]['single_goal'] is True
     handler = next(args for kind, args in actions if kind == 'handler')
-    blocked, = handler['on_exit'](type('Event', (), {'returncode': 1})(), None)
+    blocked, = handler['on_exit'](
+        SimpleNamespace(returncode=1), SimpleNamespace(is_shutdown=False))
     assert isinstance(blocked, mapping_module.EmitEvent)
+    stopping = SimpleNamespace(is_shutdown=True)
+    for code in (0, 130):
+        assert handler['on_exit'](SimpleNamespace(returncode=code), stopping) == []
     assert not [node for node in nodes if node['executable'] == 'return_home']
+
+
+def test_retired_profiles_are_not_shipped():
+    launch_dir = Path(__file__).resolve().parents[1] / 'launch'
+    assert not (launch_dir / 'frontier_exploration.launch.py').exists()
+    assert not (launch_dir / 'runtime_control_center.launch.py').exists()
+
+
+def test_gazebo_bringup_does_not_install_saved_map_preview():
+    src_dir = Path(__file__).resolve().parents[2]
+    bringup = (src_dir / 'vehicle_bringup/launch/bringup.launch.py').read_text(encoding='utf-8')
+    assert 'map_preview.launch.py' not in bringup
+    assert not (src_dir / 'vehicle_localization/launch/map_preview.launch.py').exists()

@@ -107,6 +107,28 @@ def lane(tmp_path):
     )
 
 
+def test_bridge_has_no_legacy_return_home_subscription(monkeypatch):
+    rclpy = pytest.importorskip('rclpy')
+    from vehicle_robot_link import drive_bridge
+
+    monkeypatch.setattr(drive_bridge, 'read_secret', lambda _: b'test')
+    monkeypatch.setattr(drive_bridge, 'DriveSession', lambda *_: SimpleNamespace(close=lambda: None))
+    monkeypatch.setenv('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
+    monkeypatch.delenv('ROS_STATIC_PEERS', raising=False)
+    rclpy.init(args=['--ros-args', '-p', 'single_goal:=false'], domain_id=181)
+    try:
+        node = drive_bridge.DriveBridge()
+        try:
+            topics = {sub.topic_name for sub in node.subscriptions}
+            assert '/cmd_vel' in topics
+            assert '/robot/drive/auto' in topics
+            assert '/robot/return_home_state' not in topics
+        finally:
+            node.destroy_node()
+    finally:
+        rclpy.shutdown()
+
+
 def test_single_goal_bridge_accepts_only_navigation_and_honors_gateway_stop(monkeypatch):
     rclpy = pytest.importorskip('rclpy')
     from geometry_msgs.msg import Twist
@@ -396,6 +418,103 @@ def test_supervisor_logger_failure_does_not_interrupt_zero_or_cancel(lane):
     assert lane.goal.cancel
     assert lane.cancels == [True]
     assert lane.commands[-1].linear.x == 0.0
+
+
+def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavailable():
+    import json
+
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from vehicle_robot_link.nav_supervisor import NavSupervisor, SINGLE_GOAL_NODES
+
+    published = []
+    node = object.__new__(NavSupervisor)
+    available = True
+    node._downstream = SimpleNamespace(server_is_ready=lambda: available)
+    node._lifecycle_readiness_pub = SimpleNamespace(publish=published.append)
+    node._lifecycle_states = {
+        'controller_server': (True, 52.0),
+        'planner_server': (False, 55.0),  # Poll failure, not a new sample.
+        'slam_toolbox': (True, 53.0),
+    }
+    node._lifecycle_sampled_at = {'controller_server': 52.0, 'planner_server': 51.0}
+
+    node._publish_lifecycle_readiness()
+    initial = json.loads(published[-1].data)
+    assert initial['version'] == 1
+    assert set(initial['nodes']) == set(SINGLE_GOAL_NODES)
+    assert initial['nodes']['controller_server'] == {
+        'active': True, 'sampled_at_monotonic': 52.0,
+    }
+    assert initial['nodes']['planner_server'] == {
+        'active': False, 'sampled_at_monotonic': 51.0,
+    }
+    assert initial['nodes']['bt_navigator'] == {
+        'active': False, 'sampled_at_monotonic': None,
+    }
+    node._publish_lifecycle_readiness()
+    assert json.loads(published[-1].data) == initial
+
+    available = False
+    node._poll_lifecycle = lambda: None
+    node._lifecycle_tick()
+    lost = json.loads(published[-1].data)
+    assert all(not sample['active'] for sample in lost['nodes'].values())
+    for name, sample in lost['nodes'].items():
+        assert sample['sampled_at_monotonic'] == initial['nodes'][name]['sampled_at_monotonic']
+
+
+def test_lifecycle_readiness_preserves_timestamp_after_failed_get_state(monkeypatch):
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from lifecycle_msgs.msg import State
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    name = 'controller_server'
+    valid = Future()
+    valid.set_result(SimpleNamespace(current_state=SimpleNamespace(id=State.PRIMARY_STATE_ACTIVE)))
+    node = SimpleNamespace(
+        _lifecycle_pending={name: valid}, _lifecycle_pending_at={name: 49.75},
+        _lifecycle_states={}, _lifecycle_sampled_at={},
+    )
+    monkeypatch.setattr(time, 'monotonic', lambda: 50.0)
+    NavSupervisor._on_lifecycle_state(node, name, valid)
+    assert node._lifecycle_states[name] == (True, 49.75)
+    assert node._lifecycle_sampled_at[name] == 49.75
+
+    failed = Future()
+    failed.set_exception(RuntimeError('lost GetState response'))
+    node._lifecycle_pending[name] = failed
+    node._lifecycle_pending_at[name] = 50.75
+    monkeypatch.setattr(time, 'monotonic', lambda: 51.0)
+    NavSupervisor._on_lifecycle_state(node, name, failed)
+    assert node._lifecycle_states[name] == (False, 51.0)
+    assert node._lifecycle_sampled_at[name] == 49.75
+
+
+@pytest.mark.parametrize(('name', 'age'), [
+    ('controller_server', 1.25), ('controller_server', 1.8), ('slam_toolbox', 1.8),
+])
+def test_delayed_active_response_cannot_make_readiness_fresh(monkeypatch, name, age):
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from lifecycle_msgs.msg import State
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    now = 50.0
+    previous = 47.0
+    delayed = Future()
+    delayed.set_result(SimpleNamespace(current_state=SimpleNamespace(id=State.PRIMARY_STATE_ACTIVE)))
+    node = SimpleNamespace(
+        _lifecycle_pending={name: delayed}, _lifecycle_pending_at={name: now - age},
+        _lifecycle_states={name: (True, previous)}, _lifecycle_sampled_at={name: previous},
+    )
+    monkeypatch.setattr(time, 'monotonic', lambda: now)
+    NavSupervisor._on_lifecycle_state(node, name, delayed)
+    assert not NavSupervisor._lifecycle_active(node, {name})
+    assert node._lifecycle_sampled_at[name] == previous
+    assert name not in node._lifecycle_pending
+    assert name not in node._lifecycle_pending_at
 
 
 def test_active_controller_output_timeout_cancels_goal_after_first_command(lane, monkeypatch):
@@ -791,3 +910,65 @@ def test_disarm_sample_uses_bridge_clock_and_clears_when_motion_enabled(monkeypa
 
     assert stamps == [1_800_000_000, 0]
     assert len(statuses) == 2
+
+
+@pytest.mark.parametrize('idle', [True, False])
+def test_inactive_velocity_only_publishes_zero(lane, idle):
+    from geometry_msgs.msg import Twist
+
+    if idle:
+        lane.node._goal = None
+    else:
+        lane.node._goal.cancel = True
+    lane.node._collision_state = lambda: pytest.fail('inactive goal cannot forward motion')
+    lane.commands.clear()
+    lane.node._on_velocity(lane.velocity)
+    assert lane.commands == [Twist()]
+
+
+@pytest.mark.parametrize('signal_name', ['SIGINT', 'SIGTERM'])
+def test_main_signal_stops_executor_before_ros_context(monkeypatch, signal_name):
+    """A process signal must not invalidate the context during a callback."""
+    import signal
+
+    pytest.importorskip('rclpy')
+    from rclpy.signals import SignalHandlerOptions
+    from vehicle_robot_link import nav_supervisor as supervisor
+
+    calls = []
+    handlers = {}
+    old_handler = object()
+
+    def install(signum, handler):
+        previous = handlers.get(signum, old_handler)
+        handlers[signum] = handler
+        return previous
+
+    def init(*, args, signal_handler_options=None):
+        assert signal_handler_options == SignalHandlerOptions.NO
+
+    def spin_once(*, timeout_sec):
+        assert 0 < timeout_sec <= 0.1
+        handlers[getattr(signal, signal_name)](getattr(signal, signal_name), None)
+        assert not calls
+
+    monkeypatch.setattr(signal, 'signal', install)
+    monkeypatch.setattr(supervisor.rclpy, 'init', init)
+    monkeypatch.setattr(supervisor.rclpy, 'ok', lambda: True)
+    monkeypatch.setattr(
+        supervisor.rclpy, 'try_shutdown', lambda: calls.append('context'),
+    )
+    monkeypatch.setattr(supervisor, 'NavSupervisor', lambda: SimpleNamespace(
+        destroy_node=lambda: calls.append('node'),
+    ))
+    monkeypatch.setattr(supervisor, 'SingleThreadedExecutor', lambda: SimpleNamespace(
+        add_node=lambda _: None,
+        spin_once=spin_once,
+        shutdown=lambda: calls.append('executor'),
+    ), raising=False)
+
+    supervisor.main([])
+
+    assert calls == ['executor', 'node', 'context']
+    assert handlers[signal.SIGINT] is old_handler
+    assert handlers[signal.SIGTERM] is old_handler

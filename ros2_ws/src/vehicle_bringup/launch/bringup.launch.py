@@ -41,7 +41,6 @@ def _validate_mode(context, *args, **kwargs):
     fixed_path_value = context.perform_substitution(
         LaunchConfiguration('fixed_path', default='false')
     ).lower()
-    explore_value = context.perform_substitution(LaunchConfiguration('explore')).lower()
     map_value = context.perform_substitution(LaunchConfiguration('map')).strip()
     timeout_value = context.perform_substitution(
         LaunchConfiguration('readiness_timeout')
@@ -53,8 +52,6 @@ def _validate_mode(context, *args, **kwargs):
         raise RuntimeError("nav2 must be 'true' or 'false'")
     if slam_value not in ('true', 'false'):
         raise RuntimeError("slam must be 'true' or 'false'")
-    if explore_value not in ('true', 'false'):
-        raise RuntimeError("explore must be 'true' or 'false'")
     try:
         if float(timeout_value) <= 0.0:
             raise ValueError
@@ -65,17 +62,8 @@ def _validate_mode(context, *args, **kwargs):
         raise RuntimeError("fixed_path must be 'true' or 'false'")
     if fixed_path_value == 'true' and (
         sim_value != 'true' or nav2_value != 'true' or slam_value != 'true'
-        or explore_value != 'false'
     ):
-        raise RuntimeError('fixed_path requires simulated live SLAM and Nav2 without exploration')
-
-    if explore_value == 'true':
-        if sim_value != 'true':
-            raise RuntimeError('explore:=true requires sim:=true')
-        if nav2_value != 'true':
-            raise RuntimeError('explore:=true requires nav2:=true')
-        if slam_value != 'true':
-            raise RuntimeError('explore:=true requires slam:=true mapping mode')
+        raise RuntimeError('fixed_path requires simulated live SLAM and Nav2')
 
     if nav2_value == 'true' and slam_value == 'false':
         if not map_value:
@@ -129,7 +117,6 @@ def generate_launch_description():
     sim = LaunchConfiguration('sim')
     slam = LaunchConfiguration('slam')
     nav2 = LaunchConfiguration('nav2')
-    explore = LaunchConfiguration('explore')
     fixed_path = LaunchConfiguration('fixed_path', default='false')
     rviz = LaunchConfiguration('rviz')
     headless = LaunchConfiguration('headless')
@@ -153,11 +140,6 @@ def generate_launch_description():
         DeclareLaunchArgument('slam', default_value='true'),
         DeclareLaunchArgument('nav2', default_value='true'),
         DeclareLaunchArgument('fixed_path', default_value='false'),
-        DeclareLaunchArgument(
-            'explore',
-            default_value='false',
-            description='Enable known-space planning for a supervised Auto Mapping session.',
-        ),
         DeclareLaunchArgument(
             'nav_motion_model',
             default_value='default',
@@ -249,19 +231,6 @@ def generate_launch_description():
         ),
     )
 
-    saved_map_preview = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(loc_share, 'launch', 'map_preview.launch.py')
-        ),
-        launch_arguments={'use_sim_time': use_sim_time}.items(),
-        condition=IfCondition(
-            PythonExpression([
-                "'", slam, "'.lower() == 'true' and '", nav2,
-                "'.lower() == 'true'",
-            ])
-        ),
-    )
-
     localization = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(loc_share, 'launch', 'localization.launch.py')
@@ -288,7 +257,6 @@ def generate_launch_description():
         launch_arguments={
             'use_sim_time': use_sim_time,
             'slam': slam,
-            'explore': explore,
             'fixed_path': fixed_path,
             'nav_motion_model': LaunchConfiguration('nav_motion_model'),
         }.items(),
@@ -364,7 +332,6 @@ def generate_launch_description():
             mux,
             adapter,
             mapping,
-            saved_map_preview,
             localization,
             operator,
             readiness_gate,

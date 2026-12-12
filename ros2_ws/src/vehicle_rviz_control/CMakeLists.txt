@@ -74,7 +74,7 @@ if(BUILD_TESTING)
     geometry_msgs rclcpp rviz_common std_msgs vehicle_operator_interfaces visualization_msgs)
   ament_add_test(rviz_operator_handoff
     COMMAND $<TARGET_FILE:test_operator_handoff>
-    APPEND_ENV QT_QPA_PLATFORM=offscreen ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+    ENV QT_QPA_PLATFORM=offscreen ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     GENERATE_RESULT_FOR_RETURN_CODE_ZERO
   )
 endif()

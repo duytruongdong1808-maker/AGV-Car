@@ -31,14 +31,9 @@ NAV2_NODES = frozenset({
     '/local_costmap',
     '/global_costmap',
     '/planner_server',
-    '/smoother_server',
-    '/behavior_server',
     '/bt_navigator',
-    '/waypoint_follower',
     '/velocity_smoother',
     '/collision_monitor',
-    '/route_server',
-    '/docking_server',
 })
 
 LAUNCH_OWNED_NODES = NAV2_NODES | frozenset({
@@ -210,14 +205,9 @@ def launch_modules():
                 'local_costmap.local_costmap.ros__parameters.use_sim_time',
                 'global_costmap.global_costmap.ros__parameters.use_sim_time',
                 'planner_server.ros__parameters.use_sim_time',
-                'smoother_server.ros__parameters.use_sim_time',
-                'behavior_server.ros__parameters.use_sim_time',
                 'bt_navigator.ros__parameters.use_sim_time',
-                'waypoint_follower.ros__parameters.use_sim_time',
                 'velocity_smoother.ros__parameters.use_sim_time',
                 'collision_monitor.ros__parameters.use_sim_time',
-                'route_server.ros__parameters.use_sim_time',
-                'docking_server.ros__parameters.use_sim_time',
             ),
         ),
         (
@@ -374,15 +364,16 @@ def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
     context = LaunchContext()
     context.launch_configurations.update({
         'use_sim_time': 'false', 'autostart': 'true', 'real_robot': 'true',
+        'fixed_path': 'true',
         'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params_real.yaml'),
     })
-    group, = launch_modules['navigation']._navigation_actions(context)
-    include = next(a for a in group.get_sub_entities() if hasattr(a, 'launch_arguments'))
+    include, = launch_modules['navigation']._navigation_actions(context)
     source = include.launch_description_source
     source.get_launch_description(context)
-    assert Path(source.location).name == 'navigation_launch.py'
+    assert Path(source.location).name == 'single_goal.launch.py'
     arguments = dict(include.launch_arguments)
+    assert arguments['mode'] == 'robot'
     path = Path(arguments['params_file'].perform(context))
     try:
         params = yaml.safe_load(path.read_text(encoding='utf-8'))
@@ -394,16 +385,14 @@ def test_real_navigation_rewrites_geometry_and_command_limits(launch_modules):
         assert yaml.safe_load(costmap['footprint']) == [
             [0.273, 0.161], [0.273, -0.161], [-0.273, -0.161], [-0.273, 0.161],
         ]
-    mppi = params['controller_server']['ros__parameters']['FollowPath']
-    assert mppi['motion_model'] == 'Omni'
-    assert [mppi[key] for key in ('vx_max', 'vx_min', 'vy_max', 'wz_max')] == [
-        0.35, -0.35, 0.35, 1.20,
-    ]
+    controller = params['controller_server']['ros__parameters']
+    assert controller['FollowPath']['plugin'].endswith('::RegulatedPurePursuitController')
+    assert controller['progress_checker']['required_movement_radius'] == 0.08
     smoother = params['velocity_smoother']['ros__parameters']
     assert smoother['max_velocity'] == [0.35, 0.35, 1.20]
     assert smoother['min_velocity'] == [-0.35, -0.35, -1.20]
-    behavior = params['behavior_server']['ros__parameters']
-    assert behavior['max_rotational_vel'] == 1.20
+    assert smoother['max_accel'] == [0.50, 0.50, 1.50]
+    assert smoother['max_decel'] == [-0.50, -0.50, -1.50]
     monitor = params['collision_monitor']['ros__parameters']
     assert monitor['cmd_vel_in_topic'] == '/robot/nav2/cmd_vel_limited'
     assert monitor['cmd_vel_out_topic'] == '/cmd_vel_navigation'
@@ -511,7 +500,6 @@ def _navigation_params(launch_module, **overrides):
         'autostart': 'true',
         'real_robot': 'false',
         'slam': 'true',
-        'explore': 'false',
         'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
         'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
         **overrides,
@@ -525,6 +513,13 @@ def _navigation_params(launch_module, **overrides):
         return yaml.safe_load(path.read_text(encoding='utf-8'))
     finally:
         path.unlink()
+
+
+def test_real_navigation_rejects_nonfixed_profile(launch_modules):
+    with pytest.raises(ValueError, match='real_robot:=true requires fixed_path:=true'):
+        _navigation_params(
+            launch_modules['navigation'], real_robot='true', fixed_path='false',
+        )
 
 
 @pytest.mark.parametrize('real_robot', ['false', 'true'])
@@ -550,17 +545,54 @@ def test_fixed_path_profile_keeps_forward_tracking_and_terminal_failure(
     assert Path(navigator['default_nav_to_pose_bt_xml']).name == 'navigation_fixed_path.xml'
 
 
-def test_single_goal_launch_only_starts_fixed_path_servers(launch_modules):
+@pytest.mark.parametrize('mode', ['robot', 'simulation'])
+def test_single_goal_launch_only_starts_five_servers(launch_modules, monkeypatch, mode):
     from launch import LaunchContext
 
     module = _load_launch_module(
         'single_goal_launch', 'ros2_ws/src/vehicle_navigation/launch/single_goal.launch.py',
     )
-    nodes = _direct_nodes_by_name(module.generate_launch_description().entities, LaunchContext())
+    context = LaunchContext()
+    context.launch_configurations['mode'] = mode
+    captured = {}
+    make_node = module.Node
+
+    def capture_node(**kwargs):
+        captured[kwargs['name']] = kwargs
+        return make_node(**kwargs)
+
+    monkeypatch.setattr(module, 'Node', capture_node)
+    actions = module._navigation_nodes(context)
+    if mode == 'simulation':
+        group, = actions
+        actions = group.get_sub_entities()
+        assert any(isinstance(action, module.SetParameter) for action in actions)
+    nodes = _direct_nodes_by_name(actions, context)
     assert set(nodes) == {
         '/controller_server', '/planner_server', '/velocity_smoother',
         '/collision_monitor', '/bt_navigator', '/lifecycle_manager_navigation',
     }
+    lifecycle = captured['lifecycle_manager_navigation']['parameters'][0]
+    assert set(lifecycle['node_names']) == {name.strip('/') for name in nodes} - {
+        'lifecycle_manager_navigation',
+    }
+    smoother = captured['velocity_smoother']
+    monitor = captured['collision_monitor']
+    navigator_remaps = dict(captured['bt_navigator']['remappings'])
+    if mode == 'simulation':
+        assert (smoother['package'], smoother['executable']) == (
+            'nav2_velocity_smoother', 'velocity_smoother',
+        )
+        assert (monitor['package'], monitor['executable']) == (
+            'nav2_collision_monitor', 'collision_monitor',
+        )
+        assert dict(smoother['remappings'])['cmd_vel'] == 'cmd_vel_nav'
+        assert 'navigate_to_pose' not in navigator_remaps
+    else:
+        assert smoother['executable'] == 'guarded_velocity_smoother'
+        assert monitor['executable'] == 'guarded_collision_monitor'
+        assert dict(smoother['remappings'])['cmd_vel'] == '/robot/nav2/controller_verified'
+        assert navigator_remaps['navigate_to_pose'] == '/robot/nav2/navigate_to_pose'
 
 
 def test_fixed_path_tree_checks_original_route_without_retry():
@@ -576,67 +608,54 @@ def test_fixed_path_tree_checks_original_route_without_retry():
     assert follow.get('controller_id') == 'FollowPath'
 
 
-def test_exploration_planner_is_opt_in_and_rejects_unknown(launch_modules):
-    source = yaml.safe_load(
-        (REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml')
-        .read_text(encoding='utf-8')
-    )
-    default_planners = source['planner_server']['ros__parameters']['planner_plugins']
-    assert default_planners == ['GridBased']
-
-    params = _navigation_params(launch_modules['navigation'], explore='true')
-    planner = params['planner_server']['ros__parameters']
-    assert planner['planner_plugins'] == ['GridBased', 'ExploreGridBased']
-    assert planner['ExploreGridBased'] == {
-        'plugin': 'nav2_navfn_planner::NavfnPlanner',
-        'tolerance': 0.0,
-        'use_astar': False,
-        'allow_unknown': False,
-    }
-
-
 @pytest.mark.parametrize(
-    ('real_robot', 'nav_motion_model'),
-    [('false', 'default'), ('false', 'Omni'), ('true', 'default')],
+    ('real_robot', 'nav_motion_model', 'fixed_path'),
+    [
+        ('false', 'default', 'false'),
+        ('false', 'Omni', 'false'),
+        ('false', 'default', 'true'),
+        ('true', 'default', 'true'),
+    ],
 )
-def test_exploration_planner_id_array_stays_typed_across_nav_profiles(
-    launch_modules, real_robot, nav_motion_model,
+def test_only_grid_planner_is_enabled_across_nav_profiles(
+    launch_modules, real_robot, nav_motion_model, fixed_path,
 ):
     params = _navigation_params(
         launch_modules['navigation'],
-        explore='true',
         real_robot=real_robot,
         nav_motion_model=nav_motion_model,
+        fixed_path=fixed_path,
     )
-
-    assert params['planner_server']['ros__parameters']['planner_plugins'] == [
-        'GridBased', 'ExploreGridBased',
-    ]
+    assert params['planner_server']['ros__parameters']['planner_plugins'] == ['GridBased']
+    assert params['bt_navigator']['ros__parameters']['navigators'] == ['navigate_to_pose']
 
 
-def test_navigation_exploration_argument_defaults_off(launch_modules):
+@pytest.mark.parametrize('fixed_path', ['false', 'true'])
+def test_simulation_uses_project_single_goal_launch(launch_modules, fixed_path):
     from launch import LaunchContext
 
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'use_sim_time': 'true',
+        'autostart': 'true',
+        'real_robot': 'false',
+        'fixed_path': fixed_path,
+        'params_file': str(REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/nav2_mecanum.yaml'),
+        'robot_params_file': str(REPO_ROOT / 'config/robot/robot_params.yaml'),
+    })
+    include, = launch_modules['navigation']._navigation_actions(context)
+    source = include.launch_description_source
+    source.get_launch_description(context)
+    assert Path(source.location).name == 'single_goal.launch.py'
+    assert dict(include.launch_arguments)['mode'] == 'simulation'
+
+
+def test_navigation_does_not_expose_explore_flag(launch_modules):
     description = launch_modules['navigation'].generate_launch_description()
-    argument = next(
-        entity for entity in description.entities
-        if getattr(entity, 'name', None) == 'explore'
+    assert all(
+        getattr(entity, 'name', None) != 'explore'
+        for entity in description.entities
     )
-
-    assert _perform_substitutions(LaunchContext(), argument.default_value) == 'false'
-
-
-def test_exploration_behavior_tree_is_installed_and_has_no_recovery_motion():
-    path = REPO_ROOT / 'ros2_ws/src/vehicle_navigation/config/exploration_nav.xml'
-    assert path.is_file()
-    root = ET.parse(path).getroot()
-    tree = path.read_text(encoding='utf-8')
-    assert root.tag == 'root'
-    assert 'planner_id="ExploreGridBased"' in tree
-    assert 'controller_id="FollowPath"' in tree
-    assert 'RateController' not in tree
-    assert 'PipelineSequence' not in tree
-    assert not any(tag in tree for tag in ('<Spin', '<BackUp', 'ClearEntireCostmap'))
 
 
 def test_default_navigation_uses_installed_no_recovery_tree(launch_modules):

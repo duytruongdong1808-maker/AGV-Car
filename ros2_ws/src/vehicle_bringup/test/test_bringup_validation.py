@@ -79,7 +79,6 @@ def _launch_context(
     sim: str = 'true',
     nav2: str = 'true',
     slam: str = 'true',
-    explore: str = 'false',
     map_value: str = '',
     readiness_timeout: str = '60.0',
 ):
@@ -90,7 +89,6 @@ def _launch_context(
         'sim': sim,
         'nav2': nav2,
         'slam': slam,
-        'explore': explore,
         'map': map_value,
         'readiness_timeout': readiness_timeout,
     })
@@ -211,15 +209,18 @@ def test_validate_mode_allows_mapping_without_map(bringup_module):
     assert bringup_module._validate_mode(context) == []
 
 
-def test_bringup_forwards_explore_flag_to_navigation(bringup_module):
+def test_bringup_does_not_expose_explore_flag(bringup_module):
     from types import SimpleNamespace
 
     from launch import LaunchContext
-    from launch.actions import RegisterEventHandler
+    from launch.actions import DeclareLaunchArgument, RegisterEventHandler
 
     description = bringup_module.generate_launch_description()
     context = LaunchContext()
-    context.launch_configurations['explore'] = 'true'
+    assert all(
+        action.name != 'explore'
+        for action in description.entities if isinstance(action, DeclareLaunchArgument)
+    )
     handler_action = next(
         action for action in description.entities if isinstance(action, RegisterEventHandler)
     )
@@ -227,7 +228,7 @@ def test_bringup_forwards_explore_flag_to_navigation(bringup_module):
     include, = callback(SimpleNamespace(returncode=0), context)
     arguments = dict(include.launch_arguments)
 
-    assert arguments['explore'].perform(context) == 'true'
+    assert 'explore' not in arguments
 
 
 def test_validate_mode_allows_localization_with_existing_map_and_image(
@@ -251,30 +252,11 @@ def test_validate_mode_allows_localization_with_existing_map_and_image(
 
 
 @pytest.mark.parametrize(
-    ('overrides', 'expected_message'),
-    [
-        ({'nav2': 'false'}, 'explore:=true requires nav2:=true'),
-        ({'slam': 'false', 'map_value': 'unused.yaml'}, 'explore:=true requires slam:=true'),
-        ({'sim': 'false'}, 'explore:=true requires sim:=true'),
-    ],
-)
-def test_validate_mode_restricts_exploration_to_simulation_mapping(
-    bringup_module, overrides, expected_message,
-):
-    context_values = {'explore': 'true', **overrides}
-    context = _launch_context(**context_values)
-
-    with pytest.raises(RuntimeError, match=expected_message):
-        bringup_module._validate_mode(context)
-
-
-@pytest.mark.parametrize(
     ('overrides', 'error'),
     [
         ({'sim': 'false'}, 'requires simulated live SLAM'),
         ({'nav2': 'false'}, 'requires simulated live SLAM'),
         ({'slam': 'false'}, 'requires simulated live SLAM'),
-        ({'explore': 'true'}, 'requires simulated live SLAM'),
         ({'fixed_path': 'maybe'}, 'fixed_path must be'),
         ({}, None),
     ],

@@ -81,65 +81,6 @@ def test_lidar_motor_accepts_only_start_or_stop():
             validate_command(bad)
 
 
-def test_save_map_is_allowlisted():
-    command = {'type': 'save_map', 'requestId': 'save-1'}
-    assert validate_command(command) == command
-    with pytest.raises(ProtocolError, match='unknown field'):
-        validate_command({**command, 'filename': 'other'})
-
-
-def test_map_load_accepts_a_filename_only():
-    command = {'type': 'load_map', 'requestId': 'map-1', 'name': 'office.yaml'}
-    assert validate_command(command) == command
-    with pytest.raises(ProtocolError, match='name'):
-        validate_command({'type': 'load_map', 'requestId': 'map-2', 'name': ''})
-    with pytest.raises(ProtocolError, match='unknown field'):
-        validate_command({**command, 'path': '/tmp/office.yaml'})
-
-
-def test_extend_map_requires_a_filename_and_finite_map_pose():
-    command = {
-        'type': 'extend_map', 'requestId': 'extend-1', 'name': 'office.yaml',
-        'map_id': '00000000-0000-0000-0000-000000000001',
-        'x': 1.25, 'y': -2.0, 'yaw': 0.5,
-    }
-    assert validate_command(command) == command
-    with pytest.raises(ProtocolError, match='finite'):
-        validate_command({**command, 'yaw': math.inf})
-    with pytest.raises(ProtocolError, match='name'):
-        validate_command({**command, 'name': '../office.yaml'})
-    with pytest.raises(ProtocolError, match='map_id'):
-        validate_command({**command, 'map_id': 'not-a-uuid'})
-    with pytest.raises(ProtocolError, match='unknown field'):
-        validate_command({**command, 'path': '/tmp/office.yaml'})
-
-
-def test_initial_pose_requires_finite_pose_and_positive_finite_uncertainty():
-    command = {
-        'type': 'set_initial_pose', 'requestId': 'pose-1',
-        'x': 1.0, 'y': -2.0, 'yaw': 0.5,
-        'sigma_x': 0.2, 'sigma_y': 0.3, 'sigma_yaw': 0.1,
-    }
-    assert validate_command(command) == command
-    for name, value in (
-        ('sigma_x', 0), ('sigma_y', -1), ('sigma_yaw', 1e-300),
-        ('yaw', math.inf),
-    ):
-        with pytest.raises(ProtocolError):
-            validate_command({**command, name: value})
-
-
-@pytest.mark.parametrize('kind', [
-    'start_exploration', 'cancel_exploration', 'pause_exploration',
-    'resume_exploration',
-])
-def test_exploration_commands_only_accept_request_envelope(kind):
-    command = {'type': kind, 'requestId': 'explore-1'}
-    assert validate_command(command) == command
-    with pytest.raises(ProtocolError, match='unknown field'):
-        validate_command({**command, 'behaviorTree': '/untrusted/tree.xml'})
-
-
 @pytest.mark.parametrize('kind', ['drive_arm', 'drive_disarm'])
 def test_drive_controls_are_allowlisted(kind):
     """Accept only the request envelope for each drive service."""
@@ -180,31 +121,30 @@ def test_drive_mode_requires_mode_and_request_id():
             validate_command(command)
 
 
-def test_runtime_map_mode_switch_accepts_explicit_mapping_or_localization_target():
-    mapping = {
-        'type': 'switch_map_mode', 'requestId': 'mode-map', 'mode': 'mapping',
-    }
-    localization = {
-        'type': 'switch_map_mode', 'requestId': 'mode-loc', 'mode': 'localization',
+def test_legacy_map_topology_switch_is_not_an_operator_command():
+    with pytest.raises(ProtocolError):
+        validate_command({'type': 'switch_map_mode', 'requestId': 'mode-map', 'mode': 'mapping'})
+
+
+@pytest.mark.parametrize('kind,fields', [
+    ('start_exploration', {}),
+    ('pause_exploration', {}),
+    ('resume_exploration', {}),
+    ('cancel_exploration', {}),
+    ('return_home', {}),
+    ('cancel_return_home', {}),
+    ('set_home', {}),
+    ('save_map', {}),
+    ('load_map', {'name': 'office.yaml'}),
+    ('preview_map', {'name': 'office.yaml'}),
+    ('extend_map', {
         'name': 'office.yaml', 'map_id': '00000000-0000-0000-0000-000000000001',
-        'x': 1.0, 'y': -2.0, 'yaw': 0.5,
-    }
-
-    assert validate_command(mapping) == mapping
-    assert validate_command(localization) == localization
-
-
-def test_runtime_localization_switch_rejects_invalid_map_pose_and_identity():
-    command = {
-        'type': 'switch_map_mode', 'requestId': 'mode-loc', 'mode': 'localization',
-        'name': 'office.yaml', 'map_id': '00000000-0000-0000-0000-000000000001',
-        'x': 1.0, 'y': -2.0, 'yaw': 0.5,
-    }
-    with pytest.raises(ProtocolError, match='name'):
-        validate_command({**command, 'name': '../office.yaml'})
-    with pytest.raises(ProtocolError, match='map_id'):
-        validate_command({**command, 'map_id': 'stale'})
-    with pytest.raises(ProtocolError, match='finite'):
-        validate_command({**command, 'x': math.nan})
-    with pytest.raises(ProtocolError, match='mode'):
-        validate_command({**command, 'mode': 'automatic'})
+        'x': 1.0, 'y': 1.0, 'yaw': 0.0,
+    }),
+    ('set_initial_pose', {
+        'x': 1.0, 'y': 1.0, 'yaw': 0.0, 'sigma_x': 0.1, 'sigma_y': 0.1, 'sigma_yaw': 0.1,
+    }),
+])
+def test_operator_protocol_rejects_features_outside_mvp(kind, fields):
+    with pytest.raises(ProtocolError, match='unsupported message type'):
+        validate_command({'type': kind, 'requestId': 'retired-feature', **fields})

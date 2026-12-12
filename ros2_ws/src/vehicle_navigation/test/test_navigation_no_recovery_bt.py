@@ -15,20 +15,11 @@
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-import pytest
 import yaml
 
 
-@pytest.mark.parametrize(
-    ('filename', 'planner_id'),
-    [
-        ('navigation_no_recovery.xml', 'GridBased'),
-        ('exploration_nav.xml', 'ExploreGridBased'),
-        ('return_home_nav.xml', 'ExploreGridBased'),
-    ],
-)
-def test_active_goal_does_not_replan_or_run_recovery_motion(filename, planner_id):
-    path = Path(__file__).resolve().parents[1] / 'config' / filename
+def test_active_goal_does_not_replan_or_run_recovery_motion():
+    path = Path(__file__).resolve().parents[1] / 'config/navigation_no_recovery.xml'
     root = ET.parse(path).getroot()
 
     assert root.tag == 'root'
@@ -39,13 +30,16 @@ def test_active_goal_does_not_replan_or_run_recovery_motion(filename, planner_id
     assert [child.tag for child in sequence] == [
         'ComputePathToPose', 'FollowPath',
     ]
-    assert sequence[0].attrib['planner_id'] == planner_id
+    assert sequence[0].attrib['planner_id'] == 'GridBased'
     assert sequence[1].attrib['controller_id'] == 'FollowPath'
 
 
-def test_return_home_planner_rejects_unknown_cells():
-    path = Path(__file__).resolve().parents[1] / 'config' / 'nav2_mecanum.yaml'
-    parameters = yaml.safe_load(path.read_text(encoding='utf-8'))
-    planner = parameters['planner_server']['ros__parameters']['ExploreGridBased']
-
-    assert planner['allow_unknown'] is False
+def test_only_mvp_planner_and_behavior_trees_are_shipped():
+    config = Path(__file__).resolve().parents[1] / 'config'
+    planners = yaml.safe_load((config / 'nav2_mecanum.yaml').read_text())[
+        'planner_server']['ros__parameters']
+    assert planners['planner_plugins'] == ['GridBased']
+    assert 'ExploreGridBased' not in planners
+    assert {path.name for path in config.glob('*_nav.xml')} == set()
+    assert (config / 'navigation_fixed_path.xml').is_file()
+    assert (config / 'navigation_no_recovery.xml').is_file()

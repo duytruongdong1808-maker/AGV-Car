@@ -76,9 +76,8 @@ readiness. Select a pose with **Guarded Nav Goal**, then press **Start**.
 **Stop** cancels navigation and requests drive disarm. Keep an operator at the
 motor power cutoff during hardware validation.
 
-The real profile requires `slam:=true`. Saved-map localization and runtime
-mode switching remain available through the simulation launch paths described
-above and in `runtime_control_center.launch.py`.
+The real profile requires live SLAM. Gazebo localization fixtures remain
+available through the simulation launch paths described above.
 
 | Real launch argument | Default | Meaning |
 | --- | --- | --- |

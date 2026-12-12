@@ -5,7 +5,6 @@ import math
 
 
 DRIVE_STATE_MAX_AGE = 1.0
-RETURN_HOME_STATE_MAX_AGE = 1.5
 DRIVE_STATE_FIELDS = {
     'version', 'linked', 'armed', 'motion_enabled', 'lease_age_ms', 'stop_reason', 'rtt_ms_p95', 'loss',
     'state_age_s', 'boot_id', 'auto_locked', 'control_source', 'ps4_receiver_ready',
@@ -19,9 +18,6 @@ class DriveStateCache:
     def __init__(self) -> None:
         """Initialize an empty cache."""
         self._sample: tuple[float, dict] | None = None
-        self._home: dict | None = None
-        self._returning = False
-        self._home_sample_at = -math.inf
 
     def update(self, data: str, now: float) -> bool:
         """Record a complete v3 message and report whether it is valid."""
@@ -60,30 +56,6 @@ class DriveStateCache:
         self._sample = (now, sample)
         return True
 
-    def update_return_home(self, data: str, now: float) -> bool:
-        """Record the supervisor's versioned home pose and return status."""
-        try:
-            sample = json.loads(data)
-            if (not isinstance(sample, dict)
-                    or sample.keys() != {'version', 'returning', 'home', 'reason'}
-                    or type(sample['version']) is not int or sample['version'] != 1
-                    or type(sample['returning']) is not bool
-                    or (sample['reason'] is not None and not isinstance(sample['reason'], str))):
-                return False
-            home = sample['home']
-            if home is not None and (
-                not isinstance(home, dict) or home.keys() != {'x', 'y', 'yaw'}
-                or not all(type(value) in (int, float) and math.isfinite(value)
-                           for value in home.values())
-            ):
-                return False
-        except (OverflowError, RecursionError, ValueError):
-            return False
-        self._home = home
-        self._returning = sample['returning']
-        self._home_sample_at = now
-        return True
-
     @property
     def linked(self) -> bool:
         """Return the last reported link flag."""
@@ -101,17 +73,7 @@ class DriveStateCache:
         sample = self._fresh_sample(now)
         return sample is not None and sample['armed']
 
-    def returning_home(self, now: float) -> bool:
-        """Report whether the live supervisor is returning home."""
-        return self._returning and now - self._home_sample_at <= RETURN_HOME_STATE_MAX_AGE
-
     def message(self, now: float) -> dict:
-        """Return the dashboard message with an expiry of one second."""
+        """Return the v3 drive-state message with an expiry of one second."""
         sample = self._fresh_sample(now)
-        home = (
-            self._home if now - self._home_sample_at <= RETURN_HOME_STATE_MAX_AGE else None
-        )
-        payload = None if sample is None else dict(
-            sample, returning_home=self.returning_home(now), home=home,
-        )
-        return {'type': 'drive_state', 'payload': payload}
+        return {'type': 'drive_state', 'payload': None if sample is None else dict(sample)}

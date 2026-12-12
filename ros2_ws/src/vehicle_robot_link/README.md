@@ -48,40 +48,12 @@ Parameters: `robot_host` (robot IP; use the IP where mDNS does not work),
 least 32 ASCII characters, identical to `ORC_DRIVE_LINK_SECRET` in the
 firmware). Without a valid secret the bridge logs an error and never sends.
 
-### `return_home`
+### `nav_supervisor`
 
-Supervises Nav2 on the real robot and brings the robot home when the operator
-connection is lost.
-
-- Home = robot pose in `map` at the first transition to armed (or `set_home`).
-- L1: `/robot/operator_present` false for ≥ 5 s while armed.
-- L2: `loss > 0.30` or `rtt_ms_p95 > 300` ms sustained for 3 s while armed.
-- Action: cancel the current goal, NavigateToPose to home at 50 % speed
-  (`/speed_limit`). Disarm, PS4 takeover or PS4 emergency stop ends it; the previous goal never
-  resumes; one trigger per outage.
-- Fronts `NavigateToPose` on `/navigate_to_pose` (Nav2 itself is remapped to
-  `/robot/nav2/navigate_to_pose`) and gates Nav2's smoothed velocity into
-  `/robot/nav2/cmd_vel_limited` before Collision Monitor.
-- For external Dashboard/RViz goals, requires fresh `/robot/drive_state`, the
-  firmware's `auto_locked` flag, healthy `/robot/hardware_status`, fresh stamped
-  `/scan` and `/odom`, a usable `/map`, an active SLAM Toolbox or AMCL localizer,
-  current TF, every configured Nav2 lifecycle node active, and the Nav2 action
-  server. A lost requirement cancels the goal and publishes zero velocity.
-- The existing Return Home policy does not require Auto lock so its current
-  manual recovery behavior remains available. It still requires all link,
-  sensor, map, localization, lifecycle, and firmware safety checks. PS4 manual
-  recovery is only a manual override; it does not provide LiDAR obstacle
-  avoidance when scan data is missing.
-- The 7.2 V autonomous battery gate matches the firmware profile and is
-  deliberately conservative. This system has no independent physical E-stop;
-  Dashboard STOP and PS4 Cross are software paths, so keep an operator at the
-  power cutoff during vehicle tests.
-- Publishes `/robot/return_home_state` (2 Hz, JSON v1: `home`, `returning`,
-  `reason`); services `/robot/return_home/start`, `/robot/return_home/cancel`,
-  `/robot/return_home/set_home`, `/robot/navigation/stop`.
-
-Closing the dashboard while armed sends the robot home after 5 s: disarm first
-if it should stay where it is.
+Gates the physical robot's single-goal Nav2 profile. It admits a goal only
+when control authority and navigation inputs are ready. STOP or loss of a
+required input inhibits velocity and cancels the active goal. A new operator
+goal is required after recovery; the interrupted command is not replayed.
 
 ## Secret setup (laptop, WSL)
 

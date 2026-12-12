@@ -1,9 +1,7 @@
-"""Cache robot hardware telemetry and name timestamped map exports."""
+"""Cache robot hardware telemetry."""
 
-from datetime import datetime
 import json
 import math
-from pathlib import Path
 
 
 class HardwareStatusCache:
@@ -42,7 +40,3 @@ class HardwareStatusCache:
             if elapsed < 1.5:
                 payload = {'age_s': age + elapsed, 'status': status}
         return {'type': 'hardware_status', 'payload': payload}
-
-
-def map_base_path(directory: str, now: datetime) -> str:
-    return str(Path(directory).expanduser() / now.strftime('map-%Y%m%d-%H%M%S'))

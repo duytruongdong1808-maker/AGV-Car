@@ -242,7 +242,7 @@ def main(args=None) -> int:
     finally:
         node.close()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
     return 0
 
 

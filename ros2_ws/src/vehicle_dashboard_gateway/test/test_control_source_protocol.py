@@ -13,21 +13,25 @@
 # limitations under the License.
 
 import ast
+from collections import deque
 from concurrent.futures import Future
 import json
 import math
+import secrets
 from pathlib import Path
 import sys
 from threading import Lock
 import time
 from types import MethodType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from vehicle_dashboard_gateway.protocol import ProtocolError, validate_command
 from vehicle_dashboard_gateway.drive_state import DriveStateCache
+from vehicle_dashboard_gateway.mission_manager import MissionManager
 from vehicle_dashboard_gateway.operator_session import OperatorSession
 from vehicle_dashboard_gateway import safety
 
@@ -68,7 +72,8 @@ def gateway_method(name):
         body=[ast.parse('from __future__ import annotations').body[0], method],
         type_ignores=[],
     )
-    namespace = {'math': math, 'time': time, 'Future': Future}
+    namespace = {'math': math, 'time': time, 'Future': Future, 'secrets': secrets,
+                 'unlinked_drive_is_stationary': safety.unlinked_drive_is_stationary}
     exec(compile(ast.fix_missing_locations(module), str(GATEWAY_SOURCE), 'exec'), namespace)
     return namespace[name]
 
@@ -180,14 +185,94 @@ class ControlSourceCommandTest(unittest.TestCase):
         assert completion.done() and completion.result() == {}
         assert sessions.claim('rviz', now=10.4)['granted']
 
+    def test_expired_lease_mid_switch_uses_normal_stop_and_release_path(self):
+        for stage in ('request_disarm', 'disarming', 'awaiting_stop', 'applying',
+                      'awaiting_confirmation'):
+            with self.subTest(stage=stage):
+                clock = [10.0]
+                with patch.object(time, 'monotonic', side_effect=lambda: clock[0]):
+                    sessions = OperatorSession()
+                    lease = sessions.claim('rviz')['lease_id']
+                    switched, reply = Future(), Future()
+                    events = []
+                    node = SimpleNamespace(
+                        _mode='robot', drive_mode='manual', _operator_sessions=sessions,
+                        _source_switch=dict(stage=stage, completion=switched,
+                                            service_future=reply,
+                                            operator_binding=('rviz', lease)),
+                        _lock=Lock(), _commands=deque(), _operator_release_queued=False,
+                        _operator_release_completion=None, _operator_release_retry_at=0.0,
+                        _operator_release_disarm=None,
+                        _stop_needed=True, _last_seen={},
+                        _navigation=SimpleNamespace(state='canceling'),
+                        _goal_handle=object(), _motion_pending={object()},
+                        _reset_drive_mode_if_needed=lambda _: None,
+                        _record_nav_diagnostic=lambda *_, **__: None,
+                        _flush_nav_diagnostics=lambda: None,
+                        _request_navigation_stop=lambda: None,
+                        _stop_robot_motion=lambda: events.append('stop'),
+                        _invalidate_mission=lambda *_a, **_kw: events.append('invalidate'),
+                        _teleop=SimpleNamespace(
+                            poll=lambda *_: None,
+                            watchdog=SimpleNamespace(stop=lambda **_: events.append('watchdog')),
+                        ),
+                        _velocity_publisher=SimpleNamespace(publish=events.append),
+                        _twist=lambda velocity: velocity,
+                        _drive_state=SimpleNamespace(
+                            message=lambda _: {'payload': unlinked_drive_sample()},
+                        ),
+                        _drive_control=SimpleNamespace(service_is_ready=lambda: False),
+                    )
+                    hardware = stationary_hardware_sample()
+                    node._hardware_status = SimpleNamespace(
+                        message=lambda _: {'payload': hardware},
+                    )
+                    for name in (
+                        '_queue_operator_release', '_control_tick', '_handle_command',
+                        '_advance_operator_release', '_finish_operator_release',
+                        '_supervise_control_source_switch', '_finish_control_source_switch',
+                    ):
+                        setattr(node, name, MethodType(gateway_method(name), node))
+                    clock[0] = 12.0
+                    assert sessions.expire() == 'rviz'
+                    release = node._queue_operator_release()
+                    node._control_tick()
+                    assert node._source_switch is None and switched.result().get('error')
+                    assert node._operator_release_command_started
+                    assert events[:4] == ['invalidate', 'watchdog', (0.0, 0.0, 0.0), 'stop']
+                    # A late reply cannot resurrect the source switch.
+                    if not reply.done():
+                        reply.set_result(SimpleNamespace(success=True))
+                    node._advance_operator_release(clock[0])
+                    assert not release.done() and not sessions.claim('next')['granted']
+                    node._stop_needed = False
+                    node._goal_handle = None
+                    node._motion_pending.clear()
+                    node._navigation.state = 'canceled'
+                    hardware['status']['odometry']['vx'] = 0.1
+                    node._advance_operator_release(clock[0])
+                    assert not release.done() and not sessions.claim('next')['granted']
+                    hardware['status']['odometry']['vx'] = 0.0
+                    node._advance_operator_release(clock[0])
+                    assert release.result() == {} and node._source_switch is None
+                    assert sessions.claim('next')['granted']
+
     def test_source_switch_stops_before_canceling_and_disarming(self):
         calls = []
+        mission = MissionManager(clearance_dwell_s=1.0)
+        self.assertTrue(mission.start('goal', {'x': 1.0, 'y': 0.0, 'yaw': 0.0},
+                                      source='navigation'))
+
+        def cancel_mission(cause, **kwargs):
+            mission.invalidate(cause, **kwargs)
+            calls.append('cancel_mission')
+
         node = SimpleNamespace(
             _mode='robot',
             _source_switch=None,
             _last_source_switch_result={},
             _drive_state=SimpleNamespace(message=lambda _now: {'payload': {
-                'linked': True, 'control_source': 'ps4',
+                'linked': True, 'control_source': 'rviz',
                 'ps4_receiver_ready': True, 'ps4_connected': True, 'ps4_active': False,
             }}),
             drive_mode='auto',
@@ -197,20 +282,20 @@ class ControlSourceCommandTest(unittest.TestCase):
             _velocity_publisher=SimpleNamespace(publish=lambda _msg: calls.append('stop_zero')),
             _twist=lambda vector: vector,
             _stop_robot_motion=lambda: calls.append('stop_movement'),
-            _invalidate_mission=lambda *_args, **_kwargs: calls.append('cancel_mission'),
-            _cancel_auto_return_home=lambda *_args: calls.append('cancel_return_home'),
-            _invalidate_exploration=lambda *_args: calls.append('cancel_exploration'),
+            _invalidate_mission=cancel_mission,
             _change_drive_mode=lambda _mode: calls.append('set_manual'),
         )
 
         response = gateway_method('_begin_control_source_switch')(
-            node, {'source': 'rviz'}, Future(),
+            node, {'source': 'ps4'}, Future(),
         )
 
         self.assertIsNone(response)
+        self.assertEqual(mission.state, 'canceled')
+        self.assertEqual(node._source_switch['target'], 'ps4')
         self.assertEqual(calls, [
             'stop_watchdog', 'stop_zero', 'stop_movement', 'cancel_mission',
-            'cancel_return_home', 'cancel_exploration', 'set_manual',
+            'set_manual',
         ])
 
     def test_source_switch_rejects_unavailable_ps4_telemetry(self):

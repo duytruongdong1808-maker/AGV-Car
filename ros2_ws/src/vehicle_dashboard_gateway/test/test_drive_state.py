@@ -32,14 +32,14 @@ STATE = {
 
 
 def test_drive_state_web_message_uses_contract_and_expires():
-    """Relay the robot payload with home defaults through the one-second boundary."""
+    """Relay the exact v3 drive payload through the one-second boundary."""
     cache = DriveStateCache()
     absent = {'type': 'drive_state', 'payload': None}
     assert cache.message(4.0) == absent
     assert cache.update(json.dumps(STATE), 4.0)
     assert cache.linked
     assert cache.message(5.0) == {
-        'type': 'drive_state', 'payload': dict(STATE, returning_home=False, home=None),
+        'type': 'drive_state', 'payload': STATE,
     }
     for malformed in ('{', '{}', json.dumps(dict(STATE, linked=1)),
                       json.dumps(dict(STATE, version=1)),
@@ -50,7 +50,7 @@ def test_drive_state_web_message_uses_contract_and_expires():
     unlinked = dict(STATE, linked=False, lease_age_ms=None)
     assert cache.update(json.dumps(unlinked), 6)
     assert not cache.linked
-    assert cache.message(6)['payload'] == dict(unlinked, returning_home=False, home=None)
+    assert cache.message(6)['payload'] == unlinked
 
 
 def test_robot_and_simulation_require_different_drive_inputs():
@@ -69,27 +69,11 @@ def test_robot_and_simulation_require_different_drive_inputs():
     assert gate.missing(1.001, freshness) == ('drive_state',)
 
 
-def test_drive_state_merges_supervisor_state_without_changing_drive_expiry():
-    cache = DriveStateCache()
-    home = {'x': 1.0, 'y': -2.0, 'yaw': 0.5}
-    assert cache.update(json.dumps(STATE), 4.0)
-    assert cache.update_return_home(json.dumps({
-        'version': 1, 'home': home, 'returning': True, 'reason': 'l2',
-    }), 4.0)
-    assert cache.message(4.5)['payload'] == dict(STATE, returning_home=True, home=home)
-    assert not cache.update_return_home('{"version":1}', 4.9)
-    assert cache.message(5.0)['payload']['home'] == home
-    assert cache.message(5.01)['payload'] is None
-    assert not cache.returning_home(5.51)
-    assert cache.update(json.dumps(STATE), 6.0)
-    assert cache.message(6.0)['payload']['home'] is None
-
 
 @pytest.fixture
 def gateway():
     """Bind the ROS callbacks to test doubles without spinning an executor."""
     pytest.importorskip('rclpy')
-    pytest.importorskip('slam_toolbox.srv')
     from vehicle_dashboard_gateway.gateway import DashboardGateway
 
     messages = []
@@ -101,10 +85,7 @@ def gateway():
         _drive_state=DriveStateCache(),
         _last_operator_at=float('-inf'),
         _drive_control=None,
-        _home_services={},
-        _home_requires_revalidation=False,
-        _map_catalog_cache_at=float('-inf'),
-        _motion_pending=set(), _return_start=None, _goal_handle=None,
+        _motion_pending=set(), _goal_handle=None,
         _current_nav_attempt=None, _nav_diagnostics=[],
         _stop_needed=False, _stop_response=None, _stop_sent_at=float('-inf'),
         _navigation_stop=SimpleNamespace(service_is_ready=lambda: False),
@@ -117,36 +98,17 @@ def gateway():
         messages=messages,
     )
     for name in (
-        '_on_drive_state', '_on_return_home', '_operator_present',
-        '_publish_operator_presence', '_handle_command', '_runtime_mode_command_error',
-        '_on_set_home_completed',
+        '_on_drive_state', '_operator_present',
+        '_publish_operator_presence', '_handle_command',
         '_request_service', '_on_service_response', '_motion_response', '_stop_robot_motion',
         '_request_navigation_stop', '_on_navigation_stop',
         '_record_nav_diagnostic', '_flush_nav_diagnostics',
         '_should_poll_lidar',
         '_change_drive_mode', '_reset_drive_mode_if_needed',
-        '_invalidate_mission', '_invalidate_exploration',
-        '_cancel_pending_exploration_start', '_cancel_auto_return_home',
+        '_invalidate_mission',
     ):
         setattr(node, name, getattr(DashboardGateway, name).__get__(node))
     return node
-
-
-def test_own_auto_return_telemetry_does_not_cancel_pending_request(gateway):
-    gateway._explore_return_home_on_complete = True
-    gateway._exploration_return_home_status = 'requesting'
-    gateway._exploration_return_home_message = 'requesting Return Home'
-    gateway._exploration_return_home_session_id = 7
-    gateway._exploration_return_home_canceled = False
-    gateway._return_start = Future()
-
-    gateway._on_return_home(SimpleNamespace(data=json.dumps({
-        'version': 1, 'home': {'x': 1, 'y': 2, 'yaw': 0},
-        'returning': True, 'reason': 'l1',
-    })))
-
-    assert gateway._exploration_return_home_status == 'requesting'
-    assert not gateway._exploration_return_home_canceled
 
 
 def test_state_callback_clears_readiness_immediately_when_unlinked(gateway):
@@ -167,7 +129,7 @@ def test_presence_callback_publishes_current_client_presence(gateway):
     assert [message.data for message in gateway.messages] == [False, True, False]
 
 
-def test_lidar_survives_disconnect_grace_and_return_only_while_armed(gateway, monkeypatch):
+def test_lidar_survives_disconnect_grace_only_while_armed(gateway, monkeypatch):
     from vehicle_dashboard_gateway import gateway as gateway_module
 
     now = 100.0
@@ -179,14 +141,9 @@ def test_lidar_survives_disconnect_grace_and_return_only_while_armed(gateway, mo
     now = 105.5
     gateway._on_drive_state(SimpleNamespace(data=json.dumps(dict(STATE, armed=True))))
     assert gateway._should_poll_lidar()
-    now = 107.0
-    gateway._on_drive_state(SimpleNamespace(data=json.dumps(dict(STATE, armed=True))))
+    gateway._on_drive_state(SimpleNamespace(data=json.dumps(dict(STATE, armed=False))))
     assert not gateway._should_poll_lidar()
-    gateway._on_return_home(SimpleNamespace(data=json.dumps({
-        'version': 1, 'home': {'x': 1, 'y': 2, 'yaw': 0}, 'returning': True, 'reason': 'l1',
-    })))
-    assert gateway._should_poll_lidar()
-    now = 108.6
+    now = 107.0
     gateway._on_drive_state(SimpleNamespace(data=json.dumps(dict(STATE, armed=True))))
     assert not gateway._should_poll_lidar()
 
@@ -224,30 +181,7 @@ def test_drive_requests_use_one_ordered_service(gateway, kind, armed):
     assert 'real robot' in request(Future())['error']
 
 
-@pytest.mark.parametrize('kind, endpoint', [
-    ('return_home', 'start'), ('cancel_return_home', 'cancel'), ('set_home', 'set_home'),
-])
-def test_home_commands_call_supervisor_trigger(gateway, kind, endpoint):
-    from std_srvs.srv import Trigger
-
-    requests = []
-    pending = Future()
-
-    def rpc(request):
-        requests.append(request)
-        return pending
-
-    gateway._home_services[kind] = SimpleNamespace(
-        srv_name=f'/robot/return_home/{endpoint}', service_is_ready=lambda: True, call_async=rpc,
-    )
-    response = Future()
-    assert gateway._handle_command({'type': kind, 'requestId': 'home'}, response) is None
-    assert isinstance(requests[0], Trigger.Request)
-    pending.set_result(Trigger.Response(success=True))
-    assert response.result() == {}
-
-
-def test_stop_holds_zero_until_a_late_return_request_is_canceled(gateway):
+def test_stop_holds_zero_until_a_late_motion_request_is_canceled(gateway):
     from std_srvs.srv import Trigger
 
     returning = Future()
@@ -258,19 +192,14 @@ def test_stop_holds_zero_until_a_late_return_request_is_canceled(gateway):
         stops.append(stopped)
         return stopped
 
-    gateway._home_services['return_home'] = SimpleNamespace(
-        service_is_ready=lambda: True, call_async=lambda _: returning,
-    )
     gateway._navigation_stop = SimpleNamespace(service_is_ready=lambda: True, call_async=stop)
-    home = Future()
-    assert gateway._handle_command({'type': 'return_home', 'requestId': 'home'}, home) is None
+    gateway._motion_pending.add(returning)
     assert gateway._handle_command({'type': 'soft_stop', 'requestId': 'stop'}, Future()) == {}
     assert gateway.messages[-1] == (0.0, 0.0, 0.0)
     assert len(stops) == 1
     stops[0].set_result(Trigger.Response(success=True))
     assert gateway._stop_needed
-    returning.set_result(Trigger.Response(success=True))
-    assert home.result() == {'error': 'command superseded by Stop'}
+    assert gateway._motion_response(returning)
     assert len(stops) == 2 and gateway._stop_needed
     stops[1].set_result(Trigger.Response(success=True))
     assert not gateway._stop_needed

@@ -32,8 +32,6 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>nav2_amcl</exec_depend>
-  <exec_depend>nav2_behaviors</exec_depend>
-  <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_bt_navigator</exec_depend>
   <depend>nav2_collision_monitor</depend>
   <depend>vehicle_operator_interfaces</depend>
@@ -46,14 +44,10 @@
   <exec_depend>vehicle_mppi_critics</exec_depend>
   <exec_depend>nav2_navfn_planner</exec_depend>
   <exec_depend>nav2_planner</exec_depend>
-  <exec_depend>nav2_route</exec_depend>
   <exec_depend>nav2_regulated_pure_pursuit_controller</exec_depend>
   <exec_depend>nav2_rviz_plugins</exec_depend>
-  <exec_depend>nav2_smoother</exec_depend>
   <depend>nav2_velocity_smoother</depend>
-  <exec_depend>nav2_waypoint_follower</exec_depend>
   <exec_depend>navigation2</exec_depend>
-  <exec_depend>opennav_docking</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <export>
     <build_type>ament_cmake</build_type>

@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 from typing import Any
-import uuid
 
 from .transforms import clamp_teleop
 
@@ -58,11 +57,8 @@ def validate_command(message: Any) -> dict[str, Any]:
     request_id = _request_id(message)
 
     if kind in {
-        'cancel_navigation', 'cancel_return_home', 'drive_arm', 'drive_disarm',
-        'return_home', 'save_map', 'set_home', 'soft_stop',
+        'cancel_navigation', 'drive_arm', 'drive_disarm', 'soft_stop',
         'claim_operator', 'release_operator',
-        'start_exploration', 'cancel_exploration', 'pause_exploration',
-        'resume_exploration',
     }:
         _exact_keys(message, {'type', 'requestId'})
         return {'type': kind, 'requestId': request_id}
@@ -73,114 +69,6 @@ def validate_command(message: Any) -> dict[str, Any]:
         if not isinstance(source, str) or source not in {'rviz', 'ps4'}:
             raise ProtocolError('source must be rviz or ps4')
         return {'type': kind, 'requestId': request_id, 'source': source}
-
-    if kind == 'load_map':
-        _exact_keys(message, {'type', 'requestId', 'name'})
-        name = message['name']
-        if not isinstance(name, str) or not name or len(name) > 255:
-            raise ProtocolError('name must be a map filename')
-        return {'type': kind, 'requestId': request_id, 'name': name}
-
-    if kind == 'switch_map_mode':
-        mode = message.get('mode')
-        if mode == 'mapping':
-            _exact_keys(message, {'type', 'requestId', 'mode'})
-            return {'type': kind, 'requestId': request_id, 'mode': mode}
-        if mode != 'localization':
-            raise ProtocolError('mode must be mapping or localization')
-        _exact_keys(message, {
-            'type', 'requestId', 'mode', 'name', 'map_id', 'x', 'y', 'yaw',
-        })
-        name = message['name']
-        if (
-            not isinstance(name, str)
-            or not name
-            or len(name) > 255
-            or name != name.strip()
-            or '/' in name
-            or '\\' in name
-            or not name.lower().endswith('.yaml')
-        ):
-            raise ProtocolError('name must be a map YAML filename')
-        map_id = message['map_id']
-        try:
-            valid_map_id = map_id == '' or (
-                isinstance(map_id, str) and str(uuid.UUID(map_id)) == map_id
-            )
-        except (ValueError, AttributeError):
-            valid_map_id = False
-        if not valid_map_id:
-            raise ProtocolError('map_id must be empty or a canonical map UUID')
-        values = {name: _finite(message[name], name) for name in ('x', 'y', 'yaw')}
-        if not -math.pi <= values['yaw'] <= math.pi:
-            raise ProtocolError('yaw must be within [-pi, pi]')
-        return {
-            'type': kind,
-            'requestId': request_id,
-            'mode': mode,
-            'name': name,
-            'map_id': map_id,
-            **values,
-        }
-
-    if kind == 'preview_map':
-        _exact_keys(message, {'type', 'requestId', 'name'})
-        name = message['name']
-        if (
-            not isinstance(name, str)
-            or not name
-            or len(name) > 255
-            or name != name.strip()
-            or '/' in name
-            or '\\' in name
-            or not name.lower().endswith('.yaml')
-        ):
-            raise ProtocolError('name must be a map YAML filename')
-        return {'type': kind, 'requestId': request_id, 'name': name}
-
-    if kind == 'extend_map':
-        _exact_keys(message, {
-            'type', 'requestId', 'name', 'map_id', 'x', 'y', 'yaw',
-        })
-        name = message['name']
-        if (
-            not isinstance(name, str)
-            or not name
-            or len(name) > 255
-            or name != name.strip()
-            or '/' in name
-            or '\\' in name
-            or not name.lower().endswith('.yaml')
-        ):
-            raise ProtocolError('name must be a map YAML filename')
-        map_id = message['map_id']
-        try:
-            valid_map_id = isinstance(map_id, str) and str(uuid.UUID(map_id)) == map_id
-        except (ValueError, AttributeError):
-            valid_map_id = False
-        if not valid_map_id:
-            raise ProtocolError('map_id must be a canonical map UUID')
-        return {
-            'type': kind,
-            'requestId': request_id,
-            'name': name,
-            'map_id': map_id,
-            'x': _finite(message['x'], 'x'),
-            'y': _finite(message['y'], 'y'),
-            'yaw': _finite(message['yaw'], 'yaw'),
-        }
-
-    if kind == 'set_initial_pose':
-        names = ('x', 'y', 'yaw', 'sigma_x', 'sigma_y', 'sigma_yaw')
-        _exact_keys(message, {'type', 'requestId', *names})
-        values = {name: _finite(message[name], name) for name in names}
-        for name in ('sigma_x', 'sigma_y', 'sigma_yaw'):
-            variance = values[name] * values[name]
-            if values[name] <= 0.0 or not math.isfinite(variance) or variance == 0.0:
-                raise ProtocolError(
-                    f'{name} must produce a positive finite covariance variance'
-                )
-        return {'type': kind, 'requestId': request_id, **values}
 
     if kind == 'set_drive_mode':
         _exact_keys(message, {'type', 'requestId', 'mode'})
