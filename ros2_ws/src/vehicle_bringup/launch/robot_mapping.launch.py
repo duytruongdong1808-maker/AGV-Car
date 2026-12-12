@@ -42,6 +42,17 @@ def _mapping_actions(context):
     mirror_scan = IfCondition(LaunchConfiguration('mirror_scan')).evaluate(context)
     mirror_scan_left_right = IfCondition(
         LaunchConfiguration('mirror_scan_left_right')).evaluate(context)
+    transport = value('sensor_transport')
+    if transport not in ('wifi', 'usb'):
+        raise ValueError('sensor_transport must be wifi or usb')
+    usb = transport == 'usb'
+    gateway_enabled = IfCondition(LaunchConfiguration('gateway')).evaluate(context)
+    if usb and (drive or nav2 or gateway_enabled or value('telemetry_url').strip()):
+        raise ValueError('USB sensor trial requires drive:=false nav2:=false gateway:=false '
+                         'and no telemetry_url')
+    scan_port = int(value('usb_scan_port')) if usb else 8769
+    if not 1 <= scan_port <= 65535:
+        raise ValueError('usb_scan_port must be 1..65535')
     if not IfCondition(LaunchConfiguration('slam')).evaluate(context):
         raise ValueError('The real Nav Goal profile requires live SLAM')
     if nav2 and not drive:
@@ -89,29 +100,38 @@ def _mapping_actions(context):
         navigation / 'rviz' / 'navigation.rviz' if nav2
         else bringup / 'rviz' / 'robot_mapping.rviz'
     )
-    actions = [
+    actions = []
+    if not usb:
+        actions.extend([
+            ExecuteProcess(
+                cmd=[ExecutableInPackage(package='vehicle_lidar', executable='radar'),
+                     '--robot-host', host, '--robot-port', value('robot_port')], output='screen',
+                sigterm_timeout='12',
+                additional_env={'LIDAR_RADAR_TOKEN': radar_token},
+            ),
+            Node(package='vehicle_lidar', executable='odom_node', output='screen',
+                 parameters=[odom_parameters]),
+        ])
+    scan_parameters = {
+        'host': '127.0.0.1', 'port': scan_port, 'frame_id': 'lidar_link',
+        'mirror_scan': mirror_scan, 'mirror_scan_left_right': mirror_scan_left_right,
+        'use_sim_time': False,
+    }
+    if usb:
+        scan_parameters['publish_usb_odometry'] = True
+        scan_parameters['max_frame_age_s'] = 0.5
+    actions.extend([
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(localization / 'launch' / 'map_preview.launch.py')),
             condition=IfCondition(LaunchConfiguration('gateway')),
             launch_arguments={'use_sim_time': 'false'}.items(),
         ),
-        ExecuteProcess(
-            cmd=[ExecutableInPackage(package='vehicle_lidar', executable='radar'),
-                 '--robot-host', host, '--robot-port', value('robot_port')], output='screen',
-            sigterm_timeout='12',
-            additional_env={'LIDAR_RADAR_TOKEN': radar_token},
-        ),
         Node(package='vehicle_lidar', executable='scan_node', output='screen',
-             parameters=[{'host': '127.0.0.1', 'port': 8769,
-                          'frame_id': 'lidar_link', 'mirror_scan': mirror_scan,
-                          'mirror_scan_left_right': mirror_scan_left_right,
-                          'use_sim_time': False}],
+             parameters=[scan_parameters],
              remappings=[('/scan', '/scan_raw')]),
         Node(package='vehicle_lidar', executable='footprint_filter', output='screen',
              parameters=[dict(box, use_sim_time=False, mirror_scan=mirror_scan,
                               mirror_scan_left_right=mirror_scan_left_right)]),
-        Node(package='vehicle_lidar', executable='odom_node', output='screen',
-             parameters=[odom_parameters]),
         Node(package='tf2_ros', executable='static_transform_publisher',
              name='measured_lidar_mount', output='screen',
              arguments=['--x', xyz[0], '--y', xyz[1], '--z', xyz[2],
@@ -135,7 +155,7 @@ def _mapping_actions(context):
              condition=IfCondition(LaunchConfiguration('rviz')),
              arguments=['-d', str(rviz_config)],
              parameters=[{'use_sim_time': False}]),
-    ]
+    ])
     if drive:
         actions.extend([
             Node(package='twist_mux', executable='twist_mux', name='twist_mux', output='screen',
@@ -189,6 +209,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
+        DeclareLaunchArgument('sensor_transport', default_value='wifi',
+                              description='wifi or read-only USB sensor trial'),
+        DeclareLaunchArgument('usb_scan_port', default_value='8769',
+                              description='Local TCP port of Termux USB bridge'),
         DeclareLaunchArgument('mirror_scan', default_value='false',
                               description='Flip scan across the LiDAR Y axis'),
         DeclareLaunchArgument('mirror_scan_left_right', default_value='false',

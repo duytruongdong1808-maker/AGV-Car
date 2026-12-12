@@ -13,7 +13,7 @@ setup(
         # Measured geometry for the footprint filter on the physical robot.
         ("share/vehicle_lidar/config/robot", ["../../../config/robot/robot_params_real.yaml"]),
     ],
-    package_data={"vehicle_lidar": ["radar.html", "radarApi.js"]},
+    package_data={"vehicle_lidar": ["radar.html", "radarApi.js", "usb_callback.sh"]},
     install_requires=["setuptools", "pyserial"],
     tests_require=["pytest"],
     zip_safe=False,

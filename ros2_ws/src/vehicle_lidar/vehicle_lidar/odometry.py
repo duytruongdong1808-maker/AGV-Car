@@ -41,6 +41,22 @@ def validate_odometry(payload: dict, acquired_monotonic: float) -> OdometrySampl
     return OdometrySample(**values, acquired_monotonic=acquired_monotonic)
 
 
+def usb_odometry_sample(frame: dict, now_ns: int) -> OdometrySample:
+    """Accept only fresh odometry carried by a live USB scan."""
+    if frame.get("capture_source") != "live" or frame.get("sensor_transport") != "usb":
+        raise ValueError("Odometry requires a live USB frame")
+    status = frame.get("usb_odometry")
+    if not isinstance(status, dict):
+        raise ValueError("USB frame has no odometry; check the firmware build")
+    age_us = status.get("sample_age_us")
+    received_ns = frame.get("bridge_received_monotonic_ns")
+    if (type(age_us) is not int or not 0 <= age_us < 250_000 or
+            type(received_ns) is not int or not 0 < received_ns <= now_ns or
+            now_ns - received_ns + age_us * 1000 > 500_000_000):
+        raise ValueError("USB odometry timing is stale or invalid")
+    return validate_odometry(status, (received_ns - age_us * 1000) / 1e9)
+
+
 def validate_telemetry_url(url: str) -> str:
     parsed = urlsplit(url)
     if (parsed.scheme not in ("http", "https") or not parsed.hostname or

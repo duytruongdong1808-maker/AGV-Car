@@ -7,6 +7,7 @@ import math
 import socket
 import time
 
+from .odometry import planar_covariance, usb_odometry_sample, yaw_quaternion
 from .protocol import (
     JsonLineBuffer,
     ProtocolError,
@@ -22,9 +23,13 @@ from .protocol import (
 def main(args=None) -> int:
     try:
         import rclpy
+        from geometry_msgs.msg import TransformStamped
+        from nav_msgs.msg import Odometry
+        from rclpy.duration import Duration
         from rclpy.node import Node
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import LaserScan
+        from tf2_ros import TransformBroadcaster
     except ImportError as error:
         raise SystemExit(
             "rclpy/sensor_msgs not found. Run this node inside Ubuntu/WSL "
@@ -46,6 +51,8 @@ def main(args=None) -> int:
             self.declare_parameter("reconnect_max_s", 5.0)
             self.declare_parameter("log_every_scans", 5)
             self.declare_parameter("max_frame_age_s", 1.0)
+            self.declare_parameter("publish_usb_odometry", False)
+            self.publish_usb_odometry = self.get_parameter("publish_usb_odometry").value
 
             self.host = str(self.get_parameter("host").value)
             self.port = int(self.get_parameter("port").value)
@@ -69,6 +76,14 @@ def main(args=None) -> int:
                 raise ValueError("max_frame_age_s must be finite and positive")
 
             self.publisher = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
+            self.odom_error = None
+            if self.publish_usb_odometry:
+                if self.host != "127.0.0.1" or self.get_parameter("use_sim_time").value:
+                    raise ValueError("USB odometry requires localhost and real time")
+                self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
+                self.odom_tf = TransformBroadcaster(self)
+                self.pose_cov = planar_covariance([0.05, 0.05, 0.1])
+                self.twist_cov = planar_covariance([0.1, 0.1, 0.2])
             self.timer = self.create_timer(0.02, self._poll)
             self.sock: socket.socket | None = None
             self.lines = JsonLineBuffer()
@@ -138,6 +153,10 @@ def main(args=None) -> int:
                             if message is None or message.get("type") != "scan":
                                 continue
                             scan = validate_scan(message)
+                            if self.publish_usb_odometry and (
+                                    scan.get("sensor_transport") != "usb" or
+                                    scan.get("capture_source") != "live"):
+                                raise ProtocolError("USB sensor trial requires a live USB scan")
                             require_fresh_bridge_frame(
                                 scan, time.monotonic_ns(), self.max_frame_age
                             )
@@ -187,6 +206,8 @@ def main(args=None) -> int:
                 if delta > 1:
                     self.get_logger().warning(f"Bridge scan gap: {delta - 1} sequence(s) missed")
             self.last_seq = seq
+            if self.publish_usb_odometry:
+                self._publish_usb_odom(scan)
 
             ranges = ranges_to_meters(scan["ranges_mm"], self.range_min, self.range_max)
             intensities = [float(value) for value in scan["quality"]]
@@ -224,6 +245,45 @@ def main(args=None) -> int:
                     f"invalid={scan['invalid_points']} missing={scan['missing_points']} "
                     f"rate={scan['scan_hz']:.3f}Hz coverage={scan['coverage']:.1%}"
                 )
+
+        def _publish_usb_odom(self, scan: dict) -> None:
+            now_ns = time.monotonic_ns()
+            try:
+                sample = usb_odometry_sample(scan, now_ns)
+            except ValueError as error:
+                if str(error) != self.odom_error:
+                    self.get_logger().warning(str(error))
+                    self.odom_error = str(error)
+                return
+            if self.odom_error is not None:
+                self.get_logger().info("USB odometry recovered")
+                self.odom_error = None
+
+            stamp = (self.get_clock().now() - Duration(
+                seconds=now_ns / 1e9 - sample.acquired_monotonic
+            )).to_msg()
+            msg = Odometry()
+            msg.header.stamp = stamp
+            msg.header.frame_id = "odom"
+            msg.child_frame_id = "base_footprint"
+            msg.pose.pose.position.x = sample.x
+            msg.pose.pose.position.y = sample.y
+            z, w = yaw_quaternion(sample.yaw)
+            msg.pose.pose.orientation.z = z
+            msg.pose.pose.orientation.w = w
+            msg.pose.covariance = self.pose_cov
+            msg.twist.twist.linear.x = sample.vx
+            msg.twist.twist.linear.y = sample.vy
+            msg.twist.twist.angular.z = sample.wz
+            msg.twist.covariance = self.twist_cov
+            tf = TransformStamped()
+            tf.header = msg.header
+            tf.child_frame_id = msg.child_frame_id
+            tf.transform.translation.x = sample.x
+            tf.transform.translation.y = sample.y
+            tf.transform.rotation = msg.pose.pose.orientation
+            self.odom_pub.publish(msg)
+            self.odom_tf.sendTransform(tf)
 
         def close(self) -> None:
             if self.sock is not None:

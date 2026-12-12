@@ -1,5 +1,6 @@
 #ifdef ARDUINO
 #include "lidar_io/lidar_runtime.h"
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <esp_system.h>
@@ -130,7 +131,7 @@ size_t LidarConsole::format_reply(const LidarReply& reply) {
     out.append("}\n");
     return out.size();
 }
-size_t LidarConsole::format_frame(const LidarFrame& frame) {
+size_t LidarConsole::format_frame(const LidarFrame& frame, bool include_odometry) {
     const auto& f = frame.scan;
     JsonWriter out(output_, sizeof(output_));
     out.append("{\"type\":\"scan\",\"protocol\":\"%s\",\"firmware\":\"orc-lds02rr-8\","
@@ -152,7 +153,29 @@ size_t LidarConsole::format_frame(const LidarFrame& frame) {
     for (size_t i = 0; i < 360; ++i) out.append(i ? ",%u" : "%u", f.ranges_mm[i]);
     out.append("],\"quality\":[");
     for (size_t i = 0; i < 360; ++i) out.append(i ? ",%u" : "%u", f.quality[i]);
-    out.append("]}\n");
+    out.append("]");
+    if (include_odometry) {
+        const uint32_t now_us = micros();
+        const auto snapshot = telemetry_.read_snapshot(now_us);
+        const auto& odom = snapshot.odometry;
+        if (std::isfinite(odom.pose.x) && std::isfinite(odom.pose.y) &&
+            std::isfinite(odom.pose.theta) && std::isfinite(odom.body_velocity.vx) &&
+            std::isfinite(odom.body_velocity.vy) && std::isfinite(odom.body_velocity.wz)) {
+            out.append(",\"usb_odometry\":{\"sample_age_us\":%lu,"
+                       "\"control\":{\"snapshot_stale\":%s},"
+                       "\"calibration\":{\"odometry_ready\":%s},"
+                       "\"odometry\":{\"status\":\"%s\",\"valid\":%s,"
+                       "\"x\":%.6f,\"y\":%.6f,\"yaw\":%.6f,"
+                       "\"vx\":%.6f,\"vy\":%.6f,\"wz\":%.6f}}",
+                       static_cast<unsigned long>(now_us - snapshot.captured_at_us),
+                       snapshot.stale ? "true" : "false",
+                       snapshot.odometry_calibration_ready ? "true" : "false",
+                       odometry_status_name(odom.status), odom.valid ? "true" : "false",
+                       odom.pose.x, odom.pose.y, odom.pose.theta, odom.body_velocity.vx,
+                       odom.body_velocity.vy, odom.body_velocity.wz);
+        }
+    }
+    out.append("}\n");
     return out.size();
 }
 void LidarConsole::handle_line(LineInput& input, lidar::ControlSource source) {
@@ -236,7 +259,7 @@ void LidarConsole::poll_tx() {
         LidarStatus status;
         if (!channels_.status(status) || !status.active || !status.streaming) return;
         if (status.stream_target == lidar::ControlSource::Usb) {
-            send_usb(format_frame(frame_));
+            send_usb(format_frame(frame_, true));
         } else if (status.stream_target == lidar::ControlSource::Wifi && tcp_.connected()) {
             // Never queue more than one frame: drop this one while the link
             // is still sending the previous line. With no client, frames are

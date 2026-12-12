@@ -43,6 +43,7 @@ def _context(**overrides):
         'mirror_scan': 'false',
         'mirror_scan_left_right': 'false',
         'telemetry_url': '',
+        'sensor_transport': 'wifi', 'usb_scan_port': '8769',
         'slam': 'true', 'readiness_timeout': '60.0',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
@@ -351,3 +352,27 @@ def test_minimal_drive_has_one_guarded_velocity_path_and_readiness_failure_shuts
     blocked, = handler['on_exit'](type('Event', (), {'returncode': 1})(), None)
     assert isinstance(blocked, mapping_module.EmitEvent)
     assert not [node for node in nodes if node['executable'] == 'return_home']
+
+
+
+def test_usb_sensors_use_one_local_scan_and_odometry_authority(mapping_module):
+    actions = _actions(mapping_module, _context(
+        sensor_transport='usb', usb_scan_port='9876', gateway='false'))
+    nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
+    scan = nodes['scan_node']['parameters'][0]
+    assert scan['port'] == 9876
+    assert scan['host'] == '127.0.0.1'
+    assert scan['publish_usb_odometry'] is True
+    assert 'odom_node' not in nodes
+    assert 'drive_bridge' not in nodes
+    assert not any(kind == 'process' for kind, _ in actions)
+
+
+@pytest.mark.parametrize('overrides', [
+    {'drive': 'true'}, {'nav2': 'true'}, {'gateway': 'true'},
+    {'telemetry_url': 'http://10.0.0.5/status'},
+])
+def test_usb_trial_rejects_live_drive_and_wifi_fallback(mapping_module, overrides):
+    options = {'sensor_transport': 'usb', 'gateway': 'false', **overrides}
+    with pytest.raises(ValueError, match='USB sensor trial requires'):
+        _actions(mapping_module, _context(**options))

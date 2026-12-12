@@ -151,7 +151,7 @@ private:
     void accept(LineInput& input, char c, lidar::ControlSource source);
     void handle_line(LineInput& input, lidar::ControlSource source);
     size_t format_reply(const LidarReply& reply);
-    size_t format_frame(const LidarFrame& frame);
+    size_t format_frame(const LidarFrame& frame, bool include_odometry = false);
     bool send_usb(size_t length);
     void send_tcp(size_t length);
     LidarChannels& channels_;

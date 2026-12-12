@@ -491,7 +491,7 @@ def invoke_termux_callback(device: str, args: list[str]) -> int:
     launcher = Path(__file__).with_name("usb_callback.sh").resolve()
     env = os.environ.copy()
     env["LIDAR_USB_PYTHON"] = sys.executable
-    env["LIDAR_USB_SCRIPT"] = str(Path(__file__).resolve())
+    env["LIDAR_USB_PACKAGE_ROOT"] = str(Path(__file__).resolve().parents[1])
     env["LIDAR_USB_ARGS"] = json.dumps(args)
     try:
         result = subprocess.run(
@@ -1040,6 +1040,7 @@ def run_serve(args) -> int:
                         writer.write_scan(scan, "live")
                         outgoing = dict(scan)
                         outgoing["capture_source"] = "live"
+                        outgoing["sensor_transport"] = "usb"
                         outgoing["bridge_received_monotonic_ns"] = time.monotonic_ns()
                         hub.broadcast(outgoing)
                     if now >= next_report:
