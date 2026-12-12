@@ -115,7 +115,7 @@ def exercise(node, hub, launch):
     hw = node.create_publisher(String, '/robot/hardware_status', 1)
     scan = node.create_publisher(LaserScan, '/scan_raw', 1)
     goal = node.create_publisher(PoseStamped, '/operator/rviz_goal_candidate', 1)
-    replies, drive = {}, {}
+    replies, drive, gateway = {}, {}, {}
     clients = {name: node.create_client(t, '/robot/operator/' + name) for name, t in (
         ('claim', ClaimOperator), ('command', OperatorCommand),
         ('renew', RenewOperator), ('release', ReleaseOperator))}
@@ -125,6 +125,8 @@ def exercise(node, hub, launch):
         replies[p['requestId']] = p
 
     node.create_subscription(String, '/robot/operator/replies', reply, 10)
+    node.create_subscription(String, '/robot/operator/state',
+                             lambda msg: gateway.update(json.loads(msg.data)['payload']), 1)
     node.create_subscription(String, '/robot/drive_state',
                              lambda msg: drive.update(json.loads(msg.data)), 1)
     rays = [i * math.pi / 360 - math.pi for i in range(720)]
@@ -181,25 +183,57 @@ def exercise(node, hub, launch):
 
     wait(lambda: drive.get('control_source') == 'ps4' and
          all(c.service_is_ready() for c in clients.values()), 'PS4', 60)
+    wait(lambda: 'bt_navigator' in node.get_node_names(), 'Nav2', 75)
+    delay(9)
+    # Wait for a fresh authenticated snapshot to propagate to Gateway.
+    gateway.clear()
+    wait(lambda: drive.get('linked') and drive.get('ps4_connected')
+         and drive.get('state_age_s', math.inf) < .5
+         and (gateway.get('drive_status') or {}).get('linked')
+         and gateway['drive_status'].get('ps4_active') is False, 'fresh PS4 state', 15)
     result = call('claim', ClaimOperator.Request(**lease))
     assert result.granted, result.reason
     lease['lease_id'] = result.lease_id
     renew = node.create_timer(.3, lambda: clients['renew'].call_async(RenewOperator.Request(**lease)))
-    # Wait for a fresh authenticated snapshot to propagate to Gateway.
-    wait(lambda: drive.get('linked') and drive.get('ps4_connected') and
-         (drive.get('state_age_s') or math.inf) < .5, 'fresh PS4 state', 15)
-    delay(.4)
     command('set_control_source', source='rviz')
     wait(lambda: drive.get('control_source') == 'rviz', 'take control')
-    wait(lambda: 'bt_navigator' in node.get_node_names(), 'Nav2', 75)
-    delay(9)
     assert node.count_publishers('/map') > 0, 'live SLAM map is missing'
     assert node.count_publishers('/robot/operator/state') > 0, 'operator state is missing'
     assert node.count_publishers('/robot/operator/map_manager') == 0, (
         'saved Map Manager must not publish in single-goal robot profile')
+
+    def confirm_owner(case, *, expect_expired=False):
+        # Only a new scenario may take authority again. Never retry an Arm or goal.
+        before = len(hub.motion)
+        current = call('renew', RenewOperator.Request(**lease))
+        if expect_expired:
+            assert not current.renewed, 'paused renewals did not expire the lease'
+        if not current.renewed:
+            print('LEASE lost before', case, current.reason)
+            renew.cancel()
+            wait(lambda: drive.get('linked') and drive.get('state_age_s', math.inf) < .5
+                 and not hub.armed and not hub.auto and hub.v == 0.
+                 and drive.get('armed') is False and drive.get('motion_enabled') is False
+                 and drive.get('ps4_active') is False and not drive.get('auto_locked')
+                 and gateway.get('operator') and not gateway['operator']['owner_present']
+                 and gateway['navigation']['state'] not in ('pending', 'active', 'canceling')
+                 and not gateway['operator']['handoff_pending'], 'stopped and neutral')
+            old = lease.copy()
+            result = call('claim', ClaimOperator.Request(client_id=lease['client_id']))
+            assert result.granted, result.reason
+            lease['lease_id'] = result.lease_id
+            renew.reset()
+            stale = call('command', OperatorCommand.Request(
+                **old, command_json=json.dumps(dict(type='drive_arm', requestId='expired-arm'))
+            ))
+            assert not stale.accepted and 'lease' in stale.reason
+            assert not hub.armed and len(hub.motion) == before
+            print('PASS stopped handoff, stale Arm rejected')
+
     for case in ['STOP', 'scan', 'odom', 'hub', 'restart', 'release_active']:
         print('CASE', case)
         before = len(hub.motion)
+        confirm_owner(case, expect_expired=case == 'hub')
         pose = PoseStamped()
         pose.header.frame_id = 'map'
         pose.header.stamp = node.get_clock().now().to_msg()
@@ -207,10 +241,15 @@ def exercise(node, hub, launch):
         pose.pose.orientation.w = 1.
         goal.publish(pose)
         delay(1)
+        drive.clear()
+        wait(lambda: drive.get('linked') and drive.get('control_source') == 'rviz'
+             and drive.get('ps4_active') is False and not drive.get('auto_locked'),
+             'fresh RViz drive state before Arm')
         assert len(hub.motion) == before, 'motion before Start'
         if not drive.get('armed'):
             command('drive_arm')
-            wait(lambda: drive.get('armed'), 'ARM')
+        wait(lambda: drive.get('armed') and (gateway.get('drive_status') or {}).get('armed'),
+             'ARM confirmed by gateway')
         command('set_drive_mode', mode='auto')
         wait(lambda: drive.get('auto_locked'), 'Auto')
         delay(.4)
@@ -240,6 +279,9 @@ def exercise(node, hub, launch):
             wait(lambda: not hub.armed and not drive.get('armed'), 'operator disarm')
             assert len(hub.stops) > stop_count
         after = len(hub.motion)
+        if case == 'odom':
+            # Exercise real lease expiry while stopped, before the next fresh goal.
+            renew.cancel()
         delay(4)
         assert after == len(hub.motion), 'motion resumed'
         assert all(auto and not ps4 and math.hypot(x, y) <= .301 and abs(w) <= 1.
@@ -250,6 +292,7 @@ def exercise(node, hub, launch):
 
     # Hold the source handoff at the non-neutral PS4 gate until the lease expires.
     # This is synthetic feedback only; the local fake hub never drives hardware.
+    confirm_owner('PS4 handoff')
     hub.ps4_active = True
     wait(lambda: drive.get('ps4_active') is True, 'non-neutral PS4 feedback')
     stop_count, motion_count = len(hub.stops), len(hub.motion)
