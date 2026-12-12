@@ -112,6 +112,26 @@ def robot():
         peer.link.close()
 
 
+def test_stop_burst_blocks_source_even_after_disarmed_feedback(robot):
+    """A neutral state may arrive while the third STOP is still queued."""
+    robot.start()
+    robot.state(flags=194)
+    robot.link.tick()
+    assert robot.link.disarm()
+    robot.read(Kind.STOP)
+    for _ in range(3):
+        assert robot.link.stop_burst_pending
+        assert not robot.link.set_control_source('ps4')
+        robot.expect_quiet()
+        robot.now += PERIOD
+        robot.state(flags=194)
+        robot.link.tick()
+        robot.read(Kind.STOP)
+    assert not robot.link.stop_burst_pending
+    assert robot.link.set_control_source('ps4')
+    robot.read(Kind.SET_SOURCE)
+
+
 def test_disabled_session_never_sends_without_a_secret(robot):
     """Keep the bridge unlinked and the UDP socket unused if no secret was loaded."""
     link = DriveSession(None, robot.listener.getsockname())
@@ -324,6 +344,26 @@ def test_firmware_capture_counter_wrap_is_accepted(robot):
     robot.state(flags=3, sample_us=0x20)
     sample = robot.link.tick()
     assert sample is not None and sample.odom_valid
+
+
+def test_feedback_between_command_ticks_preserves_fresh_odom_and_command_rate(robot):
+    """A STATE just after a tick need not wait for the next 50 ms slot."""
+    robot.start()
+    robot.state()
+    assert robot.link.tick()
+    robot.now = 0.01
+    robot.state(flags=3, x=2.0)
+    assert robot.link.poll_feedback().x == 2.0
+    robot.expect_quiet()
+    robot.now = 0.02
+    assert robot.link.poll_feedback() is None
+    robot.state(flags=3, sample_us=10000)
+    assert robot.link.poll_feedback() is None
+    robot.expect_quiet()
+    robot.now = PERIOD
+    assert robot.link.tick() is None
+    robot.read(Kind.CMD)
+    robot.expect_quiet()
 
 
 def test_disarmed_clock_uncertainty_renews_session_before_odom_expires(robot):

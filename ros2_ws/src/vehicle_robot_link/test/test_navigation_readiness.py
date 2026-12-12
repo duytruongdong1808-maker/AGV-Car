@@ -141,7 +141,8 @@ def test_http_hardware_status_accepts_exact_no_stop_values(stop_reason):
 @pytest.mark.parametrize('stop_reason', ['no-ps4-command', 'unknown', 'none/driving-now'])
 def test_http_hardware_status_rejects_stops_and_unrecognized_values(stop_reason):
     assert _ready(hardware_status=_hardware(stop_reason=stop_reason)) == (
-        'hardware interlock or low battery',
+        'hardware interlock or low battery: battery_v=7.8 min_battery_v=7.2 '
+        f"fault='none' hardware_stop_reason={stop_reason!r}",
     )
 
 
@@ -168,8 +169,12 @@ def test_return_home_keeps_manual_recovery_policy_without_auto_lock_bypass():
     ({'hardware_at': 98.4}, 'fresh hardware status'),
     ({'hardware_age_s': 2.0}, 'fresh hardware status'),
     ({'now': 100.2, 'hardware_age_s': 1.4}, 'fresh hardware status'),
-    ({'hardware_status': _hardware(fault='motor-driver')}, 'hardware interlock or low battery'),
-    ({'hardware_status': _hardware(battery_v=7.1)}, 'hardware interlock or low battery'),
+    ({'hardware_status': _hardware(fault='motor-driver')},
+     'hardware interlock or low battery: battery_v=7.8 min_battery_v=7.2 '
+     "fault='motor-driver' hardware_stop_reason='none'"),
+    ({'hardware_status': _hardware(battery_v=7.1)},
+     'hardware interlock or low battery: battery_v=7.1 min_battery_v=7.2 '
+     "fault='none' hardware_stop_reason='none'"),
     ({'scan_at': 98.4}, 'fresh usable LiDAR scan'),
     ({'now': 100.2, 'scan_age_s': 1.4}, 'fresh usable LiDAR scan'),
     ({'odometry_at': 99.5}, 'fresh valid odometry'),

@@ -74,6 +74,10 @@ class DriveBridge(Node):
         self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
         self.create_service(SetBool, '/robot/drive/set_control_source', self._set_control_source)
         self.create_timer(PERIOD, self._tick)
+        if publish_odom:
+            # STATE also arrives at 20 Hz, independently phased with the command timer.
+            # Drain promptly so a jittering packet need not wait another full period.
+            self.create_timer(0.01, self._poll_feedback)
         self.create_timer(0.1, self._publish_status)
 
     def _on_command(self, message: Twist) -> None:
@@ -114,6 +118,11 @@ class DriveBridge(Node):
     def _set_control_source(
         self, request: SetBool.Request, response: SetBool.Response,
     ) -> SetBool.Response:
+        if self._link.stop_burst_pending:
+            # Only this explicit pre-send refusal may be retried by the gateway.
+            response.success = False
+            response.message = 'stop_burst_pending'
+            return response
         source = 'ps4' if request.data else 'rviz'
         response.success = self._link.set_control_source(source)
         response.message = (
@@ -121,6 +130,11 @@ class DriveBridge(Node):
             if response.success else 'Source change requires a fresh disarmed drive link'
         )
         return response
+
+    def _poll_feedback(self) -> None:
+        sample = self._link.poll_feedback()
+        if sample is not None:
+            self._publish_odometry(sample)
 
     def _tick(self) -> None:
         sample = self._link.tick()

@@ -245,6 +245,11 @@ class DriveSession:
         """
         self._odom_required = bool(required)
 
+    @property
+    def stop_burst_pending(self) -> bool:
+        """True while STOP retries are still queued, even if STATE is disarmed."""
+        return self._stop_retries > 0
+
     def set_control_source(self, source: str) -> bool:
         """Request a firmware source change only from a fresh disarmed state."""
         if source not in {'rviz', 'ps4'}:
@@ -331,13 +336,15 @@ class DriveSession:
                 self.disarm()
         return 0.0
 
-    def tick(self) -> State | None:
-        """Receive new feedback, send the next keepalive, and return new valid odometry."""
-        if self._secret is None:
-            return None
+    def poll_feedback(self) -> State | None:
+        """Drain established STATE traffic between command ticks without priming ARM."""
         now = self._clock()
-        if now >= self._deadline:
-            self._hello(now)
+        if (not self._session_id or now >= self._deadline or now < self._arm_until
+                or self._stopping or self._stop_retries or self._fault_pending):
+            return None
+        return self._valid_odometry(self._drain_feedback(now))
+
+    def _drain_feedback(self, now: float) -> State | None:
         if self._socket is None:
             return None
         latest = None
@@ -350,6 +357,27 @@ class DriveSession:
             if sample is not None:
                 latest = sample
 
+        return latest
+
+    def _valid_odometry(self, latest: State | None) -> State | None:
+        if latest is not None and latest.odom_valid and all(
+            math.isfinite(value) for value in latest[6:12]
+        ) and self.state_capture_age_s() is not None \
+                and self.state_capture_age_s() <= ODOMETRY_MAX_AGE_SECONDS:
+            # STATE supplies an absolute pose in the current boot's odom frame.
+            return latest
+        return None
+
+    def tick(self) -> State | None:
+        """Receive new feedback, send the next keepalive, and return new valid odometry."""
+        if self._secret is None:
+            return None
+        now = self._clock()
+        if now >= self._deadline:
+            self._hello(now)
+        if self._socket is None:
+            return None
+        latest = self._drain_feedback(now)
         self._sent = {
             seq: sent for seq, sent in self._sent.items() if now - sent <= METRICS_WINDOW
         }
@@ -383,13 +411,7 @@ class DriveSession:
                 seq = self._send_command(ZERO, now)
                 self._prime_seq = self._prime_seq or seq
 
-        if latest is not None and latest.odom_valid and all(
-            math.isfinite(value) for value in latest[6:12]
-        ) and self.state_capture_age_s() is not None \
-                and self.state_capture_age_s() <= ODOMETRY_MAX_AGE_SECONDS:
-            # STATE supplies an absolute pose in the current boot's odom frame.
-            return latest
-        return None
+        return self._valid_odometry(latest)
 
     def state_capture_age_s(self) -> float | None:
         """Return a conservative upper bound on the last firmware sample age."""

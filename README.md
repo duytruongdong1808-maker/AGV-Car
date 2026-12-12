@@ -27,8 +27,7 @@ Start with the vehicle disarmed, wheels off the floor and a person at the
 independent power cutoff. Use the ESP32 host from the lab setup:
 
 ```bash
-ros2 launch vehicle_bringup robot_mapping.launch.py \
-  robot_host:=ESP32_HOST drive:=true slam:=true nav2:=true rviz:=true
+ros2 launch vehicle_bringup robot_mapping.launch.py robot_host:=ESP32_HOST drive:=true slam:=true nav2:=true rviz:=true mirror_scan:=false mirror_scan_left_right:=true
 ```
 
 1. In RViz, claim control and select **Start LiDAR**. While disarmed, verify

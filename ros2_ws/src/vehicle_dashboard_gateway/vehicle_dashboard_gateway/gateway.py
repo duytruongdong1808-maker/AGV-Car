@@ -1385,6 +1385,7 @@ class DashboardGateway(Node):
             if (
                 drive is None or not drive['linked']
                 or drive_seen < transition['disarm_requested_at']
+                or drive_seen <= transition.get('retry_after_report', -math.inf)
                 or drive['armed'] or drive['motion_enabled'] or drive['ps4_active']
                 or self._stop_needed or self._goal_handle is not None or self._motion_pending
                 or self._navigation.state in {'pending', 'active', 'canceling'}
@@ -1420,6 +1421,13 @@ class DashboardGateway(Node):
                 self._finish_control_source_switch({'error': f'source request failed: {exc}'})
                 return
             if not response.success:
+                if response.message == 'stop_burst_pending':
+                    # The bridge has not sent SET_SOURCE. Recheck the lease and
+                    # stopped/neutral state on a new report, within the same deadline.
+                    transition['stage'] = 'awaiting_stop'
+                    transition['service_future'] = None
+                    transition['retry_after_report'] = now
+                    return
                 self._finish_control_source_switch({
                     'error': response.message or 'firmware source request was rejected',
                 })

@@ -250,7 +250,10 @@ class ControlSourceCommandTest(unittest.TestCase):
         self.assertIn('lease lost', completion.result()['error'])
         self.assertIsNone(node._source_switch)
 
-    def _verify_source_confirmation(self, target):
+    def test_generic_source_failure_never_retries(self):
+        self._verify_source_confirmation('ps4', generic_failure=True)
+
+    def _verify_source_confirmation(self, target, generic_failure=False):
         disarm_future = Future()
         source_future = Future()
         disarm_requests = []
@@ -313,6 +316,30 @@ class ControlSourceCommandTest(unittest.TestCase):
         supervise(node)
 
         self.assertEqual(source_requests[0].data, target == 'ps4')
+        deadline = node._source_switch['deadline']
+        completion = node._source_switch['completion']
+        message = 'firmware refused' if generic_failure else 'stop_burst_pending'
+        source_future.set_result(SimpleNamespace(success=False, message=message))
+        supervise(node)
+        supervise(node)
+        self.assertEqual(len(source_requests), 1)
+        if generic_failure:
+            self.assertEqual(completion.result(timeout=0), {'error': message})
+            self.assertIsNone(node._source_switch)
+            return
+        self.assertFalse(completion.done())
+        self.assertEqual(node._source_switch['deadline'], deadline)
+        drive['ps4_active'] = True
+        node._last_seen['drive_state'] = time.monotonic()
+        supervise(node)
+        self.assertEqual(len(source_requests), 1)
+        drive['ps4_active'] = False
+        node._last_seen['drive_state'] = time.monotonic()
+        source_future = Future()
+        node._drive_source_control.response = source_future
+        supervise(node)
+        self.assertEqual(len(source_requests), 2)
+        self.assertEqual(source_requests[1].data, target == 'ps4')
         source_future.set_result(SimpleNamespace(success=True, message=''))
         supervise(node)
         self.assertFalse(node._source_switch['completion'].done())

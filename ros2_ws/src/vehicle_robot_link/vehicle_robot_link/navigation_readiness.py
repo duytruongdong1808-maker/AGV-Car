@@ -277,7 +277,13 @@ def navigation_readiness_missing(
             )):
         missing.append('fresh hardware status')
     elif not _hardware_safety_clear(hardware_status):
-        missing.append('hardware interlock or low battery')
+        missing.append(
+            'hardware interlock or low battery: '
+            f"battery_v={hardware_status.get('battery_v')!r} "
+            f'min_battery_v={AUTONOMOUS_MIN_BATTERY_V} '
+            f"fault={hardware_status.get('fault')!r} "
+            f"hardware_stop_reason={hardware_status.get('stop_reason')!r}"
+        )
     if not scan_valid or not _report_fresh(
         scan_at, scan_age_s, now, SCAN_MAX_AGE_SECONDS,
     ):
