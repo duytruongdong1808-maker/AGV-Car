@@ -45,7 +45,7 @@ NAV2_LIFECYCLE_NODES = frozenset({
 # Match firmware/include/hardware_map.h. The drive firmware remains the final
 # authority and has a two-second low-voltage hold; this ROS gate stops earlier
 # when telemetry is already below the autonomous threshold.
-AUTONOMOUS_MIN_BATTERY_V = 7.2
+AUTONOMOUS_MIN_BATTERY_V = 6.5
 
 
 def _finite(value: object) -> bool:
