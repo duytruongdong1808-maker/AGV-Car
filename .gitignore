@@ -17,3 +17,8 @@ firmware/esp32_mecanum_controller/include/wifi_secrets.h
 output/playwright/
 .superpowers/
 /lidar-home-test/
+
+# Colcon outputs from a repo-root build
+/build/
+/install/
+/log/
