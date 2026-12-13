@@ -283,8 +283,16 @@ class NavSupervisor(Node):
             }
             for name in SINGLE_GOAL_NODES
         }
+        checked_at = time.monotonic()
+        blocker = self._admission_blocker() or ', '.join(
+            self._navigation_missing(require_auto_locked=False, pre_start=True)
+        )
+        execution_ready = not blocker and not self._navigation_missing(require_auto_locked=True)
         self._lifecycle_readiness_pub.publish(
-            String(data=json.dumps({'version': 1, 'nodes': nodes})),
+            String(data=json.dumps({
+                'version': 1, 'nodes': nodes, 'checked_at': checked_at,
+                'start_blocker': blocker, 'execution_ready': execution_ready,
+            })),
         )
 
     def _poll_lifecycle(self) -> None:
@@ -352,7 +360,9 @@ class NavSupervisor(Node):
             for name in names
         )
 
-    def _navigation_missing(self, require_auto_locked: bool) -> tuple[str, ...]:
+    def _navigation_missing(
+        self, require_auto_locked: bool, *, pre_start: bool = False,
+    ) -> tuple[str, ...]:
         """Fail closed unless the live robot, localizer, TF, and Nav2 are ready."""
         now = time.monotonic()
         tf_ready = self._pose() is not None and all(
@@ -381,7 +391,7 @@ class NavSupervisor(Node):
             nav2_active=self._lifecycle_active(set(SINGLE_GOAL_NODES)),
             action_ready=(self._downstream is not None
                           and self._downstream.server_is_ready()),
-            require_auto_locked=require_auto_locked,
+            require_auto_locked=require_auto_locked, pre_start=pre_start,
         )
 
     def _on_drive(self, message: String) -> None:
@@ -651,28 +661,27 @@ class NavSupervisor(Node):
             response.message = status + ': ' + ', '.join(pending)
         return response
 
-    def _admit_goal(self, request) -> GoalResponse:
+    def _admission_blocker(self) -> str:
         if getattr(self, '_shutdown_deadline', None) is not None:
-            self._warn('Navigation goal rejected: shutdown preparation is active')
-            return GoalResponse.REJECT
+            return 'shutdown preparation is active'
         if self._goal is not None:
-            self._warn('Navigation goal rejected: another goal is active')
-            return GoalResponse.REJECT
+            return 'another goal is active'
         if self._link_fault:
-            self._warn('Navigation goal rejected: drive link fault is active')
-            return GoalResponse.REJECT
+            return 'drive link fault is active'
         if self._collision_blocked:
-            self._warn(
-                'Navigation goal rejected: collision authority is missing, blocked, or stale')
-            return GoalResponse.REJECT
+            return 'collision authority is missing, blocked, or stale'
         if time.monotonic() >= self._present_until:
-            self._warn('Navigation goal rejected: operator lease expired')
-            return GoalResponse.REJECT
+            return 'operator lease expired'
         if getattr(self, '_handoff_pending', False):
-            self._warn('Navigation goal rejected: smoother handoff is unresolved')
-            return GoalResponse.REJECT
+            return 'smoother handoff is unresolved'
         if self._fence.path.exists():
-            self._warn('Navigation goal rejected: persistent goal fence is unresolved')
+            return 'persistent goal fence is unresolved'
+        return ''
+
+    def _admit_goal(self, request) -> GoalResponse:
+        blocker = self._admission_blocker()
+        if blocker:
+            self._warn('Navigation goal rejected: ' + blocker)
             return GoalResponse.REJECT
         if request.pose.header.frame_id != 'map':
             self._warn('Navigation goal rejected: goal frame is not map')

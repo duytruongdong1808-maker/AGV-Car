@@ -220,12 +220,17 @@ def _hardware_usable(status: object, reported_age_s: object) -> bool:
     )
 
 
-def _hardware_safety_clear(status: Mapping) -> bool:
+def _hardware_safety_clear(status: Mapping, *, pre_start: bool) -> bool:
     battery = status.get('battery_v')
     # HTTP exposes the firmware enum as "none/driving"; older callers use "none".
     return (
         status.get('fault') == 'none'
-        and status.get('stop_reason') in ('none', 'none/driving')
+        and (
+            status.get('stop_reason') in ('none', 'none/driving')
+            # Firmware has no active command source between RViz takeover and Arm.
+            or (pre_start and status.get('state') == 'ready'
+                and status.get('stop_reason') == 'command-source-disconnected')
+        )
         and _finite(battery)
         and battery >= AUTONOMOUS_MIN_BATTERY_V
     )
@@ -251,6 +256,7 @@ def navigation_readiness_missing(
     nav2_active: bool,
     action_ready: bool,
     require_auto_locked: bool,
+    pre_start: bool = False,
 ) -> tuple[str, ...]:
     """Return every currently missing prerequisite for one navigation goal."""
     missing: list[str] = []
@@ -260,14 +266,22 @@ def navigation_readiness_missing(
         and _finite(drive.get('state_age_s'))
         and 0.0 <= drive['state_age_s'] + now - drive_at <= DRIVE_MAX_AGE_SECONDS
     )
-    if not drive_fresh or not usable_drive_status(drive):
+    # Start performs Arm itself. Only a stopped RViz handoff can precede Arm.
+    before_arm = (
+        pre_start and not require_auto_locked and drive_fresh
+        and valid_linked_drive_sample(drive) and drive['control_source'] == 'rviz'
+        and not drive['armed'] and not drive['motion_enabled'] and not drive['auto_locked']
+        and drive['ps4_active'] is False
+        and drive['stop_reason'] in ('none', 'not_armed', 'control_source_changed', 'operator_stop')
+    )
+    if not before_arm and (not drive_fresh or not usable_drive_status(drive)):
         if drive_fresh and isinstance(drive, Mapping) and drive.get('control_source') == 'ps4':
             missing.append('RViz control source is not selected')
         else:
             missing.append('fresh armed drive link')
     elif require_auto_locked and drive['auto_locked'] is not True:
         missing.append('Auto lock is not active')
-    if isinstance(drive, Mapping) and drive.get('stop_reason') != 'none':
+    if not before_arm and isinstance(drive, Mapping) and drive.get('stop_reason') != 'none':
         missing.append('drive safety stop')
     if (not _fresh(hardware_at, now, HARDWARE_MAX_AGE_SECONDS)
             or not _hardware_usable(
@@ -275,7 +289,7 @@ def navigation_readiness_missing(
                 hardware_age_s + max(0.0, now - hardware_at),
             )):
         missing.append('fresh hardware status')
-    elif not _hardware_safety_clear(hardware_status):
+    elif not _hardware_safety_clear(hardware_status, pre_start=pre_start and not require_auto_locked):
         missing.append(
             'hardware interlock or low battery: '
             f"battery_v={hardware_status.get('battery_v')!r} "

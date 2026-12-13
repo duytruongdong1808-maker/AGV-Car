@@ -66,6 +66,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
             _warn=_quiet_warn,
             get_logger=_quiet_logger,
         )
+        node._admission_blocker = _method('_admission_blocker').__get__(node)
         self.assertEqual(_method('_admit_goal')(node, object()), 'reject')
 
     def test_real_launch_disables_automatic_return(self):
@@ -119,6 +120,7 @@ class MinimalOperatorLossTest(unittest.TestCase):
                                _warn=_quiet_warn,
                                get_logger=_quiet_logger)
         node._fence = SimpleNamespace(path=SimpleNamespace(exists=lambda: False))
+        node._admission_blocker = _method('_admission_blocker').__get__(node)
         admit = _method('_admit_goal')
         self.assertEqual(admit(node, goal), 'reject')
         goal.pose.header.frame_id = 'map'

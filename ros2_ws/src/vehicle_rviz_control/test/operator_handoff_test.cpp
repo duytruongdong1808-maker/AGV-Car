@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
 #include <QPushButton>
 
 #include <chrono>
@@ -59,6 +60,8 @@ public:
           std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
       };
+    QJsonValue blocker(QJsonValue::Undefined);
+    bool armed = false, automatic = false, execution_ready = false;
     auto state = [&](const char * source, bool owner, qint64 lag = 0) {
         panel.updateState(envelope(QJsonObject{
             {"mode", "robot"},
@@ -67,9 +70,12 @@ public:
             {"operator", QJsonObject{{"owner_present", owner},
                 {"owner_client_id", owner ? panel.client_id_ : QString()}}},
             {"control_source", QJsonObject{{"actual", source}, {"status", "confirmed"}}},
-            {"drive_status", QJsonObject{{"linked", true}, {"armed", false}}},
+            {"drive_mode", automatic ? "auto" : "manual"},
+            {"drive_status", QJsonObject{{"linked", true}, {"armed", armed},
+                {"auto_locked", automatic}}},
             {"health", QJsonObject{{"controller", true}, {"lidar", true}, {"odometry", true},
-                {"localization", true}, {"nav2_unready", QJsonArray{}}}},
+                {"localization", true}, {"nav2_unready", QJsonArray{}},
+                {"start_blocker", blocker}, {"execution_ready", execution_ready}}},
           }));
       };
     auto reply = [&](bool ok) {
@@ -90,10 +96,43 @@ public:
       commands.back().value("source") == "rviz", "Take did not select RViz");
     reply(true);
     require(!panel.canStart(), "Start enabled before RViz confirmation");
+    state("rviz", true);
+    require(!panel.canStart(), "Missing Supervisor decision allowed Start");
+    blocker = QStringLiteral("fresh hardware status");
+    state("rviz", true);
+    require(!panel.canStart() && panel.state_label_->text().contains("fresh hardware status"),
+      "Supervisor blocker not enforced or displayed");
+    blocker = QStringLiteral("");
     state("rviz", true, 2000);
     require(!panel.canStart(), "Start enabled on stale state");
     state("rviz", true);
     require(panel.canStart(), "Start readiness not restored after fresh RViz confirmation");
+    panel.selected_goal_ = QJsonObject{{"type", "navigate_goal"}, {"x", 1.}, {"y", 0.}, {"yaw", 0.}};
+    state("rviz", true);
+    panel.start_button_->click();
+    await([&]() {return commands.size() == 2;});
+    require(commands.back().value("type") == "drive_arm", "Start did not Arm");
+    reply(true);
+    armed = true;
+    state("rviz", true);
+    await([&]() {return commands.size() == 3;});
+    require(commands.back().value("mode") == "auto", "Start did not request Auto");
+    reply(true);
+    automatic = true;
+    state("rviz", true);
+    require(!panel.start_.submitted(), "Goal sent before Supervisor execution confirmation");
+    execution_ready = true;
+    state("rviz", true);
+    await([&]() {return commands.size() == 4;});
+    require(commands.back().value("type") == "navigate_goal", "Start never submitted the goal");
+    reply(true);
+    commands.clear();
+    panel.stop_button_->click();
+    await([&]() {return commands.size() == 1;});
+    require(commands.back().value("type") == "drive_disarm", "STOP did not disarm");
+    reply(true);
+    armed = automatic = execution_ready = false;
+    state("rviz", true);
     panel.release_button_->click();
     await([&]() {return commands.size() == 2;});
     require(commands.back().value("source") == "ps4" && !panel.canStart(),

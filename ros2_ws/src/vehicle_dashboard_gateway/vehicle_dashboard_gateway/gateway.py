@@ -208,6 +208,7 @@ class DashboardGateway(Node):
         servers = SINGLE_GOAL_NODES
         self._supervisor_lifecycle_nodes: tuple[str, ...] = ()
         self._supervisor_lifecycle: tuple[float, dict[str, tuple[bool, float | None]]] | None = None
+        self._supervisor_start: tuple[float, str, bool] | None = None
         if self._mode == 'robot':
             servers = ()
             self._supervisor_lifecycle_nodes = tuple(SINGLE_GOAL_NODES)
@@ -724,6 +725,7 @@ class DashboardGateway(Node):
                 )
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
+        blocker, execution_ready = self._start_readiness(now) if self._mode == 'robot' else ('', True)
         with self._lock:
             freshness = dict(self._last_seen)
             map_valid = (
@@ -770,6 +772,8 @@ class DashboardGateway(Node):
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
                     'localization': pose_fresh,
                     'nav2_unready': self._nav2_lifecycle_unready(now),
+                    'start_blocker': blocker,
+                    'execution_ready': execution_ready,
                 },
                 'navigation': self._navigation.snapshot(),
                 'mission': self._mission.snapshot(),
@@ -1303,8 +1307,24 @@ class DashboardGateway(Node):
                 samples[name] = (active, stamp)
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
             self._supervisor_lifecycle = None
+            self._supervisor_start = None
         else:
             self._supervisor_lifecycle = (now, samples)
+            stamp = payload.get('checked_at')
+            blocker = payload.get('start_blocker')
+            ready = payload.get('execution_ready')
+            self._supervisor_start = (
+                (stamp, blocker, ready) if type(stamp) in (float, int) and 0 <= stamp <= now
+                and isinstance(blocker, str) and type(ready) is bool else None
+            )
+
+    def _start_readiness(self, now: float) -> tuple[str, bool]:
+        decision = getattr(self, '_supervisor_start', None)
+        if decision is None:
+            return 'Supervisor readiness unavailable', False
+        if not 0.0 <= now - decision[0] <= NAV2_LIFECYCLE_MAX_AGE_SECONDS:
+            return 'Supervisor readiness stale', False
+        return decision[1], decision[2] and not decision[1]
 
     def _nav2_lifecycle_unready(self, now: float) -> list[str]:
         supervisor_nodes = getattr(self, '_supervisor_lifecycle_nodes', ())

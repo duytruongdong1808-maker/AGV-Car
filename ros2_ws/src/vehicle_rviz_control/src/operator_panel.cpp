@@ -653,7 +653,8 @@ void OperatorPanel::updateState(const QString & json)
     ? drive_status.value(QStringLiteral("armed")).toBool()
     : state.value(QStringLiteral("armed")).toBool();
   current_auto_lock_ = offline_preview || current_mode_ != QStringLiteral("robot") ||
-    drive_status.value(QStringLiteral("auto_locked")).toBool();
+    (drive_status.value(QStringLiteral("auto_locked")).toBool() &&
+    health.value(QStringLiteral("execution_ready")).toBool());
   const auto mission_label = mission.value(QStringLiteral("state")).toString(
     QStringLiteral("idle"));
   const auto navigation = state.value(QStringLiteral("navigation")).toObject()
@@ -670,7 +671,11 @@ void OperatorPanel::updateState(const QString & json)
     gateway_stamp_ms_ = QDateTime::currentMSecsSinceEpoch();
   }
   const auto previously_ready = navigation_ready_;
-  navigation_ready_ = (state.value(QStringLiteral("valid")).toBool() || offline_preview) &&
+  const auto blocker = current_mode_ == QStringLiteral("robot") && !offline_preview
+    ? health.value(QStringLiteral("start_blocker")).toString(
+      QStringLiteral("Supervisor readiness unavailable")) : QString();
+  navigation_ready_ = blocker.isEmpty() &&
+    (state.value(QStringLiteral("valid")).toBool() || offline_preview) &&
     (offline_preview || health.value(QStringLiteral("controller")).toBool()) &&
     health.value(QStringLiteral("lidar")).toBool() &&
     health.value(QStringLiteral("odometry")).toBool() &&
@@ -710,7 +715,8 @@ void OperatorPanel::updateState(const QString & json)
   const auto stop_reason = drive_status.value(QStringLiteral("stop_reason")).toString();
   const auto safety = stop_reason.isEmpty() ? QStringLiteral("Unavailable") :
     stop_reason == QStringLiteral("none") ? QStringLiteral("Clear") : stop_reason;
-  const auto ros = health.value(QStringLiteral("ros")).isBool()
+  const auto ros = !blocker.isEmpty() ? QStringLiteral("Start blocked: %1").arg(blocker) :
+    health.value(QStringLiteral("ros")).isBool()
     ? (health.value(QStringLiteral("ros")).toBool()
       ? QStringLiteral("ROS ready") : QStringLiteral("ROS not ready"))
     : QStringLiteral("ROS Unavailable");

@@ -131,8 +131,11 @@ def exercise(node, hub, launch):
                              lambda msg: drive.update(json.loads(msg.data)), 1)
     rays = [i * math.pi / 360 - math.pi for i in range(720)]
 
+    hardware_age = 0.
+
     def sensors():
-        hw.publish(String(data=json.dumps(dict(version=1, age_s=0., status=status))))
+        status['stop_reason'] = 'none/driving' if hub.armed else 'command-source-disconnected'
+        hw.publish(String(data=json.dumps(dict(version=1, age_s=hardware_age, status=status))))
         if hub.scan:
             msg = LaserScan()
             msg.header.frame_id = 'lidar_link'
@@ -156,7 +159,7 @@ def exercise(node, hub, launch):
         until = clock() + seconds
         while not test():
             if launch.poll() is not None or not hub.thread.is_alive() or clock() > until:
-                raise RuntimeError((label, drive, hub.motion[-2:]))
+                raise RuntimeError((label, drive, gateway.get('health'), hub.motion[-2:]))
             rclpy.spin_once(node, timeout_sec=.02)
 
     def delay(t):
@@ -230,7 +233,20 @@ def exercise(node, hub, launch):
             assert not hub.armed and len(hub.motion) == before
             print('PASS stopped handoff, stale Arm rejected')
 
-    for case in ['STOP', 'scan', 'odom', 'hub', 'restart', 'release_active']:
+    def start_blocker():
+        return gateway.get('health', {}).get('start_blocker')
+
+    wait(lambda: start_blocker() == '', 'pre-Arm readiness')
+    assert gateway['health']['execution_ready'] is False
+    hardware_age = 3.
+    wait(lambda: 'fresh hardware status' in (start_blocker() or ''), 'stale hardware')
+    assert not hub.armed and not hub.motion
+    hardware_age = 0.
+    wait(lambda: start_blocker() == '', 'fresh hardware recovery')
+    assert not hub.armed and not hub.motion
+    print('PASS stale hardware blocks Start, fresh pre-Arm recovery without motion')
+
+    for case in ['STOP', 'scan', 'odom', 'hub', 'restart', 'STOP', 'release_active']:
         print('CASE', case)
         before = len(hub.motion)
         confirm_owner(case, expect_expired=case == 'hub')
@@ -246,16 +262,18 @@ def exercise(node, hub, launch):
              and drive.get('ps4_active') is False and not drive.get('auto_locked'),
              'fresh RViz drive state before Arm')
         assert len(hub.motion) == before, 'motion before Start'
+        wait(lambda: start_blocker() == '', 'ready before Start')
         if not drive.get('armed'):
             command('drive_arm')
         wait(lambda: drive.get('armed') and (gateway.get('drive_status') or {}).get('armed'),
              'ARM confirmed by gateway')
         command('set_drive_mode', mode='auto')
         wait(lambda: drive.get('auto_locked'), 'Auto')
-        delay(.4)
+        wait(lambda: gateway['health']['execution_ready'], 'Supervisor execution readiness')
         assert len(hub.motion) == before
         command('navigate_goal', x=pose.pose.position.x, y=0., yaw=0.)
         wait(lambda: len(hub.motion) >= before + 2, 'motion')
+        wait(lambda: gateway['navigation']['state'] == 'active', 'active new goal')
         print('CMD', hub.motion[-2:])
         stop_count = len(hub.stops)
         if case == 'hub':
@@ -284,6 +302,9 @@ def exercise(node, hub, launch):
             renew.cancel()
         delay(4)
         assert after == len(hub.motion), 'motion resumed'
+        terminal = gateway['navigation']['state']
+        assert terminal in ('canceled', 'failed'), terminal
+        print('TERMINAL', case, terminal, 'velocity', hub.v, 'motion count', after)
         assert all(auto and not ps4 and math.hypot(x, y) <= .301 and abs(w) <= 1.
                    for _, x, y, w, auto, ps4 in hub.motion)
         print('PASS', case, 'stopped, no restart')

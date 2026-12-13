@@ -69,7 +69,7 @@ def lane(tmp_path):
         ],
     )
     for name in (
-        '_evaluate', '_admit_goal', '_send', '_on_accepted', '_on_result',
+        '_evaluate', '_admission_blocker', '_admit_goal', '_send', '_on_accepted', '_on_result',
         '_finish_goal', '_stop_goal', '_cancel_upstream', '_on_velocity', '_stop',
         '_retry_disarm', '_smoother_writer_identity', '_collision_state', '_drive_state_detail', '_warn',
         '_goal_uuid', '_log_goal_stop', '_log_goal_result',
@@ -432,6 +432,10 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
     available = True
     node._downstream = SimpleNamespace(server_is_ready=lambda: available)
     node._lifecycle_readiness_pub = SimpleNamespace(publish=published.append)
+    node._admission_blocker = lambda: ''
+    node._navigation_missing = lambda **kw: ('fresh hardware status',) if kw == {
+        'require_auto_locked': False, 'pre_start': True,
+    } else ()
     node._lifecycle_states = {
         'controller_server': (True, 52.0),
         'planner_server': (False, 55.0),  # Poll failure, not a new sample.
@@ -442,6 +446,9 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
     node._publish_lifecycle_readiness()
     initial = json.loads(published[-1].data)
     assert initial['version'] == 1
+    assert initial['start_blocker'] == 'fresh hardware status'
+    assert initial['checked_at'] > 0
+    assert initial['execution_ready'] is False
     assert set(initial['nodes']) == set(SINGLE_GOAL_NODES)
     assert initial['nodes']['controller_server'] == {
         'active': True, 'sampled_at_monotonic': 52.0,
@@ -453,7 +460,7 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
         'active': False, 'sampled_at_monotonic': None,
     }
     node._publish_lifecycle_readiness()
-    assert json.loads(published[-1].data) == initial
+    assert json.loads(published[-1].data)['nodes'] == initial['nodes']
 
     available = False
     node._poll_lifecycle = lambda: None

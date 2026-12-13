@@ -107,7 +107,8 @@ def test_real_profile_keeps_stale_supervisor_samples_unready(monkeypatch):
     )
     unavailable = _callback('_nav2_lifecycle_unready').__get__(node)
     receive = _callback('_on_supervisor_lifecycle_readiness').__get__(node)
-    sample = {'version': 1, 'nodes': {
+    readiness = _callback('_start_readiness').__get__(node)
+    sample = {'version': 1, 'checked_at': 10., 'start_blocker': '', 'execution_ready': True, 'nodes': {
         name: {'active': True, 'sampled_at_monotonic': 9.5} for name in nodes
     }}
 
@@ -117,6 +118,17 @@ def test_real_profile_keeps_stale_supervisor_samples_unready(monkeypatch):
     assert unavailable(10.0) == list(nodes)
     feed(sample)
     assert unavailable(10.0) == []
+    assert readiness(10.) == ('', True)
+    assert readiness(11.1) == ('Supervisor readiness stale', False)
+    sample['start_blocker'] = 'fresh hardware status'
+    feed(sample)
+    assert readiness(10.) == ('fresh hardware status', False)
+    sample.pop('start_blocker')
+    feed(sample)
+    assert readiness(10.) == ('Supervisor readiness unavailable', False)
+    sample.update(start_blocker='', execution_ready=False)
+    feed(sample)
+    assert readiness(10.) == ('', False)
     clock[0] = 10.6
     feed(sample)
     assert unavailable(10.6) == list(nodes)

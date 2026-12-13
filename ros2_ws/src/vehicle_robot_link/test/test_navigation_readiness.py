@@ -126,6 +126,24 @@ def _ready(**overrides):
     return navigation_readiness_missing(**values)
 
 
+@pytest.mark.parametrize('reason', ['none', 'control_source_changed', 'operator_stop'])
+def test_pre_start_does_not_require_arm_or_auto_but_execution_does(reason):
+    drive = _drive(armed=False, auto_locked=False, motion_enabled=False, stop_reason=reason)
+    before = dict(drive=drive, pre_start=True, require_auto_locked=False)
+    assert _ready(**before) == ()
+    idle = _hardware(stop_reason='command-source-disconnected')
+    assert _ready(**before, hardware_status=idle) == ()
+    assert _ready(hardware_status=idle)
+    assert _ready(**before, hardware_status=dict(idle, battery_v=0.))
+    assert _ready(**before, hardware_status=dict(idle, fault='watchdog'))
+    assert 'fresh armed drive link' in _ready(drive=drive)
+    assert _ready(**before, odometry_age_s=1.) == ('fresh valid odometry',)
+    assert _ready(**before, localizer_active=False) == ('active localization and TF',)
+    assert _ready(**before, hardware_status=_hardware(battery_v=0.))
+    drive['stop_reason'] = 'interlock'
+    assert _ready(**before)
+
+
 def test_complete_fresh_robot_stack_is_ready_for_dashboard_navigation():
     assert _ready() == ()
 
