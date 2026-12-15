@@ -449,6 +449,7 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
     assert initial['start_blocker'] == 'fresh hardware status'
     assert initial['checked_at'] > 0
     assert initial['execution_ready'] is False
+    assert initial['motion_ready'] is False
     assert set(initial['nodes']) == set(SINGLE_GOAL_NODES)
     assert initial['nodes']['controller_server'] == {
         'active': True, 'sampled_at_monotonic': 52.0,
@@ -469,6 +470,35 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
     assert all(not sample['active'] for sample in lost['nodes'].values())
     for name, sample in lost['nodes'].items():
         assert sample['sampled_at_monotonic'] == initial['nodes'][name]['sampled_at_monotonic']
+
+
+def test_motion_readiness_requires_active_goal_fresh_collision_and_navigation_proof():
+    pytest.importorskip('rclpy')
+    pytest.importorskip('nav2_msgs.action')
+    from vehicle_robot_link.collision_authority import CollisionAuthority
+    from vehicle_robot_link.nav_supervisor import NavSupervisor
+
+    node = object.__new__(NavSupervisor)
+    node._goal = SimpleNamespace(
+        cancel=False, handle=object(), authority=('test-monitor', 8),
+        output_timeout=lambda _now: None,
+    )
+    node._link_fault = False
+    node._present_until = time.monotonic() + 5.0
+    node._navigation_missing = lambda **_kw: ()
+    node._collision = CollisionAuthority()
+    now_ns = time.monotonic_ns()
+    node._collision.observe(SimpleNamespace(
+        instance='test-monitor', stop_epoch=8, steady_ns=now_ns,
+        sequence=1, clear=True,
+    ), now_ns)
+
+    assert node._motion_ready(now=time.monotonic())
+    node._goal.cancel = True
+    assert not node._motion_ready(now=time.monotonic())
+    node._goal.cancel = False
+    node._navigation_missing = lambda **_kw: ('fresh scan',)
+    assert not node._motion_ready(now=time.monotonic())
 
 
 def test_lifecycle_readiness_preserves_timestamp_after_failed_get_state(monkeypatch):

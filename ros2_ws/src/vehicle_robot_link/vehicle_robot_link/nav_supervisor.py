@@ -188,6 +188,9 @@ class NavSupervisor(Node):
                 String, '/robot/navigation/lifecycle_readiness', 1,
             )
             self.create_timer(0.5, self._lifecycle_tick)
+            # Keep the bridge's motion authority proof short-lived without
+            # increasing the lifecycle service polling rate.
+            self.create_timer(0.1, self._publish_lifecycle_readiness)
         self.create_subscription(String, '/robot/drive_state', self._on_drive, 1)
         self.create_subscription(Bool, '/robot/operator_present', self._on_operator, 1)
         self.create_service(Trigger, '/robot/navigation/stop', self._stop)
@@ -292,8 +295,21 @@ class NavSupervisor(Node):
             String(data=json.dumps({
                 'version': 1, 'nodes': nodes, 'checked_at': checked_at,
                 'start_blocker': blocker, 'execution_ready': execution_ready,
+                'motion_ready': self._motion_ready(now=checked_at),
             })),
         )
+
+    def _motion_ready(self, *, now: float | None = None) -> bool:
+        """Prove an accepted, live goal still owns every navigation interlock."""
+        now = time.monotonic() if now is None else now
+        goal = getattr(self, '_goal', None)
+        if (goal is None or goal.cancel or goal.handle is None or self._link_fault
+                or now >= self._present_until or goal.output_timeout(now)):
+            return False
+        authority = self._current_authority()
+        if authority is None or goal.authority != authority:
+            return False
+        return not self._navigation_missing(require_auto_locked=True)
 
     def _poll_lifecycle(self) -> None:
         # BT Navigator activates last. Leave lifecycle transitions to Nav2
@@ -810,6 +826,8 @@ class NavSupervisor(Node):
         self._handoff_writer = self._smoother_writer_identity() if handoff_needed else None
         self._handoff_barrier_ns = time.time_ns() if handoff_needed else 0
         self._publish_velocity(Twist())
+        if getattr(self, '_lifecycle_readiness_pub', None):
+            self._publish_lifecycle_readiness()
         if goal.dashboard.is_cancel_requested:
             goal.dashboard.canceled()
         elif status == GoalStatus.STATUS_SUCCEEDED and not goal.cancel:
@@ -826,6 +844,8 @@ class NavSupervisor(Node):
             steady_ns = time.monotonic_ns()
             goal.cancel = True
             self._publish_velocity(Twist())
+            if getattr(self, '_lifecycle_readiness_pub', None):
+                self._publish_lifecycle_readiness()
             if goal.handle is not None:
                 self._cancel_upstream(goal)
             self._log_goal_stop(goal, steady_ns, reason, detail)

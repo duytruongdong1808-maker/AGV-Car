@@ -19,6 +19,7 @@ import time
 from .usb_wire import (
     HEADER,
     HEADER_SIZE,
+    HOST_FLAG_OBSERVE_ONLY,
     MAGIC,
     MAX_ENCODED_FRAME,
     MAX_PAYLOAD,
@@ -41,6 +42,15 @@ HOST_QUEUE_FRAMES = 4
 DEFAULT_OBSERVER_TIMEOUT_S = 1.0
 DEFAULT_WRITE_DEADLINE_S = 0.1
 LOSSY_CHANNELS = {3, 4}  # SCAN and latest-value HARDWARE telemetry.
+DRIVE_CHANNEL = 2
+DRIVE_LINK_MAGIC = b"ORCD"
+DRIVE_LINK_VERSION = 4
+DRIVE_LINK_HEADER_SIZE = 24
+DRIVE_KIND_CMD = 3
+DRIVE_KIND_ARM = 4
+DRIVE_KIND_STOP = 5
+DRIVE_KIND_SET_SOURCE = 9
+STOP_SUPERSEDED_KINDS = frozenset((DRIVE_KIND_CMD, DRIVE_KIND_ARM, DRIVE_KIND_SET_SOURCE))
 
 
 class RelayError(RuntimeError):
@@ -71,6 +81,14 @@ class DeviceFrame:
     frame: bytes
     channel: int | None
     timestamp_ns: int
+
+
+@dataclass(frozen=True)
+class HostFrame:
+    frame: bytes
+    deadline: float
+    channel: int
+    drive_kind: int | None
 
 
 def encode_ipc(kind: int, payload: bytes = b"", timestamp_ns: int = 0) -> bytes:
@@ -183,8 +201,10 @@ class RecordAssembler:
         self._started_ns = None
 
 
-def channel_from_frame(frame: bytes) -> int | None:
-    """Read the untrusted channel byte for queue priority; host verifies HMAC."""
+def _frame_metadata(
+    frame: bytes, *, allow_observe_only: bool = False,
+) -> tuple[int, int | None] | None:
+    """Inspect queue metadata; this relay intentionally does not verify the HMAC."""
     if not frame.endswith(b"\x00") or len(frame) > MAX_ENCODED_FRAME:
         return None
     try:
@@ -194,12 +214,32 @@ def channel_from_frame(frame: bytes) -> int | None:
     if len(raw) < HEADER_SIZE + TAG_SIZE or len(raw) > MAX_RAW_RECORD:
         return None
     magic, version, channel, flags, reserved, _epoch, _sequence, length = HEADER.unpack_from(raw)
-    if (magic != MAGIC or version != VERSION or flags or reserved or
-            length > MAX_PAYLOAD or len(raw) != HEADER_SIZE + length + TAG_SIZE):
+    if (magic != MAGIC or version != VERSION
+            or flags & ~HOST_FLAG_OBSERVE_ONLY or reserved
+            or length > MAX_PAYLOAD
+            or len(raw) != HEADER_SIZE + length + TAG_SIZE):
         return None
     if channel not in range(1, 8):
         return None
-    return channel
+    if flags and (not allow_observe_only or channel != DRIVE_CHANNEL):
+        return None
+    payload = raw[HEADER_SIZE:HEADER_SIZE + length]
+    drive_kind = None
+    if (channel == DRIVE_CHANNEL and len(payload) >= DRIVE_LINK_HEADER_SIZE
+            and payload[:4] == DRIVE_LINK_MAGIC
+            and payload[4] == DRIVE_LINK_VERSION):
+        drive_kind = payload[5]
+    return channel, drive_kind
+
+
+def _host_frame_metadata(frame: bytes) -> tuple[int, int | None] | None:
+    return _frame_metadata(frame, allow_observe_only=True)
+
+
+def channel_from_frame(frame: bytes, *, allow_observe_only: bool = False) -> int | None:
+    """Read the untrusted channel byte for queue priority; host verifies HMAC."""
+    metadata = _frame_metadata(frame, allow_observe_only=allow_observe_only)
+    return None if metadata is None else metadata[0]
 
 
 class DeviceRecordQueue:
@@ -407,7 +447,7 @@ class UsbRelay:
         self.decoder = IpcDecoder()
         self.assembler = RecordAssembler()
         self.device_queue = DeviceRecordQueue()
-        self.host_queue: deque[tuple[bytes, float]] = deque()
+        self.host_queue: deque[HostFrame] = deque()
         self.current_usb_frame: bytes | None = None
         self.current_usb_offset = 0
         self.current_usb_deadline = 0.0
@@ -440,25 +480,33 @@ class UsbRelay:
                     if (not message.payload.endswith(b"\x00") or
                             message.payload.count(b"\x00") != 1):
                         raise RelayProtocolError("host payload must be one complete COBS record")
-                    channel = channel_from_frame(message.payload)
-                    if channel is None or channel == 1:
+                    metadata = _host_frame_metadata(message.payload)
+                    if metadata is None or metadata[0] == 1:
                         raise RelayProtocolError(
                             "host payload is not a bounded operational USB record"
                         )
+                    channel, drive_kind = metadata
+                    if channel == DRIVE_CHANNEL and drive_kind == DRIVE_KIND_CMD:
+                        self._drop_queued_drive_kinds(frozenset((DRIVE_KIND_CMD,)))
+                    elif channel == DRIVE_CHANNEL and drive_kind == DRIVE_KIND_STOP:
+                        self._drop_queued_drive_kinds(STOP_SUPERSEDED_KINDS)
                     if len(self.host_queue) >= HOST_QUEUE_FRAMES:
                         raise RelayBackpressureError(
                             "host-to-USB command queue is full; closing the session"
                         )
-                    self.host_queue.append(
-                        (message.payload, now + self.write_deadline_s)
-                    )
+                    self.host_queue.append(HostFrame(
+                        message.payload, now + self.write_deadline_s,
+                        channel, drive_kind,
+                    ))
                 else:
                     raise RelayProtocolError("device records are server-to-client only")
 
     def _write_usb(self) -> None:
         now = self.monotonic()
         if self.current_usb_frame is None and self.host_queue:
-            self.current_usb_frame, self.current_usb_deadline = self.host_queue.popleft()
+            item = self.host_queue.popleft()
+            self.current_usb_frame = item.frame
+            self.current_usb_deadline = item.deadline
             self.current_usb_offset = 0
         if self.current_usb_frame is None:
             return
@@ -478,6 +526,13 @@ class UsbRelay:
         if self.current_usb_offset == len(self.current_usb_frame):
             self.current_usb_frame = None
             self.current_usb_offset = 0
+
+    def _drop_queued_drive_kinds(self, kinds: frozenset[int]) -> None:
+        """Discard only not-yet-started USB frames superseded by newer authority."""
+        self.host_queue = deque(
+            item for item in self.host_queue
+            if item.channel != DRIVE_CHANNEL or item.drive_kind not in kinds
+        )
 
     def _read_usb(self, timeout_ms: int) -> None:
         now_ns = self.monotonic_ns()

@@ -105,6 +105,8 @@ class DriveSession:
         clock=time.monotonic,
         *,
         transport: _Transport | None = None,
+        observe_only: bool = False,
+        require_auto_for_motion: bool = False,
     ) -> None:
         """Initialize a session which connects on its first tick if a secret is loaded."""
         self._fault_id = 0
@@ -118,6 +120,8 @@ class DriveSession:
         self._peer = peer
         self._clock = clock
         self._transport: _Transport | None = transport
+        self._observe_only = bool(observe_only)
+        self._require_auto_for_motion = bool(require_auto_for_motion)
         self._nonce = b''
         self._deadline = -math.inf
         self._boot_id: int | None = None
@@ -191,6 +195,8 @@ class DriveSession:
 
     def _send(self, kind: Kind, payload: bytes = b'') -> int:
         assert self._transport is not None and self._secret is not None
+        if kind is Kind.ARM and self._observe_only:
+            return 0
         if kind not in (Kind.HELLO, Kind.JOIN):
             self._outgoing_seq += 1
         seq = self._outgoing_seq
@@ -300,6 +306,9 @@ class DriveSession:
             self._rtts.append((now, (now - sent_at) * 1000))
             if self._prime_seq and sample.last_cmd_seq >= self._prime_seq and (
                 now < self._arm_until and now - sent_at < self._lease_s and not sample.armed
+                and not self._observe_only
+                and (not self._require_auto_for_motion
+                     or (not sample.ps4_selected and not sample.ps4_active))
             ):
                 if self._send(Kind.ARM):
                     self._arm_until = -math.inf
@@ -313,7 +322,17 @@ class DriveSession:
 
     def set_command(self, vx: float, vy: float, wz: float) -> None:
         """Remember a ROS command during an active armed session."""
+        if self._observe_only:
+            self._command = ZERO
+            self._command_at = -math.inf
+            return
         if self._fault_pending or self._state is None or not self._state.armed or self._stopping:
+            return
+        now = self._clock()
+        if (self._require_auto_for_motion and (vx != 0.0 or vy != 0.0 or wz != 0.0)
+                and not self._usb_motion_proven(now)):
+            self._command = ZERO
+            self._command_at = -math.inf
             return
         self._command = ZERO
         if all(math.isfinite(value) for value in (vx, vy, wz)):
@@ -321,11 +340,20 @@ class DriveSession:
                 self._command = COMMAND.pack(vx, vy, wz, 0)
             except OverflowError:
                 pass
-        self._command_at = self._clock()
+        self._command_at = now
 
     def set_auto(self, requested: bool) -> None:
         """Remember the requested mode; every CMD also checks the live armed link."""
-        self._auto = requested
+        if self._observe_only or not requested:
+            self._auto = False
+            return
+        now = self._clock()
+        state = self._state if now < self._deadline else None
+        if (self._require_auto_for_motion and
+                (state is None or not state.armed or state.ps4_selected or state.ps4_active)):
+            self._auto = False
+            return
+        self._auto = True
 
     def set_odom_required(self, required: bool) -> None:
         """Ask the firmware to stop if odometry fails while ROS drives on its own.
@@ -343,7 +371,7 @@ class DriveSession:
 
     def set_control_source(self, source: str) -> bool:
         """Request a firmware source change only from a fresh disarmed state."""
-        if source not in {'rviz', 'ps4'}:
+        if self._observe_only or source not in {'rviz', 'ps4'}:
             return False
         now = self._clock()
         state = self._state if now < self._deadline else None
@@ -363,10 +391,12 @@ class DriveSession:
 
     def arm(self) -> bool:
         """Start priming the firmware for ARM with zero CMD keepalives."""
-        if self._fault_pending:
+        if self._observe_only or self._fault_pending:
             return False
         now = self._clock()
         if self._state is None or now >= self._deadline or self._stopping or self._stop_retries:
+            return False
+        if self._require_auto_for_motion and self._state.ps4_selected:
             return False
         self._rearmed_after_fault = True
         if not self._state.armed and now >= self._arm_until:
@@ -481,6 +511,14 @@ class DriveSession:
         if self._transport is None or not self._transport.connected:
             return None
         latest = self._drain_feedback(now)
+        if self._observe_only:
+            self._auto = False
+            self._command = ZERO
+            self._command_at = -math.inf
+            if (self._state is not None and self._state.armed and self._session_id
+                    and not self._stopping and not self._stop_retries):
+                self.disarm()
+                return self._valid_odometry(latest)
         self._sent = {
             seq: sent for seq, sent in self._sent.items() if now - sent <= METRICS_WINDOW
         }
@@ -523,7 +561,14 @@ class DriveSession:
         return self._capture_age_at + max(0.0, self._clock() - self._capture_age_sampled_at)
 
     def _send_command(self, command: bytes, now: float) -> int:
-        auto = (self._auto and self._state is not None and self._state.armed
+        if self._observe_only:
+            command = ZERO
+        elif (self._require_auto_for_motion
+              and any(value != 0.0 for value in COMMAND.unpack(command)[:3])
+              and not self._usb_motion_proven(now)):
+            command = ZERO
+        auto = (not self._observe_only and self._auto
+                and self._state is not None and self._state.armed
                 and now < self._deadline and not self._stopping)
         guarded = (self._odom_required and self._state is not None and self._state.armed
                    and now < self._deadline and not self._stopping)
@@ -532,6 +577,22 @@ class DriveSession:
         if seq:
             self._sent[seq] = now
         return seq
+
+    def _usb_motion_proven(self, now: float) -> bool:
+        """Require fresh firmware RViz, Auto, motion and PS4 interlock proof."""
+        state = self._state
+        return (
+            self._require_auto_for_motion
+            and state is not None
+            and now < self._deadline
+            and state.armed
+            and state.motion_enabled
+            and state.auto_locked
+            and not state.ps4_selected
+            and not state.ps4_active
+            and self.state_capture_age_s() is not None
+            and self.state_capture_age_s() <= ODOMETRY_MAX_AGE_SECONDS
+        )
 
     def _prune_rtts(self, now: float) -> None:
         while self._rtts and now - self._rtts[0][0] > METRICS_WINDOW:

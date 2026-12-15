@@ -101,9 +101,10 @@ protected:
     }
 
     void send_inner(const drive_link::Datagram& packet, uint32_t epoch,
-                    uint32_t outer_seq) {
+                    uint32_t outer_seq, uint8_t flags = 0) {
         usb_link::Record record{};
         record.channel = usb_link::Channel::Drive;
+        record.flags = flags;
         record.epoch = epoch;
         record.seq = outer_seq;
         record.length = static_cast<uint16_t>(packet.size);
@@ -130,7 +131,7 @@ protected:
         return packet;
     }
 
-    ::testing::AssertionResult connect_host() {
+    ::testing::AssertionResult connect_host(bool observe_only = false) {
         stream_.open = true;
         service_.poll_rx(1);
         flush_device(1);
@@ -140,7 +141,8 @@ protected:
             return ::testing::AssertionFailure() << "missing signed BOOT_CAPS";
         epoch_ = caps->epoch;
 
-        send_inner(hello(), epoch_, 1);
+        const uint8_t mode_flags = observe_only ? 1 : 0;
+        send_inner(hello(), epoch_, 1, mode_flags);
         service_.poll_rx(2);
         flush_device(2);
         records = receive_device();
@@ -152,7 +154,7 @@ protected:
         challenge.size = challenge_record->length;
         std::copy_n(challenge_record->payload, challenge_record->length, challenge.bytes);
 
-        send_inner(join(challenge), epoch_, 2);
+        send_inner(join(challenge), epoch_, 2, mode_flags);
         for (unsigned i = 0; i < 4; ++i) service_.poll_rx(3);
         flush_device(3);
         records = receive_device();
@@ -176,6 +178,52 @@ protected:
     uint32_t epoch_ = 0;
     uint32_t session_id_ = 0;
 };
+
+TEST_F(UsbServiceFixture, ObserveOnlyBlocksArmCommandAndSourceButPreservesStop) {
+    ASSERT_TRUE(connect_host(true));
+    const RemoteInput barrier = mailbox_.take();
+    ASSERT_TRUE(barrier.replaced);
+
+    drive_link::Datagram command;
+    drive_link::put_float(command.payload(), 0.2f);
+    drive_link::put_float(command.payload() + 4, 0.0f);
+    drive_link::put_float(command.payload() + 8, 0.0f);
+    command.seal(inner_key_, drive_link::Type::Cmd, session_id_, 2);
+    drive_link::Datagram arm;
+    arm.seal(inner_key_, drive_link::Type::Arm, session_id_, 3);
+    drive_link::Datagram source;
+    source.payload()[0] = 1;
+    source.seal(inner_key_, drive_link::Type::SetSource, session_id_, 4);
+    send_inner(command, epoch_, 3, 1);
+    send_inner(arm, epoch_, 4, 1);
+    send_inner(source, epoch_, 5, 1);
+    for (unsigned i = 0; i < 3; ++i) service_.poll_rx(4);
+
+    const RemoteInput denied = mailbox_.take();
+    EXPECT_TRUE(denied.stop);
+    EXPECT_FALSE(denied.arm);
+    EXPECT_EQ(denied.latest.seq, 0u);
+
+    drive_link::Datagram stop;
+    stop.seal(inner_key_, drive_link::Type::Stop, session_id_, 5);
+    send_inner(stop, epoch_, 6, 1);
+    service_.poll_rx(5);
+    EXPECT_TRUE(mailbox_.take().stop);
+}
+
+TEST_F(UsbServiceFixture, ObserveOnlyAuthorityCannotChangeWithinTransportEpoch) {
+    ASSERT_TRUE(connect_host(true));
+    ASSERT_NE(service_.drive_session(), 0u);
+    drive_link::Datagram arm;
+    arm.seal(inner_key_, drive_link::Type::Arm, session_id_, 2);
+    send_inner(arm, epoch_, 3, 0);  // A mode change is a session fault.
+    service_.poll_rx(4);
+
+    EXPECT_EQ(service_.drive_session(), 0u);
+    const RemoteInput revoked = mailbox_.take();
+    EXPECT_TRUE(revoked.stop);
+    EXPECT_TRUE(revoked.replaced);
+}
 
 TEST(UsbNoWifiColdBoot, MissingDriveSecretHasOnlyDisplayDiscovery) {
     FakeStream stream;

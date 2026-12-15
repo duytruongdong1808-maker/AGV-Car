@@ -32,7 +32,7 @@ from vehicle_robot_link.drive_link import (
     encode,
 )
 from vehicle_robot_link.session import DriveSession
-from vehicle_robot_link.usb_transport import UsbIpcTransport
+from vehicle_robot_link.usb_transport import BootCapabilities, UsbIpcTransport
 
 
 SECRET = b"0123456789abcdef0123456789abcdef"
@@ -74,6 +74,46 @@ def drain_host(server):
         if not data:
             return messages
         messages.extend(decoder.feed(data))
+
+
+class ControlledWriteSocket:
+    """Deterministic local socket for bounded short-write queue tests."""
+
+    def __init__(self, *, send_limit=2):
+        self.send_limit = send_limit
+        self.blocked = False
+        self.sent = bytearray()
+        self.closed = False
+
+    def setblocking(self, _blocking):
+        pass
+
+    def send(self, data):
+        if self.blocked:
+            raise BlockingIOError
+        count = min(self.send_limit, len(data))
+        self.sent.extend(data[:count])
+        return count
+
+    def close(self):
+        self.closed = True
+
+
+def _ready_usb_transport(connection):
+    transport = UsbIpcTransport(
+        SECRET, "unused", connection=connection,
+    )
+    transport._caps = BootCapabilities(
+        BOOT_ID, "test-build", 0x1F, 0x03, EPOCH,
+    )
+    return transport
+
+
+def _host_command(kind, sequence):
+    payload = COMMAND.pack(0.1, 0.0, 0.0, 0) if kind == Kind.CMD else (
+        b"\x00" if kind == Kind.SET_SOURCE else b""
+    )
+    return encode(SECRET, kind, 0x55667788, sequence, payload)
 
 
 def test_usb_session_v4_round_trip_over_one_authenticated_ipc_stream():
@@ -146,6 +186,58 @@ def test_usb_session_v4_round_trip_over_one_authenticated_ipc_stream():
     finally:
         session.close()
         relay.close()
+
+
+def test_unsent_host_commands_coalesce_and_stop_clears_pending_authority():
+    connection = ControlledWriteSocket()
+    connection.blocked = True
+    transport = _ready_usb_transport(connection)
+    try:
+        assert transport.send(_host_command(Kind.CMD, 1))
+        assert transport.send(_host_command(Kind.CMD, 2))
+        assert [item.drive_kind for item in transport._outbound] == [int(Kind.CMD)]
+
+        assert transport.send(_host_command(Kind.ARM, 3))
+        assert transport.send(_host_command(Kind.SET_SOURCE, 4))
+        assert [item.drive_kind for item in transport._outbound] == [
+            int(Kind.CMD), int(Kind.ARM), int(Kind.SET_SOURCE),
+        ]
+
+        assert transport.send(_host_command(Kind.STOP, 5))
+        assert [item.drive_kind for item in transport._outbound] == [int(Kind.STOP)]
+    finally:
+        transport.close()
+
+
+def test_stop_preserves_partially_written_ipc_frame_then_clears_queued_motion():
+    connection = ControlledWriteSocket(send_limit=2)
+    transport = _ready_usb_transport(connection)
+    try:
+        assert transport.send(_host_command(Kind.CMD, 1))
+        assert transport._outbound[0].offset == 2
+
+        connection.blocked = True
+        assert transport.send(_host_command(Kind.ARM, 2))
+        assert transport.send(_host_command(Kind.SET_SOURCE, 3))
+        assert transport.send(_host_command(Kind.STOP, 4))
+        assert [item.drive_kind for item in transport._outbound] == [
+            int(Kind.CMD), int(Kind.STOP),
+        ]
+        assert transport._outbound[0].offset == 2
+
+        connection.blocked = False
+        connection.send_limit = 4096
+        transport._flush()
+        envelopes = IpcDecoder().feed(bytes(connection.sent))
+        records = StreamDecoder(USB_KEY).feed(
+            b"".join(message.payload for message in envelopes
+                     if message.kind == IPC_HOST_RECORD)
+        )
+        packets = [decode(SECRET, record.payload) for record in records]
+        assert [packet.kind for packet in packets] == [Kind.CMD, Kind.STOP]
+        assert [packet.seq for packet in packets] == [1, 4]
+    finally:
+        transport.close()
 
 
 def test_hardware_schema_rejects_short_unknown_and_nonfinite_payloads():

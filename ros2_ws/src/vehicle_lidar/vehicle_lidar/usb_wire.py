@@ -26,6 +26,8 @@ SCAN_METRICS = Struct("<BI7HI")
 SCAN_PAYLOAD_SIZE = SCAN_METRICS.size + 720 * 2
 _U32_MASK = 0xFFFFFFFF
 _SEQUENCE_HALF_RANGE = 0x80000000
+HOST_FLAG_OBSERVE_ONLY = 1 << 0
+KNOWN_FLAGS = HOST_FLAG_OBSERVE_ONLY
 
 
 class Channel(IntEnum):
@@ -84,11 +86,16 @@ class Record:
     seq: int
     payload: bytes
     authenticated: bool = True
+    flags: int = 0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "channel", Channel(self.channel))
         if not isinstance(self.payload, bytes):
             raise TypeError("payload must be bytes")
+        if type(self.flags) is not int or not 0 <= self.flags <= 0xFF:
+            raise ValueError("record flags must be a uint8")
+        if self.flags & ~KNOWN_FLAGS:
+            raise ValueError("record contains unknown flags")
         if self.authenticated:
             if not 0 < self.epoch <= _U32_MASK:
                 raise ValueError("authenticated epoch must be a nonzero uint32")
@@ -97,6 +104,7 @@ class Record:
             or self.epoch != 0
             or self.seq != 0
             or len(self.payload) != 32
+            or self.flags != 0
         ):
             raise ValueError("only the fixed BOOT_CAPS discovery record may be unsigned")
         elif not _valid_discovery_payload(self.payload):
@@ -219,7 +227,7 @@ def encode_record(record: Record, key: bytes) -> bytes:
         MAGIC,
         VERSION,
         int(record.channel),
-        0,
+        record.flags,
         0,
         record.epoch,
         record.seq,
@@ -372,7 +380,8 @@ class StreamDecoder:
         if len(raw) < HEADER_SIZE + TAG_SIZE or len(raw) > MAX_RAW_RECORD:
             return None
         magic, version, channel_value, flags, reserved, epoch, seq, length = HEADER.unpack_from(raw)
-        if magic != MAGIC or version != VERSION or flags != 0 or reserved != 0:
+        if (magic != MAGIC or version != VERSION or flags & ~KNOWN_FLAGS
+                or reserved != 0):
             return None
         if length > MAX_PAYLOAD or len(raw) != HEADER_SIZE + length + TAG_SIZE:
             return None
@@ -386,13 +395,15 @@ class StreamDecoder:
             channel == Channel.BOOT_CAPS
             and epoch == 0
             and seq == 0
+            and flags == 0
             and length == 32
             and tag == bytes(TAG_SIZE)
         )
         if is_discovery:
             try:
                 return Record(
-                    channel, epoch, seq, raw[HEADER_SIZE:-TAG_SIZE], authenticated=False,
+                    channel, epoch, seq, raw[HEADER_SIZE:-TAG_SIZE],
+                    authenticated=False, flags=flags,
                 )
             except (TypeError, ValueError):
                 return None
@@ -406,7 +417,10 @@ class StreamDecoder:
             return None
         if not self._has_sequence and seq == 0:
             return None
-        record = Record(channel, epoch, seq, raw[HEADER_SIZE:-TAG_SIZE], authenticated=True)
+        record = Record(
+            channel, epoch, seq, raw[HEADER_SIZE:-TAG_SIZE],
+            authenticated=True, flags=flags,
+        )
         self._expected_epoch = epoch
         self._last_seq = seq
         self._has_sequence = True

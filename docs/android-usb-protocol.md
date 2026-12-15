@@ -13,7 +13,7 @@ The encoded record is `COBS(raw_record) || 0x00`. COBS reserves zero as the deli
 | 0 | 4 | Magic `ORCU` | Exact bytes. |
 | 4 | 1 | Version | `1`. |
 | 5 | 1 | Channel | 1–7 below. |
-| 6 | 1 | Flags | Must be zero in v1. |
+| 6 | 1 | Flags | Authenticated host records may set bit 0 `OBSERVE_ONLY`; every other bit is zero. Device records and unsigned discovery keep flags zero. |
 | 7 | 1 | Reserved | Must be zero. |
 | 8 | 4 | Epoch | Nonzero device-issued connection generation, shared in both directions. |
 | 12 | 4 | Sequence | Monotonic per sender across all channels. |
@@ -21,7 +21,7 @@ The encoded record is `COBS(raw_record) || 0x00`. COBS reserves zero as the deli
 | 18 | 0–512 | Payload | Channel payload. |
 | 18 + length | 32 | HMAC-SHA256 | Over header and payload, using the locally provisioned key. |
 
-The existing ORCD v4 secret must be at least 32 ASCII bytes and stays out of source control, fixtures, logs and public firmware artifacts. The outer transport key is `lowercase_hex(HMAC-SHA256(drive_secret, "ORC-USB-TRANSPORT-v1"))`; the inner DRIVE datagram continues to use the original secret. Python `derive_usb_key` and firmware `derive_usb_key` use the same domain separation. HMAC authenticates but does not encrypt sensor data.
+The existing ORCD v4 secret must be at least 32 ASCII bytes and stays out of source control, fixtures, logs and public firmware artifacts. The outer transport key is `lowercase_hex(HMAC-SHA256(drive_secret, "ORC-USB-TRANSPORT-v1"))`; the inner DRIVE datagram continues to use the original secret. Python `derive_usb_key` and firmware `derive_usb_key` use the same domain separation. HMAC authenticates but does not encrypt sensor data. `OBSERVE_ONLY` is a host-to-device authority flag authenticated by that HMAC: it is selected on the first valid inner HELLO and must remain unchanged on every host record for the transport epoch. Firmware treats a changed value as a session fault, revokes Drive Link, and accepts no new authority until the USB transport is physically reconnected. The device never sets the host flag. A legacy firmware decoder that requires zero flags drops an observe-only record, so mixed revisions fail closed.
 
 Maximum raw record size is 562 bytes; maximum encoded frame including delimiter is 566 bytes. The stream decoder stores at most one encoded frame. If the bound is exceeded, it discards through the next delimiter and resumes. It never allocates based on an untrusted length. A truncated tag, extra bytes, unknown channel, bad header, bad MAC, stale epoch or replayed sequence produces no record.
 
@@ -44,7 +44,7 @@ LiDAR reason codes are stable: `0 none`, `1 boot_stop`, `2 owner_busy`, `3 inval
 ## Session and queue contract
 
 1. Firmware creates a nonzero random connection epoch and fresh boot ID, then emits signed CAPS while disarmed. If the drive key is absent, it emits only the fixed unsigned CAPS described above.
-2. Host verifies the HMAC, ORC K2 board code, protocol and required capabilities. It binds the CAPS epoch, then sends ORCD v4 HELLO inside DRIVE using that epoch. Firmware reuses the current challenge/JOIN/Welcome session and RemoteLease; this handshake never arms the robot.
+2. Host verifies the HMAC, ORC K2 board code, protocol and required capabilities. It binds the CAPS epoch, then sends ORCD v4 HELLO inside DRIVE using that epoch. Its authenticated outer flag selects observe-only for the whole transport session. Firmware reuses the current challenge/JOIN/Welcome session and RemoteLease; this handshake never arms the robot.
 3. Only a later explicit operator Start may enter the existing ARM/Auto/one-goal flow. Reconnect creates a new session in DISARMED; no goal, source, lease, LiDAR start or command is restored automatically.
 4. The control task keeps the existing latest-command mailbox. STATE, HARDWARE and LIDAR_STATUS are latest-value slots; missed periodic samples are dropped, not sent in a catch-up burst. Only one LiDAR request is outstanding. SCAN has at most one active assembly and one pending fragment; if it cannot keep up, discard the incomplete scan and report the sequence gap. DRIVE/STOP/LiDAR control traffic outranks SCAN. There is no unbounded queue or text output after the binary session starts.
 

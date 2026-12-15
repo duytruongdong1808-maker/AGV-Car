@@ -14,6 +14,8 @@ constexpr size_t kTagSize = 32;
 constexpr size_t kMaxPayload = 512;
 constexpr size_t kMaxRawRecord = kHeaderSize + kMaxPayload + kTagSize;
 constexpr size_t kMaxEncodedFrame = kMaxRawRecord + kMaxRawRecord / 254 + 2;
+constexpr uint8_t kHostFlagObserveOnly = 1u << 0;
+constexpr uint8_t kKnownFlags = kHostFlagObserveOnly;
 
 enum class Channel : uint8_t {
     BootCaps = 1,
@@ -30,6 +32,7 @@ struct Record {
     uint32_t epoch = 0;
     uint32_t seq = 0;
     uint16_t length = 0;
+    uint8_t flags = 0;
     uint8_t payload[kMaxPayload]{};
     bool authenticated = true;
 };
@@ -145,7 +148,8 @@ inline size_t encode_record(const Record& record, const drive_link::HmacSha256& 
                             uint8_t* output, size_t capacity) {
     const uint8_t channel = static_cast<uint8_t>(record.channel);
     if (!record.authenticated || !output || !valid_channel(channel) ||
-        record.length > kMaxPayload || !record.epoch)
+        record.length > kMaxPayload || !record.epoch ||
+        (record.flags & ~kKnownFlags))
         return 0;
     const size_t body_size = kHeaderSize + record.length;
     const size_t raw_size = body_size + kTagSize;
@@ -156,7 +160,7 @@ inline size_t encode_record(const Record& record, const drive_link::HmacSha256& 
     std::memcpy(raw, "ORCU", 4);
     raw[4] = kVersion;
     raw[5] = channel;
-    raw[6] = 0;
+    raw[6] = record.flags;
     raw[7] = 0;
     write_u32(raw + 8, record.epoch);
     write_u32(raw + 12, record.seq);
@@ -172,7 +176,8 @@ inline size_t encode_record(const Record& record, const drive_link::HmacSha256& 
 inline size_t encode_discovery_record(const Record& record, uint8_t* output,
                                      size_t capacity) {
     if (record.authenticated || record.channel != Channel::BootCaps || record.epoch ||
-        record.seq || !valid_discovery_payload(record.payload, record.length) || !output)
+        record.seq || record.flags ||
+        !valid_discovery_payload(record.payload, record.length) || !output)
         return 0;
     const size_t body_size = kHeaderSize + record.length;
     const size_t raw_size = body_size + kTagSize;
@@ -268,7 +273,7 @@ private:
             raw_size < kHeaderSize + kTagSize || raw_size > kMaxRawRecord)
             return false;
         if (std::memcmp(raw, "ORCU", 4) != 0 || raw[4] != kVersion ||
-            !valid_channel(raw[5]) || raw[6] != 0 || raw[7] != 0)
+            !valid_channel(raw[5]) || (raw[6] & ~kKnownFlags) || raw[7] != 0)
             return false;
         const uint32_t epoch = read_u32(raw + 8);
         const uint32_t seq = read_u32(raw + 12);
@@ -287,11 +292,12 @@ private:
             return difference == 0;
         }();
         if (raw[5] == static_cast<uint8_t>(Channel::BootCaps) && !epoch && !seq &&
-            valid_discovery_payload(raw + kHeaderSize, length) && zero_tag) {
+            !raw[6] && valid_discovery_payload(raw + kHeaderSize, length) && zero_tag) {
             record.channel = Channel::BootCaps;
             record.epoch = 0;
             record.seq = 0;
             record.length = length;
+            record.flags = 0;
             record.authenticated = false;
             std::memcpy(record.payload, raw + kHeaderSize, length);
             return true;
@@ -307,6 +313,7 @@ private:
         record.epoch = epoch;
         record.seq = seq;
         record.length = length;
+        record.flags = raw[6];
         record.authenticated = true;
         if (length) std::memcpy(record.payload, raw + kHeaderSize, length);
         expected_epoch_ = epoch;

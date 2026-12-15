@@ -6,7 +6,9 @@ import stat
 import pytest
 
 from vehicle_lidar.usb_bridge import CdcPort, USB_TIMEOUT, parse_args
-from vehicle_lidar.usb_wire import Channel, Record, encode_record
+from vehicle_lidar.usb_wire import (
+    Channel, HOST_FLAG_OBSERVE_ONLY, Record, StreamDecoder, encode_record,
+)
 from vehicle_lidar.usb_relay import (
     IPC_DEVICE_RECORD,
     IPC_HOST_RECORD,
@@ -18,6 +20,7 @@ from vehicle_lidar.usb_relay import (
     RelayDisconnected,
     RelayProtocolError,
     UsbRelay,
+    channel_from_frame,
     encode_ipc,
 )
 
@@ -27,6 +30,18 @@ RELAY_TEST_KEY = b"relay-test-secret-not-for-a-robot-2026"
 def _host_record(sequence=1):
     return encode_record(
         Record(Channel.DRIVE, 1, sequence, b"test-record"),
+        RELAY_TEST_KEY,
+    )
+
+
+def _drive_record(sequence, drive_kind):
+    payload = bytearray(24)
+    payload[:4] = b"ORCD"
+    payload[4] = 4
+    payload[5] = drive_kind
+    return encode_record(
+        Record(Channel.DRIVE, 1, sequence, bytes(payload),
+               flags=HOST_FLAG_OBSERVE_ONLY),
         RELAY_TEST_KEY,
     )
 
@@ -129,6 +144,61 @@ def test_short_write_never_restarts_frame():
     assert len(port.reads) <= 100
     relay.close()
     peer.close()
+
+
+def test_relay_accepts_authenticated_observe_only_header_flag():
+    frame = _drive_record(1, 1)
+    assert channel_from_frame(frame) is None  # Device-to-host records cannot carry it.
+    assert channel_from_frame(frame, allow_observe_only=True) == int(Channel.DRIVE)
+
+
+def test_stop_discards_queued_drive_motion_and_finishes_partial_frame():
+    client, peer = socket.socketpair()
+    clock = FakeClock()
+    port = FakePort(max_write=2)
+    relay = UsbRelay(client, port, monotonic=clock.monotonic,
+                     monotonic_ns=clock.monotonic_ns)
+    first = _drive_record(1, 3)  # CMD: already partially written.
+    pending_cmd = _drive_record(2, 3)
+    pending_arm = _drive_record(3, 4)
+    pending_source = _drive_record(4, 9)
+    stop = _drive_record(5, 5)
+    try:
+        peer.sendall(
+            encode_ipc(IPC_OBSERVER_HEARTBEAT)
+            + encode_ipc(IPC_HOST_RECORD, first)
+        )
+        relay.step(read_timeout_ms=0)
+        assert relay.current_usb_frame == first
+        assert relay.current_usb_offset == 2
+
+        peer.sendall(
+            encode_ipc(IPC_OBSERVER_HEARTBEAT)
+            + encode_ipc(IPC_HOST_RECORD, pending_cmd)
+            + encode_ipc(IPC_HOST_RECORD, pending_arm)
+            + encode_ipc(IPC_HOST_RECORD, pending_source)
+        )
+        relay.step(read_timeout_ms=0)
+        assert len(relay.host_queue) == 3
+
+        peer.sendall(encode_ipc(IPC_HOST_RECORD, stop))
+        relay.step(read_timeout_ms=0)
+        assert relay.current_usb_frame == first
+        assert relay.current_usb_offset > 2
+        assert len(relay.host_queue) == 1
+        assert relay.host_queue[0].frame == stop
+
+        port.max_write = len(stop)
+        for _ in range(10):
+            relay.step(read_timeout_ms=0)
+            if relay.current_usb_frame is None and not relay.host_queue:
+                break
+        decoded = StreamDecoder(RELAY_TEST_KEY).feed(bytes(port.written))
+        assert [record.seq for record in decoded] == [1, 5]
+        assert [record.payload[5] for record in decoded] == [3, 5]
+    finally:
+        relay.close()
+        peer.close()
 
 
 def test_delayed_partial_write_is_closed_instead_of_replayed():

@@ -55,7 +55,8 @@ public:
 
     template <typename Lock>
     Received receive(const uint8_t* data, size_t size, Peer source, uint64_t now_ms,
-                     Datagram& reply, RemoteMailbox<Lock>& channel) {
+                     Datagram& reply, RemoteMailbox<Lock>& channel,
+                     bool observe_only = false) {
         const PacketStatus status = authenticate(key_, data, size);
         if (status == PacketStatus::BadTag) {
             if (counters_.bad_tag != UINT16_MAX) ++counters_.bad_tag;
@@ -104,6 +105,11 @@ public:
                 if (counters_.replay != UINT16_MAX) ++counters_.replay;
                 return Received::Dropped;
             }
+            if (observe_only && id_ != 0) {
+                challenge_.pending = false;
+                if (counters_.replay != UINT16_MAX) ++counters_.replay;
+                return Received::Dropped;
+            }
             uint32_t next;
             do { next = random_(); } while (next == 0 || next == id_);
             disconnect();  // Also spends the challenge.
@@ -130,6 +136,12 @@ public:
         }
         if (seq <= rx_seq_) {
             if (counters_.replay != UINT16_MAX) ++counters_.replay;
+            return Received::Dropped;
+        }
+        if (observe_only && type != Type::Stop) {
+            rx_seq_ = seq;
+            latest_ = {};
+            channel.stop();
             return Received::Dropped;
         }
         Command command{type, id_, seq, now_ms, {}};

@@ -58,6 +58,22 @@ def make_bridge(monkeypatch, transport="udp"):
     return DriveBridge()
 
 
+def test_usb_bridge_defaults_to_observe_only_and_closes_unproved_velocity(ros_context, monkeypatch):
+    from geometry_msgs.msg import Twist
+
+    bridge = make_bridge(monkeypatch, "usb_only")
+    sent = []
+    bridge._link.set_command = lambda *values: sent.append(values)
+    command = Twist()
+    command.linear.x = 0.2
+
+    assert bridge._observe_only is True
+    assert bridge._usb_guard.observe_only is True
+    bridge._on_command(command)
+    assert sent == [(0.0, 0.0, 0.0)]
+    bridge.destroy_node()
+
+
 def spin_for(executor, seconds=0.35):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:

@@ -36,10 +36,18 @@ from vehicle_lidar.usb_relay import (
 from vehicle_lidar.usb_wire import (
     BOOT_CAPS,
     Channel,
+    HOST_FLAG_OBSERVE_ONLY,
     Record,
     StreamDecoder,
     derive_usb_key,
     encode_record,
+)
+from vehicle_robot_link.drive_link import (
+    HEADER as DRIVE_LINK_HEADER,
+    PAYLOAD_SIZES as DRIVE_LINK_PAYLOAD_SIZES,
+    TAG_SIZE as DRIVE_LINK_TAG_SIZE,
+    VERSION as DRIVE_LINK_VERSION,
+    Kind,
 )
 
 
@@ -99,6 +107,29 @@ class _Outbound:
     data: bytes
     offset: int = 0
     heartbeat: bool = False
+    drive_kind: Kind | None = None
+
+
+_STOP_SUPERSEDED_KINDS = frozenset((Kind.CMD, Kind.ARM, Kind.SET_SOURCE))
+
+
+def _drive_kind_from_packet(packet: bytes) -> Kind | None:
+    """Read a structurally valid packet type for queue coalescing only."""
+    if len(packet) < DRIVE_LINK_HEADER.size + DRIVE_LINK_TAG_SIZE:
+        return None
+    magic, version, kind_value, reserved, _session, _sequence, size, tail = (
+        DRIVE_LINK_HEADER.unpack_from(packet)
+    )
+    if magic != b"ORCD" or version != DRIVE_LINK_VERSION or reserved or tail:
+        return None
+    try:
+        kind = Kind(kind_value)
+    except ValueError:
+        return None
+    if (size != DRIVE_LINK_PAYLOAD_SIZES[kind]
+            or len(packet) != DRIVE_LINK_HEADER.size + size + DRIVE_LINK_TAG_SIZE):
+        return None
+    return kind
 
 
 class UsbIpcTransport:
@@ -115,8 +146,10 @@ class UsbIpcTransport:
         *,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
         connection: socket.socket | None = None,
+        observe_only: bool = True,
     ) -> None:
         self._clock_ns = monotonic_ns
+        self._observe_only = bool(observe_only)
         self._usb_key = derive_usb_key(secret)
         self._decoder = StreamDecoder(self._usb_key)
         self._ipc = IpcDecoder()
@@ -183,14 +216,30 @@ class UsbIpcTransport:
         self._events.clear()
         self._outbound.clear()
 
-    def _queue(self, data: bytes, *, heartbeat: bool = False) -> bool:
+    def _queue(
+        self, data: bytes, *, heartbeat: bool = False,
+        drive_kind: Kind | None = None,
+    ) -> bool:
+        if drive_kind == Kind.CMD:
+            self._drop_unstarted_drive_kinds(frozenset((Kind.CMD,)))
+        elif drive_kind == Kind.STOP:
+            self._drop_unstarted_drive_kinds(_STOP_SUPERSEDED_KINDS)
         if len(self._outbound) >= HOST_QUEUE_FRAMES:
             if heartbeat:
                 return False
             self._fail("bounded host queue is full")
             raise UsbTransportError(self._disconnect_reason or "host queue is full")
-        self._outbound.append(_Outbound(data, heartbeat=heartbeat))
+        self._outbound.append(
+            _Outbound(data, heartbeat=heartbeat, drive_kind=drive_kind)
+        )
         return True
+
+    def _drop_unstarted_drive_kinds(self, kinds: frozenset[Kind]) -> None:
+        """Remove superseded IPC envelopes without truncating a partial frame."""
+        self._outbound = deque(
+            item for item in self._outbound
+            if item.offset > 0 or item.drive_kind not in kinds
+        )
 
     def _flush(self) -> None:
         if self._sock is None:
@@ -238,10 +287,13 @@ class UsbIpcTransport:
         if self._host_seq >= 0xFFFFFFFF:
             self._fail("outer USB sequence exhausted; reconnect requires an operator")
             raise UsbTransportError(self._disconnect_reason or "outer sequence exhausted")
-        record = Record(Channel.DRIVE, self._caps.epoch, self._host_seq, packet)
+        record = Record(
+            Channel.DRIVE, self._caps.epoch, self._host_seq, packet,
+            flags=HOST_FLAG_OBSERVE_ONLY if self._observe_only else 0,
+        )
         frame = encode_record(record, self._usb_key)
         envelope = encode_ipc(IPC_HOST_RECORD, frame)
-        self._queue(envelope)
+        self._queue(envelope, drive_kind=_drive_kind_from_packet(packet))
         self._host_seq += 1
         self._flush()
         return not self.disconnected
@@ -308,6 +360,11 @@ class UsbIpcTransport:
         self._flush()
 
     def _accept_record(self, record: Record, received_ns: int) -> None:
+        # The authority bit is host-to-device metadata only. Device records
+        # must never echo it or claim a host mode of their own.
+        if record.flags != 0:
+            self._fail("device record contains host-only authority flags")
+            raise UsbTransportError(self._disconnect_reason or "device flags invalid")
         if record.channel == Channel.BOOT_CAPS:
             if not record.authenticated or self._caps is not None:
                 self._fail("BOOT_CAPS must be authenticated and appear once per connection")

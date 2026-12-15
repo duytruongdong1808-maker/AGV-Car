@@ -190,6 +190,9 @@ public:
         have_authenticated_rx_.store(false, std::memory_order_release);
         next_state_ms_ = 0;
         sync_pending_ = false;
+        host_mode_latched_ = false;
+        host_mode_flags_ = 0;
+        host_mode_fault_ = false;
     }
 
 private:
@@ -234,6 +237,9 @@ private:
         outer_tx_seq_ = 1;
         link_up_ = true;
         link_up_observed_.store(true, std::memory_order_release);
+        host_mode_latched_ = false;
+        host_mode_flags_ = 0;
+        host_mode_fault_ = false;
         session_.disconnect();
         drive_session_observed_.store(0, std::memory_order_release);
         channel_.stop();
@@ -306,6 +312,19 @@ private:
     void receive_record(const Record& record, uint32_t now_ms) {
         if (!record.authenticated || !key_available_ || record.epoch != epoch_)
             return;
+        if (host_mode_fault_) return;
+        if (!host_mode_latched_) {
+            // A new transport epoch needs an authenticated Drive Link HELLO
+            // before any host command channel can establish authority mode.
+            if (record.channel != Channel::Drive) return;
+        } else if (record.flags != host_mode_flags_) {
+            // Observe-only is fixed by the authenticated HELLO for this USB
+            // epoch. A mode change revokes the Drive Link session until the
+            // physical transport is reconnected.
+            host_mode_fault_ = true;
+            revoke_session();
+            return;
+        }
         last_authenticated_rx_ms_.store(now_ms, std::memory_order_relaxed);
         have_authenticated_rx_.store(true, std::memory_order_release);
         if (record.channel != Channel::Drive) {
@@ -318,7 +337,13 @@ private:
         std::memcpy(packet.bytes, record.payload, record.length);
         drive_link::Datagram reply;
         const auto received = session_.receive(packet.bytes, packet.size, kLocalPeer,
-                                                now_ms, reply, channel_);
+                                                now_ms, reply, channel_,
+                                                host_mode_latched_ &&
+                                                    (host_mode_flags_ & kHostFlagObserveOnly));
+        if (!host_mode_latched_ && received == drive_link::Received::Challenge) {
+            host_mode_latched_ = true;
+            host_mode_flags_ = record.flags;
+        }
         drive_session_observed_.store(session_.id(), std::memory_order_release);
         if (received == drive_link::Received::Challenge) {
             queue_drive(reply);
@@ -365,6 +390,9 @@ private:
     bool key_available_ = false;
     bool link_up_ = false;
     bool sync_pending_ = false;
+    bool host_mode_latched_ = false;
+    uint8_t host_mode_flags_ = 0;
+    bool host_mode_fault_ = false;
     std::atomic<bool> have_authenticated_rx_{false};
 };
 

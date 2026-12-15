@@ -37,6 +37,7 @@ from .odometry_covariance import planar_covariance
 from .navigation_readiness import DRIVE_MAX_AGE_SECONDS, ODOMETRY_MAX_AGE_SECONDS
 from .session import DriveSession, PERIOD
 from .usb_transport import UsbIpcTransport, UsbTransportError
+from .usb_guard import UsbDriveGuard, UsbGuardState, valid_motion_readiness
 
 
 POSE_COVARIANCE = planar_covariance([0.05, 0.05, 0.1])
@@ -52,6 +53,10 @@ class DriveBridge(Node):
         transport_mode = str(self.declare_parameter('transport', 'udp').value)
         if transport_mode not in {'udp', 'usb_only'}:
             raise ValueError("transport must be 'udp' or 'usb_only'")
+        self._observe_only = (
+            bool(self.declare_parameter('observe_only', True).value)
+            if transport_mode == 'usb_only' else False
+        )
         host = self.declare_parameter('robot_host', 'orc-k2.local').value
         path = self.declare_parameter('secret_file', DEFAULT_SECRET_FILE).value
         try:
@@ -66,7 +71,9 @@ class DriveBridge(Node):
                 'usb_socket_path', '/tmp/agv/full-usb.sock',
             ).value)
             try:
-                self._usb_transport = UsbIpcTransport(secret, socket_path)
+                self._usb_transport = UsbIpcTransport(
+                    secret, socket_path, observe_only=self._observe_only,
+                )
             except UsbTransportError as exc:
                 self._usb_error = str(exc)
                 self.get_logger().error(f'Full USB drive link disabled: {exc}')
@@ -75,6 +82,7 @@ class DriveBridge(Node):
         if self._usb_transport is not None:
             self._link = DriveSession(
                 session_secret, (host, PORT), transport=self._usb_transport,
+                observe_only=self._observe_only, require_auto_for_motion=True,
             )
         else:
             # Preserve the established constructor/API in Wi-Fi and disabled
@@ -82,6 +90,11 @@ class DriveBridge(Node):
             # unless the authenticated local USB transport was opened above.
             self._link = DriveSession(session_secret, (host, PORT))
         self._transport_mode = transport_mode
+        self._usb_guard = (
+            UsbDriveGuard(observe_only=self._observe_only)
+            if transport_mode == 'usb_only' else None
+        )
+        self._usb_motion_readiness = None
         self._last_odom_times: tuple[int, int] | None = None
         self._last_odom_key: tuple[int, int] | None = None
         publish_odom = self.declare_parameter('publish_odometry', True).value
@@ -138,6 +151,10 @@ class DriveBridge(Node):
             self._usb_hardware = self.create_publisher(String, '/robot/hardware_status', 1)
             self._usb_diagnostics = self.create_publisher(String, '/robot/usb_diagnostics', 1)
             self._usb_scan_reassembler = ScanReassembler()
+            self.create_subscription(
+                String, '/robot/navigation/lifecycle_readiness',
+                self._on_navigation_readiness, 1,
+            )
         self._stop_until = 0.0
         if self.declare_parameter('single_goal', False).value:
             self.create_subscription(Twist, '/cmd_vel_navigation', self._on_command, 1)
@@ -164,21 +181,63 @@ class DriveBridge(Node):
     def _on_gateway_stop(self, _: Twist) -> None:
         # Preserve the mux's 0.5 s stop priority without accepting dashboard motion.
         self._stop_until = time.monotonic() + 0.5
+        if self._usb_guard is not None:
+            self._usb_guard.request_stop(now=time.monotonic())
         self._link.set_command(0.0, 0.0, 0.0)
+        if self._usb_guard is not None:
+            self._link.disarm()
 
     def _on_command(self, message: Twist) -> None:
         if time.monotonic() >= self._stop_until:
-            self._link.set_command(message.linear.x, message.linear.y, message.angular.z)
+            command = (message.linear.x, message.linear.y, message.angular.z)
+            if self._usb_guard is not None:
+                now = time.monotonic()
+                previous_guard_state = self._usb_guard.state
+                status = self._refresh_usb_guard(now)
+                motion_ready = valid_motion_readiness(
+                    self._usb_motion_readiness, now=now,
+                )
+                if not self._usb_guard.allow_velocity(
+                    command, status, now=now, navigation_ready=motion_ready,
+                ):
+                    self._link.set_command(0.0, 0.0, 0.0)
+                    if any(value != 0.0 for value in command):
+                        transitioned = self._usb_guard.request_stop(now=now)
+                        was_authorized = previous_guard_state in (
+                            UsbGuardState.ARM_PENDING, UsbGuardState.ARMED,
+                            UsbGuardState.ACTIVE,
+                        )
+                        if ((transitioned or was_authorized)
+                                and not self._link.stop_burst_pending):
+                            self._link.disarm()
+                    return
+            self._link.set_command(*command)
 
     def _on_auto(self, message: Bool) -> None:
+        if self._usb_guard is not None:
+            now = time.monotonic()
+            self._refresh_usb_guard(now)
+            if not self._usb_guard.request_auto(message.data, now=now):
+                self._link.set_auto(False)
+                return
         self._link.set_auto(message.data)
 
     def _arm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
-        response.success = self._link.arm()
+        if self._usb_guard is not None:
+            now = time.monotonic()
+            self._refresh_usb_guard(now)
+            allowed = self._usb_guard.request_arm(now=now)
+            response.success = allowed and self._link.arm()
+            if allowed and not response.success:
+                self._usb_guard.request_stop(now=now)
+        else:
+            response.success = self._link.arm()
         response.message = 'Arm requested' if response.success else 'Drive is not ready to arm'
         return response
 
     def _disarm(self, request: Trigger.Request, response: Trigger.Response) -> Trigger.Response:
+        if self._usb_guard is not None:
+            self._usb_guard.request_stop(now=time.monotonic())
         response.success = self._link.disarm()
         response.message = 'Stop requested' if response.success else 'Could not send drive STOP'
         return response
@@ -195,6 +254,14 @@ class DriveBridge(Node):
     def _set_control_source(
         self, request: SetBool.Request, response: SetBool.Response,
     ) -> SetBool.Response:
+        if self._usb_guard is not None:
+            now = time.monotonic()
+            self._refresh_usb_guard(now)
+            source = 'ps4' if request.data else 'rviz'
+            if not self._usb_guard.request_source(source, now=now):
+                response.success = False
+                response.message = 'Source change requires a fresh disarmed USB drive link'
+                return response
         if self._link.stop_burst_pending:
             # Only this explicit pre-send refusal may be retried by the gateway.
             response.success = False
@@ -211,10 +278,33 @@ class DriveBridge(Node):
     def _poll_feedback(self) -> None:
         sample = self._link.poll_feedback()
         self._dispatch_link_outputs(sample)
+        self._refresh_usb_guard(time.monotonic())
 
     def _tick(self) -> None:
         sample = self._link.tick()
         self._dispatch_link_outputs(sample)
+        self._refresh_usb_guard(time.monotonic())
+
+    def _refresh_usb_guard(self, now: float) -> dict:
+        status = self._link.status()
+        if self._usb_guard is None:
+            return status
+        transport = self._link.transport
+        self._usb_guard.update(
+            bool(transport and transport.connected),
+            bool(transport and transport.ready),
+            status,
+            now=now,
+        )
+        return status
+
+    def _on_navigation_readiness(self, message: String) -> None:
+        try:
+            sample = json.loads(message.data)
+        except (TypeError, ValueError, RecursionError):
+            self._usb_motion_readiness = None
+            return
+        self._usb_motion_readiness = sample if isinstance(sample, dict) else None
 
     def _dispatch_link_outputs(self, sample: State | None) -> None:
         """Publish each accepted STATE once and drain other USB channels in one place."""
