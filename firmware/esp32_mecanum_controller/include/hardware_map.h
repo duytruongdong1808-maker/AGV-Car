@@ -22,8 +22,6 @@ constexpr float kFrontRightPwmRisePerSecond = 1.0f;
 constexpr float kRearLeftPwmRisePerSecond = 1.0f;
 constexpr float kRearRightPwmRisePerSecond = 1.0f;
 constexpr uint32_t kWheelVelocityStallTimeoutUs = 1500000;  // time before stall fault (microseconds)
-// Configured startup cap, not a measured deadband. Tune only after bench tests.
-constexpr float kWheelVelocityStartupDutyCap = 0.35f;  // startup ceiling (duty fraction)
 
 // Optional static PWM compensation and gyro yaw-rate feedback.
 // Wheel order: front-left, front-right, rear-left, rear-right.

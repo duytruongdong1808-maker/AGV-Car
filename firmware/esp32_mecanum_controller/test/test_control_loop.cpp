@@ -316,54 +316,52 @@ TEST_F(ControlLoopTest, RearDutyNeverOpposesWheelSetpointAndSmallRequestsAreCont
     EXPECT_GE(motors_.get_commanded_duty(3), 0.0f);
 }
 
-TEST_F(ControlLoopTest, StartupDutyCapBoundsHighFeedforwardUntilWheelMotion) {
+TEST_F(ControlLoopTest, StraightStartupSharesBaseDutyBeforeRearFeedback) {
     WheelVelocityLoopConfig config;
     config.enabled = true;
     config.kp = 0.8f;
     config.ki = 0.5f;
-    config.max_duty_slew_per_second = 0.5f;
+    config.max_duty_rise_per_second = {{1.0f, 1.0f, 1.0f, 1.0f}};
     config.stall_timeout_us = 1500000;
-    config.startup_duty_cap = 0.30f;
-    loop_.set_wheel_velocity_loop(config);
-    loop_.on_command({0.30f, 0, 0}, 1000);
-
-    for (uint32_t t = 1000; t <= 801000; t += 20000) {
-        loop_.on_command({0.30f, 0, 0}, t);
-        loop_.set_measured_rear_wheel_speeds(0, 0, true);
-        ASSERT_EQ(loop_.update(t), StopReason::kNone);
-        EXPECT_LE(std::fabs(motors_.get_commanded_duty(2)), 0.30f);
-        EXPECT_LE(std::fabs(motors_.get_commanded_duty(3)), 0.30f);
-    }
-    EXPECT_NEAR(motors_.get_commanded_duty(2), 0.30f, 0.02f);
-
-    loop_.set_measured_rear_wheel_speeds(0.30f, 0.30f, true);
-    loop_.on_command({0.30f, 0, 0}, 821000);
-    ASSERT_EQ(loop_.update(821000), StopReason::kNone);
-    EXPECT_GT(motors_.get_commanded_duty(2), 0.30f);
-    EXPECT_GT(motors_.get_commanded_duty(3), 0.30f);
-}
-
-TEST_F(ControlLoopTest, LowSpeedStartupRampsToCapThenLatchesAStall) {
-    WheelVelocityLoopConfig config;
-    config.enabled = true;
-    config.kp = 0.8f;
-    config.ki = 0.5f;
-    config.max_duty_slew_per_second = 0.5f;
-    config.stall_timeout_us = 1500000;
-    config.startup_duty_cap = 0.30f;
     loop_.set_wheel_velocity_loop(config);
     loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
 
-    float first_duty = 0.0f;
+    for (uint32_t t = 1000; t <= 601000; t += 20000) {
+        loop_.on_command({0.6f, 0.0f, 0.0f}, t);
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+        for (int wheel = 1; wheel < 4; ++wheel) {
+            EXPECT_NEAR(motors_.get_commanded_duty(wheel),
+                        motors_.get_commanded_duty(0), 1e-5f) << t;
+        }
+    }
+    EXPECT_NEAR(motors_.get_commanded_duty(0), 0.6f, 1e-5f);
+
+    loop_.set_measured_rear_wheel_speeds(0.2f, 0.6f, true);
+    loop_.on_command({0.6f, 0.0f, 0.0f}, 621000);
+    ASSERT_EQ(loop_.update(621000), StopReason::kNone);
+    EXPECT_GT(motors_.get_commanded_duty(2), motors_.get_commanded_duty(0));
+    EXPECT_NEAR(motors_.get_commanded_duty(3), motors_.get_commanded_duty(1), 1e-5f);
+}
+
+TEST_F(ControlLoopTest, LowSpeedStartupFollowsCommandThenLatchesAStall) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.ki = 0.5f;
+    config.max_duty_slew_per_second = 0.5f;
+    config.stall_timeout_us = 1500000;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+
     for (uint32_t t = 1000; t < 1501000; t += 20000) {
         loop_.on_command({0.02f, 0, 0}, t);
         ASSERT_EQ(loop_.update(t), StopReason::kNone);
-        const float duty = motors_.get_commanded_duty(2);
-        if (t == 1000) first_duty = duty;
-        EXPECT_LE(std::fabs(duty), 0.30f);
+        for (int wheel = 1; wheel < 4; ++wheel) {
+            EXPECT_NEAR(motors_.get_commanded_duty(wheel),
+                        motors_.get_commanded_duty(0), 1e-5f);
+        }
     }
-    EXPECT_GT(motors_.get_commanded_duty(2), first_duty);
-    EXPECT_NEAR(motors_.get_commanded_duty(2), 0.30f, 0.02f);
+    EXPECT_NEAR(motors_.get_commanded_duty(2), 0.02f, 1e-5f);
 
     loop_.on_command({0.02f, 0, 0}, 1501000);
     EXPECT_EQ(loop_.update(1501000), StopReason::kWheelStall);
