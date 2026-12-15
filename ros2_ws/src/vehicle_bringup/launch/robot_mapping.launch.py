@@ -37,6 +37,9 @@ def _mapping_actions(context):
     def value(name):
         return LaunchConfiguration(name).perform(context)
 
+    transport = value('transport')
+    if transport not in {'wifi', 'usb_only'}:
+        raise ValueError("transport must be 'wifi' or 'usb_only'")
     drive = IfCondition(LaunchConfiguration('drive')).evaluate(context)
     nav2 = IfCondition(LaunchConfiguration('nav2')).evaluate(context)
     mirror_scan = IfCondition(LaunchConfiguration('mirror_scan')).evaluate(context)
@@ -48,6 +51,16 @@ def _mapping_actions(context):
         raise ValueError('nav2:=true requires drive:=true')
     if drive and not IfCondition(LaunchConfiguration('gateway')).evaluate(context):
         raise ValueError('drive:=true requires the operator gateway')
+    if transport == 'usb_only':
+        if not drive or not nav2:
+            raise ValueError('transport:=usb_only requires drive:=true and nav2:=true')
+        if value('telemetry_url').strip():
+            raise ValueError('USB-only transport cannot use HTTP telemetry odometry')
+        socket_path = Path(value('usb_socket_path'))
+        if (not socket_path.is_absolute() or '..' in socket_path.parts
+                or socket_path.parent != Path('/tmp/agv')
+                or socket_path.suffix != '.sock'):
+            raise ValueError('usb_socket_path must be a .sock file directly under /tmp/agv')
 
     xyz, rpy = value('lidar_xyz').split(), value('lidar_rpy').split()
     if bool(xyz) != bool(rpy):
@@ -62,12 +75,13 @@ def _mapping_actions(context):
         if not valid_mount:
             raise ValueError('Provide measured lidar_xyz and lidar_rpy as three numbers each')
 
-    host = value('robot_host')
+    # Never construct a WiFi hostname, radar process or HTTP URL for the USB profile.
+    host = value('robot_host') if transport == 'wifi' else '127.0.0.1'
     localization = Path(get_package_share_directory('vehicle_localization'))
     gateway = Path(get_package_share_directory('vehicle_dashboard_gateway'))
     bringup = Path(get_package_share_directory('vehicle_bringup'))
     # Shared by the radar (control API) and the gateway (operator LiDAR service).
-    radar_token = secrets.token_urlsafe(24)
+    radar_token = secrets.token_urlsafe(24) if transport == 'wifi' else None
     lidar = Path(get_package_share_directory('vehicle_lidar'))
     robot_params = lidar / 'config' / 'robot' / 'robot_params_real.yaml'
     with robot_params.open(encoding='utf-8') as stream:
@@ -81,32 +95,38 @@ def _mapping_actions(context):
     box.update(lidar_x=float(xyz[0]), lidar_y=float(xyz[1]), lidar_yaw=float(rpy[2]))
     navigation = Path(get_package_share_directory('vehicle_navigation'))
     telemetry_url = value('telemetry_url').strip()
-    odom_parameters = {'telemetry_url': telemetry_url or f'http://{host}/status',
-                       'use_sim_time': False}
-    if drive:
-        odom_parameters['publish_odometry'] = bool(telemetry_url)
+    odom_parameters = None
+    if transport == 'wifi':
+        odom_parameters = {'telemetry_url': telemetry_url or f'http://{host}/status',
+                           'use_sim_time': False}
+        if drive:
+            odom_parameters['publish_odometry'] = bool(telemetry_url)
     rviz_config = (
         navigation / 'rviz' / 'navigation.rviz' if nav2
         else bringup / 'rviz' / 'robot_mapping.rviz'
     )
-    actions = [
-        ExecuteProcess(
-            cmd=[ExecutableInPackage(package='vehicle_lidar', executable='radar'),
-                 '--robot-host', host, '--robot-port', value('robot_port')], output='screen',
-            sigterm_timeout='12',
-            additional_env={'LIDAR_RADAR_TOKEN': radar_token},
-        ),
-        Node(package='vehicle_lidar', executable='scan_node', output='screen',
-             parameters=[{'host': '127.0.0.1', 'port': 8769,
-                          'frame_id': 'lidar_link', 'mirror_scan': mirror_scan,
-                          'mirror_scan_left_right': mirror_scan_left_right,
-                          'use_sim_time': False}],
-             remappings=[('/scan', '/scan_raw')]),
+    actions = []
+    if transport == 'wifi':
+        actions.extend([
+            ExecuteProcess(
+                cmd=[ExecutableInPackage(package='vehicle_lidar', executable='radar'),
+                     '--robot-host', host, '--robot-port', value('robot_port')], output='screen',
+                sigterm_timeout='12',
+                additional_env={'LIDAR_RADAR_TOKEN': radar_token},
+            ),
+            Node(package='vehicle_lidar', executable='scan_node', output='screen',
+                 parameters=[{'host': '127.0.0.1', 'port': 8769,
+                              'frame_id': 'lidar_link', 'mirror_scan': mirror_scan,
+                              'mirror_scan_left_right': mirror_scan_left_right,
+                              'use_sim_time': False}],
+                 remappings=[('/scan', '/scan_raw')]),
+            Node(package='vehicle_lidar', executable='odom_node', output='screen',
+                 parameters=[odom_parameters]),
+        ])
+    actions.extend([
         Node(package='vehicle_lidar', executable='footprint_filter', output='screen',
              parameters=[dict(box, use_sim_time=False, mirror_scan=mirror_scan,
                               mirror_scan_left_right=mirror_scan_left_right)]),
-        Node(package='vehicle_lidar', executable='odom_node', output='screen',
-             parameters=[odom_parameters]),
         Node(package='tf2_ros', executable='static_transform_publisher',
              name='measured_lidar_mount', output='screen',
              arguments=['--x', xyz[0], '--y', xyz[1], '--z', xyz[2],
@@ -120,15 +140,19 @@ def _mapping_actions(context):
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(gateway / 'launch' / 'dashboard_gateway.launch.py')),
             condition=IfCondition(LaunchConfiguration('gateway')),
-            launch_arguments={'use_sim_time': 'false', 'robot_mode': 'robot',
-                              'lidar_radar_url': 'http://127.0.0.1:8768/',
-                              'lidar_radar_token': radar_token}.items(),
+            launch_arguments=({
+                'use_sim_time': 'false', 'robot_mode': 'robot', 'transport': transport,
+                'lidar_radar_url': 'http://127.0.0.1:8768/',
+                'lidar_radar_token': radar_token,
+            } if transport == 'wifi' else {
+                'use_sim_time': 'false', 'robot_mode': 'robot', 'transport': transport,
+            }).items(),
         ),
         Node(package='rviz2', executable='rviz2',
              condition=IfCondition(LaunchConfiguration('rviz')),
              arguments=['-d', str(rviz_config)],
              parameters=[{'use_sim_time': False}]),
-    ]
+    ])
     if drive and not nav2:
         actions.append(Node(
             package='twist_mux', executable='twist_mux', name='twist_mux', output='screen',
@@ -136,11 +160,25 @@ def _mapping_actions(context):
             remappings=[('cmd_vel_out', '/cmd_vel')],
         ))
     if drive:
+        bridge_parameters = {
+            'secret_file': value('secret_file'),
+            'transport': 'udp' if transport == 'wifi' else 'usb_only',
+            'single_goal': nav2,
+            'publish_odometry': not telemetry_url,
+            'use_sim_time': False,
+        }
+        if transport == 'wifi':
+            bridge_parameters['robot_host'] = host
+        else:
+            bridge_parameters.update({
+                'usb_socket_path': str(socket_path),
+                'observe_only': IfCondition(LaunchConfiguration('observe_only')).evaluate(context),
+                'mirror_scan': mirror_scan,
+                'mirror_scan_left_right': mirror_scan_left_right,
+            })
         actions.extend([
             Node(package='vehicle_robot_link', executable='drive_bridge', output='screen',
-                 parameters=[{'robot_host': host, 'secret_file': value('secret_file'),
-                              'single_goal': nav2,
-                              'publish_odometry': not telemetry_url, 'use_sim_time': False}]),
+                 parameters=[bridge_parameters]),
             Node(package='vehicle_robot_link', executable='nav_supervisor', output='screen',
                  parameters=[{'use_sim_time': False, 'nav2': nav2}]),
         ])
@@ -184,6 +222,11 @@ def _mapping_actions(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('transport', default_value='wifi',
+                              description='wifi or isolated single-USB transport'),
+        DeclareLaunchArgument('usb_socket_path', default_value='/tmp/agv/full-usb.sock'),
+        DeclareLaunchArgument('observe_only', default_value='true',
+                              description='USB sessions remain observe-only until explicitly approved'),
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
         DeclareLaunchArgument('mirror_scan', default_value='false',

@@ -143,8 +143,11 @@ def test_real_ros_graph_cancels_late_backend_accept_after_collision(monkeypatch,
         spin_until(lambda: bool(executed and cancels and cancels[0].is_cancel_requested),
                    include_backend=True)
         prior_samples = len(observed)
-        velocity.publish(trial)
-        spin_until(lambda: len(observed) > prior_samples, include_backend=True)
+        trial_timer = driver.create_timer(0.02, lambda: velocity.publish(trial))
+        try:
+            spin_until(lambda: len(observed) > prior_samples, include_backend=True)
+        finally:
+            driver.destroy_timer(trial_timer)
         finish_backend.set_result(None)
         spin_until(result.done, include_backend=True)
         assert result.result().status == GoalStatus.STATUS_ABORTED

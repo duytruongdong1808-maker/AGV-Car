@@ -12,7 +12,9 @@ rclpy = pytest.importorskip("rclpy")
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import (
+    DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data,
+)
 from sensor_msgs.msg import LaserScan
 from tf2_msgs.msg import TFMessage
 
@@ -27,6 +29,7 @@ from vehicle_lidar.usb_wire import (
 from vehicle_robot_link.drive_bridge import DriveBridge
 from vehicle_robot_link.drive_link import State
 from vehicle_robot_link.usb_transport import ReceivedRecord
+from vehicle_operator_interfaces.msg import CollisionSample, GoalEpoch, GuardedVelocity
 from vehicle_operator_interfaces.srv import UsbLidarCommand
 
 
@@ -41,7 +44,7 @@ def ros_context():
         rclpy.shutdown()
 
 
-def make_bridge(monkeypatch, transport="udp"):
+def make_bridge(monkeypatch, transport="udp", single_goal=False):
     import vehicle_robot_link.drive_bridge as module
 
     monkeypatch.setattr(
@@ -49,12 +52,14 @@ def make_bridge(monkeypatch, transport="udp"):
         "read_secret",
         lambda _path: (_ for _ in ()).throw(FileNotFoundError("test has no drive key")),
     )
-    if transport != "udp":
+    if transport != "udp" or single_goal:
         declare = DriveBridge.declare_parameter
 
         def declare_override(self, name, value, *args, **kwargs):
             if name == "transport":
                 value = transport
+            elif name == "single_goal":
+                value = single_goal
             return declare(self, name, value, *args, **kwargs)
 
         monkeypatch.setattr(DriveBridge, "declare_parameter", declare_override)
@@ -201,6 +206,92 @@ def test_usb_diagnostics_age_continues_after_sensor_stream_stops(ros_context, mo
         assert status["hardware_age_s"] == pytest.approx(2.0)
     finally:
         bridge.destroy_node()
+
+
+def test_bridge_never_forwards_goal_a_velocity_after_goal_b_epoch(
+    ros_context, monkeypatch,
+):
+    bridge = make_bridge(monkeypatch, single_goal=True)
+    authority_faults = []
+    original_authority_fault = bridge._on_single_goal_fault
+
+    def capture_authority_fault(reason):
+        authority_faults.append(reason)
+        original_authority_fault(reason)
+
+    bridge._on_single_goal_fault = capture_authority_fault
+    sent = []
+    bridge._link.set_command = lambda *values: sent.append(values)
+    bridge._link.disarm = lambda: None
+    authority = Node('nav_supervisor')
+    monitor = Node('collision_monitor')
+    qos = QoSProfile(
+        depth=1, reliability=ReliabilityPolicy.RELIABLE,
+        durability=DurabilityPolicy.TRANSIENT_LOCAL,
+    )
+    epochs = authority.create_publisher(GoalEpoch, '/robot/nav2/goal_epoch', qos)
+    commands = monitor.create_publisher(
+        GuardedVelocity, '/robot/nav2/cmd_vel_navigation_verified', 10,
+    )
+    executor = SingleThreadedExecutor()
+    for node in (bridge, authority, monitor):
+        executor.add_node(node)
+
+    def spin_until(predicate):
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            executor.spin_once(timeout_sec=0.02)
+            if predicate():
+                return
+        pytest.fail('goal epoch bridge graph did not reach the expected state')
+
+    def send_epoch(goal_id, generation, active):
+        epochs.publish(GoalEpoch(goal_id=goal_id, generation=generation, active=active))
+        spin_until(lambda: (
+            bridge._goal_epoch_tracker.current is not None
+            and bridge._goal_epoch_tracker.current.goal_id == goal_id
+            and bridge._goal_epoch_tracker.current.generation == generation
+            and bridge._goal_epoch_tracker.current.active == active
+        ))
+
+    def send_command(goal_id, generation, sequence, x=0.2):
+        sent.clear()
+        command = GuardedVelocity(
+            goal_id=goal_id,
+            goal_generation=generation,
+            sample=CollisionSample(
+                instance='collision-monitor', sequence=sequence, stop_epoch=0,
+                steady_ns=time.monotonic_ns(), clear=True,
+            ),
+        )
+        command.velocity.linear.x = x
+        commands.publish(command)
+        spin_until(lambda: bool(sent))
+
+    try:
+        spin_until(lambda: epochs.get_subscription_count() == 1)
+        send_epoch('', 0, False)
+        send_epoch('goal-a', 1, True)
+        spin_until(lambda: commands.get_subscription_count() == 1)
+        send_command('goal-a', 1, 1, x=0.0)
+        send_command('goal-a', 1, 2)
+        assert sent[-1] == (0.2, 0.0, 0.0)
+
+        send_epoch('goal-a', 2, False)
+        send_epoch('goal-b', 3, True)
+        sent.clear()
+        send_command('goal-a', 1, 3)
+        assert sent
+        assert all(command == (0.0, 0.0, 0.0) for command in sent)
+        assert bridge._single_goal_fault_latched is True
+        assert authority_faults == [
+            'post-collision goal generation or proof is stale',
+        ]
+    finally:
+        executor.shutdown()
+        for node in (bridge, authority, monitor):
+            executor.remove_node(node)
+            node.destroy_node()
 
 
 def test_usb_lidar_service_requires_fresh_generation_and_uses_bridge_writer(

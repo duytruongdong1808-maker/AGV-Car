@@ -43,7 +43,7 @@ from std_msgs.msg import Bool, String, UInt64
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from vehicle_operator_interfaces.msg import CollisionSample, GuardedVelocity
+from vehicle_operator_interfaces.msg import CollisionSample, GoalEpoch, GuardedVelocity
 from vehicle_operator_interfaces.srv import ConfirmDisarm
 
 from .collision_authority import CollisionAuthority, GoalFence
@@ -92,6 +92,11 @@ class _Goal:
     controller_output_at: float = -math.inf
     smoother_output_at: float = -math.inf
     smoother_last_source_ns: int = 0
+    smoother_barrier_next_at: float = -math.inf
+    goal_id: str = ''
+    goal_generation: int = 0
+    goal_epoch_active: bool = False
+    smoother_zero_barrier_seen: bool = False
 
     def output_timeout(self, now: float) -> str | None:
         if self.controller_output_started and now - self.controller_output_at > CONTROLLER_OUTPUT_TIMEOUT_S:
@@ -127,6 +132,10 @@ class NavSupervisor(Node):
         self._lifecycle_sampled_at: dict[str, float] = {}
         self._present_until = -math.inf
         self._goal: _Goal | None = None
+        self._goal_epoch_id = ''
+        self._goal_epoch_generation = 0
+        self._goal_epoch_active = False
+        self._goal_epoch_pub = None
         # The smoother has no goal identifier on its Twist output.  After a
         # dispatched goal, wait for its ordered stream to drain before reuse.
         # A leftover GoalFence also blocks restart after an unresolved goal.
@@ -162,7 +171,17 @@ class NavSupervisor(Node):
                 cancel_callback=self._cancel_goal,
             )
             self._velocity = self.create_publisher(GuardedVelocity, '/robot/nav2/cmd_vel_limited', 1)
-            self._smoother_verified = self.create_publisher(Twist, '/robot/nav2/controller_verified', 1)
+            self._smoother_verified = self.create_publisher(
+                GuardedVelocity, '/robot/nav2/controller_verified', 1,
+            )
+            self._goal_epoch_pub = self.create_publisher(
+                GoalEpoch, '/robot/nav2/goal_epoch',
+                QoSProfile(
+                    depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                    durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                ),
+            )
+            self._publish_goal_epoch()
             from vehicle_robot_link.velocity_source_reader import VelocitySourceReader
             self._velocity_source_reader = VelocitySourceReader(self.context.get_domain_id())
             self.create_timer(0.01, self._read_verified_velocity)
@@ -278,6 +297,7 @@ class NavSupervisor(Node):
     def _publish_lifecycle_readiness(self) -> None:
         # Same-host consumers apply their own freshness budget to actual GetState
         # samples. Republishing a snapshot must not make its samples newer.
+        self._publish_goal_epoch()
         action_ready = self._downstream.server_is_ready()
         nodes = {
             name: {
@@ -298,6 +318,47 @@ class NavSupervisor(Node):
                 'motion_ready': self._motion_ready(now=checked_at),
             })),
         )
+
+    def _publish_goal_epoch(self) -> None:
+        publisher = getattr(self, '_goal_epoch_pub', None)
+        if publisher is None:
+            return
+        publisher.publish(GoalEpoch(
+            goal_id=self._goal_epoch_id,
+            generation=self._goal_epoch_generation,
+            active=self._goal_epoch_active,
+        ))
+
+    def _set_goal_epoch(self, goal_id: str, active: bool) -> bool:
+        if (not isinstance(goal_id, str) or type(active) is not bool
+                or (active and not goal_id)):
+            return False
+        if goal_id != self._goal_epoch_id or active != self._goal_epoch_active:
+            if self._goal_epoch_generation >= 0xFFFFFFFFFFFFFFFF:
+                self._goal_epoch_active = False
+                self._link_fault = True
+                self._warn('goal_epoch_exhausted: drive authority remains revoked')
+                self._publish_goal_epoch()
+                return False
+            self._goal_epoch_generation += 1
+            self._goal_epoch_id = goal_id
+            self._goal_epoch_active = active
+        self._publish_goal_epoch()
+        return True
+
+    def _activate_goal_epoch(self, goal: _Goal) -> bool:
+        goal.goal_id = self._goal_uuid(goal) or ''
+        if not goal.goal_id or not self._set_goal_epoch(goal.goal_id, True):
+            return False
+        goal.goal_generation = self._goal_epoch_generation
+        goal.goal_epoch_active = True
+        return True
+
+    def _revoke_goal_epoch(self, goal: _Goal) -> None:
+        if not goal.goal_epoch_active:
+            return
+        goal.goal_epoch_active = False
+        self._set_goal_epoch(goal.goal_id, False)
 
     def _motion_ready(self, *, now: float | None = None) -> bool:
         """Prove an accepted, live goal still owns every navigation interlock."""
@@ -536,10 +597,28 @@ class NavSupervisor(Node):
             self._stop_goal(reason, detail)
 
     def _publish_velocity(self, velocity: Twist) -> None:
-        msg = GuardedVelocity(velocity=velocity)
+        msg = GuardedVelocity(
+            velocity=velocity,
+            goal_id=self._goal_epoch_id,
+            goal_generation=self._goal_epoch_generation,
+        )
         if self._goal and not self._goal.cancel and not self._collision_blocked:
             msg.sample = self._collision.sample
         self._velocity.publish(msg)
+
+    def _request_goal_smoother_zero(self, goal: _Goal, now: float | None = None) -> None:
+        """Repeat a zero at a bounded rate until the active smoother confirms it."""
+        if goal.cancel or goal.smoother_zero_barrier_seen:
+            return
+        now = time.monotonic() if now is None else now
+        if now < goal.smoother_barrier_next_at:
+            return
+        goal.smoother_barrier_next_at = now + 0.1
+        self._smoother_verified.publish(GuardedVelocity(
+            goal_id=goal.goal_id,
+            goal_generation=goal.goal_generation,
+            velocity=Twist(),
+        ))
 
     def _on_operator(self, message: Bool) -> None:
         self._present_until = time.monotonic() + 1.0 if message.data else -math.inf
@@ -748,7 +827,6 @@ class NavSupervisor(Node):
 
     def _send(self, goal: _Goal, request) -> None:
         goal.authority = self._current_authority()
-        goal.controller_start_timestamp_ns = time.time_ns()
         self._goal = goal
         if self._downstream is None:
             self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
@@ -772,6 +850,17 @@ class NavSupervisor(Node):
             self._finish_goal(goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
                               reason=reason)
             return
+        goal.controller_start_timestamp_ns = time.time_ns()
+        if not self._activate_goal_epoch(goal):
+            self._fence.release()
+            self._finish_goal(
+                goal, GoalStatus.STATUS_ABORTED, NavigateToPose.Result(),
+                reason='goal_epoch_unavailable',
+            )
+            return
+        # Repeat the flush until the smoother acknowledges a zero under this
+        # epoch. DDS does not order publications across the epoch and Twist topics.
+        self._request_goal_smoother_zero(goal)
         try:
             pending = self._downstream.send_goal_async(request, feedback_callback=feedback)
         except Exception as exc:
@@ -820,6 +909,7 @@ class NavSupervisor(Node):
         if self._goal is not goal:
             return
         steady_ns = time.monotonic_ns()
+        self._revoke_goal_epoch(goal)
         self._goal = None
         handoff_needed = goal.handle is not None or self._fence.owned
         self._handoff_pending = handoff_needed
@@ -843,6 +933,7 @@ class NavSupervisor(Node):
         if goal is not None and not goal.cancel:
             steady_ns = time.monotonic_ns()
             goal.cancel = True
+            self._revoke_goal_epoch(goal)
             self._publish_velocity(Twist())
             if getattr(self, '_lifecycle_readiness_pub', None):
                 self._publish_lifecycle_readiness()
@@ -864,6 +955,26 @@ class NavSupervisor(Node):
                 self._stop_goal('verified_velocity_writer_ambiguous')
             elif reason := goal.output_timeout(now):
                 self._stop_goal(reason)
+            elif not goal.smoother_zero_barrier_seen:
+                info = message_info if isinstance(message_info, dict) else {}
+                source_ns = info.get('source_timestamp', 0)
+                writer = self._smoother_writer_identity()
+                wall_ns = time.time_ns()
+                is_zero = all(math.isfinite(value) and abs(value) <= 1e-9 for value in (
+                    velocity.linear.x, velocity.linear.y, velocity.linear.z,
+                    velocity.angular.x, velocity.angular.y, velocity.angular.z,
+                ))
+                if (is_zero and writer is not None and info.get('publisher_gid') == writer
+                        and type(source_ns) is int
+                        and source_ns > goal.controller_start_timestamp_ns
+                        and source_ns > goal.smoother_last_source_ns
+                        and 0 <= wall_ns - source_ns <= 1_000_000_000):
+                    goal.smoother_last_source_ns = source_ns
+                    goal.smoother_zero_barrier_seen = True
+                # Any output before this zero belongs to the previous smoother
+                # history or lacks enough evidence to be associated with this goal.
+                self._publish_velocity(Twist())
+                return
             elif goal.controller_output_started:
                 info = message_info if isinstance(message_info, dict) else {}
                 source_ns = info.get('source_timestamp', 0)
@@ -959,6 +1070,9 @@ class NavSupervisor(Node):
             self._publish_velocity(Twist())
 
     def _read_verified_velocity(self) -> None:
+        goal = self._goal
+        if goal is not None and not goal.cancel and not goal.smoother_zero_barrier_seen:
+            self._request_goal_smoother_zero(goal)
         # An abort before FollowPath starts can leave an idle smoother silent.
         # Once the backend is definitively terminal, request only a zero while
         # waiting for the pinned smoother to acknowledge with its own fresh zero.
@@ -966,7 +1080,11 @@ class NavSupervisor(Node):
             now = time.monotonic()
             if now >= getattr(self, '_smoother_stop_next_at', -math.inf):
                 self._smoother_stop_next_at = now + 0.1
-                self._smoother_verified.publish(Twist())
+                self._smoother_verified.publish(GuardedVelocity(
+                    goal_id=self._goal_epoch_id,
+                    goal_generation=self._goal_epoch_generation,
+                    velocity=Twist(),
+                ))
         try:
             controller = self._velocity_source_reader.take(0)
             smoother = self._velocity_source_reader.take(1)
@@ -1017,7 +1135,14 @@ class NavSupervisor(Node):
         goal.controller_output_started = True
         goal.controller_output_at = now - (wall_ns - source_ns) / 1_000_000_000
         if goal.handle is not None:
-            self._smoother_verified.publish(velocity)
+            if goal.smoother_zero_barrier_seen:
+                self._smoother_verified.publish(GuardedVelocity(
+                    goal_id=goal.goal_id,
+                    goal_generation=goal.goal_generation,
+                    velocity=velocity,
+                ))
+            else:
+                self._request_goal_smoother_zero(goal, now)
 
     def _controller_writer_identity(self):
         """Return the unique controller_server writer for cmd_vel_nav."""

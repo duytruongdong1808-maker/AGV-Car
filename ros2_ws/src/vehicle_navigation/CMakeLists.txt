@@ -20,12 +20,14 @@ find_package(vehicle_operator_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 add_library(vehicle_velocity_source_reader SHARED src/velocity_source_reader.cpp)
-ament_target_dependencies(vehicle_velocity_source_reader rclcpp geometry_msgs)
+ament_target_dependencies(vehicle_velocity_source_reader
+  rclcpp geometry_msgs vehicle_operator_interfaces)
 install(TARGETS vehicle_velocity_source_reader LIBRARY DESTINATION lib)
 
 find_package(nav2_velocity_smoother REQUIRED)
 add_executable(guarded_velocity_smoother src/guarded_velocity_smoother.cpp)
-ament_target_dependencies(guarded_velocity_smoother nav2_velocity_smoother rclcpp geometry_msgs)
+ament_target_dependencies(guarded_velocity_smoother nav2_velocity_smoother rclcpp geometry_msgs
+  vehicle_operator_interfaces)
 install(TARGETS guarded_velocity_smoother DESTINATION lib/${PROJECT_NAME})
 add_executable(guarded_collision_monitor src/guarded_collision_monitor.cpp)
 ament_target_dependencies(guarded_collision_monitor

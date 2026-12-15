@@ -22,6 +22,7 @@ find_package(geometry_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/CollisionSample.msg"
   "msg/GuardedVelocity.msg"
+  "msg/GoalEpoch.msg"
   "srv/ConfirmDisarm.srv"
   "srv/ClaimOperator.srv"
   "srv/RenewOperator.srv"

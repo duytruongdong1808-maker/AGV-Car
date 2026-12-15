@@ -44,6 +44,9 @@ def _context(**overrides):
         'mirror_scan': 'false',
         'mirror_scan_left_right': 'false',
         'telemetry_url': '',
+        'transport': 'wifi',
+        'usb_socket_path': '/tmp/agv/full-usb.sock',
+        'observe_only': 'true',
         'slam': 'true', 'readiness_timeout': '60.0',
         'secret_file': '~/.config/orc_k2/drive_link_secret', **overrides,
     })
@@ -177,7 +180,8 @@ def test_drive_mode_gives_bridge_sole_odometry_authority(mapping_module):
     assert nodes['odom_node']['parameters'][0]['publish_odometry'] is False
     assert nodes['drive_bridge']['package'] == 'vehicle_robot_link'
     assert nodes['drive_bridge']['parameters'] == [{
-        'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'use_sim_time': False,
+        'robot_host': '10.0.0.5', 'secret_file': '/data/secret', 'transport': 'udp',
+        'use_sim_time': False,
         'publish_odometry': True, 'single_goal': False,
     }]
     assert nodes['nav_supervisor']['parameters'] == [{
@@ -349,6 +353,51 @@ def test_minimal_drive_has_one_guarded_velocity_path_and_readiness_failure_shuts
     for code in (0, 130):
         assert handler['on_exit'](SimpleNamespace(returncode=code), stopping) == []
     assert not [node for node in nodes if node['executable'] == 'return_home']
+
+
+def test_usb_only_mapping_has_one_usb_owner_and_no_wifi_sensor_or_drive_paths(mapping_module):
+    actions = _actions(mapping_module, _context(
+        transport='usb_only', drive='true', nav2='true', observe_only='true',
+    ))
+    nodes = [args for kind, args in actions if kind == 'node']
+    executables = [node['executable'] for node in nodes]
+    assert executables.count('drive_bridge') == 1
+    assert executables.count('nav_supervisor') == 1
+    assert executables.count('scan_node') == 0
+    assert executables.count('odom_node') == 0
+    assert executables.count('twist_mux') == 0
+    assert not [args for kind, args in actions if kind == 'process']
+
+    bridge = next(node for node in nodes if node['executable'] == 'drive_bridge')
+    parameters = bridge['parameters'][0]
+    assert parameters['transport'] == 'usb_only'
+    assert parameters['observe_only'] is True
+    assert parameters['usb_socket_path'] == '/tmp/agv/full-usb.sock'
+    assert parameters['publish_odometry'] is True
+    assert parameters['single_goal'] is True
+    assert 'robot_host' not in parameters
+
+    gateway = _gateway_arguments(actions)
+    assert gateway['transport'] == 'usb_only'
+    assert 'lidar_radar_url' not in gateway
+    assert 'lidar_radar_token' not in gateway
+    assert sum(node['executable'] == 'footprint_filter' for node in nodes) == 1
+    assert sum(node['executable'] == 'static_transform_publisher' for node in nodes) == 1
+
+
+def test_usb_only_mapping_rejects_http_odometry_and_missing_drive(mapping_module):
+    with pytest.raises(ValueError, match='HTTP telemetry'):
+        _actions(mapping_module, _context(
+            transport='usb_only', drive='true', nav2='true',
+            telemetry_url='http://unused.invalid/status',
+        ))
+    with pytest.raises(ValueError, match='drive:=true'):
+        _actions(mapping_module, _context(transport='usb_only', drive='false'))
+
+
+def test_mapping_rejects_unknown_transport(mapping_module):
+    with pytest.raises(ValueError, match='transport must be'):
+        _actions(mapping_module, _context(transport='usbonly'))
 
 
 def test_retired_profiles_are_not_shipped():

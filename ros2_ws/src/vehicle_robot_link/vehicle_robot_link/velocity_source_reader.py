@@ -7,15 +7,17 @@ from ament_index_python.packages import get_package_prefix
 from geometry_msgs.msg import Twist
 
 
-_DDS_GID_SIZE = 16
-
-
 class VelocitySourceReader:
     """Read in process; do not add a DDS relay that could replace the writer."""
 
     def __init__(self, domain_id):
         library = Path(get_package_prefix('vehicle_navigation')) / 'lib'
         self._native = ctypes.CDLL(str(library / 'libvehicle_velocity_source_reader.so'))
+        self._native.vehicle_velocity_gid_size.argtypes = []
+        self._native.vehicle_velocity_gid_size.restype = ctypes.c_size_t
+        self._gid_size = int(self._native.vehicle_velocity_gid_size())
+        if self._gid_size <= 0:
+            raise RuntimeError('Native DDS reader reported an invalid GID size')
         self._native.vehicle_velocity_open.argtypes = [ctypes.c_size_t]
         self._native.vehicle_velocity_open.restype = ctypes.c_void_p
         self._native.vehicle_velocity_close.argtypes = [ctypes.c_void_p]
@@ -32,7 +34,7 @@ class VelocitySourceReader:
     def take(self, lane):
         values = (ctypes.c_double * 6)()
         stamp = ctypes.c_int64()
-        gid = (ctypes.c_uint8 * _DDS_GID_SIZE)()
+        gid = (ctypes.c_uint8 * self._gid_size)()
         result = self._native.vehicle_velocity_take(
             self._handle, lane, values, ctypes.byref(stamp), gid, len(gid))
         if result < 0:

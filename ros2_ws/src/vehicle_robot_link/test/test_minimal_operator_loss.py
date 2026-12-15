@@ -92,7 +92,10 @@ class MinimalOperatorLossTest(unittest.TestCase):
     def test_stop_cancels_a_late_downstream_acceptance(self):
         calls = []
         goal = SimpleNamespace(handle=None, cancel=False)
-        node = SimpleNamespace(_goal=goal, _publish_velocity=lambda twist: calls.append('zero'))
+        node = SimpleNamespace(
+            _goal=goal, _publish_velocity=lambda twist: calls.append('zero'),
+            _revoke_goal_epoch=lambda current: None,
+        )
         node._cancel_upstream = lambda current: calls.append('cancel')
         node._log_goal_stop = lambda *_args, **_kwargs: None
         stop = _method('_stop_goal')

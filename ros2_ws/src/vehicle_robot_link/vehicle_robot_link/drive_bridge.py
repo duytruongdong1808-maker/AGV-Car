@@ -30,16 +30,19 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from std_msgs.msg import Bool, String, UInt64
+from vehicle_operator_interfaces.msg import GoalEpoch, GuardedVelocity
 from vehicle_operator_interfaces.srv import ConfirmDisarm, UsbLidarCommand
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
 from .drive_link import DEFAULT_SECRET_FILE, PORT, State, read_secret
+from .goal_authority_reader import GoalAuthorityReader
 from .odometry_covariance import planar_covariance
 from .navigation_readiness import DRIVE_MAX_AGE_SECONDS, ODOMETRY_MAX_AGE_SECONDS
 from .session import DriveSession, PERIOD
 from .usb_transport import UsbIpcTransport, UsbTransportError
 from .usb_guard import UsbDriveGuard, UsbGuardState, valid_motion_readiness
+from .goal_epoch import GoalEpochTracker, verified_goal_velocity_admissible
 
 
 POSE_COVARIANCE = planar_covariance([0.05, 0.05, 0.1])
@@ -66,11 +69,15 @@ class DriveBridge(Node):
         transport_mode = str(self.declare_parameter('transport', 'udp').value)
         if transport_mode not in {'udp', 'usb_only'}:
             raise ValueError("transport must be 'udp' or 'usb_only'")
+        single_goal = bool(self.declare_parameter('single_goal', False).value)
         self._observe_only = (
             bool(self.declare_parameter('observe_only', True).value)
             if transport_mode == 'usb_only' else False
         )
-        host = self.declare_parameter('robot_host', 'orc-k2.local').value
+        host = (
+            '127.0.0.1' if transport_mode == 'usb_only'
+            else self.declare_parameter('robot_host', 'orc-k2.local').value
+        )
         path = self.declare_parameter('secret_file', DEFAULT_SECRET_FILE).value
         try:
             secret = read_secret(path)
@@ -103,6 +110,13 @@ class DriveBridge(Node):
             # unless the authenticated local USB transport was opened above.
             self._link = DriveSession(session_secret, (host, PORT))
         self._transport_mode = transport_mode
+        self._single_goal = single_goal
+        self._goal_epoch_tracker = GoalEpochTracker()
+        self._last_goal_output_source_ns = 0
+        self._goal_output_writer_gid = None
+        self._single_goal_fault_latched = False
+        self._goal_authority_reader = None
+        self._goal_authority_reader_fault = False
         self._usb_guard = (
             UsbDriveGuard(observe_only=self._observe_only)
             if transport_mode == 'usb_only' else None
@@ -179,8 +193,15 @@ class DriveBridge(Node):
                 self._on_navigation_readiness, 1,
             )
         self._stop_until = 0.0
-        if self.declare_parameter('single_goal', False).value:
-            self.create_subscription(Twist, '/cmd_vel_navigation', self._on_command, 1)
+        if single_goal:
+            try:
+                self._goal_authority_reader = GoalAuthorityReader(self.context.get_domain_id())
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._single_goal_fault_latched = True
+                self._link.set_command(0.0, 0.0, 0.0)
+                self._link.disarm()
+                self.get_logger().error(f'Single-goal native DDS reader disabled: {exc}')
+            self.create_timer(0.01, self._poll_goal_authority)
             self.create_subscription(Twist, '/cmd_vel_dashboard', self._on_gateway_stop, 1)
         else:
             self.create_subscription(Twist, '/cmd_vel', self._on_command, 1)
@@ -204,6 +225,142 @@ class DriveBridge(Node):
             # Drain promptly so a jittering packet need not wait another full period.
             self.create_timer(0.01, self._poll_feedback)
         self.create_timer(0.1, self._publish_status)
+
+    @staticmethod
+    def _message_field(message_info, name: str, default=None):
+        if isinstance(message_info, dict):
+            return message_info.get(name, default)
+        return getattr(message_info, name, default)
+
+    @classmethod
+    def _message_gid(cls, message_info) -> bytes | None:
+        try:
+            gid = bytes(cls._message_field(message_info, 'publisher_gid'))
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return gid or None
+
+    def _has_unique_writer(self, topic: str, node_name: str, gid: bytes) -> bool:
+        try:
+            publishers = self.get_publishers_info_by_topic(topic)
+        except (AttributeError, RuntimeError):
+            return False
+        return (
+            len(publishers) == 1
+            and publishers[0].node_name.rsplit('/', 1)[-1] == node_name
+            and bytes(publishers[0].endpoint_gid) == gid
+        )
+
+    def _on_goal_epoch(self, message: GoalEpoch, message_info) -> None:
+        gid = self._message_gid(message_info)
+        if gid is None or not self._has_unique_writer(
+            '/robot/nav2/goal_epoch', 'nav_supervisor', gid,
+        ):
+            self._goal_epoch_tracker.current = None
+            self._on_single_goal_fault('goal epoch publisher is missing or ambiguous')
+            return
+        previous = self._goal_epoch_tracker.current
+        if (previous is not None and gid == previous.writer_gid
+                and type(message.generation) is int
+                and message.generation < previous.generation):
+            return
+        if not self._goal_epoch_tracker.observe(message, gid):
+            self._on_single_goal_fault('goal epoch regressed or changed without a new writer')
+            return
+        current = self._goal_epoch_tracker.current
+        if current is None:
+            self._on_single_goal_fault('goal epoch could not be established')
+            return
+        if previous is None or current.writer_gid != previous.writer_gid:
+            self._last_goal_output_source_ns = 0
+            self._goal_output_writer_gid = None
+            self._link.set_command(0.0, 0.0, 0.0)
+        elif current.generation != previous.generation or not current.active:
+            self._link.set_command(0.0, 0.0, 0.0)
+        if not current.active:
+            # The next nonzero command must belong to a newly accepted goal.
+            self._single_goal_fault_latched = False
+
+    def _poll_goal_authority(self) -> None:
+        reader = self._goal_authority_reader
+        if reader is None:
+            return
+        try:
+            epochs = []
+            commands = []
+            for lane, pending in ((2, epochs), (3, commands)):
+                for _ in range(32):
+                    item = reader.take(lane)
+                    if item is None:
+                        break
+                    pending.append(item)
+        except (RuntimeError, ValueError) as exc:
+            if not self._goal_authority_reader_fault:
+                self._goal_authority_reader_fault = True
+                self._on_single_goal_fault(f'native goal authority reader failed: {exc}')
+            return
+        for message, metadata in epochs:
+            self._on_goal_epoch(message, metadata)
+        for message, metadata in commands:
+            self._on_verified_goal_velocity(message, metadata)
+
+    def _verified_goal_writer(self, gid: bytes | None) -> bool:
+        return gid is not None and self._has_unique_writer(
+            '/robot/nav2/cmd_vel_navigation_verified', 'collision_monitor', gid,
+        )
+
+    @staticmethod
+    def _twist_nonzero(velocity: Twist) -> bool:
+        return any((
+            velocity.linear.x, velocity.linear.y, velocity.linear.z,
+            velocity.angular.x, velocity.angular.y, velocity.angular.z,
+        ))
+
+    def _on_single_goal_fault(self, reason: str) -> None:
+        self._single_goal_fault_latched = True
+        self._link.set_command(0.0, 0.0, 0.0)
+        if self._usb_guard is None:
+            self._link.disarm()
+            return
+        now = time.monotonic()
+        was_authorized = self._usb_guard.state in (
+            UsbGuardState.ARM_PENDING, UsbGuardState.ARMED, UsbGuardState.ACTIVE,
+        )
+        transitioned = self._usb_guard.request_stop(now=now)
+        if ((transitioned or was_authorized) and not self._link.stop_burst_pending):
+            self._link.disarm()
+        self.get_logger().warning(f'Single-goal velocity authority revoked: {reason}')
+
+    def _on_verified_goal_velocity(
+        self, command: GuardedVelocity, message_info,
+    ) -> None:
+        gid = self._message_gid(message_info)
+        writer_verified = self._verified_goal_writer(gid)
+        timestamp_ns = self._message_field(message_info, 'source_timestamp', 0)
+        nonzero = self._twist_nonzero(command.velocity)
+        if gid != self._goal_output_writer_gid:
+            if nonzero:
+                self._on_single_goal_fault('collision monitor writer changed before a zero')
+                return
+            self._goal_output_writer_gid = gid
+            self._last_goal_output_source_ns = 0
+        admitted = verified_goal_velocity_admissible(
+            self._goal_epoch_tracker.current,
+            command,
+            source_timestamp_ns=timestamp_ns,
+            now_ns=time.time_ns(),
+            previous_source_timestamp_ns=self._last_goal_output_source_ns,
+            now_steady_ns=time.monotonic_ns(),
+            publisher_verified=writer_verified,
+        )
+        if not admitted or (nonzero and self._single_goal_fault_latched):
+            if nonzero:
+                self._on_single_goal_fault('post-collision goal generation or proof is stale')
+            else:
+                self._link.set_command(0.0, 0.0, 0.0)
+            return
+        self._last_goal_output_source_ns = timestamp_ns
+        self._on_command(command.velocity)
 
     def _on_gateway_stop(self, _: Twist) -> None:
         # Preserve the mux's 0.5 s stop priority without accepting dashboard motion.
@@ -808,7 +965,17 @@ class DriveBridge(Node):
 
     def close(self) -> None:
         """Stop the robot link before tearing down ROS interfaces."""
+        if self._goal_authority_reader is not None:
+            self._goal_authority_reader.close()
+            self._goal_authority_reader = None
         self._link.close()
+
+    def destroy_node(self) -> bool:
+        """Release native DDS readers before destroying the ROS node."""
+        if self._goal_authority_reader is not None:
+            self._goal_authority_reader.close()
+            self._goal_authority_reader = None
+        return super().destroy_node()
 
 
 def main(args: list[str] | None = None) -> None:

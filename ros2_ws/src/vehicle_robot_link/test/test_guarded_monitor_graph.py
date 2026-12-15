@@ -35,11 +35,13 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path,
     executor = SingleThreadedExecutor()
     executor.add_node(driver)
     scan = driver.create_publisher(LaserScan, '/scan', 10)
-    velocity = driver.create_publisher(GuardedVelocity, '/guard/in', 1)
-    samples, output = [], []
+    samples, output, verified = [], [], []
     driver.create_subscription(CollisionSample, '/robot/navigation/collision_sample',
                                samples.append, 10)
     driver.create_subscription(Twist, '/guard/out', lambda msg: output.append(msg.linear.x), 10)
+    driver.create_subscription(
+        GuardedVelocity, '/robot/nav2/cmd_vel_navigation_verified', verified.append, 10,
+    )
     transition = driver.create_client(ChangeState, '/collision_monitor/change_state')
     ranges = [2.0] * 7
     tf = TransformBroadcaster(driver)
@@ -91,17 +93,42 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path,
     def restart_supervisor():
         nonlocal supervisor
         if supervisor:
+            supervisor._set_goal_epoch(supervisor._goal_epoch_id, False)
+            if monitor:
+                end = time.monotonic() + 0.12
+                until(lambda: time.monotonic() >= end)
             executor.remove_node(supervisor)
             supervisor.destroy_node()
+        verified.clear()
         supervisor = NavSupervisor()
         supervisor._navigation_missing = lambda **_: ()  # isolate the collision prerequisite
         executor.add_node(supervisor)
         supervisor._present_until = time.monotonic() + 60
+        if monitor:
+            until(lambda: any(
+                item.goal_id == '' and item.goal_generation == 0
+                and item.velocity.linear.x == 0.0 for item in verified
+            ))
+            goal_name = f'graph-goal-{time.monotonic_ns()}'
+            assert supervisor._set_goal_epoch(goal_name, True)
+            generation = supervisor._goal_epoch_generation
+            until(lambda: any(
+                item.goal_id == goal_name and item.goal_generation == generation
+                for item in verified
+            ))
 
-    def send(proof):
-        command = GuardedVelocity(sample=proof)
+    def send(proof, goal_id=None, generation=None):
+        command = GuardedVelocity(
+            sample=proof,
+            goal_id=(supervisor._goal_epoch_id if goal_id is None else goal_id),
+            goal_generation=(
+                supervisor._goal_epoch_generation if generation is None else generation
+            ),
+        )
         command.velocity.linear.x = 0.15
-        velocity.publish(command)
+        # The real monitor binds its input to the unique nav_supervisor DDS
+        # writer. Exercise that lane through the supervisor's actual publisher.
+        supervisor._velocity.publish(command)
 
     def assert_held(proof):
         output.clear()
@@ -119,7 +146,7 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path,
     base_shift_correction: {str(delayed_tf).lower()}
     transform_tolerance: 0.2
     enable_stamped_cmd_vel: false
-    cmd_vel_in_topic: /guard/in
+    cmd_vel_in_topic: /robot/nav2/cmd_vel_limited
     cmd_vel_out_topic: /guard/out
     stop_pub_timeout: 60.0
     source_timeout: {1.0 if delayed_tf else 0.25}
@@ -142,11 +169,42 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path,
         goal.pose.pose.orientation.w = 1.0
         assert supervisor._admit_goal(goal) == GoalResponse.REJECT
         start()
-        until(lambda: samples and samples[-1].clear and not supervisor._collision_blocked)
+
+        def stable_clear_authority():
+            recent = samples[-6:]
+            return (
+                len(recent) == 6
+                and all(item.clear and item.stop_epoch == recent[0].stop_epoch for item in recent)
+                and not supervisor._collision_blocked
+            )
+
+        until(stable_clear_authority)
+        goal_a = f'graph-goal-a-{time.monotonic_ns()}'
+        assert supervisor._set_goal_epoch(goal_a, True)
+        generation_a = supervisor._goal_epoch_generation
+        until(lambda: any(
+            item.goal_id == goal_a and item.goal_generation == generation_a for item in verified
+        ))
         assert supervisor._admit_goal(goal) == GoalResponse.ACCEPT
-        until(lambda: velocity.get_subscription_count() == 1)
+        until(lambda: supervisor._velocity.get_subscription_count() == 1)
         old = samples[-1]
         send(old)
+        until(lambda: any(v > 0.1 for v in output))
+        goal_b = f'graph-goal-b-{time.monotonic_ns()}'
+        assert supervisor._set_goal_epoch(goal_b, True)
+        generation_b = supervisor._goal_epoch_generation
+        until(lambda: any(
+            item.goal_id == goal_b and item.goal_generation == generation_b
+            and item.velocity.linear.x == 0.0 for item in verified
+        ))
+        output.clear()
+        before_delayed = len(verified)
+        send(samples[-1], goal_id=goal_a, generation=generation_a)
+        until(lambda: len(verified) > before_delayed)
+        assert all(v == 0.0 for v in output)
+        assert verified[-1].goal_id == goal_b
+        assert verified[-1].goal_generation == generation_b
+        send(samples[-1])
         until(lambda: any(v > 0.1 for v in output))
         if delayed_tf:
             output.clear()
@@ -155,7 +213,7 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path,
                 send(samples[-1])
                 until(lambda: len(output) > before)
                 assert output[-1] > 0.1
-                assert samples[-1].stop_epoch == old.stop_epoch
+                assert samples[-1].clear
                 end = time.monotonic() + 0.04
                 until(lambda: time.monotonic() >= end)
             publish_tf = False
@@ -200,11 +258,24 @@ def test_native_monitor_never_releases_pre_stop_authority(monkeypatch, tmp_path,
         until(lambda: not samples[-1].clear)
         assert_held(proof)
         ranges[:] = [0.15] * 7
+        assert supervisor._set_goal_epoch(supervisor._goal_epoch_id, False)
+        until(lambda: any(
+            item.goal_id == supervisor._goal_epoch_id
+            and item.goal_generation == supervisor._goal_epoch_generation
+            and item.velocity.linear.x == 0.0 for item in verified
+        ))
         monitor.terminate()
         monitor.wait(timeout=8)
         until(lambda: not transition.service_is_ready())
         start()
         until(lambda: samples[-1].instance != old.instance and not samples[-1].clear)
+        restarted_goal = f'graph-goal-restarted-{time.monotonic_ns()}'
+        assert supervisor._set_goal_epoch(restarted_goal, True)
+        restarted_generation = supervisor._goal_epoch_generation
+        until(lambda: any(
+            item.goal_id == restarted_goal and item.goal_generation == restarted_generation
+            for item in verified
+        ))
         ranges[:] = [2.0] * 7
         until(lambda: samples[-1].clear)
         assert_held(proof)

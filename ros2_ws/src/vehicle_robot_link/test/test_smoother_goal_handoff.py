@@ -96,8 +96,12 @@ def test_goal_handoff_waits_for_native_smoother_zero(monkeypatch, tmp_path):
     drive = probe.create_publisher(String, '/robot/drive_state', 1)
     lease = probe.create_publisher(Bool, '/robot/operator_present', 1)
     controller_output = controller.create_publisher(Twist, '/cmd_vel_nav', 1)
+    controller_seen = []
+    probe.create_subscription(Twist, '/cmd_vel_nav', controller_seen.append, 10)
     stray_output = probe.create_publisher(Twist, '/cmd_vel_nav', 1)
-    stray_smoother = probe.create_publisher(Twist, '/robot/nav2/controller_verified', 1)
+    stray_smoother = probe.create_publisher(
+        GuardedVelocity, '/robot/nav2/controller_verified', 1,
+    )
     probe.create_subscription(Twist, '/cmd_vel_smoothed',
                               lambda msg: filtered.append(msg.linear.x), 10)
     probe.create_subscription(GuardedVelocity, '/robot/nav2/cmd_vel_limited',
@@ -125,7 +129,17 @@ def test_goal_handoff_waits_for_native_smoother_zero(monkeypatch, tmp_path):
             executor.spin_once(timeout_sec=0.02)
             if condition():
                 return
-        pytest.fail('native smoother graph timed out')
+        goal = supervisor._goal
+        state = None if goal is None else (
+            goal.controller_output_started, goal.controller_start_timestamp_ns,
+            goal.controller_last_source_ns, goal.smoother_zero_barrier_seen,
+        )
+        pytest.fail(
+            'native smoother graph timed out: '
+            f'goal={state}, controller_seen={len(controller_seen)}, '
+            f'controller_writer={supervisor._controller_writer_identity()}, '
+            f'smoother_writer={supervisor._smoother_writer_identity()}'
+        )
 
     def send_goal(x):
         request = NavigateToPose.Goal()
@@ -165,6 +179,8 @@ def test_goal_handoff_waits_for_native_smoother_zero(monkeypatch, tmp_path):
         first = send_goal(0.8)
         assert first.accepted
         until(lambda: executions and supervisor._goal.handle is not None)
+        goal_a_id = supervisor._goal_epoch_id
+        goal_a_generation = supervisor._goal_epoch_generation
         previous = Twist()
         previous.linear.x = 0.18
         until(lambda: controller_output.get_subscription_count() > 0)
@@ -181,7 +197,11 @@ def test_goal_handoff_waits_for_native_smoother_zero(monkeypatch, tmp_path):
         filtered.clear()
         def send_stray():
             stray_output.publish(stray)
-            stray_smoother.publish(stray)
+            stray_smoother.publish(GuardedVelocity(
+                goal_id=supervisor._goal_epoch_id,
+                goal_generation=supervisor._goal_epoch_generation,
+                velocity=stray,
+            ))
 
         stray_timer = probe.create_timer(0.02, send_stray)
         start = time.monotonic()
@@ -218,6 +238,17 @@ def test_goal_handoff_waits_for_native_smoother_zero(monkeypatch, tmp_path):
         second = send_goal(-0.8)
         assert second.accepted
         until(lambda: len(executions) == 2 and supervisor._goal.handle is not None)
+        delayed_a = GuardedVelocity(
+            goal_id=goal_a_id, goal_generation=goal_a_generation,
+        )
+        delayed_a.velocity.linear.x = 0.25
+        filtered.clear()
+        # Same supervisor writer and a current DDS timestamp still cannot
+        # relabel an old goal's command as goal B.
+        supervisor._smoother_verified.publish(delayed_a)
+        stale_started = time.monotonic()
+        until(lambda: time.monotonic() - stale_started > 0.3)
+        assert filtered and all(value == 0.0 for value in filtered)
         new = Twist()
         new.linear.x = -0.18
         outputs.clear()
@@ -251,7 +282,9 @@ def test_goal_handoff_waits_for_native_smoother_zero(monkeypatch, tmp_path):
         until(lambda: any(v > 0.05 for v in outputs))
         duplicate = Node('nav_supervisor')
         executor.add_node(duplicate)
-        duplicate_publisher = duplicate.create_publisher(Twist, '/robot/nav2/controller_verified', 1)
+        duplicate_publisher = duplicate.create_publisher(
+            GuardedVelocity, '/robot/nav2/controller_verified', 1,
+        )
         until(lambda: sum(p.node_name == 'nav_supervisor' for p in
                           supervisor.get_publishers_info_by_topic('/robot/nav2/controller_verified')) == 2)
         until(lambda: supervisor._goal.cancel)

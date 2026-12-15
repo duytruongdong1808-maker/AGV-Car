@@ -52,6 +52,8 @@ def lane(tmp_path):
 
     node = SimpleNamespace(
         _goal=None, _present_until=time.monotonic() + 20.0,
+        _goal_epoch_id='', _goal_epoch_generation=0, _goal_epoch_active=False,
+        _goal_epoch_pub=None,
         _drive={'armed': True, 'linked': True, 'loss': 0., 'stop_reason': 'none'},
         _drive_at=time.monotonic(), _degraded_since=None, _link_fault=False,
         _collision_blocked=False, _disarm_pending=None, _disarm_sent_at=float('-inf'),
@@ -74,6 +76,8 @@ def lane(tmp_path):
         '_retry_disarm', '_smoother_writer_identity', '_collision_state', '_drive_state_detail', '_warn',
         '_goal_uuid', '_log_goal_stop', '_log_goal_result',
         '_verified_writer_unique',
+        '_publish_goal_epoch', '_set_goal_epoch', '_activate_goal_epoch',
+        '_revoke_goal_epoch', '_request_goal_smoother_zero',
         '_on_controller_velocity_with_info', '_controller_writer_identity',
     ):
         setattr(node, name, getattr(NavSupervisor, name).__get__(node))
@@ -93,6 +97,9 @@ def lane(tmp_path):
     goal = _Goal(dashboard=client, result=Future())
     request = NavigateToPose.Goal()
     node._send(goal, request)
+    # Isolate downstream authority checks from the real smoother drain barrier;
+    # the native smoother graph test verifies that transition end to end.
+    goal.smoother_zero_barrier_seen = True
     assert len(sent) == 1
     handle = SimpleNamespace(
         accepted=True, cancel_goal_async=cancel,
@@ -129,9 +136,12 @@ def test_bridge_has_no_legacy_return_home_subscription(monkeypatch):
         rclpy.shutdown()
 
 
-def test_single_goal_bridge_accepts_only_navigation_and_honors_gateway_stop(monkeypatch):
+def test_single_goal_bridge_accepts_only_verified_navigation_and_honors_gateway_stop(
+    monkeypatch,
+):
     rclpy = pytest.importorskip('rclpy')
     from geometry_msgs.msg import Twist
+    from vehicle_operator_interfaces.msg import CollisionSample, GoalEpoch, GuardedVelocity
     from vehicle_robot_link import drive_bridge
 
     commands = []
@@ -140,7 +150,7 @@ def test_single_goal_bridge_accepts_only_navigation_and_honors_gateway_stop(monk
     monkeypatch.setattr(drive_bridge, 'DriveSession', lambda *_: SimpleNamespace(
         set_command=lambda *args: commands.append(args), close=lambda: None,
     ))
-    monkeypatch.setattr(drive_bridge, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(drive_bridge.time, 'monotonic', lambda: now[0])
     monkeypatch.setenv('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
     monkeypatch.delenv('ROS_STATIC_PEERS', raising=False)
     rclpy.init(args=['--ros-args', '-p', 'single_goal:=true'], domain_id=181)
@@ -150,17 +160,44 @@ def test_single_goal_bridge_accepts_only_navigation_and_honors_gateway_stop(monk
             subs = {sub.topic_name: sub.callback for sub in node.subscriptions}
             assert '/cmd_vel' not in subs and '/cmd_vel_teleop' not in subs
             assert '/robot/return_home_state' not in subs
-            drive = subs['/cmd_vel_navigation']
+            assert '/cmd_vel_navigation' not in subs
+            assert '/robot/nav2/cmd_vel_navigation_verified' not in subs
+            drive = node._on_verified_goal_velocity
             stop = subs['/cmd_vel_dashboard']
+            node._goal_epoch_tracker.observe(
+                GoalEpoch(goal_id='', generation=0, active=False),
+                b'nav-supervisor-gid',
+            )
+            node._goal_epoch_tracker.observe(
+                GoalEpoch(goal_id='unit-goal', generation=1, active=True),
+                b'nav-supervisor-gid',
+            )
+            node._goal_output_writer_gid = b'collision-monitor-gid'
+            node._verified_goal_writer = lambda gid: gid == b'collision-monitor-gid'
             cmd = Twist()
             cmd.linear.x = 0.2
-            drive(cmd)
+
+            def send(sequence):
+                envelope = GuardedVelocity(
+                    goal_id='unit-goal', goal_generation=1,
+                    sample=CollisionSample(
+                        instance='monitor', sequence=sequence,
+                        steady_ns=time.monotonic_ns(), clear=True,
+                    ),
+                    velocity=cmd,
+                )
+                drive(envelope, SimpleNamespace(
+                    publisher_gid=b'collision-monitor-gid',
+                    source_timestamp=time.time_ns(),
+                ))
+
+            send(1)
             stop(cmd)
             now[0] += 0.4
-            drive(cmd)
+            send(2)
             assert commands == [(0.2, 0., 0.), (0., 0., 0.)]
             now[0] += 0.11
-            drive(cmd)
+            send(3)
             assert commands[-1] == (0.2, 0., 0.)
         finally:
             node.destroy_node()
@@ -190,6 +227,37 @@ def test_supervisor_waits_for_navigator_before_polling_managed_servers():
     polls.clear()
     NavSupervisor._poll_lifecycle(node)
     assert len(polls) == 2
+
+
+def test_controller_command_waits_for_fresh_smoother_zero_barrier(lane):
+    smoother_inputs = []
+    lane.node._smoother_verified.publish = smoother_inputs.append
+    lane.node._controller_writer_identity = lambda: b'controller'
+    lane.goal.handle = lane.handle
+    lane.goal.smoother_zero_barrier_seen = False
+    lane.goal.smoother_barrier_next_at = float('-inf')
+
+    lane.node._on_controller_velocity_with_info(lane.velocity, {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'controller',
+    })
+
+    assert lane.goal.controller_output_started
+    assert smoother_inputs
+    assert all(
+        all(value == 0.0 for value in (
+            item.velocity.linear.x, item.velocity.linear.y, item.velocity.linear.z,
+            item.velocity.angular.x, item.velocity.angular.y, item.velocity.angular.z,
+        ))
+        for item in smoother_inputs
+    )
+
+    lane.goal.smoother_zero_barrier_seen = True
+    lane.node._on_controller_velocity_with_info(lane.velocity, {
+        'source_timestamp': time.time_ns(), 'publisher_gid': b'controller',
+    })
+    assert smoother_inputs[-1].velocity.linear.x == 0.25
+    assert smoother_inputs[-1].goal_id == lane.goal.goal_id
+    assert smoother_inputs[-1].goal_generation == lane.goal.goal_generation
 
 
 def test_operator_loss_never_dispatches_home(lane):
