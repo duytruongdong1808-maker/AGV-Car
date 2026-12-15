@@ -112,6 +112,34 @@ def robot():
         peer.link.close()
 
 
+def test_bridge_publishes_v3_without_internal_timing_fields(robot):
+    import json
+
+    pytest.importorskip('rclpy')
+    from vehicle_robot_link.drive_bridge import DriveBridge
+    from vehicle_robot_link.navigation_readiness import DRIVE_STATE_FIELDS, valid_linked_drive_sample
+
+    published = []
+    bridge = SimpleNamespace(
+        _link=robot.link,
+        _status=SimpleNamespace(publish=lambda msg: published.append(json.loads(msg.data))),
+        _shutdown_disarm=SimpleNamespace(publish=lambda msg: None),
+    )
+    DriveBridge._publish_status(bridge)
+    assert published[-1].keys() == DRIVE_STATE_FIELDS
+    assert not published[-1]['linked']
+
+    robot.start()
+    robot.state(flags=2 | 32 | 64 | 128)
+    robot.link.tick()
+    DriveBridge._publish_status(bridge)
+    sample = published[-1]
+    assert valid_linked_drive_sample(sample)
+    assert sample['control_source'] == 'ps4'
+    assert sample['ps4_connected']
+    assert sample['state_age_s'] == robot.link.status()['state_capture_age_s']
+
+
 def test_stop_burst_blocks_source_even_after_disarmed_feedback(robot):
     """A neutral state may arrive while the third STOP is still queued."""
     robot.start()
@@ -387,6 +415,38 @@ def test_disarmed_clock_uncertainty_renews_session_before_odom_expires(robot):
     assert robot.link.tick()
     assert robot.link.status()['linked']
     assert not robot.link.status()['armed']
+    robot.expect_quiet()
+
+
+def test_disarmed_stale_first_anchor_rejoins_early_without_accepting_stale_odom(robot):
+    """Recover mapping promptly if fresh packets inherit a stale JOIN anchor."""
+    first_nonce = robot.start()
+    for step in range(6, 33):
+        robot.now = step / 10
+        robot.state()
+        assert robot.link.tick() is None
+        if not robot.link.status()['linked']:
+            break
+    assert 2.6 <= robot.now <= 3.2
+    hello = robot.read(Kind.HELLO)
+    assert hello.payload != first_nonce
+    robot.join(hello)
+    robot.session_id = 43
+    robot.welcome(hello.payload)
+    robot.state()
+    assert robot.link.tick().odom_valid
+    assert not robot.link.status()['armed']
+    robot.expect_quiet()
+
+
+def test_mapping_reanchor_does_not_replace_session_during_ps4_motion(robot):
+    """A stale time anchor cannot trigger a reconnect during manual motion."""
+    robot.start()
+    for step in range(6, 34):
+        robot.now = step / 10
+        robot.state(flags=2 | 4 | 32)
+        assert robot.link.tick() is None
+        assert robot.link.status()['linked']
     robot.expect_quiet()
 
 

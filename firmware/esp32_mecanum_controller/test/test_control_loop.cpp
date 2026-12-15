@@ -225,6 +225,47 @@ TEST_F(ControlLoopTest, WheelVelocityLoopBuildsBoundedEffortFromLowSpeedStall) {
     EXPECT_TRUE(wheels_stopped());
 }
 
+TEST_F(ControlLoopTest, EachWheelUsesItsOwnRisingDutyLimit) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.max_duty_rise_per_second = {{0.2f, 0.3f, 0.4f, 0.5f}};
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({1.0f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    const float expected[4] = {0.004f, 0.006f, 0.008f, 0.010f};
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        EXPECT_NEAR(motors_.get_commanded_duty(wheel), expected[wheel], 1e-5f);
+    }
+    loop_.on_command({0.0f, 0.0f, 0.0f}, 21000);
+    ASSERT_EQ(loop_.update(21000), StopReason::kNone);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, FrontDutyRisesWithRearPiButNeutralAndTimeoutStopImmediately) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.max_duty_slew_per_second = 0.5f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.0f, 0.0f, true);
+    loop_.on_command({1.0f, 0.0f, 0.0f}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    EXPECT_NEAR(motors_.get_commanded_duty(0), 0.01f, 1e-5f);
+    EXPECT_NEAR(motors_.get_commanded_duty(1), 0.01f, 1e-5f);
+    ASSERT_EQ(loop_.update(21000), StopReason::kNone);
+    EXPECT_NEAR(motors_.get_commanded_duty(0), 0.02f, 1e-5f);
+    loop_.on_command({0.005f, 0.0f, 0.0f}, 41000);
+    ASSERT_EQ(loop_.update(41000), StopReason::kNone);
+    EXPECT_NEAR(motors_.get_commanded_duty(0), 0.005f, 1e-5f);
+    loop_.on_command({0.0f, 0.0f, 0.0f}, 61000);
+    ASSERT_EQ(loop_.update(61000), StopReason::kNone);
+    EXPECT_TRUE(wheels_stopped());
+    loop_.on_command({-1.0f, 0.0f, 0.0f}, 81000);
+    ASSERT_EQ(loop_.update(81000), StopReason::kNone);
+    EXPECT_NEAR(motors_.get_commanded_duty(0), -0.01f, 1e-5f);
+    EXPECT_EQ(loop_.update(1081000), StopReason::kCommandTimeout);
+    EXPECT_TRUE(wheels_stopped());
+}
 TEST_F(ControlLoopTest, WheelVelocityLoopStopsImmediatelyWhenEncoderFeedbackIsLost) {
     WheelVelocityLoopConfig config;
     config.enabled = true;

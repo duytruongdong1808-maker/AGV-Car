@@ -157,6 +157,7 @@ bool LidarRuntime::start(lidar::ControlSource source) {
     }
     control_source_ = source;
     started_ = millis();
+    scan_warmup_.reset(micros());
     status_.last_run_duty_raw = pwm_.lidar_raw();
     status_.last_run_pwm_hz = 0;
     stop_epoch_ = pwm_.stop_epoch();
@@ -355,13 +356,15 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, 
         }
     }
     if (scan_.ready() && policy_.active() && status_.streaming) {
-        pending_.scan = scan_.frame();
-        pending_.scan.seq = next_sequence_++;
-        pending_.boot_id = status_.boot_id;
-        if (channels_.frame_pending()) ++status_.dropped;
-        pending_.dropped = status_.dropped + scan_.droppedScans();
-        ++status_.scans;
-        channels_.frame(static_cast<const LidarFrame&>(pending_));
+        if (scan_warmup_.allow_frame(scan_.frame().start_us)) {
+            pending_.scan = scan_.frame();
+            pending_.scan.seq = next_sequence_++;
+            pending_.boot_id = status_.boot_id;
+            if (channels_.frame_pending()) ++status_.dropped;
+            pending_.dropped = status_.dropped + scan_.droppedScans();
+            ++status_.scans;
+            channels_.frame(static_cast<const LidarFrame&>(pending_));
+        }
         scan_.consume();
     }
     publish_status();

@@ -16,7 +16,11 @@ constexpr float kWheelVelocityKp = 0.8f;  // correction for present speed error
 constexpr float kWheelVelocityKi = 0.5f;  // correction for persistent speed error
 constexpr float kWheelVelocityKd = 0.0f;  // rate-of-error gain; zero selects PI
 constexpr float kWheelVelocityMaxCorrectionDuty = 0.35f;  // max PI correction (duty fraction)
-constexpr float kWheelVelocityMaxDutySlewPerSecond = 0.5f;  // max duty change per second
+// Startup PWM rise rates by logical wheel, in duty fraction per second.
+constexpr float kFrontLeftPwmRisePerSecond =1.0f;
+constexpr float kFrontRightPwmRisePerSecond = 1.0f;
+constexpr float kRearLeftPwmRisePerSecond = 1.0f;
+constexpr float kRearRightPwmRisePerSecond = 1.0f;
 constexpr uint32_t kWheelVelocityStallTimeoutUs = 1500000;  // time before stall fault (microseconds)
 // Configured startup cap, not a measured deadband. Tune only after bench tests.
 constexpr float kWheelVelocityStartupDutyCap = 0.35f;  // startup ceiling (duty fraction)

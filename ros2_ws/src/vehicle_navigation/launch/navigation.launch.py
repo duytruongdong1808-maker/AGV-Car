@@ -55,7 +55,7 @@ def _set_fixed_path_follower(params):
         'max_allowed_time_to_collision_up_to_carrot': 1.5,  # collision projection (s)
     }
     params['planner_server']['ros__parameters']['GridBased'].update(
-        allow_unknown=False, tolerance=0.15,
+        tolerance=0.15,
     )
 
 

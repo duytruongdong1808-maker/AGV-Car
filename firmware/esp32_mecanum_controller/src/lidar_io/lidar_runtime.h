@@ -109,6 +109,7 @@ private:
     LocalMotorPwm& pwm_;
     LidarChannels& channels_;
     lidar::Policy policy_;
+    lidar::ScanStreamWarmup scan_warmup_;
     HardwareSerial uart_{1};
     LDS_LDS02RR decoder_;
     RosScan scan_;

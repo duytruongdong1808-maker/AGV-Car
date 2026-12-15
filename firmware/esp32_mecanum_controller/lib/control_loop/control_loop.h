@@ -15,6 +15,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -102,7 +103,8 @@ struct WheelVelocityLoopConfig {
     float ki = 0.0f;
     float kd = 0.0f;
     float max_correction_duty = 0.35f;
-    float max_duty_slew_per_second = 0.5f;
+    float max_duty_slew_per_second = 0.5f;  // Existing rear nonzero duty fall rate.
+    std::array<float, 4> max_duty_rise_per_second{{0.5f, 0.5f, 0.5f, 0.5f}};
     uint32_t stall_timeout_us = 750000;
     float minimum_setpoint_mps = 0.01f;
     float motion_threshold_mps = 0.005f;
@@ -275,7 +277,9 @@ public:
                 const float target = std::clamp(request,
                     std::signbit(setpoints[rear]) ? -1.0f : 0.0f,
                     std::signbit(setpoints[rear]) ? 0.0f : 1.0f);
-                const float max_step = wheel_config_.max_duty_slew_per_second * dt;
+                const bool rising = std::fabs(target) > std::fabs(previous_rear_duty_[rear]);
+                const float max_step = dt * (rising ? wheel_config_.max_duty_rise_per_second[wheel]
+                                                    : wheel_config_.max_duty_slew_per_second);
                 duties[wheel] = std::clamp(target,
                     previous_rear_duty_[rear] - max_step,
                     previous_rear_duty_[rear] + max_step);
@@ -286,6 +290,21 @@ public:
                         setpoints[rear]);
                 }
                 previous_rear_duty_[rear] = duties[wheel];
+            }
+            // Match the rear PI slew on rising front duty, without delaying
+            // a smaller request or carrying duty across a sign reversal.
+            const float front_dt = speed_update_ready_
+                ? static_cast<float>(now_us - last_speed_update_us_) * 1e-6f
+                : 1.0f / 50.0f;
+            for (int wheel = 0; wheel < 2; ++wheel) {
+                const float front_step = wheel_config_.max_duty_rise_per_second[wheel] * front_dt;
+                const float requested = duties[wheel];
+                const float previous = previous_front_duty_[wheel];
+                const float prior_magnitude = std::signbit(requested) == std::signbit(previous)
+                    ? std::fabs(previous) : 0.0f;
+                duties[wheel] = std::copysign(
+                    std::min(std::fabs(requested), prior_magnitude + front_step), requested);
+                previous_front_duty_[wheel] = duties[wheel];
             }
             last_speed_update_us_ = now_us;
             speed_update_ready_ = true;
@@ -321,6 +340,7 @@ private:
     void reset_wheel_velocity_state() {
         wheel_left_pid_.reset();
         wheel_right_pid_.reset();
+        previous_front_duty_[0] = previous_front_duty_[1] = 0.0f;
         previous_rear_duty_[0] = previous_rear_duty_[1] = 0.0f;
         previous_setpoint_[0] = previous_setpoint_[1] = 0.0f;
         stall_timing_[0] = stall_timing_[1] = false;
@@ -402,6 +422,9 @@ private:
              wheel_config_.max_correction_duty <= 1.0f &&
              std::isfinite(wheel_config_.max_duty_slew_per_second) &&
              wheel_config_.max_duty_slew_per_second > 0.0f &&
+             std::all_of(wheel_config_.max_duty_rise_per_second.begin(),
+                         wheel_config_.max_duty_rise_per_second.end(),
+                         [](float rate) { return std::isfinite(rate) && rate > 0.0f; }) &&
              wheel_config_.stall_timeout_us > 0 &&
              std::isfinite(wheel_config_.minimum_setpoint_mps) &&
              wheel_config_.minimum_setpoint_mps >= 0.0f &&
@@ -439,6 +462,7 @@ private:
     float measured_rear_left_mps_ = 0.0f;
     float measured_rear_right_mps_ = 0.0f;
     bool measured_wheels_valid_ = false;
+    float previous_front_duty_[2] = {0.0f, 0.0f};
     float previous_rear_duty_[2] = {0.0f, 0.0f};
     float previous_setpoint_[2] = {0.0f, 0.0f};
     uint32_t stall_started_us_[2] = {0, 0};

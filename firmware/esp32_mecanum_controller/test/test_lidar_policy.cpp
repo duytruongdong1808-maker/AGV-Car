@@ -5,6 +5,28 @@
 #include "lidar/lidar_policy.h"
 #include "lidar/packet_diagnostics.h"
 
+TEST(LidarScanWarmup, DropsFramesStartingBeforeFiveSecondsAndResetsEachRun) {
+    lidar::ScanStreamWarmup gate;
+    gate.reset(1000u);
+    EXPECT_FALSE(gate.allow_frame(999u));
+    EXPECT_FALSE(gate.allow_frame(5000999u));
+    EXPECT_TRUE(gate.allow_frame(5001000u));
+    EXPECT_TRUE(gate.allow_frame(5101000u));
+
+    gate.reset(6000000u);
+    EXPECT_FALSE(gate.allow_frame(10999999u));
+    EXPECT_TRUE(gate.allow_frame(11000000u));
+}
+
+TEST(LidarScanWarmup, HandlesMicrosRollover) {
+    lidar::ScanStreamWarmup gate;
+    const uint32_t start = std::numeric_limits<uint32_t>::max() - 1000u;
+    gate.reset(start);
+    EXPECT_FALSE(gate.allow_frame(start - 1u));
+    EXPECT_FALSE(gate.allow_frame(4998998u));
+    EXPECT_TRUE(gate.allow_frame(4998999u));
+}
+
 TEST(LidarSafety, ProductionMappingUsesGroveD3D4AndExternalTb6612) {
     EXPECT_EQ(orc_profile::kM3In1Pin, 5);
     EXPECT_EQ(orc_profile::kM3In2Pin, 4);

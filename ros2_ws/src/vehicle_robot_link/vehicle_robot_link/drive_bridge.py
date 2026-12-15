@@ -144,6 +144,9 @@ class DriveBridge(Node):
     def _publish_status(self) -> None:
         before_ns = time.monotonic_ns()
         status = self._link.status()
+        # Timing diagnostics are local to DriveSession. V3 consumers require exact keys.
+        status.pop('state_receipt_age_s', None)
+        status.pop('state_capture_age_s', None)
         self._status.publish(String(data=json.dumps(status)))
         age = status['state_age_s']
         sample_ns = 0

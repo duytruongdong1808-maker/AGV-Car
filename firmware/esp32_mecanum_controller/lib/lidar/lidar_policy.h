@@ -26,6 +26,29 @@ constexpr uint8_t kLidarOverspeedMinimumSamples = 3;
 constexpr uint32_t kHostHeartbeatTimeoutMs = 4000;
 constexpr uint32_t kWifiHeartbeatTimeoutMs = 10000;
 
+// Hold host-facing scans during motor spin-up, without holding UART feedback
+// or the on-board proximity guard. Frames that straddle the window are dropped.
+constexpr uint32_t kLidarScanWarmupUs = 5000000u;
+class ScanStreamWarmup {
+public:
+    void reset(uint32_t start_us) {
+        start_us_ = start_us;
+        open_ = false;
+    }
+    bool allow_frame(uint32_t frame_start_us) {
+        if (!open_) {
+            const uint32_t elapsed = frame_start_us - start_us_;
+            // Unsigned subtraction handles micros() rollover. The upper bound
+            // rejects an estimated frame start that predates the motor start.
+            open_ = elapsed >= kLidarScanWarmupUs && elapsed < 0x80000000u;
+        }
+        return open_;
+    }
+private:
+    uint32_t start_us_ = 0;
+    bool open_ = false;
+};
+
 inline bool duty_limit_valid(float maximum) {
     return std::isfinite(maximum) && maximum > 0.0f && maximum <= 1.0f;
 }

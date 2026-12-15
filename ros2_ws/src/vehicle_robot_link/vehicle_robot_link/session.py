@@ -32,6 +32,7 @@ PERIOD = 0.05
 STATE_TIMEOUT = 1.0
 COMMAND_TIMEOUT = 0.25
 METRICS_WINDOW = 3.0
+STALE_REANCHOR_MIN_SESSION_SECONDS = 2.0
 ZERO = COMMAND.pack(0.0, 0.0, 0.0, 0)
 STOP_REASONS = (
     'none', 'boot', 'not_armed', 'lease_stop', 'lease_disarm', 'ps4_takeover',
@@ -382,14 +383,24 @@ class DriveSession:
             seq: sent for seq, sent in self._sent.items() if now - sent <= METRICS_WINDOW
         }
         capture_age = self.state_capture_age_s()
-        if (self._capture_started_at is not None and self._state is not None
+        anchor_uptime = (
+            0.0 if self._capture_started_at is None else now - self._capture_started_at
+        )
+        # A delayed first STATE can make the JOIN-derived bound unusable
+        # immediately. Retry the authenticated anchor at a bounded rate
+        # while disarmed and with no live PS4 input; never accept stale data.
+        stale_anchor = (anchor_uptime >= STALE_REANCHOR_MIN_SESSION_SECONDS
+                        and capture_age is not None
+                        and capture_age > ODOMETRY_MAX_AGE_SECONDS)
+        planned_renewal = (anchor_uptime >= 60.0
+                           and capture_age is not None and capture_age > 0.35)
+        if ((stale_anchor or planned_renewal) and self._state is not None
                 and not self._state.armed and not self._state.motion_enabled
+                and not self._state.ps4_active
                 and not self._auto and not self._fault_pending
                 and not self._stopping and not self._stop_retries
                 and now >= self._arm_until
-                and now < self._deadline
-                and now - self._capture_started_at >= 60.0
-                and capture_age is not None and capture_age > 0.35):
+                and now < self._deadline):
             # The remote is disarmed, so renew the existing nonce-bound time
             # anchor before bounded clock drift can age odometry out.
             self._hello(now)
@@ -474,6 +485,8 @@ class DriveSession:
             'stop_reason': reason,
             'rtt_ms_p95': rtts[math.ceil(len(rtts) * 0.95) - 1] if rtts else None,
             'loss': loss,
+            'state_receipt_age_s': None if self._state_at is None else now - self._state_at,
+            'state_capture_age_s': self.state_capture_age_s(),
             'state_age_s': (
                 None if self._state_at is None else max(
                     now - self._state_at, self.state_capture_age_s() or 0.0,

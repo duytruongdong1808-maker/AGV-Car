@@ -381,7 +381,9 @@ void configure_drive_tuning() {
         orc_profile::kWheelVelocityKi,
         orc_profile::kWheelVelocityKd,
         orc_profile::kWheelVelocityMaxCorrectionDuty,
-        orc_profile::kWheelVelocityMaxDutySlewPerSecond,
+        0.5f,  // Keep the existing rear nonzero duty fall rate.
+        {{orc_profile::kFrontLeftPwmRisePerSecond, orc_profile::kFrontRightPwmRisePerSecond,
+          orc_profile::kRearLeftPwmRisePerSecond, orc_profile::kRearRightPwmRisePerSecond}},
         orc_profile::kWheelVelocityStallTimeoutUs,
         0.01f,
         0.005f,
