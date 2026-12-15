@@ -117,6 +117,43 @@ monitor while radar owns USB.** Live scans require explicitly flashing firmware
 v8, verifying D6/GPIO9 RX and D5/GPIO8 PWM through TB6612FNG in hello/status,
 correct wiring, and pressing START. The v8 host rejects firmware v1–v7.
 
+## Full USB binary relay
+
+usb_bridge serve-full is the separate Full USB path for the ESP32-S3 binary
+protocol. Run it from native Termux, where termux-usb grants the single CDC
+file descriptor:
+
+~~~bash
+export PYTHONPATH="$HOME/agv-usb/ros2_ws/src/vehicle_lidar"
+python -m vehicle_lidar.usb_bridge serve-full
+# If more than one USB device is listed:
+python -m vehicle_lidar.usb_bridge --device /dev/bus/usb/001/002 serve-full
+~~~
+
+The relay waits for one local AF_UNIX client before opening CDC. It uses
+$TMPDIR/agv/full-usb.sock with a mode-0700 directory and mode-0600 socket;
+inside PRoot with --shared-tmp, the corresponding path is
+/tmp/agv/full-usb.sock. The relay preserves complete signed records and the
+monotonic timestamp of the first byte, bounds queues, and drops old SCAN/HW
+telemetry before any control/state record. An expired ROS observer heartbeat,
+USB loss, socket loss, malformed frame or unsafe queue pressure closes the
+descriptor. The relay does not create firmware heartbeats, ARM, STOP retries,
+LiDAR restarts or reconnects; the firmware lease/watchdog handles link loss.
+
+Check the shared temporary path without opening USB, from two terminals:
+
+~~~bash
+# Native Termux terminal:
+python -m vehicle_lidar.usb_relay ipc-selftest-server
+
+# Ubuntu PRoot terminal started with --shared-tmp:
+python -m vehicle_lidar.usb_relay ipc-selftest-client \
+  --socket /tmp/agv/usb-ipc-selftest.sock
+~~~
+
+This confirms only the AF_UNIX nonce round-trip and owner-only socket
+permissions. The Termux/PRoot mapping still needs verification on the Note20.
+
 `max_duty=1.0` and GPIO feedback describe the commanded/confirmed output; they do
 not verify motor speed or scan quality. Connection details distinguish complete
 90-packet frames from missing/bad packets, checksum failures, packet ordering,

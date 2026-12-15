@@ -120,8 +120,8 @@ class CdcPort:
         self.comm = -1
         self.control_lines_set = False
         self.pending = JsonLineBuffer()
-        self._bind()
         try:
+            self._bind()
             if hasattr(self.lib, "libusb_init_context"):
                 class InitOption(C.Structure):
                     _fields_ = [("option", C.c_int), ("value", C.c_void_p)]
@@ -243,16 +243,48 @@ class CdcPort:
         if sent.value != len(payload):
             raise UsbError(f"Short USB write: {sent.value}/{len(payload)}")
 
-    def read_lines(self, timeout_ms: int = 100) -> list[bytes]:
+    def read_chunk(self, timeout_ms: int = 100) -> bytes:
+        if not 0 <= timeout_ms <= 1000:
+            raise ValueError("USB read timeout must be between 0 and 1000 ms")
+        timeout_ms = max(1, timeout_ms)
         buffer = C.create_string_buffer(1024)
         received = C.c_int()
         result = self.lib.libusb_bulk_transfer(
-            self.handle, self.bulk_in, buffer, len(buffer), C.byref(received), timeout_ms
+            self.handle, self.bulk_in, buffer, len(buffer),
+            C.byref(received), timeout_ms,
         )
-        if result == USB_TIMEOUT:
-            return []
-        self._check(result)
-        return self.pending.feed(buffer.raw[:received.value])
+        if result < 0 and result != USB_TIMEOUT:
+            self._check(result)
+        if received.value < 0 or received.value > len(buffer):
+            raise UsbError("USB read returned an invalid byte count")
+        # libusb may return LIBUSB_ERROR_TIMEOUT after transferring bytes.
+        # The transferred count is still valid and those bytes belong to the
+        # current bounded stream frame.
+        return buffer.raw[:received.value]
+
+    def write_chunk(self, data: bytes, timeout_ms: int = 100) -> int:
+        if not isinstance(data, bytes):
+            raise TypeError("USB write data must be bytes")
+        if not 0 <= timeout_ms <= 1000:
+            raise ValueError("USB write timeout must be between 0 and 1000 ms")
+        if not data:
+            return 0
+        timeout_ms = max(1, timeout_ms)
+        buffer = C.create_string_buffer(data, len(data))
+        sent = C.c_int()
+        result = self.lib.libusb_bulk_transfer(
+            self.handle, self.bulk_out, buffer, len(data),
+            C.byref(sent), timeout_ms,
+        )
+        if result < 0 and result != USB_TIMEOUT:
+            self._check(result)
+        if sent.value < 0 or sent.value > len(data):
+            raise UsbError("USB write returned an invalid byte count")
+        return sent.value
+
+    def read_lines(self, timeout_ms: int = 100) -> list[bytes]:
+        data = self.read_chunk(timeout_ms)
+        return self.pending.feed(data) if data else []
 
     def close(self) -> None:
         if self.handle.value:
@@ -318,12 +350,28 @@ class SerialPort:
             raise UsbDisconnected(f"Serial write failed: {error}") from error
 
     def read_lines(self, timeout_ms: int = 100) -> list[bytes]:
+        data = self.read_chunk(timeout_ms)
+        return self.pending.feed(data) if data else []
+
+    def read_chunk(self, timeout_ms: int = 100) -> bytes:
+        if not 0 <= timeout_ms <= 1000:
+            raise ValueError("serial read timeout must be between 0 and 1000 ms")
         self.serial.timeout = max(0.001, timeout_ms / 1000.0)
         try:
-            data = self.serial.read(1024)
+            return self.serial.read(1024)
         except OSError as error:
             raise UsbDisconnected(f"Serial read failed: {error}") from error
-        return self.pending.feed(data) if data else []
+
+    def write_chunk(self, data: bytes, timeout_ms: int = 100) -> int:
+        if not isinstance(data, bytes):
+            raise TypeError("serial write data must be bytes")
+        if not 0 <= timeout_ms <= 1000:
+            raise ValueError("serial write timeout must be between 0 and 1000 ms")
+        self.serial.write_timeout = max(0.001, timeout_ms / 1000.0)
+        try:
+            return self.serial.write(data)
+        except OSError as error:
+            raise UsbDisconnected(f"Serial write failed: {error}") from error
 
     def close(self) -> None:
         if self.serial.is_open:
@@ -491,15 +539,98 @@ def invoke_termux_callback(device: str, args: list[str]) -> int:
     launcher = Path(__file__).with_name("usb_callback.sh").resolve()
     env = os.environ.copy()
     env["LIDAR_USB_PYTHON"] = sys.executable
-    env["LIDAR_USB_SCRIPT"] = str(Path(__file__).resolve())
     env["LIDAR_USB_ARGS"] = json.dumps(args)
     try:
+        if not os.access(launcher, os.X_OK):
+            os.chmod(launcher, 0o700)
         result = subprocess.run(
             ["termux-usb", "-r", "-E", "-e", str(launcher), device], env=env
         )
     except FileNotFoundError as error:
         raise UsbError("termux-usb missing; install termux-api and the Termux:API app") from error
     return result.returncode
+
+
+def run_serve_full(args) -> int:
+    from .usb_relay import (
+        PrivateUnixListener,
+        RelayDisconnected,
+        UsbRelay,
+    )
+
+    if not is_termux():
+        raise UsbError("serve-full must run in the native Termux Python environment")
+    fd_text = os.environ.get("TERMUX_USB_FD")
+    if fd_text is None:
+        raise UsbError("serve-full needs the USB file descriptor granted by termux-usb")
+    try:
+        fd = int(fd_text)
+    except ValueError as error:
+        raise UsbError("TERMUX_USB_FD is not a valid descriptor") from error
+    if fd < 0:
+        raise UsbError("TERMUX_USB_FD is negative")
+
+    listener = None
+    client = None
+    port = None
+    relay = None
+    try:
+        temp_dir = os.environ.get("TMPDIR", "/tmp")
+        listener = PrivateUnixListener(temp_dir, args.socket_name)
+        print(
+            f"Waiting for one ROS USB client on {listener.path}; "
+            "no motor command or USB heartbeat is generated here.",
+            file=sys.stderr,
+            flush=True,
+        )
+        while client is None:
+            client = listener.accept_one()
+            if client is None:
+                time.sleep(0.025)
+
+        # Keep the inherited Termux descriptor unopened until the local ROS
+        # owner is present. Firmware CAPS/session traffic starts only then.
+        port = CdcPort(fd)
+        fd = -1
+        relay = UsbRelay(
+            client,
+            port,
+            listener=listener,
+            observer_timeout_s=args.observer_timeout,
+        )
+        client = None  # UsbRelay now owns it.
+        port = None  # UsbRelay now owns the CDC descriptor.
+        print(
+            "Full USB relay active: one CDC descriptor, one local client; "
+            "reconnect requires a new operator action.",
+            file=sys.stderr,
+            flush=True,
+        )
+        relay.run()
+        return 0
+    except RelayDisconnected as error:
+        drops = relay.dropped_device_frames if relay is not None else 0
+        print(f"Full USB relay closed: {error}; dropped sensor records={drops}; "
+              "firmware lease/watchdog stops locally.",
+              file=sys.stderr, flush=True)
+        return 1
+    finally:
+        if relay is not None:
+            relay.close()
+        if client is not None:
+            try:
+                client.close()
+            except OSError:
+                pass
+        if port is not None:
+            port.close()
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if listener is not None:
+            listener.close()
 
 
 def request_termux_fd(args, original_argv: list[str]) -> int:
@@ -1234,6 +1365,15 @@ def parse_args(argv: list[str] | None = None):
     serve.add_argument("--record-jsonl", help="capture labelled live records as JSONL")
     serve.add_argument("--record-csv", help="capture labelled angle/range rows as CSV")
 
+    full = commands.add_parser(
+        "serve-full",
+        help="relay one authenticated binary CDC stream to one private AF_UNIX client",
+    )
+    full.add_argument("--socket-name", default="full-usb.sock",
+                      help="single socket name under $TMPDIR/agv/")
+    full.add_argument("--observer-timeout", type=float, default=1.0,
+                      help="close USB when the ROS observer heartbeat expires")
+
     replay = commands.add_parser("replay", help="Replay a labelled JSONL capture to localhost")
     replay.add_argument("--input", required=True, help="live JSONL capture file")
     replay.add_argument("--tcp-port", dest="port_tcp", type=int, default=8769)
@@ -1303,6 +1443,10 @@ def main(argv: list[str] | None = None, callback: bool = False) -> int:
             if callback and is_termux():
                 return 75
             raise
+    if args.command == "serve-full":
+        if not math.isfinite(args.observer_timeout) or args.observer_timeout <= 0:
+            raise ValueError("--observer-timeout must be finite and positive")
+        return run_serve_full(args)
     raise UsbError(f"Unsupported command {args.command}")
 
 
