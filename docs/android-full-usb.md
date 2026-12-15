@@ -64,6 +64,7 @@ Chạy tại repo root trên bản SHA cần kiểm tra. `stationary` yêu cầu
 
 ```bash
 python3 scripts/test/validate_usb_only.py --fixture stationary --duration 60
+python3 scripts/test/validate_usb_only.py --fixture stationary --duration 600 --profile load
 python3 scripts/test/validate_usb_only.py --fixture fault-matrix
 bash scripts/test/acceptance_minimal_nav.sh
 ```
@@ -179,12 +180,25 @@ Chỉ sau H2, tại khu vực trống và có người giữ nút cắt nguồn.
 
 ### Trạng thái T8 trong Cloud
 
+Các archive và fixture evidence dưới đây được tạo từ code commit `360f3716adc22460aea5417cb86c7fda9b799045`; commit tiếp theo chỉ ghi lại checksum/runbook. `release-manifest.json` và `SHA256SUMS` tổng hợp tất cả hash. Đây là source package để review/build; không có firmware binary.
+
+| Artifact | SHA256 |
+|---|---|
+| [Phone source archive](</workspace/AGV-Car-full-usb-release/360f371/agv-usb-360f371.tar.gz>) | `6442692444785502f0e23660458b09230a1a3593c40b5a3ce54b00433937a3d4` |
+| [Firmware source archive](</workspace/AGV-Car-full-usb-release/360f371/agv-firmware-source-360f371.tar.gz>) | `0a4aab3081dc9493ea4f26ca3d306f896e3d40781e46117bc5f1b7411bd9e706` |
+| [Release manifest](</workspace/AGV-Car-full-usb-release/360f371/release-manifest.json>) | `41cd66dbbfbd7764add1a56938b58d09d3f66b56526452b6a0c28cef87d28803` |
+| [SHA256SUMS](</workspace/AGV-Car-full-usb-release/360f371/SHA256SUMS>) | `5610b7ee519a590f96b8e0d8f16b2289d74cbda660fee7b73c892f4f1317a97f` |
+| [Stationary 60 s summary](</workspace/AGV-Car-full-usb-release/360f371/evidence/agv-usb-t8-360f371-stationary.summary.json>) | `10ecd4fa6af6078128a6b7bde82033ee50f785005e92ef993c2e61a6b737fdf8` |
+| [Simulated load 600 s summary](</workspace/AGV-Car-full-usb-release/360f371/evidence/agv-usb-t8-360f371-load-600s.summary.json>) | `61817a11de7bf78178e182f9964c897a0b9e320a5e775fec999dca2f63bb83bd` |
+| [C2 fault matrix summary](</workspace/AGV-Car-full-usb-release/360f371/evidence/agv-usb-t8-360f371-fault-matrix.summary.json>) | `217f8d20c828db85dcad3c912eb5ad24f9960b2740b89572a715cb261f72a67a` |
+
 | Mốc | Trạng thái | Bằng chứng và giới hạn |
 |---|---|---|
 | Python T8, wire/transport regression | PASS | `py_compile`; 35 pytest gồm harness, wire và transport. |
 | ROS package build/test đã chọn | PASS | `vehicle_lidar`, `vehicle_robot_link`, `vehicle_dashboard_gateway` build; XML hiện tại ghi 231 + 175 + 190 test, không lỗi/failure/skip. |
 | Stationary fixture 60 giây | PASS | 1.200 STATE, 1.200 HW, 300 scan; 20/20/5 Hz giả lập; zero drop/gap/reorder; disarmed; key vector 7 accepted/1 rejected. Đây là fake ORC, không có ROS graph. |
 | C2 fault matrix | PASS | 20/20 fixture cases; mỗi dòng ghi source SHA, platform và firmware SHA `NOT RUN`. Không phải phép thử board/rig. |
+| Simulated 10-minute load profile | PASS | 12.000 STATE, 12.000 HW, 3.000 scan; clock giả lập 600 giây. Phép tính tải nhỏ trong fixture không đại diện CPU/thermal của Android hoặc ROS. |
 | Sensor observer thật | NOT RUN | Chỉ `--help` đã kiểm. Không có Note20 hoặc graph/USB thật trong Cloud. |
 | Gazebo minimal-nav C1 | BLOCKED | Script thoát vì `vehicle_bringup` không có trong ament index; workspace build cũng thiếu `nav2_mppi_controller`. |
 | Native PlatformIO | PASS (lần chạy T5) | 408/408; đây là firmware source hiện tại nhất. T6–T8 không thay đổi firmware. Cloud hiện không có PlatformIO CLI (`pio: command not found`) nên không chạy lại ở T8. |
