@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Manage the robot drive session over a nonblocking UDP socket."""
+"""Manage a v4 drive session over a pluggable nonblocking transport."""
 
 from collections import deque
 import math
@@ -20,6 +20,7 @@ import secrets
 import socket
 from statistics import median
 import time
+from typing import Protocol
 
 from .drive_link import (
     COMMAND, MAX_DATAGRAM, NONCE_SIZE, SOURCE, STATE, WELCOME, ControlSource, Kind, State,
@@ -41,10 +42,70 @@ STOP_REASONS = (
 )
 
 
+class _Transport(Protocol):
+    """Minimal packet transport consumed by DriveSession."""
+
+    @property
+    def ready(self) -> bool: ...
+
+    @property
+    def connected(self) -> bool: ...
+
+    def send(self, packet: bytes) -> bool: ...
+
+    def recv(self): ...
+
+    def close(self) -> None: ...
+
+
+class _UdpTransport:
+    """Compatibility adapter preserving the existing connected UDP behavior."""
+
+    def __init__(self, peer: tuple[str, int]) -> None:
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.socket.setblocking(False)
+            self.socket.connect(peer)
+        except OSError:
+            self.socket.close()
+            raise
+
+    @property
+    def ready(self) -> bool:
+        return True
+
+    @property
+    def connected(self) -> bool:
+        return self.socket is not None
+
+    def send(self, packet: bytes) -> bool:
+        sent = self.socket.send(packet)
+        # Legacy send-only test doubles returned None while accepting packets.
+        return sent is None or sent == len(packet)
+
+    def recv(self):
+        try:
+            return self.socket.recv(MAX_DATAGRAM + 1)
+        except BlockingIOError:
+            return None
+
+    def close(self) -> None:
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
+
+
 class DriveSession:
     """Exchange commands and feedback with a single drive-link peer."""
 
-    def __init__(self, secret: bytes | None, peer: tuple[str, int], clock=time.monotonic) -> None:
+    def __init__(
+        self,
+        secret: bytes | None,
+        peer: tuple[str, int],
+        clock=time.monotonic,
+        *,
+        transport: _Transport | None = None,
+    ) -> None:
         """Initialize a session which connects on its first tick if a secret is loaded."""
         self._fault_id = 0
         self._fault_nonce = b''
@@ -56,7 +117,7 @@ class DriveSession:
         self._secret = secret
         self._peer = peer
         self._clock = clock
-        self._socket: socket.socket | None = None
+        self._transport: _Transport | None = transport
         self._nonce = b''
         self._deadline = -math.inf
         self._boot_id: int | None = None
@@ -69,6 +130,28 @@ class DriveSession:
         self._started_at: float | None = None
         self._received: deque[float] = deque()
         self._reset_session()
+
+    @property
+    def _socket(self):
+        """Expose the legacy UDP handle for callers that historically injected it."""
+        if isinstance(self._transport, _UdpTransport):
+            return self._transport.socket
+        return None
+
+    @_socket.setter
+    def _socket(self, value) -> None:
+        if value is None:
+            if isinstance(self._transport, _UdpTransport):
+                self._transport.socket = None
+            return
+        if self._transport is None or isinstance(self._transport, _UdpTransport):
+            adapter = object.__new__(_UdpTransport)
+            adapter.socket = value
+            self._transport = adapter
+
+    @property
+    def transport(self) -> _Transport | None:
+        return self._transport
 
     def _reset_session(self) -> None:
         self._session_id = 0
@@ -99,25 +182,27 @@ class DriveSession:
         self._deadline = now + STATE_TIMEOUT
         self._hello_at = now
         self._nonce = secrets.token_bytes(NONCE_SIZE)
-        if self._socket is None:
-            connection = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        if self._transport is None:
             try:
-                connection.setblocking(False)
-                connection.connect(self._peer)
+                self._transport = _UdpTransport(self._peer)
             except OSError:
-                connection.close()
                 return
-            self._socket = connection
         self._send(Kind.HELLO, self._nonce)
 
     def _send(self, kind: Kind, payload: bytes = b'') -> int:
-        assert self._socket is not None and self._secret is not None
+        assert self._transport is not None and self._secret is not None
         if kind not in (Kind.HELLO, Kind.JOIN):
             self._outgoing_seq += 1
         seq = self._outgoing_seq
         try:
-            self._socket.send(encode(self._secret, kind, self._session_id, seq, payload))
+            sent = self._transport.send(
+                encode(self._secret, kind, self._session_id, seq, payload)
+            )
         except OSError:
+            if getattr(self._transport, 'disconnected', False):
+                self._lose_transport()
+            return 0
+        if not sent:
             return 0
         return seq
 
@@ -143,7 +228,11 @@ class DriveSession:
             if packet.kind != Kind.WELCOME or not packet.session_id or packet.seq != 1:
                 return None
             nonce, boot_id, _, _, lease_stop_ms, _ = WELCOME.unpack(packet.payload)
-            if nonce == self._nonce:
+            caps = getattr(self._transport, 'capabilities', None)
+            expected_boot_id = getattr(caps, 'boot_id', None)
+            if nonce == self._nonce and (
+                expected_boot_id is None or boot_id == expected_boot_id
+            ):
                 self._session_id = packet.session_id
                 self._boot_id = boot_id
                 self._lease_s = lease_stop_ms / 1000
@@ -155,8 +244,10 @@ class DriveSession:
             return None
         if packet.kind != Kind.STATE:
             return None
-        self._incoming_seq = packet.seq
         sample = State(*STATE.unpack(packet.payload))
+        if not all(math.isfinite(value) for value in sample[6:12]):
+            return None
+        self._incoming_seq = packet.seq
         if sample.boot_id != self._boot_id:
             if self._capture_sample_us is not None:
                 # The firmware micros clock is boot-scoped. Rejoin before
@@ -258,7 +349,8 @@ class DriveSession:
         state = self._state if now < self._deadline else None
         if (
             state is None or state.armed or self._stopping or self._stop_retries
-            or now < self._arm_until or self._socket is None
+            or now < self._arm_until or self._transport is None
+            or not self._transport.connected
         ):
             return False
         requested = ControlSource.PS4 if source == 'ps4' else ControlSource.RVIZ
@@ -345,14 +437,19 @@ class DriveSession:
         return self._valid_odometry(self._drain_feedback(now))
 
     def _drain_feedback(self, now: float) -> State | None:
-        if self._socket is None:
+        if self._transport is None:
             return None
         latest = None
         for _ in range(64):
             try:
-                data = self._socket.recv(MAX_DATAGRAM + 1)
+                result = self._transport.recv()
             except OSError:
+                if getattr(self._transport, 'disconnected', False):
+                    self._lose_transport()
                 break
+            if result is None:
+                break
+            data = result.data if hasattr(result, 'data') else result
             sample = self._receive(data, now)
             if sample is not None:
                 latest = sample
@@ -373,9 +470,15 @@ class DriveSession:
         if self._secret is None:
             return None
         now = self._clock()
+        if self._transport is not None and not self._transport.ready:
+            self._drain_feedback(now)
+            if not self._transport.ready:
+                return None
+        if self._transport is not None and not self._transport.connected:
+            return None
         if now >= self._deadline:
             self._hello(now)
-        if self._socket is None:
+        if self._transport is None or not self._transport.connected:
             return None
         latest = self._drain_feedback(now)
         self._sent = {
@@ -461,9 +564,11 @@ class DriveSession:
         return {
             'version': 3,
             'linked': state is not None,
-            'armed': state.armed if state else False,
-            'motion_enabled': state.motion_enabled if state else False,
-            'auto_locked': state.auto_locked if state else False,
+            # No fresh STATE means these firmware states are unknown. In
+            # particular, a lost link is not evidence that the board disarmed.
+            'armed': state.armed if state else None,
+            'motion_enabled': state.motion_enabled if state else None,
+            'auto_locked': state.auto_locked if state else None,
             'control_source': (
                 'unavailable' if state is None else 'ps4' if state.ps4_selected else 'rviz'
             ),
@@ -483,13 +588,27 @@ class DriveSession:
         }
 
     def close(self) -> None:
-        """Send four sequenced STOP packets at the command rate and close the socket."""
-        if self._socket is None:
+        """Send four sequenced STOP packets at the command rate and close transport."""
+        if self._transport is None:
             return
         if self._session_id:
             for index in range(4):
                 if index:
                     time.sleep(PERIOD)
                 self._send(Kind.STOP)
-        self._socket.close()
-        self._socket = None
+        self._transport.close()
+        self._transport = None
+
+    def drain_transport_events(self):
+        """Return non-DRIVE records for the ROS-side single dispatcher."""
+        if self._transport is None:
+            return ()
+        take_events = getattr(self._transport, 'take_events', None)
+        return take_events() if callable(take_events) else ()
+
+    def _lose_transport(self) -> None:
+        """Expire this proof immediately after an explicit USB transport loss."""
+        self._reset_session()
+        self._deadline = -math.inf
+        self._hello_at = -math.inf
+        self._nonce = b''

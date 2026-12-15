@@ -29,15 +29,18 @@ class DriveStateCache:
                 or type(sample.get('version')) is not int
                 or sample['version'] != 3
                 or type(sample['linked']) is not bool
-                or type(sample['armed']) is not bool
-                or type(sample['motion_enabled']) is not bool
-                or type(sample['auto_locked']) is not bool
                 or sample['control_source'] not in {'unavailable', 'rviz', 'ps4'}
                 or not isinstance(sample['stop_reason'], str)
                 or type(sample['loss']) not in (int, float)
                 or not 0 <= sample['loss'] <= 1
             ):
                 return False
+            for name in ('armed', 'motion_enabled', 'auto_locked'):
+                value = sample[name]
+                if (sample['linked'] and type(value) is not bool) or (
+                    not sample['linked'] and value is not None and type(value) is not bool
+                ):
+                    return False
             for name in ('ps4_receiver_ready', 'ps4_connected', 'ps4_active'):
                 if sample[name] is not None and type(sample[name]) is not bool:
                     return False
@@ -71,7 +74,7 @@ class DriveStateCache:
     def armed(self, now: float) -> bool:
         """Report a fresh armed status for the LiDAR keepalive."""
         sample = self._fresh_sample(now)
-        return sample is not None and sample['armed']
+        return sample is not None and sample['linked'] and sample['armed'] is True
 
     def message(self, now: float) -> dict:
         """Return the v3 drive-state message with an expiry of one second."""

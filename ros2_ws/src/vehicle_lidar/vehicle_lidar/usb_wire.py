@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import IntEnum
 import hmac
+import math
 from struct import Struct
 
 
@@ -20,6 +21,9 @@ BOOT_CAPS = Struct("<HBBI16sII")
 UNPROVISIONED_BUILD_ID = b"unprovisioned\x00\x00\x00"
 MAX_SCAN_FRAGMENT_DATA = MAX_PAYLOAD - SCAN_FRAGMENT_HEADER.size
 MAX_SCAN_FRAGMENTS = (MAX_SCAN_SIZE + MAX_SCAN_FRAGMENT_DATA - 1) // MAX_SCAN_FRAGMENT_DATA
+HARDWARE = Struct("<BBHIHHBBhhhhffffffB")
+SCAN_METRICS = Struct("<BI7HI")
+SCAN_PAYLOAD_SIZE = SCAN_METRICS.size + 720 * 2
 _U32_MASK = 0xFFFFFFFF
 _SEQUENCE_HALF_RANGE = 0x80000000
 
@@ -34,6 +38,41 @@ class Channel(IntEnum):
     LIDAR_REQUEST = 5
     LIDAR_RESULT = 6
     LIDAR_STATUS = 7
+
+
+HARDWARE_STATE_NAMES = (
+    "diagnostic", "calibration-locked", "ready", "driving", "fault/disconnected",
+)
+HARDWARE_FAULT_NAMES = (
+    "none", "calibration", "motor-driver", "command-source-unavailable",
+    "imu-unavailable", "odometry-degraded", "heartbeat-expired",
+    "loop-watchdog-unavailable", "control-deadline-missed",
+)
+HARDWARE_STOP_REASONS = (
+    "none/driving", "no-ps4-command", "ps4-command-timeout",
+    "command-source-disconnected", "calibration-required", "diagnostic-mode",
+    "motor-driver-io-failure", "control-deadline-missed", "invalid-motor-command",
+    "rear-wheel-stall-release-command-to-reset", "rear-encoder-feedback-lost",
+    "invalid-rear-wheel-pid-config",
+)
+HARDWARE_FLAGS = {
+    "snapshot_stale": 1 << 0,
+    "control_deadline_ok": 1 << 1,
+    "drive_calibration_ready": 1 << 2,
+    "odometry_calibration_ready": 1 << 3,
+    "motor_driver_ready": 1 << 4,
+    "motor_driver_io_ok": 1 << 5,
+    "ps4_receiver_ready": 1 << 6,
+    "ps4_connected": 1 << 7,
+    "imu_ready": 1 << 8,
+    "heartbeat_alive": 1 << 9,
+    "control_watchdog_ready": 1 << 10,
+    "ps4_active": 1 << 11,
+    "odometry_valid": 1 << 12,
+    "armed": 1 << 13,
+    "motion_enabled": 1 << 14,
+    "auto_locked": 1 << 15,
+}
 
 
 @dataclass(frozen=True)
@@ -66,6 +105,90 @@ class Record:
             raise ValueError("sequence must be a uint32")
         if len(self.payload) > MAX_PAYLOAD:
             raise ValueError("payload exceeds 512-byte maximum")
+
+
+def decode_hardware_payload(payload: bytes) -> dict:
+    """Decode the fixed 47-byte firmware hardware snapshot schema v2."""
+    if not isinstance(payload, bytes) or len(payload) != HARDWARE.size:
+        raise ValueError("hardware payload must be exactly 47 bytes")
+    (
+        version, state, flags, captured_us, lease_age_ms, battery_mv, fault, source,
+        duty_0, duty_1, duty_2, duty_3, command_vx, command_vy, command_wz,
+        odom_vx, odom_vy, odom_wz, stop_reason,
+    ) = HARDWARE.unpack(payload)
+    if version != 2 or state >= len(HARDWARE_STATE_NAMES):
+        raise ValueError("hardware payload version or state is unsupported")
+    if (fault >= len(HARDWARE_FAULT_NAMES) or source not in (0, 1, 2)
+            or stop_reason >= len(HARDWARE_STOP_REASONS)):
+        raise ValueError("hardware payload fault, source or stop reason is unsupported")
+    velocities = (command_vx, command_vy, command_wz, odom_vx, odom_vy, odom_wz)
+    if not all(math.isfinite(value) for value in velocities):
+        raise ValueError("hardware payload contains a non-finite velocity")
+    return {
+        "state": HARDWARE_STATE_NAMES[state],
+        "fault": HARDWARE_FAULT_NAMES[fault],
+        "stop_reason": HARDWARE_STOP_REASONS[stop_reason],
+        "flags": flags,
+        "captured_us": captured_us,
+        "lease_age_ms": lease_age_ms,
+        "battery_v": battery_mv / 1000.0,
+        "source": ("rviz", "ps4", "unavailable")[source],
+        "motor_duty": [duty / 1000.0 for duty in (duty_0, duty_1, duty_2, duty_3)],
+        "command": {"vx": command_vx, "vy": command_vy, "wz": command_wz},
+        "odometry": {"vx": odom_vx, "vy": odom_vy, "wz": odom_wz},
+        "bits": {name: bool(flags & mask) for name, mask in HARDWARE_FLAGS.items()},
+    }
+
+
+def decode_scan_payload(payload: bytes) -> dict:
+    """Decode firmware's fixed LDS02RR scan serialization into legacy fields."""
+    if not isinstance(payload, bytes) or len(payload) != SCAN_PAYLOAD_SIZE:
+        raise ValueError("serialized scan must be exactly 1463 bytes")
+    (
+        version, scan_time_us, valid_points, invalid_points, missing_points,
+        packet_count, missing_packets, duplicate_packets, out_of_order_packets,
+        checksum_errors,
+    ) = SCAN_METRICS.unpack_from(payload)
+    if version != 1 or scan_time_us <= 0:
+        raise ValueError("serialized scan version or duration is invalid")
+    offset = SCAN_METRICS.size
+    ranges = list(Struct("<360H").unpack_from(payload, offset))
+    offset += 720
+    quality = list(Struct("<360H").unpack_from(payload, offset))
+    if valid_points != sum(value > 0 for value in ranges):
+        raise ValueError("serialized scan valid-point count does not match ranges")
+    if packet_count + missing_packets != 90:
+        raise ValueError("serialized scan packet counts do not total one revolution")
+    if valid_points + invalid_points + missing_points != 360:
+        raise ValueError("serialized scan point counts do not total 360")
+    if missing_points != missing_packets * 4:
+        raise ValueError("serialized scan missing-point count is inconsistent")
+    if duplicate_packets or out_of_order_packets:
+        raise ValueError("serialized scan contains duplicate or reordered packets")
+    return {
+        "type": "scan",
+        "protocol": "lds02rr-usb.v1",
+        "n": 360,
+        "range_unit": "mm",
+        "angle_mapping": "driver_callback_degrees",
+        "invalid_range_mm": 0,
+        "target_board": "ORC_K2",
+        "lidar_model": "LDS02RR",
+        "scan_time_us": scan_time_us,
+        "scan_hz": 1_000_000.0 / scan_time_us,
+        "packet_count": packet_count,
+        "missing_packets": missing_packets,
+        "duplicate_packets": duplicate_packets,
+        "out_of_order_packets": out_of_order_packets,
+        "checksum_errors": checksum_errors,
+        "valid_points": valid_points,
+        "invalid_points": invalid_points,
+        "missing_points": missing_points,
+        "dropped_scans": 0,
+        "coverage": valid_points / 360.0,
+        "ranges_mm": ranges,
+        "quality": quality,
+    }
 
 
 def _valid_discovery_payload(payload: bytes) -> bool:

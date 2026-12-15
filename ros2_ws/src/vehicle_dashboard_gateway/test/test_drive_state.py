@@ -48,9 +48,12 @@ def test_drive_state_web_message_uses_contract_and_expires():
         assert not cache.update(malformed, 4.9)
     assert cache.message(5.001) == absent
     unlinked = dict(STATE, linked=False, lease_age_ms=None)
+    unlinked.update(armed=None, motion_enabled=None, auto_locked=None)
     assert cache.update(json.dumps(unlinked), 6)
     assert not cache.linked
+    assert not cache.armed(6)
     assert cache.message(6)['payload'] == unlinked
+    assert not cache.update(json.dumps(dict(STATE, armed=None)), 7)
 
 
 def test_robot_and_simulation_require_different_drive_inputs():

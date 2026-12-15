@@ -2,7 +2,7 @@
 <package format="3">
   <name>vehicle_robot_link</name>
   <version>0.1.0</version>
-  <description>Authenticated UDP drive bridge for the physical robot.</description>
+  <description>Authenticated drive bridge over UDP or Full USB.</description>
   <maintainer email="duy.truongdong1808@hcmut.edu.vn">Truong Dong Duy</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_python</buildtool_depend>
@@ -17,6 +17,7 @@
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>vehicle_lidar</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>vehicle_navigation</exec_depend>
   <test_depend>nav2_velocity_smoother</test_depend>

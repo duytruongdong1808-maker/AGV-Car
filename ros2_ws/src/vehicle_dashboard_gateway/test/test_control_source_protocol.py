@@ -43,7 +43,7 @@ GATEWAY_SOURCE = (
 
 def unlinked_drive_sample():
     return {
-        'linked': False, 'armed': False, 'motion_enabled': False,
+        'linked': False, 'armed': None, 'motion_enabled': None, 'auto_locked': None,
         'boot_id': None, 'state_age_s': None,
     }
 
@@ -51,7 +51,10 @@ def unlinked_drive_sample():
 def stationary_hardware_sample():
     return {'age_s': 0.1, 'status': {
         'state': 'ready',
-        'control': {'snapshot_stale': False},
+        'control': {
+            'snapshot_stale': False, 'armed': False, 'motion_enabled': False,
+            'auto_locked': False, 'ps4_active': False,
+        },
         'command': {'vx': 0.0, 'vy': 0.0, 'wz': 0.0},
         'motor_duty': [0.0] * 4,
         'odometry': {'valid': True, 'vx': 0.0, 'vy': 0.0, 'wz': 0.0},
@@ -154,6 +157,9 @@ class ControlSourceCommandTest(unittest.TestCase):
         self.assertTrue(stop_error(dict(drive, boot_id=7), 'manual', 'idle', 'idle', hardware))
         self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', dict(hardware, age_s=1.0)))
         hardware['status']['odometry']['vx'] = 0.1
+        self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', hardware))
+        hardware = stationary_hardware_sample()
+        hardware['status']['control']['ps4_active'] = True
         self.assertTrue(stop_error(drive, 'manual', 'idle', 'idle', hardware))
 
     def test_handoff_completes_when_drive_never_linked_and_hardware_confirms_idle(self):

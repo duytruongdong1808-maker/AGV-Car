@@ -284,6 +284,7 @@ TEST(UsbPayloads, HardwareIsFixedSnapshotAndScanFragmentsRetainAcquisitionTime) 
     snapshot.captured_at_us = 0x12345678;
     snapshot.state = RuntimeState::kDriving;
     snapshot.fault = RuntimeFault::kImuUnavailable;
+    snapshot.stop_reason = StopReason::kAgentDisconnected;
     snapshot.battery_v = 12.5f;
     snapshot.motor_duty[0] = 1.5f;
     snapshot.motor_duty[1] = -0.25f;
@@ -296,12 +297,13 @@ TEST(UsbPayloads, HardwareIsFixedSnapshotAndScanFragmentsRetainAcquisitionTime) 
 
     uint8_t hardware[usb_link::kHardwarePayloadSize]{};
     ASSERT_EQ(usb_link::serialize_hardware(snapshot, hardware), sizeof(hardware));
-    EXPECT_EQ(hardware[0], 1u);
+    EXPECT_EQ(hardware[0], 2u);
     EXPECT_EQ(hardware[1], static_cast<uint8_t>(RuntimeState::kDriving));
     EXPECT_EQ(usb_link::read_u32(hardware + 4), snapshot.captured_at_us);
     EXPECT_EQ(usb_link::read_u16(hardware + 10), 12500u);
     EXPECT_EQ(usb_link::read_u16(hardware + 14), 1000u);
     EXPECT_EQ(static_cast<int16_t>(usb_link::read_u16(hardware + 16)), -250);
+    EXPECT_EQ(hardware[46], static_cast<uint8_t>(StopReason::kAgentDisconnected));
 
     struct ScanFixture { RosScan::Frame scan; uint32_t boot_id; };
     ScanFixture scan{};

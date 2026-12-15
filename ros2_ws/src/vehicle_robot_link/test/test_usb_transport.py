@@ -1,0 +1,332 @@
+"""ROS-free USB IPC, protocol, schema, and freshness regression tests."""
+
+from collections import deque
+import socket
+
+import pytest
+
+from vehicle_lidar.usb_relay import (
+    IPC_DEVICE_RECORD,
+    IPC_HEADER,
+    IPC_HOST_RECORD,
+    IPC_OBSERVER_HEARTBEAT,
+    IpcDecoder,
+    encode_ipc,
+)
+from vehicle_lidar.usb_wire import (
+    BOOT_CAPS,
+    HARDWARE,
+    Channel,
+    Record,
+    derive_usb_key,
+    encode_record,
+    fragment_scan,
+    StreamDecoder,
+)
+from vehicle_robot_link.drive_link import (
+    COMMAND,
+    STATE,
+    WELCOME,
+    Kind,
+    decode,
+    encode,
+)
+from vehicle_robot_link.session import DriveSession
+from vehicle_robot_link.usb_transport import UsbIpcTransport
+
+
+SECRET = b"0123456789abcdef0123456789abcdef"
+USB_KEY = derive_usb_key(SECRET)
+EPOCH = 0x12345678
+BOOT_ID = 0x11223344
+ROBOT_NONCE = bytes(range(0x80, 0x90))
+
+
+class FakeClock:
+    def __init__(self, now_ns=10_000_000_000):
+        self.now_ns = now_ns
+
+    def monotonic(self):
+        return self.now_ns / 1_000_000_000
+
+
+def caps_frame(seq=1, *, epoch=EPOCH, boot=BOOT_ID, capabilities=0x1F, flags=0x03):
+    payload = BOOT_CAPS.pack(
+        0x4B32, 1, 0, boot, b"orc-test-build\x00\x00", capabilities, flags,
+    )
+    return encode_record(Record(Channel.BOOT_CAPS, epoch, seq, payload), USB_KEY)
+
+
+def device_record(server, clock, channel, seq, payload, *, epoch=EPOCH):
+    frame = encode_record(Record(channel, epoch, seq, payload), USB_KEY)
+    server.sendall(encode_ipc(IPC_DEVICE_RECORD, frame, clock.now_ns))
+
+
+def drain_host(server):
+    server.setblocking(False)
+    decoder = IpcDecoder()
+    messages = []
+    while True:
+        try:
+            data = server.recv(65536)
+        except BlockingIOError:
+            return messages
+        if not data:
+            return messages
+        messages.extend(decoder.feed(data))
+
+
+def test_usb_session_v4_round_trip_over_one_authenticated_ipc_stream():
+    """CAPS, HELLO/JOIN/WELCOME and STATE share one bounded USB transport."""
+    host, relay = socket.socketpair()
+    clock = FakeClock()
+    transport = UsbIpcTransport(SECRET, "unused", monotonic_ns=lambda: clock.now_ns,
+                                connection=host)
+    session = DriveSession(SECRET, ("not-resolved-in-usb-mode", 8771), clock.monotonic,
+                           transport=transport)
+    relay_decoder = StreamDecoder(USB_KEY)
+    try:
+        relay.sendall(encode_ipc(IPC_DEVICE_RECORD, caps_frame(), clock.now_ns))
+        assert session.tick() is None
+        assert transport.ready
+        hello_messages = drain_host(relay)
+        assert any(message.kind == IPC_OBSERVER_HEARTBEAT for message in hello_messages)
+        hello_frames = [message for message in hello_messages if message.kind == IPC_HOST_RECORD]
+        assert len(hello_frames) == 1
+        hello_record = relay_decoder.feed(hello_frames[0].payload)[0]
+        hello = decode(SECRET, hello_record.payload)
+        assert hello_record.channel == Channel.DRIVE
+        assert hello_record.epoch == EPOCH
+        assert (hello.kind, hello.seq, len(hello.payload)) == (Kind.HELLO, 1, 16)
+
+        device_record(
+            relay, clock, Channel.DRIVE, 2,
+            encode(SECRET, Kind.CHALLENGE, 0, 1, hello.payload + ROBOT_NONCE),
+        )
+        assert session.tick() is None
+        join_message = next(message for message in drain_host(relay)
+                            if message.kind == IPC_HOST_RECORD)
+        join_record = relay_decoder.feed(join_message.payload)[0]
+        join = decode(SECRET, join_record.payload)
+        assert join.kind == Kind.JOIN and join.payload == hello.payload + ROBOT_NONCE
+
+        device_record(
+            relay, clock, Channel.DRIVE, 3,
+            encode(SECRET, Kind.WELCOME, 0x55667788, 1,
+                   WELCOME.pack(hello.payload, BOOT_ID, 0.1, 0.3, 200, 1000)),
+        )
+        assert session.tick() is None
+        assert session.status()["linked"] is False
+
+        clock.now_ns += 50_000_000
+        state_payload = STATE.pack(
+            BOOT_ID, 100_000, 0, 3, 0, 12, 1.25, -0.5, 0.25,
+            0.1, 0.0, -0.05, 0, 0,
+        )
+        device_record(
+            relay, clock, Channel.DRIVE, 4,
+            encode(SECRET, Kind.STATE, 0x55667788, 2, state_payload),
+        )
+        sample = session.tick()
+        assert sample is not None
+        assert sample.x == pytest.approx(1.25)
+        assert sample.y == pytest.approx(-0.5)
+        assert session.status()["linked"] is True
+
+        clock.now_ns += 50_000_000
+        drain_host(relay)
+        session.set_command(0.1, 0.0, 0.0)
+        session.tick()
+        command_message = next(message for message in drain_host(relay)
+                               if message.kind == IPC_HOST_RECORD)
+        command_record = relay_decoder.feed(command_message.payload)[0]
+        command = decode(SECRET, command_record.payload)
+        assert command.kind == Kind.CMD
+        assert COMMAND.unpack(command.payload)[:3] == pytest.approx((0.1, 0.0, 0.0))
+    finally:
+        session.close()
+        relay.close()
+
+
+def test_hardware_schema_rejects_short_unknown_and_nonfinite_payloads():
+    payload = HARDWARE.pack(
+        2, 2, 0x1FFF, 123456, 0, 7600, 0, 0,
+        10, -10, 0, 0, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 3,
+    )
+    from vehicle_lidar.usb_wire import decode_hardware_payload
+
+    decoded = decode_hardware_payload(payload)
+    assert decoded["battery_v"] == pytest.approx(7.6)
+    assert decoded["motor_duty"] == pytest.approx([0.01, -0.01, 0.0, 0.0])
+    for invalid in (payload[:-1], bytes([1]) + payload[1:],
+                    payload[:12] + b"\xff" + payload[13:]):
+        with pytest.raises(ValueError):
+            decode_hardware_payload(invalid)
+    for offset in (22, 26):
+        nonfinite = bytearray(payload)
+        nonfinite[offset:offset + 4] = b"\x00\x00\xc0\x7f"
+        with pytest.raises(ValueError, match="non-finite"):
+            decode_hardware_payload(bytes(nonfinite))
+
+
+def test_usb_hardware_status_uses_control_loop_stop_reason_independently():
+    from vehicle_lidar.odometry import usb_hardware_status_message
+    from vehicle_lidar.usb_wire import decode_hardware_payload
+
+    payload = HARDWARE.pack(
+        2, 2, 0x1FFF, 123456, 0, 7600, 0, 0,
+        0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3,
+    )
+    import json
+
+    message = json.loads(usb_hardware_status_message(
+        decode_hardware_payload(payload), 0.02, build_id="test-build",
+    ))
+    assert message["status"]["stop_reason"] == "command-source-disconnected"
+    assert message["status"]["odometry"]["valid"] is True
+    assert message["status"]["control"]["armed"] is False
+    assert message["status"]["control"]["motion_enabled"] is False
+
+
+def test_usb_scan_conversion_keeps_front_positive_x_and_left_positive_y():
+    import struct
+
+    from vehicle_lidar.scan_node import laser_scan_fields
+    from vehicle_lidar.usb_wire import SCAN_METRICS, decode_scan_payload
+
+    ranges = [0] * 360
+    ranges[0] = 1000
+    ranges[90] = 2000
+    payload = (
+        SCAN_METRICS.pack(1, 200_000, 2, 358, 0, 90, 0, 0, 0, 0)
+        + struct.pack("<360H", *ranges)
+        + struct.pack("<360H", *([4] * 360))
+    )
+    scan = decode_scan_payload(payload)
+    scan.update({"boot_id": 1, "seq": 1, "start_us": 100, "end_us": 200100})
+    fields = laser_scan_fields(
+        scan,
+        now_sec=10,
+        now_nanosec=500_000_000,
+        bridge_age_s=0.01,
+        frame_id="lidar_link",
+        mirror_scan=False,
+        mirror_scan_left_right=False,
+        range_min_m=0.0,
+        range_max_m=16.383,
+        latency_compensation_s=0.0,
+    )
+    assert fields["angle_min"] == 0.0
+    assert fields["angle_increment"] == pytest.approx(3.141592653589793 / 180.0)
+    assert fields["ranges"][0] == pytest.approx(1.0)  # +x is forward.
+    assert fields["ranges"][90] == pytest.approx(2.0)  # +y is left.
+    assert (fields["stamp_sec"], fields["stamp_nanosec"]) == (10, 290_000_000)
+
+
+class PacketTransport:
+    """Small deterministic packet adapter for drive-counter freshness tests."""
+
+    ready = True
+    connected = True
+
+    def __init__(self):
+        self.incoming = deque()
+        self.outgoing = deque()
+
+    def send(self, packet):
+        self.outgoing.append(decode(SECRET, packet))
+        return True
+
+    def recv(self):
+        return self.incoming.popleft() if self.incoming else None
+
+    def inject(self, kind, session, seq, payload):
+        self.incoming.append(encode(SECRET, kind, session, seq, payload))
+
+    def close(self):
+        self.connected = False
+
+
+def test_wrap_drift_sleep_reboot_and_new_seq_with_old_sample_are_not_fresh():
+    clock = FakeClock(1_000_000_000)
+    transport = PacketTransport()
+    session = DriveSession(SECRET, ("unused", 8771), clock.monotonic, transport=transport)
+
+    assert session.tick() is None
+    hello = transport.outgoing.popleft()
+    transport.inject(Kind.CHALLENGE, 0, 1, hello.payload + ROBOT_NONCE)
+    session.tick()
+    join = transport.outgoing.popleft()
+    assert join.kind == Kind.JOIN
+    transport.inject(
+        Kind.WELCOME, 42, 1,
+        WELCOME.pack(hello.payload, BOOT_ID, 0.1, 0.3, 200, 1000),
+    )
+    session.tick()
+
+    transport.inject(
+        Kind.STATE, 42, 2,
+        STATE.pack(BOOT_ID, 0xFFFFFFF0, 0, 2, 0, 0,
+                   1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0),
+    )
+    assert session.tick() is not None
+    capture_age = session.state_capture_age_s()
+
+    clock.now_ns += 50_000_000
+    transport.inject(
+        Kind.STATE, 42, 3,
+        STATE.pack(BOOT_ID, 0x00000020, 0, 2, 0, 0,
+                   1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0),
+    )
+    assert session.tick() is not None
+    assert session.state_capture_age_s() < capture_age + 0.1
+
+    clock.now_ns += 50_000_000
+    transport.inject(
+        Kind.STATE, 42, 4,
+        STATE.pack(BOOT_ID, 0x00000020, 0, 2, 0, 0,
+                   9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0),
+    )
+    assert session.tick() is None
+    assert session._state.x == pytest.approx(9.0)  # Link is live, pose proof is not.
+    assert session.state_capture_age_s() > capture_age
+
+    for seq, invalid_x in ((5, float("nan")), (6, float("inf"))):
+        clock.now_ns += 50_000_000
+        transport.inject(
+            Kind.STATE, 42, seq,
+            STATE.pack(BOOT_ID, 0x00000020, 0, 2, 0, 0,
+                       invalid_x, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0),
+        )
+        assert session.tick() is None
+        assert session._state.x == pytest.approx(9.0)
+
+    # A rebooted drive ID in an otherwise live session forces a fresh HELLO.
+    transport.inject(
+        Kind.STATE, 42, 7,
+        STATE.pack(BOOT_ID + 1, 10, 0, 2, 0, 0,
+                   0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0),
+    )
+    session.tick()
+    reboot_hello = transport.outgoing.popleft()
+    assert reboot_hello.kind == Kind.HELLO and reboot_hello.payload != hello.payload
+    transport.inject(Kind.CHALLENGE, 0, 1, reboot_hello.payload + ROBOT_NONCE)
+    session.tick()
+    assert transport.outgoing.popleft().kind == Kind.JOIN
+    transport.inject(
+        Kind.WELCOME, 43, 1,
+        WELCOME.pack(reboot_hello.payload, BOOT_ID + 1, 0.1, 0.3, 200, 1000),
+    )
+    session.tick()
+    transport.inject(
+        Kind.STATE, 43, 2,
+        STATE.pack(BOOT_ID + 1, 10, 0, 2, 0, 0,
+                   0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0),
+    )
+    assert session.tick() is not None
+
+    # A long executor sleep expires this new nonce-bound session.
+    clock.now_ns += 2_000_000_000
+    session.tick()
+    assert session.status()["linked"] is False
+    assert transport.outgoing[-1].kind == Kind.HELLO

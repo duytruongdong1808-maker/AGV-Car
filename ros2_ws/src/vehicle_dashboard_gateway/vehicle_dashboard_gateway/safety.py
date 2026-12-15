@@ -36,11 +36,13 @@ def unlinked_drive_is_stationary(
         drive_status is None or drive_status.get('linked') is not False
         or drive_status.get('boot_id', False) is not None
         or drive_status.get('state_age_s', False) is not None
-        or drive_status.get('armed') is not False
-        or drive_status.get('motion_enabled') is not False
         or hardware_status is None
     ):
         return False
+    for name in ('armed', 'motion_enabled', 'auto_locked'):
+        value = drive_status.get(name)
+        if value is True or value is not None and type(value) is not bool:
+            return False
     age = hardware_status.get('age_s')
     status = hardware_status.get('status')
     if type(age) not in (int, float) or not 0.0 <= age <= 0.5 or not isinstance(status, dict):
@@ -52,6 +54,9 @@ def unlinked_drive_is_stationary(
     if (
         status.get('state') not in ('ready', 'diagnostic', 'calibration-locked', 'fault/disconnected')
         or not isinstance(control, dict) or control.get('snapshot_stale') is not False
+        or any(control.get(name) is not False for name in (
+            'armed', 'motion_enabled', 'auto_locked', 'ps4_active',
+        ))
         or not isinstance(command, dict)
         or not isinstance(odometry, dict) or odometry.get('valid') is not True
         or not isinstance(duty, list) or len(duty) != 4

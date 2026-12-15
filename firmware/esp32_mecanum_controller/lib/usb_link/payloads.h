@@ -13,7 +13,7 @@
 
 namespace usb_link {
 
-constexpr size_t kHardwarePayloadSize = 46;
+constexpr size_t kHardwarePayloadSize = 47;
 constexpr size_t kSerializedScanSize = 1463;
 constexpr size_t kScanFragmentHeaderSize = 20;
 constexpr size_t kScanFragmentDataSize = kMaxPayload - kScanFragmentHeaderSize;
@@ -55,7 +55,7 @@ inline void write_float(uint8_t* output, float value) {
 inline size_t serialize_hardware(const TelemetrySnapshot& snapshot,
                                 uint8_t output[kHardwarePayloadSize]) {
     if (!output) return 0;
-    output[0] = 1;
+    output[0] = 2;
     output[1] = static_cast<uint8_t>(snapshot.state);
     uint16_t flags = 0;
     if (snapshot.stale) flags |= kSnapshotStale;
@@ -94,6 +94,7 @@ inline size_t serialize_hardware(const TelemetrySnapshot& snapshot,
     write_float(output + 34, odometry.vx);
     write_float(output + 38, odometry.vy);
     write_float(output + 42, odometry.wz);
+    output[46] = static_cast<uint8_t>(snapshot.stop_reason);
     return kHardwarePayloadSize;
 }
 

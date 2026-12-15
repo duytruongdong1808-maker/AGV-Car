@@ -19,6 +19,54 @@ from .protocol import (
 )
 
 
+def laser_scan_fields(
+    scan: dict,
+    *,
+    now_sec: int,
+    now_nanosec: int,
+    bridge_age_s: float,
+    frame_id: str,
+    mirror_scan: bool,
+    mirror_scan_left_right: bool,
+    range_min_m: float,
+    range_max_m: float,
+    latency_compensation_s: float,
+) -> dict:
+    """Build validated ROS-independent LaserScan fields for either transport."""
+    validate_scan(scan)
+    if not math.isfinite(bridge_age_s) or bridge_age_s < 0.0:
+        raise ProtocolError("scan receive age must be finite and non-negative")
+    ranges = ranges_to_meters(scan["ranges_mm"], range_min_m, range_max_m)
+    intensities = [float(value) for value in scan["quality"]]
+    if mirror_scan or mirror_scan_left_right:
+        # Reflect around the requested axis. Two reflections rotate by 180 degrees.
+        zero_bin = 180 if mirror_scan else 0
+        step = 1 if mirror_scan and mirror_scan_left_right else -1
+        indices = [(zero_bin + step * index) % 360 for index in range(360)]
+        ranges = [ranges[index] for index in indices]
+        intensities = [intensities[index] for index in indices]
+    stamp_sec, stamp_nanosec = estimate_acquisition_stamp(
+        now_sec,
+        now_nanosec,
+        scan["scan_time_us"] + round(bridge_age_s * 1_000_000),
+        latency_compensation_s,
+    )
+    return {
+        "stamp_sec": stamp_sec,
+        "stamp_nanosec": stamp_nanosec,
+        "frame_id": frame_id,
+        "angle_min": 0.0,
+        "angle_increment": math.pi / 180.0,
+        "angle_max": math.radians(359.0),
+        "time_increment": 0.0,
+        "scan_time": scan["scan_time_us"] / 1_000_000.0,
+        "range_min": range_min_m,
+        "range_max": range_max_m,
+        "ranges": ranges,
+        "intensities": intensities,
+    }
+
+
 def main(args=None) -> int:
     try:
         import rclpy
@@ -188,34 +236,32 @@ def main(args=None) -> int:
                     self.get_logger().warning(f"Bridge scan gap: {delta - 1} sequence(s) missed")
             self.last_seq = seq
 
-            ranges = ranges_to_meters(scan["ranges_mm"], self.range_min, self.range_max)
-            intensities = [float(value) for value in scan["quality"]]
-            if self.mirror_scan or self.mirror_scan_left_right:
-                # Reflect around the requested axis. Two reflections rotate by 180 degrees.
-                zero_bin = 180 if self.mirror_scan else 0
-                step = 1 if self.mirror_scan and self.mirror_scan_left_right else -1
-                indices = [(zero_bin + step * index) % 360 for index in range(360)]
-                ranges = [ranges[index] for index in indices]
-                intensities = [intensities[index] for index in indices]
             now = self.get_clock().now().to_msg()
-            stamp_sec, stamp_nanosec = estimate_acquisition_stamp(
-                now.sec, now.nanosec,
-                scan["scan_time_us"] + round(bridge_age * 1_000_000),
-                self.latency,
+            fields = laser_scan_fields(
+                scan,
+                now_sec=now.sec,
+                now_nanosec=now.nanosec,
+                bridge_age_s=bridge_age,
+                frame_id=self.frame_id,
+                mirror_scan=self.mirror_scan,
+                mirror_scan_left_right=self.mirror_scan_left_right,
+                range_min_m=self.range_min,
+                range_max_m=self.range_max,
+                latency_compensation_s=self.latency,
             )
             message = LaserScan()
-            message.header.stamp.sec = stamp_sec
-            message.header.stamp.nanosec = stamp_nanosec
-            message.header.frame_id = self.frame_id
-            message.angle_min = 0.0
-            message.angle_increment = math.pi / 180.0
-            message.angle_max = math.radians(359.0)
-            message.time_increment = 0.0
-            message.scan_time = scan["scan_time_us"] / 1_000_000.0
-            message.range_min = self.range_min
-            message.range_max = self.range_max
-            message.ranges = ranges
-            message.intensities = intensities
+            message.header.stamp.sec = fields["stamp_sec"]
+            message.header.stamp.nanosec = fields["stamp_nanosec"]
+            message.header.frame_id = fields["frame_id"]
+            message.angle_min = fields["angle_min"]
+            message.angle_increment = fields["angle_increment"]
+            message.angle_max = fields["angle_max"]
+            message.time_increment = fields["time_increment"]
+            message.scan_time = fields["scan_time"]
+            message.range_min = fields["range_min"]
+            message.range_max = fields["range_max"]
+            message.ranges = fields["ranges"]
+            message.intensities = fields["intensities"]
             self.publisher.publish(message)
             self.published += 1
             if self.published % self.log_every == 0:

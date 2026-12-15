@@ -908,6 +908,7 @@ def test_disarm_sample_uses_bridge_clock_and_clears_when_motion_enabled(monkeypa
     bridge = SimpleNamespace(
         _link=SimpleNamespace(status=lambda: state),
         _status=SimpleNamespace(publish=statuses.append),
+        _publish_usb_diagnostics=lambda: None,
         _shutdown_disarm=SimpleNamespace(publish=lambda msg: stamps.append(msg.data)),
     )
     monkeypatch.setattr(drive_bridge.time, 'monotonic_ns', lambda: 2_000_000_000)

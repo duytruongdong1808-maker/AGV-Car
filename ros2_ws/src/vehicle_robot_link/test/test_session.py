@@ -569,7 +569,9 @@ def test_auto_does_not_survive_disarm_or_session_reset(robot, event):
 
 def test_status_reports_v3_source_and_ps4_state(robot):
     assert robot.link.status()['version'] == 3
-    assert robot.link.status()['auto_locked'] is False
+    assert robot.link.status()['armed'] is None
+    assert robot.link.status()['motion_enabled'] is None
+    assert robot.link.status()['auto_locked'] is None
     assert robot.link.status()['control_source'] == 'unavailable'
     assert robot.link.status()['ps4_receiver_ready'] is None
     robot.start()

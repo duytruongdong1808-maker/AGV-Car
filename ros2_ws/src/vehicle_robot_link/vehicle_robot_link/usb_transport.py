@@ -1,0 +1,422 @@
+# Copyright 2026 Truong Dong Duy
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Authenticated, bounded ROS-side client for the Termux USB relay IPC."""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+import math
+import socket
+import time
+from typing import Callable
+
+from vehicle_lidar.usb_relay import (
+    DEVICE_QUEUE_FRAMES,
+    HOST_QUEUE_FRAMES,
+    IPC_DEVICE_RECORD,
+    IPC_HOST_RECORD,
+    IPC_OBSERVER_HEARTBEAT,
+    IpcDecoder,
+    RelayProtocolError,
+    encode_ipc,
+)
+from vehicle_lidar.usb_wire import (
+    BOOT_CAPS,
+    Channel,
+    Record,
+    StreamDecoder,
+    derive_usb_key,
+    encode_record,
+)
+
+
+REQUIRED_CAPABILITIES = 0x1F
+STATUS_DRIVE_KEY_PRESENT = 1 << 0
+STATUS_HARDWARE_PROFILE_VALID = 1 << 1
+STATUS_DIAGNOSTIC_ONLY = 1 << 2
+STATUS_DRIVE_CALIBRATION_READY = 1 << 3
+KNOWN_STATUS_FLAGS = 0x0F
+MAX_IPC_READ_BYTES = 65536
+MAX_MESSAGES_PER_POLL = DEVICE_QUEUE_FRAMES
+MAX_QUEUED_EVENTS = 64
+MAX_DEVICE_RECORD_AGE_NS = 1_500_000_000
+MAX_FUTURE_TIMESTAMP_NS = 100_000_000
+OBSERVER_HEARTBEAT_PERIOD_NS = 100_000_000
+
+
+class UsbTransportError(OSError):
+    """The private USB relay session can no longer be trusted."""
+
+
+class UsbTransportNotReady(UsbTransportError):
+    """No authenticated Full USB BOOT_CAPS has been accepted yet."""
+
+
+@dataclass(frozen=True)
+class ReceivedPacket:
+    """One authenticated inner Drive Link datagram and its relay timestamp."""
+
+    data: bytes
+    received_monotonic_ns: int
+
+
+@dataclass(frozen=True)
+class ReceivedRecord:
+    """An authenticated non-DRIVE record with its first-byte relay timestamp."""
+
+    record: Record
+    received_monotonic_ns: int
+
+
+@dataclass(frozen=True)
+class BootCapabilities:
+    """Validated identity and Full USB capabilities for this boot/epoch."""
+
+    boot_id: int
+    build_id: str
+    capabilities: int
+    status_flags: int
+    epoch: int
+
+
+@dataclass
+class _Outbound:
+    """One already framed IPC envelope, retaining the exact short-write offset."""
+
+    data: bytes
+    offset: int = 0
+    heartbeat: bool = False
+
+
+class UsbIpcTransport:
+    """Single-use, no-reconnect transport over one private AF_UNIX stream.
+
+    It never opens USB or a network socket. The Termux relay owns CDC and only
+    forwards records while this observer sends its local IPC heartbeat.
+    """
+
+    def __init__(
+        self,
+        secret: bytes,
+        socket_path: str,
+        *,
+        monotonic_ns: Callable[[], int] = time.monotonic_ns,
+        connection: socket.socket | None = None,
+    ) -> None:
+        self._clock_ns = monotonic_ns
+        self._usb_key = derive_usb_key(secret)
+        self._decoder = StreamDecoder(self._usb_key)
+        self._ipc = IpcDecoder()
+        self._outbound: deque[_Outbound] = deque()
+        self._received: deque[ReceivedPacket] = deque()
+        self._events: deque[ReceivedRecord] = deque()
+        self._sock = connection
+        self._closed = False
+        self._disconnect_reason: str | None = None
+        self._caps: BootCapabilities | None = None
+        self._host_seq = 1
+        self._last_observer_ns = -1
+        self._last_outer_seq: int | None = None
+        self._drops = 0
+        self._rejected = 0
+        self._stale = 0
+        self._gaps = 0
+        self._reconnect_count = 0
+
+        try:
+            if self._sock is None:
+                self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self._sock.settimeout(0.25)
+                self._sock.connect(socket_path)
+            self._sock.setblocking(False)
+        except OSError as error:
+            if self._sock is not None:
+                self._sock.close()
+            self._sock = None
+            self._closed = True
+            self._disconnect_reason = f"local relay connect failed: {error}"
+            raise UsbTransportError(self._disconnect_reason) from error
+
+    @property
+    def ready(self) -> bool:
+        return self._caps is not None and not self.disconnected
+
+    @property
+    def connected(self) -> bool:
+        return self._sock is not None and not self.disconnected
+
+    @property
+    def disconnected(self) -> bool:
+        return self._closed or self._disconnect_reason is not None
+
+    @property
+    def disconnect_reason(self) -> str | None:
+        return self._disconnect_reason
+
+    @property
+    def capabilities(self) -> BootCapabilities | None:
+        return self._caps
+
+    def _fail(self, reason: str) -> None:
+        if self._disconnect_reason is None:
+            self._disconnect_reason = reason
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        self._received.clear()
+        self._events.clear()
+        self._outbound.clear()
+
+    def _queue(self, data: bytes, *, heartbeat: bool = False) -> bool:
+        if len(self._outbound) >= HOST_QUEUE_FRAMES:
+            if heartbeat:
+                return False
+            self._fail("bounded host queue is full")
+            raise UsbTransportError(self._disconnect_reason or "host queue is full")
+        self._outbound.append(_Outbound(data, heartbeat=heartbeat))
+        return True
+
+    def _flush(self) -> None:
+        if self._sock is None:
+            if self._disconnect_reason is not None:
+                raise UsbTransportError(self._disconnect_reason)
+            return
+        for _ in range(HOST_QUEUE_FRAMES * 2):
+            if not self._outbound:
+                return
+            item = self._outbound[0]
+            try:
+                count = self._sock.send(item.data[item.offset:])
+            except (BlockingIOError, InterruptedError):
+                return
+            except OSError as error:
+                self._fail(f"local relay write failed: {error}")
+                raise UsbTransportError(self._disconnect_reason or str(error)) from error
+            if count <= 0:
+                self._fail("local relay closed during write")
+                raise UsbTransportError(self._disconnect_reason or "relay closed")
+            item.offset += count
+            if item.offset == len(item.data):
+                self._outbound.popleft()
+            else:
+                return
+
+    def _observer_heartbeat(self, now_ns: int) -> None:
+        if self.disconnected or self._sock is None:
+            return
+        if (self._last_observer_ns >= 0 and
+                now_ns - self._last_observer_ns < OBSERVER_HEARTBEAT_PERIOD_NS):
+            return
+        envelope = encode_ipc(IPC_OBSERVER_HEARTBEAT, timestamp_ns=now_ns)
+        if self._queue(envelope, heartbeat=True):
+            self._last_observer_ns = now_ns
+
+    def send(self, packet: bytes) -> bool:
+        """Wrap one existing ORCD packet in an authenticated outer DRIVE record."""
+        if self.disconnected:
+            raise UsbTransportError(self._disconnect_reason or "transport is closed")
+        if not self.ready:
+            raise UsbTransportNotReady("authenticated BOOT_CAPS is not available")
+        if not isinstance(packet, bytes) or not packet:
+            raise ValueError("Drive Link packet must be nonempty bytes")
+        if self._host_seq >= 0xFFFFFFFF:
+            self._fail("outer USB sequence exhausted; reconnect requires an operator")
+            raise UsbTransportError(self._disconnect_reason or "outer sequence exhausted")
+        record = Record(Channel.DRIVE, self._caps.epoch, self._host_seq, packet)
+        frame = encode_record(record, self._usb_key)
+        envelope = encode_ipc(IPC_HOST_RECORD, frame)
+        self._queue(envelope)
+        self._host_seq += 1
+        self._flush()
+        return not self.disconnected
+
+    def recv(self) -> ReceivedPacket | None:
+        """Return the next authenticated DRIVE payload without blocking."""
+        if self.disconnected:
+            raise UsbTransportError(self._disconnect_reason or "transport is closed")
+        now_ns = self._clock_ns()
+        self._observer_heartbeat(now_ns)
+        self._flush()
+        if not self._received:
+            self._poll_input(now_ns)
+        return self._received.popleft() if self._received else None
+
+    def _poll_input(self, now_ns: int) -> None:
+        if self._sock is None:
+            return
+        total = 0
+        messages_seen = 0
+        for _ in range(MAX_MESSAGES_PER_POLL):
+            try:
+                chunk = self._sock.recv(min(8192, MAX_IPC_READ_BYTES - total))
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError as error:
+                self._fail(f"local relay read failed: {error}")
+                raise UsbTransportError(self._disconnect_reason or str(error)) from error
+            if not chunk:
+                self._fail("local relay closed the session")
+                raise UsbTransportError(self._disconnect_reason or "relay closed")
+            total += len(chunk)
+            try:
+                messages = self._ipc.feed(chunk)
+            except RelayProtocolError as error:
+                self._fail(f"invalid relay IPC: {error}")
+                raise UsbTransportError(self._disconnect_reason or str(error)) from error
+            for message in messages:
+                messages_seen += 1
+                if messages_seen > MAX_MESSAGES_PER_POLL:
+                    self._fail("IPC message burst exceeded poll bound")
+                    raise UsbTransportError(self._disconnect_reason or "poll bound exceeded")
+                if message.kind != IPC_DEVICE_RECORD:
+                    self._fail("unexpected message from device-side relay")
+                    raise UsbTransportError(self._disconnect_reason or "unexpected IPC kind")
+                if not message.payload.endswith(b"\x00"):
+                    self._fail("relay record lacks its COBS delimiter")
+                    raise UsbTransportError(self._disconnect_reason or "bad USB delimiter")
+                age_ns = now_ns - message.timestamp_ns
+                if (message.timestamp_ns <= 0 or age_ns < -MAX_FUTURE_TIMESTAMP_NS):
+                    self._stale += 1
+                    continue
+                if age_ns > MAX_DEVICE_RECORD_AGE_NS:
+                    self._stale += 1
+                    continue
+                records = self._decoder.feed(message.payload)
+                if len(records) != 1:
+                    self._rejected += 1
+                    continue
+                record = records[0]
+                self._accept_record(record, message.timestamp_ns)
+            if total >= MAX_IPC_READ_BYTES:
+                break
+        self._flush()
+
+    def _accept_record(self, record: Record, received_ns: int) -> None:
+        if record.channel == Channel.BOOT_CAPS:
+            if not record.authenticated or self._caps is not None:
+                self._fail("BOOT_CAPS must be authenticated and appear once per connection")
+                raise UsbTransportError(self._disconnect_reason or "invalid BOOT_CAPS")
+            if len(record.payload) != BOOT_CAPS.size:
+                self._fail("BOOT_CAPS has the wrong payload size")
+                raise UsbTransportError(self._disconnect_reason or "invalid BOOT_CAPS size")
+            board, version, reserved, boot_id, build, capabilities, flags = BOOT_CAPS.unpack(
+                record.payload
+            )
+            if board != 0x4B32 or version != 1 or reserved != 0 or boot_id == 0:
+                self._fail("BOOT_CAPS target identity is not ORC_K2 protocol v1")
+                raise UsbTransportError(self._disconnect_reason or "wrong target identity")
+            if capabilities & REQUIRED_CAPABILITIES != REQUIRED_CAPABILITIES:
+                self._fail("BOOT_CAPS is missing a required Full USB capability")
+                raise UsbTransportError(self._disconnect_reason or "missing capability")
+            if flags & ~KNOWN_STATUS_FLAGS:
+                self._fail("BOOT_CAPS contains unknown status bits")
+                raise UsbTransportError(self._disconnect_reason or "unknown status bit")
+            if not flags & STATUS_DRIVE_KEY_PRESENT:
+                self._fail("BOOT_CAPS says the drive secret is not provisioned")
+                raise UsbTransportError(self._disconnect_reason or "drive key unavailable")
+            if not flags & STATUS_HARDWARE_PROFILE_VALID:
+                self._fail("BOOT_CAPS says the hardware profile is invalid")
+                raise UsbTransportError(self._disconnect_reason or "hardware profile invalid")
+            if flags & STATUS_DIAGNOSTIC_ONLY:
+                self._fail("diagnostic-only firmware cannot own the Full USB drive link")
+                raise UsbTransportError(self._disconnect_reason or "diagnostic-only firmware")
+            try:
+                build_id = build.split(b"\x00", 1)[0].decode("ascii")
+            except UnicodeDecodeError as error:
+                self._fail("BOOT_CAPS build identifier is not ASCII")
+                raise UsbTransportError(self._disconnect_reason or "invalid build id") from error
+            if not build_id or any(ord(char) < 0x20 or ord(char) > 0x7E for char in build_id):
+                self._fail("BOOT_CAPS build identifier is empty or malformed")
+                raise UsbTransportError(self._disconnect_reason or "invalid build id")
+            self._caps = BootCapabilities(boot_id, build_id, capabilities, flags, record.epoch)
+            self._host_seq = 1
+            return
+        if self._caps is None:
+            self._fail("authenticated telemetry arrived before BOOT_CAPS")
+            raise UsbTransportError(self._disconnect_reason or "BOOT_CAPS missing")
+        if record.epoch != self._caps.epoch:
+            self._fail("USB epoch changed without an operator reconnect")
+            raise UsbTransportError(self._disconnect_reason or "epoch changed")
+        if self._last_outer_seq is not None:
+            delta = (record.seq - self._last_outer_seq) & 0xFFFFFFFF
+            if delta > 1:
+                self._gaps += delta - 1
+        self._last_outer_seq = record.seq
+        if record.channel == Channel.DRIVE:
+            if len(self._received) >= DEVICE_QUEUE_FRAMES:
+                self._fail("authenticated DRIVE receive queue is full")
+                raise UsbTransportError(self._disconnect_reason or "drive queue full")
+            self._received.append(ReceivedPacket(record.payload, received_ns))
+            return
+        if record.channel == Channel.HARDWARE:
+            previous_hardware = next((index for index, item in enumerate(self._events)
+                                      if item.record.channel == Channel.HARDWARE), None)
+            if previous_hardware is not None:
+                del self._events[previous_hardware]
+                self._drops += 1
+        if len(self._events) >= MAX_QUEUED_EVENTS:
+            if record.channel in (Channel.SCAN, Channel.HARDWARE):
+                victim = next((index for index, item in enumerate(self._events)
+                               if item.record.channel in (Channel.SCAN, Channel.HARDWARE)), None)
+                if victim is None:
+                    self._drops += 1
+                    return
+                del self._events[victim]
+                self._drops += 1
+            else:
+                self._fail("authenticated control-event queue is full")
+                raise UsbTransportError(self._disconnect_reason or "event queue full")
+        self._events.append(ReceivedRecord(record, received_ns))
+
+    def take_events(self) -> tuple[ReceivedRecord, ...]:
+        """Return queued non-DRIVE records for the ROS-side single dispatcher."""
+        events = tuple(self._events)
+        self._events.clear()
+        return events
+
+    def diagnostics(self) -> dict[str, int | bool | str | None]:
+        """Expose bounded transport health on a separate diagnostics topic."""
+        return {
+            "connected": self.connected,
+            "ready": self.ready,
+            "disconnect_reason": self._disconnect_reason,
+            "dropped_records": self._drops,
+            "rejected_records": self._rejected,
+            "stale_records": self._stale,
+            "outer_sequence_gaps": self._gaps,
+            "event_queue_depth": len(self._events),
+            "drive_queue_depth": len(self._received),
+            "outbound_queue_depth": len(self._outbound),
+            "reconnect_count": self._reconnect_count,
+        }
+
+    def close(self) -> None:
+        """Close this one-shot IPC session; a new connection needs operator action."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        self._received.clear()
+        self._events.clear()
+        self._outbound.clear()
