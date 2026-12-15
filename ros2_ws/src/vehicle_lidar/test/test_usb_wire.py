@@ -119,10 +119,33 @@ def test_wrong_epoch_tamper_and_replay():
 
     assert decoder.feed(frame) == [record]
     assert decoder.feed(frame) == []
+    assert decoder.sequence_reorders == 1
 
     wrapped = Record(Channel.DRIVE, record.epoch, 0, b"wrap")
     decoder = StreamDecoder(FIXTURE_SECRET, expected_epoch=record.epoch, after_seq=0xFFFFFFFF)
     assert decoder.feed(encode_record(wrapped, FIXTURE_SECRET)) == [wrapped]
+
+
+def test_sequence_metrics_count_gaps_reorders_and_wrap_separately():
+    """Expose authenticated sequence gaps without misclassifying uint32 wrap."""
+    decoder = StreamDecoder(FIXTURE_SECRET, expected_epoch=0x12345678)
+    first = Record(Channel.HARDWARE, 0x12345678, 1, b"first")
+    third = Record(Channel.HARDWARE, 0x12345678, 3, b"third")
+    second = Record(Channel.HARDWARE, 0x12345678, 2, b"second")
+
+    assert decoder.feed(encode_record(first, FIXTURE_SECRET)) == [first]
+    assert decoder.feed(encode_record(third, FIXTURE_SECRET)) == [third]
+    assert decoder.sequence_gaps == 1
+    assert decoder.feed(encode_record(second, FIXTURE_SECRET)) == []
+    assert decoder.sequence_reorders == 1
+
+    wrapped = StreamDecoder(
+        FIXTURE_SECRET, expected_epoch=0x12345678, after_seq=0xFFFFFFFF,
+    )
+    zero = Record(Channel.HARDWARE, 0x12345678, 0, b"wrapped")
+    assert wrapped.feed(encode_record(zero, FIXTURE_SECRET)) == [zero]
+    assert wrapped.sequence_gaps == 0
+    assert wrapped.sequence_reorders == 0
 
 
 def test_unsigned_discovery_is_minimal_and_transport_key_is_separate():

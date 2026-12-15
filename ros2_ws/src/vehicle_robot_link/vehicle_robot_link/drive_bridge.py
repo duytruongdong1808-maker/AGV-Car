@@ -139,6 +139,7 @@ class DriveBridge(Node):
         self._usb_scan_published = 0
         self._usb_scan_rejections = 0
         self._usb_scan_gaps = 0
+        self._usb_scan_reorders = 0
         self._usb_scan_last_received_ns = None
         self._usb_hardware_last_received_ns = None
         self._usb_reassembly_rejections = 0
@@ -828,6 +829,7 @@ class DriveBridge(Node):
                 delta = sequence_delta(scan_seq, self._usb_scan_seq)
                 if delta == 0 or delta >= 0x80000000:
                     self._usb_scan_rejections += 1
+                    self._usb_scan_reorders += 1
                     return
                 if delta > 1:
                     self._usb_scan_gaps += delta - 1
@@ -885,6 +887,7 @@ class DriveBridge(Node):
                 'rejected_records': 0,
                 'stale_records': 0,
                 'outer_sequence_gaps': 0,
+                'outer_sequence_reorders': 0,
                 'event_queue_depth': 0,
                 'drive_queue_depth': 0,
                 'outbound_queue_depth': 0,
@@ -898,6 +901,7 @@ class DriveBridge(Node):
             'scan_published': self._usb_scan_published,
             'scan_rejections': self._usb_scan_rejections,
             'scan_sequence_gaps': self._usb_scan_gaps,
+            'scan_sequence_reorders': self._usb_scan_reorders,
             'reassembly_rejections': self._usb_reassembly_rejections,
             'hardware_rejections': self._usb_hardware_rejections,
         })

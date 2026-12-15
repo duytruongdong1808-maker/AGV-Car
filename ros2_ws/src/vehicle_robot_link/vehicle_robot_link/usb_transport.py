@@ -170,6 +170,7 @@ class UsbIpcTransport:
         self._rejected = 0
         self._stale = 0
         self._gaps = 0
+        self._sequence_reorders = 0
         self._reconnect_count = 0
 
         try:
@@ -391,7 +392,11 @@ class UsbIpcTransport:
                 if age_ns > MAX_DEVICE_RECORD_AGE_NS:
                     self._stale += 1
                     continue
+                previous_reorders = self._decoder.sequence_reorders
                 records = self._decoder.feed(message.payload)
+                self._sequence_reorders += (
+                    self._decoder.sequence_reorders - previous_reorders
+                )
                 if len(records) != 1:
                     self._rejected += 1
                     continue
@@ -499,6 +504,7 @@ class UsbIpcTransport:
             "rejected_records": self._rejected,
             "stale_records": self._stale,
             "outer_sequence_gaps": self._gaps,
+            "outer_sequence_reorders": self._sequence_reorders,
             "event_queue_depth": len(self._events),
             "drive_queue_depth": len(self._received),
             "outbound_queue_depth": len(self._outbound),

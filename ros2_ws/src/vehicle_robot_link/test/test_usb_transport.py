@@ -275,6 +275,37 @@ def test_usb_lidar_control_uses_the_single_authenticated_writer_and_stop_priorit
         transport.close()
 
 
+def test_transport_diagnostics_distinguish_sequence_gaps_from_reorders():
+    """Export authenticated outer sequence gaps and rejected reorders."""
+    host, relay = socket.socketpair()
+    clock = FakeClock()
+    transport = UsbIpcTransport(
+        SECRET, "unused", monotonic_ns=lambda: clock.now_ns, connection=host,
+    )
+    transport._caps = BootCapabilities(
+        BOOT_ID, "test-build", 0x1F, 0x03, EPOCH,
+    )
+    try:
+        envelopes = []
+        for sequence in (1, 3, 2):
+            frame = encode_record(
+                Record(Channel.HARDWARE, EPOCH, sequence, b"fixture"), USB_KEY,
+            )
+            envelopes.append(encode_ipc(
+                IPC_DEVICE_RECORD, frame, timestamp_ns=clock.now_ns,
+            ))
+        relay.sendall(b"".join(envelopes))
+        transport._poll_input(clock.now_ns)
+        diagnostics = transport.diagnostics()
+
+        assert diagnostics["outer_sequence_gaps"] == 1
+        assert diagnostics["outer_sequence_reorders"] == 1
+        assert diagnostics["rejected_records"] == 1
+    finally:
+        transport.close()
+        relay.close()
+
+
 def test_lidar_stop_preserves_a_partial_start_frame_before_appending_stop():
     connection = ControlledWriteSocket(send_limit=2)
     transport = _ready_usb_transport(connection)

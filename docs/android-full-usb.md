@@ -49,3 +49,146 @@ RViz guarded goal → Nav supervisor → /robot/nav2/navigate_to_pose
 ## Recovery và quyết định phạm vi
 
 Baseline được giữ ở commit gốc của nhánh riêng; checkout `AGV-Car` và `AGV-Car-baseline` không bị sửa. Tại H0, rollback phần mềm bằng SHA tương thích đã ghi và firmware backup có hash trước khi chủ xe nạp. Không tự chọn Wi-Fi làm fallback sau USB loss. Tiếp tục T1–T8 theo P0 single-goal; P1 giữ ngoài phạm vi. Các cổng phần cứng H0–H3 vẫn là BLOCKED cho tới khi có bằng chứng tại chỗ.
+
+## T8 — USB-only qualification và bàn giao
+
+### Phạm vi của các công cụ
+
+- `scripts/test/validate_usb_only.py` chỉ chạy fixture fake ORC và byte codec ORCU dùng trong repo. Không nhận thiết bị USB, địa chỉ host, khóa, ARM hay lệnh motor. Key fixture sinh ngẫu nhiên, không được ghi vào artifact. File JSONL/summary mới tạo ở mode `0600`, từ chối `/dev/*` và symlink. Mặc định artifact nằm trong `$HOME/agv-usb-evidence/<SHA>/`.
+- `scripts/test/usb_sensor_window.py` chỉ subscribe các topic cố định và tra TF; không có publisher, service điều khiển, USB hay socket mạng. Chỉ bắt đầu cửa sổ sau khi thấy đúng một publisher cho từng topic; phải thu đủ ít nhất 60 giây và mẫu bắt buộc. Tốc độ được đặt tên `observed_hz` vì đây là tốc độ DDS subscriber nhận được, không phải phép đo độc lập ở publisher. `stop_latency_ms` là thời gian từ collision revoke đến lệnh zero quan sát trong ROS; không phải thời gian PWM hoặc xe dừng vật lý.
+- Mọi fixture offline chỉ chứng minh logic software trên host. Chúng không thay cho firmware target, ARM64/PRoot, USB CDC thật, hay H1–H3.
+
+### C1 — Lệnh kiểm tra
+
+Chạy tại repo root trên bản SHA cần kiểm tra. `stationary` yêu cầu tối thiểu 60 giây giả lập; `load` yêu cầu 600 giây. `fault-matrix` chạy 20 tình huống C2. Trên archive, đặt `AGV_RELEASE_SHA` bằng SHA trong tên thư mục giải nén để artifact giữ đúng danh tính nguồn.
+
+```bash
+python3 scripts/test/validate_usb_only.py --fixture stationary --duration 60
+python3 scripts/test/validate_usb_only.py --fixture fault-matrix
+bash scripts/test/acceptance_minimal_nav.sh
+```
+
+Trước khi chạy `acceptance_minimal_nav.sh`, đọc script: nó khởi động Gazebo với `ROS_DOMAIN_ID=187`, localhost discovery và process group riêng; nó không được dùng trong khi robot thật cùng ROS discovery đang chạy. Gazebo regression không phải USB acceptance.
+
+Trên điện thoại, sau khi mapping/SLAM/Nav2 đã sẵn sàng và các topic có một publisher, dùng observer trong terminal ROS. Chạy ít nhất ba cửa sổ 60 giây sau warm-up, gồm RViz tắt/bật, rồi một cửa sổ 10 phút có tải. Lưu JSONL cục bộ và giữ nội dung riêng tư khi chia sẻ.
+
+```bash
+python3 ../scripts/test/usb_sensor_window.py \
+  --seconds 60 --output "$HOME/usb-window-$(date +%s).jsonl"
+```
+
+Kỳ vọng review cho thiết bị là scan gần 5 Hz, STATE/odom gần 20 Hz, gap odom tối đa dưới 120 ms và pose `odom→base` tại scan không cũ quá 150 ms. Đây là ngưỡng đánh giá; không thay đổi timeout, tốc độ, duty hoặc bảo vệ để làm bài đo đạt. Nếu thiếu TF, lifecycle, lease, samples, discovery, hoặc có nonzero sau revoke, dừng nghiệm thu và giữ nguyên artifact để chẩn đoán.
+
+### H0 — Đóng gói và chuẩn bị rollback
+
+Tạo source cho điện thoại và source firmware thành hai archive riêng từ cùng SHA sạch. Không chép `build/`, `install/`, binary x86_64, hay file secrets cục bộ. Archive firmware dưới đây chứa source và example header; nó không phải firmware đã build hay đã được duyệt để nạp.
+
+```powershell
+$rev = git rev-parse --short HEAD
+$phoneArchive = "../agv-usb-$rev.tar.gz"
+$firmwareArchive = "../agv-firmware-source-$rev.tar.gz"
+if (Test-Path -LiteralPath $phoneArchive) { throw 'Phone archive already exists' }
+if (Test-Path -LiteralPath $firmwareArchive) { throw 'Firmware archive already exists' }
+git archive --format=tar.gz --output="$phoneArchive" HEAD -- `
+  ros2_ws/src config/robot tests/fixtures/usb_link `
+  scripts/test/acceptance_minimal_nav.sh scripts/test/acceptance_headless.sh `
+  scripts/test/validate_minimal_nav.py scripts/test/fixtures/minimal_nav_world.sdf `
+  scripts/test/validate_usb_only.py scripts/test/test_validate_usb_only.py `
+  scripts/test/usb_sensor_window.py docs/android-full-usb.md
+if ($LASTEXITCODE -ne 0) { throw 'Phone source archive failed' }
+git archive --format=tar.gz --output="$firmwareArchive" HEAD -- `
+  firmware/esp32_mecanum_controller config/robot
+if ($LASTEXITCODE -ne 0) { throw 'Firmware source archive failed' }
+Get-FileHash -Algorithm SHA256 -LiteralPath $phoneArchive
+Get-FileHash -Algorithm SHA256 -LiteralPath $firmwareArchive
+```
+
+Trên Linux, liệt kê và giải nén cả hai vào thư mục rỗng; kiểm SHA256, giữ nguyên cấu trúc, xác nhận `usb_callback.sh` có mode `100755`, fixture files có trong source package, và không có `wifi_secrets.h`, `drive_link_secrets.h`, key thật hoặc binary firmware. Chủ xe lưu bản đang chạy và hash backup trước khi tự build/nạp. Chỉ nạp khi đã xác minh board/partition và quy trình rollback; không erase toàn bộ hay đoán offset. Provision bí mật riêng trên thiết bị cục bộ, không commit hoặc gửi archive chứa bí mật.
+
+Termux nhận source package theo SHA vào thư mục riêng. Cài dependencies khi còn mạng; build ROS Jazzy trong Ubuntu 24.04 ARM64 PRoot trên điện thoại, không dùng overlay build từ Cloud amd64. Dùng đúng version `nav2_collision_monitor` 1.3.14 nếu vẫn là dependency của SHA. Kiểm interface type support, `ros2 launch ... --show-args`, callback executable và checksum trước khi rời mạng.
+
+```bash
+# Termux: chạy sau khi chép archive vào Download; so SHA256 với manifest đã nhận.
+termux-setup-storage
+pkg update && pkg install python libusb termux-api
+read -r -p 'Release SHA: ' REV
+ARCHIVE="$HOME/storage/downloads/agv-usb-$REV.tar.gz"
+sha256sum "$ARCHIVE"
+ROOT_AGV="$HOME/agv-usb-$REV"
+mkdir "$ROOT_AGV" && tar -xzf "$ARCHIVE" -C "$ROOT_AGV"
+test -x "$ROOT_AGV/ros2_ws/src/vehicle_lidar/vehicle_lidar/usb_callback.sh"
+proot-distro login ubuntu --shared-tmp --bind "$ROOT_AGV:/root/agv-usb"
+```
+
+```bash
+# Ubuntu PRoot: một lần cài/build trên Note20, lúc còn mạng.
+cd /root/agv-usb/ros2_ws
+source /opt/ros/jazzy/setup.bash
+dpkg --print-architecture
+dpkg-query -W ros-jazzy-nav2-collision-monitor
+colcon list --names-only
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+CMAKE_BUILD_PARALLEL_LEVEL=2 colcon build --symlink-install \
+  --executor parallel --parallel-workers 2 --packages-up-to vehicle_bringup \
+  --cmake-args -DBUILD_TESTING=OFF
+source install/setup.bash
+ros2 pkg prefix vehicle_bringup
+ros2 pkg prefix vehicle_robot_link
+python3 -c 'from vehicle_operator_interfaces.srv import ConfirmDisarm; from rclpy.type_support import check_for_type_support; check_for_type_support(ConfirmDisarm)'
+ros2 launch vehicle_bringup robot_mapping.launch.py --show-args
+```
+
+### H1 — Cold start offline khi xe đứng yên
+
+Sau H0, ngắt laptop, tắt Wi-Fi và dữ liệu di động, xác nhận OTG/cáp data và nguồn riêng nếu cần. Termux là chủ CDC duy nhất; không chạy serial monitor hay một relay thứ hai. PS4 giữ neutral, xe đứng yên, operator observe-only và chưa ARM. Khởi động một relay, một USB-only launch, rồi kiểm `/robot/drive_state`, `/robot/hardware_status`, `/odom`, `/scan_raw`, `/scan`, TF, collision sample và lifecycle. Chỉ đo khi mapping/nav graph ổn định. Thu ba cửa sổ 60 giây và một cửa sổ 10 phút như trên; sau đó kiểm mất LiDAR/USB khi disarmed. Reconnect không được tự ARM, bật LiDAR hay phát goal.
+
+```bash
+# Terminal A — Termux gốc. Không chạy serial monitor hoặc relay khác.
+read -r -p 'Release SHA: ' REV
+cd "$HOME/agv-usb-$REV"
+export PYTHONPATH="$PWD/ros2_ws/src/vehicle_lidar"
+termux-x11 :0 &
+termux-usb -l
+python3 -m vehicle_lidar.usb_bridge serve-full
+```
+
+```bash
+# Terminal B — mở một Ubuntu PRoot session và source ROS.
+read -r -p 'Release SHA: ' REV
+proot-distro login ubuntu --shared-tmp --bind "$HOME/agv-usb-$REV:/root/agv-usb"
+cd /root/agv-usb/ros2_ws
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+export ROS_DOMAIN_ID=91 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+export DISPLAY=:0 QT_QPA_PLATFORM=xcb
+ros2 launch vehicle_bringup robot_mapping.launch.py \
+  transport:=usb_only observe_only:=true drive:=true nav2:=true \
+  gateway:=true slam:=true rviz:=true mirror_scan:=false \
+  mirror_scan_left_right:=true
+```
+
+Chỉ chạy một launch. Ở terminal ROS riêng cùng PRoot, source cùng overlay/domain rồi kiểm các topic/TF và chạy sensor observer. Chỉ chủ xe thao tác Start LiDAR sau khi đã xác nhận trạng thái/lease observe-only và toàn bộ gate readiness.
+
+### H2 — Dừng và phục hồi có kiểm soát
+
+Chỉ sau H1 và do chủ xe thực hiện tại chỗ, trên rig có chặn cơ khí/phương tiện cắt nguồn độc lập. Kiểm battery, calibration, neutral, E-stop, lease, PS4 source, pose/map/scan, collision clear và Nav2 active. Thử STOP khi ARM pending và mission active; xác nhận zero, cancel, firmware disarm, không có lệnh trễ hay auto-resume. Không cố ý rút cáp khi xe chạy tự do. Ghi riêng lệnh cuối, phản hồi firmware, PWM-safe và thời gian dừng vật lý bằng thiết bị đo phù hợp.
+
+### H3 — Một goal từ RViz trên điện thoại
+
+Chỉ sau H2, tại khu vực trống và có người giữ nút cắt nguồn. Xác nhận đúng một goal qua panel guarded của RViz; không gọi backend action trực tiếp. Ghi SHA, UUID/status accepted→executing→result, pose cuối qua TF, tolerance runtime, collision/lifecycle/lease, `/cmd_vel_navigation`, odometry và bag tối thiểu. Thành công chỉ khi backend báo `SUCCEEDED`, sai số pose nằm trong goal checker đang chạy, xe thực sự đến đích rồi dừng, lệnh về zero và không xuất hiện nonzero muộn. Ghi ảnh/map và quan sát vật lý. Gọi `prepare_shutdown` theo runbook sau khi disarm; bất kỳ thiếu bằng chứng, STOP, stale TF, lease/source mất hoặc hành vi lạ nào đều kết thúc lượt và yêu cầu chẩn đoán.
+
+### Trạng thái T8 trong Cloud
+
+| Mốc | Trạng thái | Bằng chứng và giới hạn |
+|---|---|---|
+| Python T8, wire/transport regression | PASS | `py_compile`; 35 pytest gồm harness, wire và transport. |
+| ROS package build/test đã chọn | PASS | `vehicle_lidar`, `vehicle_robot_link`, `vehicle_dashboard_gateway` build; XML hiện tại ghi 231 + 175 + 190 test, không lỗi/failure/skip. |
+| Stationary fixture 60 giây | PASS | 1.200 STATE, 1.200 HW, 300 scan; 20/20/5 Hz giả lập; zero drop/gap/reorder; disarmed; key vector 7 accepted/1 rejected. Đây là fake ORC, không có ROS graph. |
+| C2 fault matrix | PASS | 20/20 fixture cases; mỗi dòng ghi source SHA, platform và firmware SHA `NOT RUN`. Không phải phép thử board/rig. |
+| Sensor observer thật | NOT RUN | Chỉ `--help` đã kiểm. Không có Note20 hoặc graph/USB thật trong Cloud. |
+| Gazebo minimal-nav C1 | BLOCKED | Script thoát vì `vehicle_bringup` không có trong ament index; workspace build cũng thiếu `nav2_mppi_controller`. |
+| Native PlatformIO | PASS (lần chạy T5) | 408/408; đây là firmware source hiện tại nhất. T6–T8 không thay đổi firmware. Cloud hiện không có PlatformIO CLI (`pio: command not found`) nên không chạy lại ở T8. |
+| ESP32-S3 `s3_usb_only` build | BLOCKED ở source T5 mới nhất | T2 build `s3_usb_only` và `s3_serial` đạt, nhưng firmware source đã đổi tại T4/T5. T4 build lại bị chặn khi cài toolchain; không có target build sau các thay đổi T5. CLI hiện không cài. Gói bàn giao chỉ là source; chủ xe cần build source đúng SHA trước khi chuẩn bị firmware. |
+| WSL clean build, Android ARM64/PRoot, H0–H3 | NOT RUN / BLOCKED | Cần toolchain và Note20/board/xe của chủ xe. Không flash, ARM, hoặc điều khiển robot từ Cloud. |
+
+T8 chưa được công nhận hoàn tất về release vì C1 target build/Gazebo, Android ARM64/PRoot và H0–H3 còn thiếu. Không gọi Full USB hoàn tất khi chưa có bằng chứng H3.

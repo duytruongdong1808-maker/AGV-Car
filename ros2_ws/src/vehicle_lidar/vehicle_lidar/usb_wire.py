@@ -403,6 +403,8 @@ class StreamDecoder:
         self._has_sequence = after_seq != 0
         self._encoded = bytearray()
         self._discard_until_delimiter = False
+        self.sequence_gaps = 0
+        self.sequence_reorders = 0
 
     def set_session(self, epoch: int, *, after_seq: int = 0) -> None:
         """Bind a new authenticated session and discard partial prior bytes."""
@@ -413,6 +415,8 @@ class StreamDecoder:
         self._expected_epoch = epoch
         self._last_seq = after_seq
         self._has_sequence = after_seq != 0
+        self.sequence_gaps = 0
+        self.sequence_reorders = 0
         self.reset_partial()
 
     def reset_partial(self) -> None:
@@ -487,8 +491,13 @@ class StreamDecoder:
             return None
         if not epoch or (self._expected_epoch is not None and epoch != self._expected_epoch):
             return None
-        if self._has_sequence and not _sequence_is_after(seq, self._last_seq):
-            return None
+        if self._has_sequence:
+            delta = (seq - self._last_seq) & _U32_MASK
+            if not 0 < delta < _SEQUENCE_HALF_RANGE:
+                self.sequence_reorders += 1
+                return None
+            if delta > 1:
+                self.sequence_gaps += delta - 1
         if not self._has_sequence and seq == 0:
             return None
         record = Record(
