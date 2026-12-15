@@ -215,6 +215,13 @@ public:
         dropping_ = false;
     }
 
+    void discard_partial() {
+        encoded_size_ = 0;
+        dropping_ = true;
+    }
+
+    bool has_partial() const { return encoded_size_ != 0 || dropping_; }
+
     template <typename Callback>
     size_t feed(const uint8_t* data, size_t size, Callback&& callback) {
         if (!data) return 0;

@@ -1,7 +1,9 @@
 #ifdef ARDUINO
 #include "lidar_io/lidar_runtime.h"
+#include "usb_link/lidar_endpoint.h"
 #include <esp_system.h>
 #include <driver/pcnt.h>
+#include <cstring>
 #include <hal/gpio_ll.h>
 #include <soc/gpio_struct.h>
 #include <soc/gpio_sig_map.h>
@@ -15,14 +17,36 @@ void LidarChannels::begin() {
     status_ = xQueueCreateStatic(1, sizeof(LidarStatus), status_bytes_, &status_info_);
     frames_ = xQueueCreateStatic(1, sizeof(LidarFrame), frame_bytes_, &frame_info_);
 }
-bool LidarChannels::command(const bench::Command& command, lidar::ControlSource source) {
+bool LidarChannels::command(const bench::Command& command, lidar::ControlSource source,
+                            uint64_t request_id, uint32_t expected_generation,
+                            uint32_t transport_epoch, uint32_t drive_session) {
     if (command.type == bench::CommandType::Stop) {
+        portENTER_CRITICAL(&stop_mux_);
+        stop_request_id_ = request_id;
+        stop_expected_generation_ = expected_generation;
+        stop_transport_epoch_ = transport_epoch;
+        stop_drive_session_ = drive_session;
         stop_source_.store(static_cast<uint8_t>(source));
-        stop_.store(true);
+        stop_.store(true, std::memory_order_release);
+        portEXIT_CRITICAL(&stop_mux_);
         return true;
     }
-    const SourcedCommand sourced{command, source};
+    const SourcedCommand sourced{command, source, request_id, expected_generation,
+                                 transport_epoch, drive_session};
     return xQueueSend(commands_, &sourced, 0) == pdTRUE;
+}
+
+LidarStopRequest LidarChannels::take_stop_request() {
+    LidarStopRequest request;
+    portENTER_CRITICAL(&stop_mux_);
+    request.requested = stop_.exchange(false, std::memory_order_acq_rel);
+    request.source = static_cast<lidar::ControlSource>(stop_source_.load());
+    request.request_id = stop_request_id_;
+    request.expected_generation = stop_expected_generation_;
+    request.transport_epoch = stop_transport_epoch_;
+    request.drive_session = stop_drive_session_;
+    portEXIT_CRITICAL(&stop_mux_);
+    return request;
 }
 
 void LidarRuntime::begin(bool diagnostic) {
@@ -94,6 +118,7 @@ void LidarRuntime::packet(uint8_t* data, uint16_t length, bool) {
     if (!measurement_valid || !speed_valid) return;
 
     ++self.status_.measurement_packets;
+    self.status_.last_measurement_us = micros();
     const uint16_t speed_raw = lidar::packet_scan_speed_raw(data, length);
     self.accepted_scan_hz_ = static_cast<float>(speed_raw) / 64.0f / 60.0f;
     self.status_.hz = self.accepted_scan_hz_;
@@ -156,6 +181,7 @@ bool LidarRuntime::start(lidar::ControlSource source) {
         return false;
     }
     control_source_ = source;
+    control_epoch_ = 0;
     started_ = millis();
     status_.last_run_duty_raw = pwm_.lidar_raw();
     status_.last_run_pwm_hz = 0;
@@ -172,18 +198,67 @@ void LidarRuntime::emergency_stop(const char* reason) {
     pwm_.emergency_stop();
     set_m4_on(false);
     control_source_ = lidar::ControlSource::None;
+    control_epoch_ = 0;
+    control_drive_session_ = 0;
+    status_.streaming = false;
+    status_.stream_target = lidar::ControlSource::None;
     stop_epoch_ = pwm_.stop_epoch();
     channels_.clear_frames();
     scan_.reset();
 }
 void LidarRuntime::execute(const bench::Command& command,
-                           lidar::ControlSource source, bool allow_start) {
+                           lidar::ControlSource source, bool allow_start,
+                           uint64_t request_id, uint32_t expected_generation,
+                           uint32_t transport_epoch, uint32_t drive_session) {
     lidar::refresh_heartbeat_if_owned(policy_, control_source_, source,
                                       millis());
     bool ok = true;
+    const char* rejection_reason = nullptr;
+    if (request_id) status_.request_id = request_id;
     switch (command.type) {
         case bench::CommandType::Start:
-            ok = allow_start && start(source);
+            if (request_id && expected_generation != status_.generation) {
+                rejection_reason = "stale_generation";
+                ok = false;
+            } else if (request_id &&
+                       (!std::isfinite(command.target_hz) ||
+                        command.target_hz < bench::kMinTargetHz ||
+                        command.target_hz > bench::kMaxTargetHz)) {
+                rejection_reason = "invalid_command";
+                ok = false;
+            } else if (!lidar::start_permitted(policy_.active(), control_source_, source)) {
+                rejection_reason = "owner_busy";
+                ok = false;
+            } else if (!allow_start) {
+                rejection_reason = "owner_busy";
+                ok = false;
+            } else {
+                if (request_id) {
+                    if (decoder_.setScanTargetFreqHz(command.target_hz) != LDS::RESULT_OK) {
+                        rejection_reason = "driver_start_failed";
+                        ok = false;
+                    } else {
+                        status_.target = command.target_hz;
+                    }
+                }
+                if (ok) {
+                    ok = allow_start && start(source);
+                    if (!ok) {
+                        rejection_reason =
+                            std::strcmp(policy_.reason(), "motor_power_unverified") == 0
+                                ? "hardware_interlock" : policy_.reason();
+                    } else if (request_id) {
+                        control_epoch_ = source == lidar::ControlSource::Usb
+                            ? transport_epoch : 0;
+                        control_drive_session_ = source == lidar::ControlSource::Usb
+                            ? drive_session : 0;
+                        status_.streaming = true;
+                        status_.stream_target = source;
+                        scan_.reset();
+                        channels_.clear_frames();
+                    }
+                }
+            }
             break;
         case bench::CommandType::Stop: emergency_stop("host_stop"); break;
         case bench::CommandType::SetTarget:
@@ -204,24 +279,64 @@ void LidarRuntime::execute(const bench::Command& command,
         default: ok = false; break;  // No motor probe or unversioned stream.
     }
     publish_status();
-    if (command.type != bench::CommandType::Ping)
-        channels_.reply(LidarReply{command.type, ok, status_, source});
+    if (command.type != bench::CommandType::Ping) {
+        LidarReply reply{};
+        reply.type = command.type;
+        reply.ok = ok;
+        reply.request_id = request_id;
+        reply.transport_epoch = transport_epoch;
+        reply.drive_session = drive_session;
+        reply.generation = status_.generation;
+        reply.reason = ok ? "none" :
+            rejection_reason ? rejection_reason : status_.reason;
+        reply.status = status_;
+        reply.source = source;
+        channels_.reply(reply);
+    }
 }
 void LidarRuntime::publish_status() {
     status_.active = policy_.active();
     status_.reason = policy_.reason();
+    status_.hardware_ready = healthy_ && pwm_.ready() && counter_ready_;
     status_.pwm_ready = pwm_.ready() && counter_ready_;
     status_.pwm_fault = pwm_.fault() || !counter_ready_;
     status_.duty_raw = pwm_.lidar_raw();
     status_.hz = accepted_scan_hz_;
     status_.control_source = lidar::control_source_name(control_source_);
     status_.rx_gpio_level = gpio_ll_get_level(&GPIO, static_cast<gpio_num_t>(orc_profile::kLidarRxPin)) != 0;
+    status_.sample_us = micros();
+    status_.feedback_fresh = status_.measurement_packets != 0 &&
+                             status_.sample_us - status_.last_measurement_us < 500000u;
+    const bool changed = !status_published_ ||
+        status_.active != published_status_.active ||
+        status_.streaming != published_status_.streaming ||
+        status_.stream_target != published_status_.stream_target ||
+        std::strcmp(status_.control_source, published_status_.control_source) != 0 ||
+        status_.hardware_ready != published_status_.hardware_ready ||
+        status_.pwm_ready != published_status_.pwm_ready ||
+        status_.pwm_fault != published_status_.pwm_fault ||
+        std::strcmp(status_.reason, published_status_.reason) != 0;
+    if (changed && status_published_) {
+        ++status_.generation;
+        if (!status_.generation) ++status_.generation;
+    }
+    published_status_ = status_;
+    status_published_ = true;
     channels_.status(static_cast<const LidarStatus&>(status_));
 }
-void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, bool auto_locked) {
+void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample,
+                        bool auto_locked, bool usb_heartbeat_fresh,
+                        bool usb_link_connected, uint32_t usb_link_epoch,
+                        uint32_t usb_drive_session) {
     healthy_ = hardware_healthy;
     const bool hardware_stop = policy_.active() &&
         (!healthy_ || stop_epoch_ != pwm_.stop_epoch());
+    const bool usb_owner_lost = policy_.active() &&
+        control_source_ == lidar::ControlSource::Usb &&
+        control_epoch_ &&
+        !usb_link::lidar_request_session_current(
+            control_epoch_, control_drive_session_, usb_link_connected,
+            usb_link_epoch, usb_drive_session);
 
     const lidar::ToggleAction circle_action = circle_toggle_.update(
         sample.gamepad_live && sample.gamepad_connected,
@@ -233,18 +348,33 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, 
         lidar::refresh_heartbeat_if_owned(policy_, control_source_,
                                           lidar::ControlSource::Ps4, millis());
     }
+    if (policy_.active() && control_source_ == lidar::ControlSource::Usb &&
+        usb_heartbeat_fresh) {
+        policy_.heartbeat(millis());
+    }
 
     bench::Command queued[16]{};
     lidar::ControlSource queued_source[16]{};
+    uint64_t queued_request_id[16]{};
+    uint32_t queued_expected_generation[16]{};
+    uint32_t queued_transport_epoch[16]{};
+    uint32_t queued_drive_session[16]{};
     unsigned queued_count = 0;
-    bool usb_stop = channels_.take_stop();
+    LidarStopRequest stop_request = channels_.take_stop_request();
+    bool usb_stop = stop_request.requested;
     SourcedCommand sourced;
     while (queued_count < 16 && channels_.receive(sourced)) {
         queued[queued_count] = sourced.command;
         queued_source[queued_count] = sourced.source;
+        queued_request_id[queued_count] = sourced.request_id;
+        queued_expected_generation[queued_count] = sourced.expected_generation;
+        queued_transport_epoch[queued_count] = sourced.transport_epoch;
+        queued_drive_session[queued_count] = sourced.drive_session;
         ++queued_count;
     }
-    usb_stop = channels_.take_stop() || usb_stop;
+    const LidarStopRequest late_initial_stop = channels_.take_stop_request();
+    if (late_initial_stop.requested) stop_request = late_initial_stop;
+    usb_stop = late_initial_stop.requested || usb_stop;
     const lidar::CycleDecision decision = lidar::arbitrate_cycle(
         policy_.active(), control_source_, sample.gamepad_live, circle_action,
         usb_stop, hardware_stop, queued, queued_count);
@@ -255,14 +385,24 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, 
         if (decision.stop == lidar::StopRequest::Usb) {
             if (decision.command_index >= 0) {
                 execute(queued[decision.command_index],
-                        queued_source[decision.command_index]);
+                        queued_source[decision.command_index], true,
+                        queued_request_id[decision.command_index],
+                        queued_expected_generation[decision.command_index],
+                        queued_transport_epoch[decision.command_index],
+                        queued_drive_session[decision.command_index]);
             } else {
                 execute(bench::Command{bench::CommandType::Stop, 0},
-                        channels_.stop_source());
+                        stop_request.source, true, stop_request.request_id,
+                        stop_request.expected_generation,
+                        stop_request.transport_epoch, stop_request.drive_session);
             }
         } else if (decision.stop == lidar::StopRequest::StreamOff) {
             execute(queued[decision.command_index],
-                    queued_source[decision.command_index]);
+                    queued_source[decision.command_index], true,
+                    queued_request_id[decision.command_index],
+                    queued_expected_generation[decision.command_index],
+                    queued_transport_epoch[decision.command_index],
+                    queued_drive_session[decision.command_index]);
         } else if (decision.stop == lidar::StopRequest::HardwareInterlock) {
             emergency_stop("hardware_interlock");
         } else if (decision.stop == lidar::StopRequest::Ps4Disconnected) {
@@ -270,12 +410,19 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, 
         } else if (decision.stop == lidar::StopRequest::Ps4ToggleOff) {
             emergency_stop("ps4_toggle_off");
         }
+    } else if (usb_owner_lost) {
+        channels_.clear_commands();
+        emergency_stop("disconnected");
+        stop_requested = true;
     } else {
         if (decision.start_from_ps4) {
-            if (channels_.take_stop()) {
+            const LidarStopRequest late_stop = channels_.take_stop_request();
+            if (late_stop.requested) {
                 channels_.clear_commands();
                 execute(bench::Command{bench::CommandType::Stop, 0},
-                        channels_.stop_source());
+                        late_stop.source, true, late_stop.request_id,
+                        late_stop.expected_generation,
+                        late_stop.transport_epoch, late_stop.drive_session);
                 stop_requested = true;
             } else {
                 // A simultaneous USB START cannot claim this run or change its
@@ -286,25 +433,59 @@ void LidarRuntime::step(bool hardware_healthy, const OrcHardwareSample& sample, 
         }
         if (!stop_requested) {
             for (unsigned i = 0; i < queued_count; ++i) {
-                if (channels_.take_stop()) {
+                const LidarStopRequest late_stop = channels_.take_stop_request();
+                if (late_stop.requested) {
                     channels_.clear_commands();
                     execute(bench::Command{bench::CommandType::Stop, 0},
-                            channels_.stop_source());
+                            late_stop.source, true, late_stop.request_id,
+                            late_stop.expected_generation,
+                            late_stop.transport_epoch, late_stop.drive_session);
                     stop_requested = true;
                     break;
                 }
+                if (queued_source[i] == lidar::ControlSource::Usb &&
+                    queued_transport_epoch[i] &&
+                    (!usb_link_connected ||
+                     queued_transport_epoch[i] != usb_link_epoch ||
+                     (queued[i].type == bench::CommandType::Start &&
+                      queued_request_id[i] &&
+                      !usb_link::lidar_request_session_current(
+                          queued_transport_epoch[i], queued_drive_session[i],
+                          usb_link_connected, usb_link_epoch, usb_drive_session)))) {
+                    if (queued_request_id[i]) {
+                        LidarReply dropped{};
+                        dropped.type = queued[i].type;
+                        dropped.ok = false;
+                        dropped.request_id = queued_request_id[i];
+                        dropped.transport_epoch = queued_transport_epoch[i];
+                        dropped.drive_session = queued_drive_session[i];
+                        dropped.generation = status_.generation;
+                        dropped.reason = "disconnected";
+                        dropped.source = queued_source[i];
+                        dropped.status = status_;
+                        channels_.reply(dropped);
+                    }
+                    continue;
+                }
                 execute(queued[i], queued_source[i],
-                        !decision.start_from_ps4);
+                        !decision.start_from_ps4, queued_request_id[i],
+                        queued_expected_generation[i], queued_transport_epoch[i],
+                        queued_drive_session[i]);
             }
         }
     }
 
     // Catch a STOP that arrived while this cycle was draining its snapshot of
     // USB commands, before any later START can persist into the next cycle.
-    if (!stop_requested && channels_.take_stop()) {
-        channels_.clear_commands();
-        execute(bench::Command{bench::CommandType::Stop, 0},
-                channels_.stop_source());
+    if (!stop_requested) {
+        const LidarStopRequest final_stop = channels_.take_stop_request();
+        if (final_stop.requested) {
+            channels_.clear_commands();
+            execute(bench::Command{bench::CommandType::Stop, 0},
+                    final_stop.source, true, final_stop.request_id,
+                    final_stop.expected_generation, final_stop.transport_epoch,
+                    final_stop.drive_session);
+        }
     }
 
     read_budget_ = 512;  // > 115200-baud input per 20 ms, bounded work per cycle.

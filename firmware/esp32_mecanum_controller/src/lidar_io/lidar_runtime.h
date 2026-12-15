@@ -10,12 +10,16 @@
 #include "app/telemetry.h"
 #include "lidar/packet_diagnostics.h"
 #include "lidar/control_owner.h"
+#if !defined(ORC_USB_ONLY)
 #include "net/lidar_tcp_link.h"
+#endif
 #include "lidar/ros_scan.h"
 #include "lidar/proximity_guard.h"
 
 struct LidarStatus {
-    uint32_t boot_id = 0, rx_bytes = 0;
+    uint64_t request_id = 0;
+    uint32_t boot_id = 0, generation = 1, sample_us = 0, last_measurement_us = 0;
+    uint32_t rx_bytes = 0;
     uint32_t valid_packets = 0, measurement_packets = 0, checksum_errors = 0;
     uint32_t zero_speed_packets = 0;
     uint32_t packet_invalid_data_readings = 0, packet_strength_warnings = 0;
@@ -26,7 +30,9 @@ struct LidarStatus {
     uint32_t last_run_duty_raw = 0;
     float hz = 0, target = 5, pwm_hz = 0;
     float last_run_pwm_hz = 0;
-    bool active = false, pwm_ready = false, pwm_fault = false, streaming = false;
+    bool active = false, hardware_ready = false, pwm_ready = false;
+    bool pwm_fault = false, streaming = false;
+    bool feedback_fresh = false;
     bool rx_gpio_level = false;
     const char* control_source = "none";
     const char* reason = "boot_stop";
@@ -36,6 +42,11 @@ struct LidarStatus {
 struct LidarReply {
     bench::CommandType type = bench::CommandType::Invalid;
     bool ok = false;
+    uint64_t request_id = 0;
+    uint32_t transport_epoch = 0;
+    uint32_t drive_session = 0;
+    uint32_t generation = 0;
+    const char* reason = "none";
     LidarStatus status{};
     // Which link sent the command; None/Ps4 replies go to every link.
     lidar::ControlSource source = lidar::ControlSource::None;
@@ -43,6 +54,18 @@ struct LidarReply {
 struct SourcedCommand {
     bench::Command command{};
     lidar::ControlSource source = lidar::ControlSource::Usb;
+    uint64_t request_id = 0;
+    uint32_t expected_generation = 0;
+    uint32_t transport_epoch = 0;
+    uint32_t drive_session = 0;
+};
+struct LidarStopRequest {
+    bool requested = false;
+    lidar::ControlSource source = lidar::ControlSource::Usb;
+    uint64_t request_id = 0;
+    uint32_t expected_generation = 0;
+    uint32_t transport_epoch = 0;
+    uint32_t drive_session = 0;
 };
 struct LidarFrame {
     RosScan::Frame scan{};
@@ -54,9 +77,12 @@ struct LidarFrame {
 class LidarChannels {
 public:
     void begin();
-    bool command(const bench::Command& command, lidar::ControlSource source);
+    bool command(const bench::Command& command, lidar::ControlSource source,
+                 uint64_t request_id = 0, uint32_t expected_generation = 0,
+                 uint32_t transport_epoch = 0, uint32_t drive_session = 0);
     bool receive(SourcedCommand& command) { return xQueueReceive(commands_, &command, 0) == pdTRUE; }
-    bool take_stop() { return stop_.exchange(false); }
+    LidarStopRequest take_stop_request();
+    bool take_stop() { return take_stop_request().requested; }
     lidar::ControlSource stop_source() const {
         return static_cast<lidar::ControlSource>(stop_source_.load());
     }
@@ -79,6 +105,10 @@ private:
     uint8_t frame_bytes_[sizeof(LidarFrame)]{};
     std::atomic<bool> stop_{false};
     std::atomic<uint8_t> stop_source_{static_cast<uint8_t>(lidar::ControlSource::Usb)};
+    portMUX_TYPE stop_mux_ = portMUX_INITIALIZER_UNLOCKED;
+    uint64_t stop_request_id_ = 0;
+    uint32_t stop_expected_generation_ = 0;
+    uint32_t stop_transport_epoch_ = 0, stop_drive_session_ = 0;
 };
 
 class LidarRuntime {
@@ -87,7 +117,9 @@ public:
         : hardware_(hardware), pwm_(hardware.local_pwm()), channels_(channels), policy_(lidar::effective_max_duty(
               orc_profile::kMeasuredLidarMaxDuty, orc_profile::kLidarMotorBenchOverride)) {}
     void begin(bool diagnostic);
-    void step(bool hardware_healthy, const OrcHardwareSample& sample, bool auto_locked);
+    void step(bool hardware_healthy, const OrcHardwareSample& sample, bool auto_locked,
+              bool usb_heartbeat_fresh = false, bool usb_link_connected = false,
+              uint32_t usb_link_epoch = 0, uint32_t usb_drive_session = 0);
     void emergency_stop(const char* reason);
     // Nearby obstacle points from the newest revolution, base frame.
     const proximity::Scan& proximity() const { return proximity_; }
@@ -101,7 +133,9 @@ private:
     static void error(LDS::result_t code, String);
     bool start(lidar::ControlSource source);
     void execute(const bench::Command& command, lidar::ControlSource source,
-                 bool allow_start = true);
+                 bool allow_start = true, uint64_t request_id = 0,
+                 uint32_t expected_generation = 0,
+                 uint32_t transport_epoch = 0, uint32_t drive_session = 0);
     void publish_status();
     bool setup_counter();
     void update_counter();
@@ -119,20 +153,23 @@ private:
     lidar::PacketDiagnostics packet_diagnostics_{};
     lidar::PacketCallbackGate packet_gate_{};
     lidar::ControlSource control_source_ = lidar::ControlSource::None;
+    uint32_t control_epoch_ = 0, control_drive_session_ = 0;
     lidar::CircleToggle circle_toggle_;
     uint16_t read_budget_ = 0;
     uint32_t stop_epoch_ = 0, next_sequence_ = 1, started_ = 0, counter_at_ = 0;
     uint32_t pwm_mode_since_ = 0;
     uint32_t partial_feedback_pending_ms_ = 0;
+    LidarStatus published_status_{};
     float accepted_scan_hz_ = 0.0f;
     bool healthy_ = false, diagnostic_ = false, counter_ready_ = false;
     bool pwm_frequency_valid_ = false;
+    bool status_published_ = false;
     lidar::PwmOutputMode pwm_output_mode_ = lidar::PwmOutputMode::Off;
 };
 
-// Speaks the LiDAR line protocol on USB and on the Wi-Fi TCP link. Replies go
-// back to the link that sent the command; scan frames go to the link that
-// enabled streaming.
+#if !defined(ORC_USB_ONLY)
+// Legacy serial diagnostic console used by s3_serial. The USB-only target
+// routes typed records through UsbLinkService and never shares CDC text I/O.
 class LidarConsole {
 public:
     LidarConsole(LidarChannels& channels, Print& human_output,
@@ -167,4 +204,5 @@ private:
     LidarReply reply_{};
     LidarFrame frame_{};
 };
+#endif
 #endif
