@@ -23,6 +23,9 @@ MAX_SCAN_FRAGMENT_DATA = MAX_PAYLOAD - SCAN_FRAGMENT_HEADER.size
 MAX_SCAN_FRAGMENTS = (MAX_SCAN_SIZE + MAX_SCAN_FRAGMENT_DATA - 1) // MAX_SCAN_FRAGMENT_DATA
 HARDWARE = Struct("<BBHIHHBBhhhhffffffB")
 SCAN_METRICS = Struct("<BI7HI")
+LIDAR_REQUEST = Struct("<QIBH")
+LIDAR_RESULT = Struct("<QIBBH")
+LIDAR_STATUS = Struct("<QIBBHHHIH")
 SCAN_PAYLOAD_SIZE = SCAN_METRICS.size + 720 * 2
 _U32_MASK = 0xFFFFFFFF
 _SEQUENCE_HALF_RANGE = 0x80000000
@@ -40,6 +43,77 @@ class Channel(IntEnum):
     LIDAR_REQUEST = 5
     LIDAR_RESULT = 6
     LIDAR_STATUS = 7
+
+
+LIDAR_RESULT_PHASES = {1: "received", 2: "queued", 3: "acknowledged"}
+LIDAR_OWNERS = {0: "none", 1: "ps4", 2: "usb", 3: "wifi"}
+LIDAR_MOTOR_STATES = {0: "stopped", 1: "starting", 2: "running", 3: "fault"}
+LIDAR_STATUS_FLAGS = {
+    "connected": 1 << 0,
+    "hardware_ready": 1 << 1,
+    "streaming": 1 << 2,
+    "pwm_ready": 1 << 3,
+    "pwm_fault": 1 << 4,
+    "feedback_fresh": 1 << 5,
+}
+
+
+def encode_lidar_request(request_id: int, generation: int, action: str) -> bytes:
+    """Encode the fixed firmware LIDAR_REQUEST record payload."""
+    if type(request_id) is not int or not 0 < request_id <= 0xFFFFFFFFFFFFFFFF:
+        raise ValueError("LiDAR request ID must be a nonzero uint64")
+    if type(generation) is not int or not 0 <= generation <= 0xFFFFFFFF:
+        raise ValueError("LiDAR generation must be a uint32")
+    if action == "start":
+        action_code, target_millihz = 1, 5500
+    elif action == "stop":
+        action_code, target_millihz = 2, 0
+    else:
+        raise ValueError("LiDAR action must be start or stop")
+    return LIDAR_REQUEST.pack(request_id, generation, action_code, target_millihz)
+
+
+def decode_lidar_result(payload: bytes) -> dict:
+    """Decode one fixed firmware result; reject unknown enum values."""
+    if not isinstance(payload, bytes) or len(payload) != LIDAR_RESULT.size:
+        raise ValueError("LiDAR result payload must be exactly 16 bytes")
+    request_id, generation, phase, accepted, reason_code = LIDAR_RESULT.unpack(payload)
+    if not request_id or phase not in LIDAR_RESULT_PHASES or accepted not in (0, 1):
+        raise ValueError("LiDAR result contains an unsupported value")
+    if reason_code > 13:
+        raise ValueError("LiDAR result reason code is unsupported")
+    return {
+        "request_id": request_id,
+        "generation": generation,
+        "phase": LIDAR_RESULT_PHASES[phase],
+        "accepted": accepted == 0,
+        "reason_code": reason_code,
+    }
+
+
+def decode_lidar_status(payload: bytes) -> dict:
+    """Decode one fixed firmware LiDAR status sample."""
+    if not isinstance(payload, bytes) or len(payload) != LIDAR_STATUS.size:
+        raise ValueError("LiDAR status payload must be exactly 26 bytes")
+    (
+        request_id, generation, owner, motor_state, flags, target_millihz,
+        speed_millihz, sample_us, reason_code,
+    ) = LIDAR_STATUS.unpack(payload)
+    if owner not in LIDAR_OWNERS or motor_state not in LIDAR_MOTOR_STATES:
+        raise ValueError("LiDAR status owner or motor state is unsupported")
+    if flags & ~0x3F or reason_code > 13:
+        raise ValueError("LiDAR status flags or reason code are unsupported")
+    return {
+        "request_id": request_id,
+        "generation": generation,
+        "owner": LIDAR_OWNERS[owner],
+        "motor_state": LIDAR_MOTOR_STATES[motor_state],
+        "flags": flags,
+        "target_millihz": target_millihz,
+        "speed_millihz": speed_millihz,
+        "sample_us": sample_us,
+        "reason_code": reason_code,
+    }
 
 
 HARDWARE_STATE_NAMES = (

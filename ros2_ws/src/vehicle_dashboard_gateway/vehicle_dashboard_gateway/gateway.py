@@ -35,7 +35,7 @@ from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 from vehicle_operator_interfaces.srv import ClaimOperator, OperatorCommand
-from vehicle_operator_interfaces.srv import ReleaseOperator, RenewOperator
+from vehicle_operator_interfaces.srv import ReleaseOperator, RenewOperator, UsbLidarCommand
 
 from .drive_state import DriveStateCache
 from .frames import apply_ros_transform_2d, occupancy_grid_payload
@@ -52,6 +52,11 @@ from .safety import TeleopSafety, TeleopWatchdog
 from .safety import TransformStampTracker
 from .security import load_json_object
 from .transforms import try_laser_scan_to_points
+from .usb_lidar import (
+    UsbLidarOperation,
+    bridge_event_is_fresh,
+    validate_usb_lidar_event,
+)
 from vehicle_robot_link.navigation_readiness import NAV2_LIFECYCLE_MAX_AGE_SECONDS, SINGLE_GOAL_NODES
 
 from .protocol import ProtocolError, validate_command
@@ -68,6 +73,7 @@ class DashboardGateway(Node):
     def __init__(self) -> None:
         super().__init__('vehicle_dashboard_gateway')
         self.declare_parameter('robot_mode', 'simulation')
+        self.declare_parameter('transport', 'wifi')
         self.declare_parameter('max_lidar_points', 360)
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
@@ -77,6 +83,9 @@ class DashboardGateway(Node):
         if mode not in {'simulation', 'robot'}:
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
+        self._transport = str(self.get_parameter('transport').value)
+        if self._transport not in {'wifi', 'usb_only'}:
+            raise ValueError("transport must be 'wifi' or 'usb_only'")
         self._operator_sessions = OperatorSession(
             float(self.get_parameter('operator_lease_timeout').value)
         )
@@ -103,6 +112,12 @@ class DashboardGateway(Node):
             self._teleop.gate = RosFreshnessGate(ROBOT_ROS_MAX_AGE)
         self._last_seen: dict[str, float] = {}
         self._last_scan_rejection: str | None = 'no valid LiDAR scan received'
+        self._usb_lidar_lock = threading.Lock()
+        self._usb_lidar_client = None
+        self._usb_lidar_state: dict[str, Any] | None = None
+        self._usb_lidar_status_received_at = -math.inf
+        self._usb_lidar_last_result: dict[str, Any] | None = None
+        self._usb_lidar_operations: dict[str, tuple[UsbLidarOperation, Future]] = {}
         self._pose = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         self._velocity = {'vx': 0.0, 'vy': 0.0, 'wz': 0.0}
         self._map: dict[str, Any] = {
@@ -239,6 +254,13 @@ class DashboardGateway(Node):
             self.create_timer(0.2, self._publish_operator_presence)
             self._hardware_status = HardwareStatusCache()
             self.create_subscription(String, '/robot/hardware_status', self._on_hardware_status, 1)
+            if self._transport == 'usb_only':
+                self._usb_lidar_client = self.create_client(
+                    UsbLidarCommand, '/robot/usb/lidar_command',
+                )
+                self.create_subscription(
+                    String, '/robot/usb/lidar_status', self._on_usb_lidar_status, 10,
+                )
 
 
         self.create_timer(0.05, self._control_tick)
@@ -261,7 +283,7 @@ class DashboardGateway(Node):
         self._lidar_requests: deque[tuple[str, Future[dict[str, Any]]]] = deque()
         self._lidar_wake = threading.Event()
         self._lidar_stop = threading.Event()
-        if self._mode == 'robot' and radar_url:
+        if self._mode == 'robot' and self._transport != 'usb_only' and radar_url:
             self._lidar_link = LidarMotorLink(
                 radar_url, str(self.get_parameter('lidar_radar_token').value)
             )
@@ -391,7 +413,61 @@ class DashboardGateway(Node):
                 'type': '_operator_release',
                 'requestId': f'operator-release-{secrets.token_hex(8)}',
             }, completion))
-            return completion
+        stop_usb_lidar = getattr(self, '_stop_usb_lidar_for_release', None)
+        if callable(stop_usb_lidar):
+            stop_usb_lidar()
+        return completion
+
+    def _stop_usb_lidar_for_release(self) -> None:
+        """Clear a pending UI intent and request a bounded sensor STOP on lease loss."""
+        self._clear_usb_lidar_intent(
+            'operator lease was released or expired', 'operator-release-lidar',
+        )
+
+    def _clear_usb_lidar_intent(self, reason: str, request_prefix: str) -> None:
+        """Invalidate pending USB sensor work before a control ownership handoff."""
+        if self._transport != 'usb_only':
+            return
+        with self._usb_lidar_lock:
+            pending = list(self._usb_lidar_operations.values())
+            self._usb_lidar_operations.clear()
+        for operation, completion in pending:
+            result = operation.cancel(reason)
+            if not completion.done():
+                completion.set_result({'error': result['error']})
+        self._request_usb_lidar_stop(request_prefix)
+
+    def _request_usb_lidar_stop(self, request_prefix: str) -> None:
+        """Queue one unconditional LiDAR STOP without waiting on the ROS executor."""
+        client = self._usb_lidar_client
+        if client is None or not client.service_is_ready():
+            return
+        with self._usb_lidar_lock:
+            state = self._usb_lidar_state
+        request = UsbLidarCommand.Request()
+        request.request_id = f'{request_prefix}-{secrets.token_hex(8)}'
+        request.action = 'stop'
+        request.generation = (
+            state.get('generation', 0)
+            if isinstance(state, dict) and type(state.get('generation')) is int else 0
+        )
+        try:
+            future = client.call_async(request)
+        except Exception as error:
+            self.get_logger().warning(f'USB LiDAR safety STOP could not be queued: {error}')
+            return
+
+        def report_stop_failure(done) -> None:
+            try:
+                response = done.result()
+                if not response.accepted:
+                    self.get_logger().warning(
+                        f'USB LiDAR safety STOP was rejected: {response.reason}'
+                    )
+            except Exception as error:  # DDS/service loss remains a visible, fail-closed failure.
+                self.get_logger().warning(f'USB LiDAR safety STOP failed: {error}')
+
+        future.add_done_callback(report_stop_failure)
 
     def _operator_api_tick(self) -> None:
         now = time.monotonic()
@@ -741,8 +817,17 @@ class DashboardGateway(Node):
             odometry_fresh = self._teleop.gate.is_fresh(
                 'odom', now, freshness
             )
+            scan_age = max(0.0, now - freshness['scan']) if 'scan' in freshness else None
+            odometry_age = max(0.0, now - freshness['odom']) if 'odom' in freshness else None
+            transport = getattr(self, '_transport', 'wifi')
+            lidar_status = (
+                self._usb_lidar_snapshot(now, scan_age)
+                if self._mode == 'robot' and transport == 'usb_only'
+                else copy.deepcopy(getattr(self, '_lidar_state', None))
+            )
             payload = {
                 'mode': self._mode,
+                'transport': transport,
                 'drive_mode': self.drive_mode,
                 # Display validity depends on a usable map. Teleop readiness
                 # remains a separate, stricter command gate below.
@@ -761,7 +846,7 @@ class DashboardGateway(Node):
                     self._hardware_status.message(now)['payload']
                     if self._mode == 'robot' and hasattr(self, '_hardware_status') else None
                 ),
-                'lidar_status': copy.deepcopy(getattr(self, '_lidar_state', None)),
+                'lidar_status': lidar_status,
                 'health': {
                     'ros': teleop_ready,
                     'controller': (
@@ -770,6 +855,8 @@ class DashboardGateway(Node):
                     ),
                     'odometry': odometry_fresh,
                     'lidar': now - freshness.get('scan', -math.inf) <= 1.5,
+                    'scan_age_s': scan_age,
+                    'odometry_age_s': odometry_age,
                     'localization': pose_fresh,
                     'nav2_unready': self._nav2_lifecycle_unready(now),
                     'start_blocker': blocker,
@@ -781,6 +868,63 @@ class DashboardGateway(Node):
                 'control_source': self._control_source_snapshot(now),
             }
         return payload
+
+    def _usb_lidar_snapshot(
+        self, now: float, scan_age_s: float | None,
+    ) -> dict[str, Any]:
+        with self._usb_lidar_lock:
+            event = copy.deepcopy(self._usb_lidar_state)
+            received_at = self._usb_lidar_status_received_at
+            last_result = copy.deepcopy(self._usb_lidar_last_result)
+            pending = list(self._usb_lidar_operations.items())
+        age = now - received_at
+        fresh = event is not None and 0.0 <= age <= 0.25
+        flags = event['flags'] if fresh else 0
+        pending_id = pending[0][0] if pending else ''
+        request_id = (event.get('request_id') or pending_id) if fresh else pending_id
+        operation = pending[0][1][0] if pending else None
+        phase = (
+            last_result.get('phase')
+            if last_result is not None and last_result.get('request_id') == request_id
+            else ('accepted' if operation is not None and operation.service_accepted else None)
+        )
+        return {
+            'available': bool(fresh and flags & 0x01),
+            'status': event['motor_state'] if fresh else 'unavailable',
+            'owner': event['owner'] if fresh else 'unavailable',
+            'generation': event['generation'] if fresh else None,
+            'request_id': request_id,
+            'phase': phase,
+            'pending': bool(pending),
+            'accepted_by_bridge': bool(
+                operation.service_accepted if operation is not None
+                else last_result and last_result.get('request_id') == request_id
+            ),
+            'sent_to_device': bool(
+                last_result and last_result.get('request_id') == request_id
+                and last_result.get('phase') in {'received', 'queued', 'acknowledged'}
+            ),
+            'acknowledged': bool(
+                last_result and last_result.get('request_id') == request_id
+                and last_result.get('phase') == 'acknowledged'
+                and last_result.get('accepted') is True
+            ),
+            'streaming': bool(flags & 0x04),
+            'hardware_ready': bool(flags & 0x02),
+            'feedback_fresh': bool(flags & 0x20 and fresh),
+            'pwm_ready': bool(flags & 0x08),
+            'pwm_fault': bool(flags & 0x10),
+            'target_hz': event['target_millihz'] / 1000.0 if fresh else None,
+            'speed_hz': event['speed_millihz'] / 1000.0 if fresh else None,
+            'age_s': age if fresh else None,
+            'scan_age_s': scan_age_s,
+            'reason_code': event['reason_code'] if fresh else None,
+            'reason': (
+                last_result.get('reason', '') if phase in {'timeout', 'superseded'}
+                or (last_result and last_result.get('accepted') is False)
+                else ''
+            ),
+        }
 
     def _control_source_snapshot(self, now: float) -> dict[str, Any]:
         drive = (
@@ -835,6 +979,14 @@ class DashboardGateway(Node):
                 and self._navigation.state not in {'pending', 'active', 'canceling'}:
             self._last_source_switch_result = {'status': 'confirmed', 'reason': ''}
             return {}
+
+        if getattr(self, '_transport', 'wifi') == 'usb_only':
+            clear_lidar_intent = getattr(self, '_clear_usb_lidar_intent', None)
+            if callable(clear_lidar_intent):
+                clear_lidar_intent(
+                    'control source changed while USB LiDAR request was pending',
+                    'source-handoff-lidar-stop',
+                )
 
         self._teleop.watchdog.stop(force=True)
         self._velocity_publisher.publish(self._twist((0.0, 0.0, 0.0)))
@@ -1113,6 +1265,154 @@ class DashboardGateway(Node):
                 fields.append(f"detail={event['detail']!r}")
             self._nav_diagnostic_sink.submit(' '.join(fields))
 
+    def _dispatch_usb_lidar(
+        self, command: dict[str, Any], completion: Future[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Send a lease-authorized LiDAR request without blocking the ROS executor."""
+        client = self._usb_lidar_client
+        if client is None or not client.service_is_ready():
+            return {'error': 'USB LiDAR bridge service is unavailable'}
+        action = command['action']
+        request_id = command['requestId']
+        now = time.monotonic()
+        with self._usb_lidar_lock:
+            status = self._usb_lidar_state
+            status_age = now - self._usb_lidar_status_received_at
+            pending = list(self._usb_lidar_operations.items())
+
+        generation = 0
+        if action == 'start':
+            if (not isinstance(status, dict) or status.get('kind') != 'status'
+                    or not 0.0 <= status_age <= 0.25):
+                return {'error': 'fresh USB LiDAR feedback is required to start'}
+            flags = status['flags']
+            if flags & 0x23 != 0x23:
+                return {'error': 'USB LiDAR connection, hardware, or feedback is not ready'}
+            if status['owner'] != 'none' or status['motor_state'] != 'stopped':
+                return {'error': 'USB LiDAR is owned or already running'}
+            generation = status['generation']
+        elif isinstance(status, dict) and type(status.get('generation')) is int:
+            generation = status['generation']
+
+        if pending:
+            if action != 'stop' or any(op.action == 'stop' for _, (op, _) in pending):
+                return {'error': 'another USB LiDAR action is awaiting ACK and feedback'}
+            canceled = []
+            with self._usb_lidar_lock:
+                for old_id, (operation, old_completion) in list(self._usb_lidar_operations.items()):
+                    if operation.action == 'start':
+                        self._usb_lidar_operations.pop(old_id, None)
+                        canceled.append((old_id, operation, old_completion))
+            for old_id, operation, old_completion in canceled:
+                result = operation.cancel('USB LiDAR STOP superseded the pending START')
+                if not old_completion.done():
+                    old_completion.set_result({'error': result['error']})
+
+        operation = UsbLidarOperation(
+            request_id, action, generation, started_at=now,
+        )
+        with self._usb_lidar_lock:
+            if request_id in self._usb_lidar_operations:
+                return {'error': 'USB LiDAR request ID is already pending'}
+            self._usb_lidar_operations[request_id] = (operation, completion)
+        request = UsbLidarCommand.Request()
+        request.request_id = request_id
+        request.action = action
+        request.generation = generation
+        try:
+            service_future = client.call_async(request)
+        except Exception as error:
+            self._finish_usb_lidar_operation(
+                request_id, operation,
+                {'ok': False, 'error': f'USB LiDAR service call failed: {error}'},
+            )
+            return None
+
+        def on_service_response(done) -> None:
+            try:
+                response = done.result()
+                accepted, reason = response.accepted, response.reason
+            except Exception as error:
+                accepted, reason = False, f'USB LiDAR service response failed: {error}'
+            with self._usb_lidar_lock:
+                still_pending = self._usb_lidar_operations.get(request_id)
+                result = None
+                if still_pending is not None and still_pending[0] is operation:
+                    result = operation.service_response(accepted, reason)
+                    if result is None:
+                        result = operation.recheck(time.monotonic())
+            if result is not None:
+                self._finish_usb_lidar_operation(request_id, operation, result)
+
+        service_future.add_done_callback(on_service_response)
+        return None
+
+    def _on_usb_lidar_status(self, message: String) -> None:
+        now = time.monotonic()
+        try:
+            event = validate_usb_lidar_event(json.loads(message.data))
+        except (TypeError, ValueError, RecursionError):
+            with self._usb_lidar_lock:
+                self._usb_lidar_state = None
+                self._usb_lidar_status_received_at = -math.inf
+            return
+        if not bridge_event_is_fresh(event, time.monotonic_ns()):
+            return
+        scan_age = math.inf
+        if event['kind'] == 'status':
+            with self._lock:
+                last_scan = self._last_seen.get('scan', -math.inf)
+            scan_age = now - last_scan
+            if not math.isfinite(scan_age):
+                scan_age = 1_000_000_000.0
+        with self._usb_lidar_lock:
+            if event['kind'] == 'status':
+                self._usb_lidar_state = event
+                self._usb_lidar_status_received_at = now
+            else:
+                self._usb_lidar_last_result = event
+            tracked = self._usb_lidar_operations.get(event['request_id'])
+            operation = tracked[0] if tracked is not None else None
+            result = None
+            if operation is not None:
+                result = (
+                    operation.on_result(event, now=now)
+                    if event['kind'] == 'result'
+                    else operation.on_status(event, scan_age_s=scan_age, now=now)
+                )
+        if operation is not None and result is not None:
+            self._finish_usb_lidar_operation(event['request_id'], operation, result)
+
+    def _finish_usb_lidar_operation(
+        self, request_id: str, operation: UsbLidarOperation, result: dict,
+    ) -> None:
+        with self._usb_lidar_lock:
+            tracked = self._usb_lidar_operations.get(request_id)
+            if tracked is None or tracked[0] is not operation:
+                return
+            self._usb_lidar_operations.pop(request_id, None)
+            completion = tracked[1]
+        if completion.done():
+            return
+        completion.set_result(
+            {'usb_lidar': result} if result.get('ok') else {'error': result.get('error', 'USB LiDAR failed')}
+        )
+
+    def _expire_usb_lidar_operations(self, now: float) -> None:
+        lock = getattr(self, '_usb_lidar_lock', None)
+        if lock is None:
+            return
+        expired = []
+        with lock:
+            for request_id, (operation, _completion) in list(self._usb_lidar_operations.items()):
+                result = operation.expire(now)
+                if result is not None:
+                    expired.append((request_id, operation, result))
+        for request_id, operation, result in expired:
+            self._finish_usb_lidar_operation(request_id, operation, result)
+            if operation.action == 'start':
+                self._request_usb_lidar_stop('usb-lidar-timeout-stop')
+
     def _handle_command(
         self,
         command: dict[str, Any],
@@ -1207,8 +1507,6 @@ class DashboardGateway(Node):
                 return {'error': 'required ROS input stale: ' + ', '.join(missing)}
             return {}
         if kind == 'lidar_motor':
-            if self._lidar_link is None:
-                return {'error': 'LiDAR motor control is not configured'}
             if self._mode == 'robot' and command['action'] == 'stop':
                 now = time.monotonic()
                 drive = self._drive_state.message(now)['payload']
@@ -1219,6 +1517,10 @@ class DashboardGateway(Node):
                 )
                 if error is not None:
                     return {'error': error}
+            if self._transport == 'usb_only':
+                return self._dispatch_usb_lidar(command, completion)
+            if self._lidar_link is None:
+                return {'error': 'LiDAR motor control is not configured'}
             with self._lock:
                 self._lidar_requests.append((command['action'], completion))
             self._lidar_wake.set()
@@ -1839,6 +2141,9 @@ class DashboardGateway(Node):
             )
 
     def _health_tick(self) -> None:
+        expire_usb_lidar = getattr(self, '_expire_usb_lidar_operations', None)
+        if callable(expire_usb_lidar):
+            expire_usb_lidar(time.monotonic())
         if self._controllers.service_is_ready() and (
             self._controller_request is None or self._controller_request.done()
         ):

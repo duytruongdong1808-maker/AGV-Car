@@ -17,6 +17,8 @@ from sensor_msgs.msg import LaserScan
 from tf2_msgs.msg import TFMessage
 
 from vehicle_lidar.usb_wire import (
+    LIDAR_RESULT,
+    LIDAR_STATUS,
     SCAN_METRICS,
     Channel,
     Record,
@@ -25,6 +27,7 @@ from vehicle_lidar.usb_wire import (
 from vehicle_robot_link.drive_bridge import DriveBridge
 from vehicle_robot_link.drive_link import State
 from vehicle_robot_link.usb_transport import ReceivedRecord
+from vehicle_operator_interfaces.srv import UsbLidarCommand
 
 
 @pytest.fixture
@@ -198,3 +201,131 @@ def test_usb_diagnostics_age_continues_after_sensor_stream_stops(ros_context, mo
         assert status["hardware_age_s"] == pytest.approx(2.0)
     finally:
         bridge.destroy_node()
+
+
+def test_usb_lidar_service_requires_fresh_generation_and_uses_bridge_writer(
+    ros_context, monkeypatch,
+):
+    from vehicle_lidar.usb_wire import Channel, LIDAR_REQUEST
+
+    bridge = make_bridge(monkeypatch, transport='usb_only')
+    sent = []
+    published = []
+    bridge._usb_transport = SimpleNamespace(
+        connected=True,
+        ready=True,
+        send_channel=lambda channel, payload: sent.append((channel, payload)) or True,
+    )
+    bridge._link.status = lambda: {'linked': True}
+    bridge._usb_lidar_status_pub = SimpleNamespace(publish=published.append)
+
+    start = UsbLidarCommand.Request()
+    start.request_id = 'rviz-lidar-1'
+    start.action = 'start'
+    start.generation = 7
+    response = UsbLidarCommand.Response()
+    bridge._usb_lidar_command(start, response)
+    assert not response.accepted
+    assert 'fresh' in response.reason
+
+    bridge._usb_lidar_status = {
+        'request_id': 0, 'generation': 7, 'owner': 'none', 'motor_state': 'stopped',
+        'flags': 0x23, 'target_millihz': 0, 'speed_millihz': 0,
+        'sample_us': 123, 'reason_code': 0,
+    }
+    bridge._usb_lidar_status_received_ns = time.monotonic_ns()
+    stale_generation = UsbLidarCommand.Request()
+    stale_generation.request_id = 'rviz-lidar-stale'
+    stale_generation.action = 'start'
+    stale_generation.generation = 6
+    stale_response = UsbLidarCommand.Response()
+    bridge._usb_lidar_command(stale_generation, stale_response)
+    assert not stale_response.accepted
+    assert 'generation changed' in stale_response.reason
+
+    bridge._usb_lidar_command(start, response)
+    assert response.accepted
+    assert sent == []  # service only stages; the bridge timer owns the USB writer
+    bridge._dispatch_usb_lidar_request()
+    assert len(sent) == 1
+    assert sent[0][0] == Channel.LIDAR_REQUEST
+    assert LIDAR_REQUEST.unpack(sent[0][1]) == (1, 7, 1, 5500)
+
+    stop = UsbLidarCommand.Request()
+    stop.request_id = 'rviz-lidar-stop-2'
+    stop.action = 'stop'
+    stop.generation = 0
+    bridge._usb_lidar_status_received_ns = 0  # STOP remains available without fresh status.
+    stopped = UsbLidarCommand.Response()
+    bridge._usb_lidar_command(stop, stopped)
+    assert stopped.accepted
+    assert json.loads(published[-1].data)['phase'] == 'superseded'
+    bridge._dispatch_usb_lidar_request()
+    assert [LIDAR_REQUEST.unpack(payload)[2] for _, payload in sent] == [1, 2]
+    assert sent[-1][0] == Channel.LIDAR_REQUEST
+    bridge.destroy_node()
+
+
+def test_usb_lidar_ack_and_fresh_status_are_correlated_to_operator_request(
+    ros_context, monkeypatch,
+):
+    bridge = make_bridge(monkeypatch, transport='usb_only')
+    messages = []
+    bridge._usb_lidar_status_pub = SimpleNamespace(publish=messages.append)
+    bridge._usb_lidar_last_request = {
+        'request_id': 'rviz-lidar-start-9',
+        'wire_request_id': 9,
+        'action': 'start',
+        'generation': 7,
+    }
+    received_ns = time.monotonic_ns()
+    payloads = [
+        (Channel.LIDAR_RESULT, LIDAR_RESULT.pack(9, 8, 3, 0, 0)),
+        (Channel.LIDAR_STATUS, LIDAR_STATUS.pack(9, 8, 2, 2, 0x2F, 5500, 5500, 1234, 0)),
+    ]
+    events = deque(
+        ReceivedRecord(Record(channel, 12, index + 1, payload), received_ns)
+        for index, (channel, payload) in enumerate(payloads)
+    )
+    bridge._link.drain_transport_events = lambda: tuple(events.popleft() for _ in range(len(events)))
+    bridge._dispatch_usb_records()
+    decoded = [json.loads(message.data) for message in messages]
+    assert [event['kind'] for event in decoded] == ['result', 'status']
+    assert all(event['request_id'] == 'rviz-lidar-start-9' for event in decoded)
+    assert decoded[0]['phase'] == 'acknowledged'
+    assert decoded[1]['motor_state'] == 'running'
+    assert bridge._usb_lidar_status['generation'] == 8
+    bridge.destroy_node()
+
+
+def test_usb_lidar_start_ack_timeout_sends_one_safety_stop(monkeypatch):
+    import vehicle_robot_link.drive_bridge as module
+    from vehicle_lidar.usb_wire import LIDAR_REQUEST
+
+    sent = []
+    events = []
+    now = [50.0]
+    bridge = SimpleNamespace(
+        _usb_transport=SimpleNamespace(
+            send_channel=lambda channel, payload: sent.append((channel, payload)) or True,
+        ),
+        _usb_lidar_lock=__import__('threading').Lock(),
+        _usb_lidar_pending={
+            'request_id': 'rviz-start-timeout', 'wire_request_id': 1,
+            'action': 'start', 'generation': 7, 'created_at': 45.0,
+            'sent_at': 47.0,
+        },
+        _usb_lidar_last_request={'request_id': 'rviz-start-timeout', 'wire_request_id': 1},
+        _usb_lidar_next_request_id=1,
+        _publish_usb_lidar_event=events.append,
+        _send_usb_lidar_safety_stop=lambda generation: (
+            module.DriveBridge._send_usb_lidar_safety_stop(bridge, generation)
+        ),
+    )
+    monkeypatch.setattr(module.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(module.time, 'monotonic_ns', lambda: int(now[0] * 1e9))
+    module.DriveBridge._dispatch_usb_lidar_request(bridge)
+    assert events[0]['phase'] == 'timeout'
+    assert len(sent) == 1
+    assert LIDAR_REQUEST.unpack(sent[0][1]) == (2, 7, 2, 0)
+    assert bridge._usb_lidar_pending is None

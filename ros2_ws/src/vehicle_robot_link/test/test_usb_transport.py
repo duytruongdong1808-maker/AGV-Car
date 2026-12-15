@@ -20,6 +20,7 @@ from vehicle_lidar.usb_wire import (
     Record,
     derive_usb_key,
     encode_record,
+    encode_lidar_request,
     fragment_scan,
     StreamDecoder,
 )
@@ -236,6 +237,59 @@ def test_stop_preserves_partially_written_ipc_frame_then_clears_queued_motion():
         packets = [decode(SECRET, record.payload) for record in records]
         assert [packet.kind for packet in packets] == [Kind.CMD, Kind.STOP]
         assert [packet.seq for packet in packets] == [1, 4]
+    finally:
+        transport.close()
+
+
+def test_usb_lidar_control_uses_the_single_authenticated_writer_and_stop_priority():
+    connection = ControlledWriteSocket()
+    connection.blocked = True
+    transport = _ready_usb_transport(connection)
+    try:
+        assert transport.send_channel(
+            Channel.LIDAR_REQUEST, encode_lidar_request(1, 7, "start"),
+        )
+        assert len(transport._outbound) == 1
+        assert transport._outbound[0].record_channel == Channel.LIDAR_REQUEST
+        assert transport._outbound[0].lidar_action_code == 1
+
+        assert transport.send_channel(
+            Channel.LIDAR_REQUEST, encode_lidar_request(2, 7, "stop"),
+        )
+        assert len(transport._outbound) == 1
+        assert transport._outbound[0].lidar_action_code == 2
+
+        connection.blocked = False
+        connection.send_limit = 4096
+        transport._flush()
+        messages = IpcDecoder().feed(bytes(connection.sent))
+        records = StreamDecoder(USB_KEY).feed(
+            b"".join(message.payload for message in messages
+                     if message.kind == IPC_HOST_RECORD)
+        )
+        assert len(records) == 1
+        assert records[0].channel == Channel.LIDAR_REQUEST
+        assert records[0].flags == 1  # transport-wide observe-only mode stays latched
+        assert records[0].payload == encode_lidar_request(2, 7, "stop")
+    finally:
+        transport.close()
+
+
+def test_lidar_stop_preserves_a_partial_start_frame_before_appending_stop():
+    connection = ControlledWriteSocket(send_limit=2)
+    transport = _ready_usb_transport(connection)
+    try:
+        assert transport.send_channel(
+            Channel.LIDAR_REQUEST, encode_lidar_request(1, 7, "start"),
+        )
+        assert transport._outbound[0].offset == 2
+        connection.blocked = True
+        assert transport.send_channel(
+            Channel.LIDAR_REQUEST, encode_lidar_request(2, 7, "stop"),
+        )
+        assert len(transport._outbound) == 2
+        assert [item.lidar_action_code for item in transport._outbound] == [1, 2]
+        assert transport._outbound[0].offset == 2
     finally:
         transport.close()
 

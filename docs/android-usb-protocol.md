@@ -41,6 +41,14 @@ Sequence freshness uses 32-bit serial arithmetic: `delta = (new - previous) mod 
 
 LiDAR reason codes are stable: `0 none`, `1 boot_stop`, `2 owner_busy`, `3 invalid_command`, `4 hardware_interlock`, `5 host_heartbeat_timeout`, `6 startup_timeout`, `7 packet_timeout`, `8 target_speed_not_reached`, `9 overspeed`, `10 driver_start_failed`, `11 pwm_fault`, `12 stale_generation`, `13 disconnected`.
 
+## ROS LiDAR operator path
+
+In `transport:=usb_only`, the dashboard sends `vehicle_operator_interfaces/srv/UsbLidarCommand` to `/robot/usb/lidar_command` with a host `request_id`, `action` (`start` or `stop`), and expected firmware `generation`. The service response means only that DriveBridge staged the request. DriveBridge is the sole ROS-side USB writer and serializes the bounded `LIDAR_REQUEST` through its existing transport timer. START requires the exclusive operator lease, a linked Drive Link session, and LiDAR status no older than 250 ms with the same generation, no other owner, hardware ready, and fresh feedback. It requests the firmware's fixed 5.5 Hz target. STOP remains available with stale status and can supersede a queued START.
+
+DriveBridge publishes `/robot/usb/lidar_status` events with the host request ID only when the firmware request ID matches the current request. `result` phases `received`, `queued`, and `acknowledged` preserve the firmware distinctions; a matching ACK still does not prove rotation. The `status` event reports owner, motor state, flags, speed, generation, and reason code. The gateway completes START only after a matching accepted firmware ACK, matching fresh USB-owned running/streaming feedback, and a scan no older than 1.5 s. It completes STOP only after an accepted ACK and fresh stopped feedback with no owner. A mismatch, malformed or stale status, firmware rejection, lease release, source handoff, or operation deadline cannot report success. START is never retried; the 2 s bridge ACK timeout and 8 s gateway feedback deadline each fail closed and queue one STOP when a START may have reached firmware.
+
+The gateway launch keeps `transport:=wifi` as the default and retains the local HTTP radar worker for that profile. USB-only mode disables that worker and does not open a second sensor-control path. The RViz status panel shows the selected transport, actual control source, battery, LiDAR state, scan age, odometry age, safety reason, readiness blocker, and mission state.
+
 ## Session and queue contract
 
 1. Firmware creates a nonzero random connection epoch and fresh boot ID, then emits signed CAPS while disarmed. If the drive key is absent, it emits only the fixed unsigned CAPS described above.

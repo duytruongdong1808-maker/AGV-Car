@@ -8,6 +8,9 @@ from vehicle_lidar.usb_wire import (
     Channel,
     Record,
     ScanReassembler,
+    decode_lidar_result,
+    decode_lidar_status,
+    encode_lidar_request,
     StreamDecoder,
     _cobs_decode,
     _cobs_encode,
@@ -185,3 +188,43 @@ def test_fragment_order_and_limits():
     with pytest.raises(ValueError, match="payload"):
         encode_record(Record(Channel.HARDWARE, 1, 1, bytes(513)), FIXTURE_SECRET)
     assert encode_record(Record(Channel.HARDWARE, 1, 1, b""), FIXTURE_SECRET)
+
+
+def test_lidar_request_matches_fixed_little_endian_firmware_contract():
+    payload = encode_lidar_request(0x0102030405060708, 0xA1B2C3D4, "start")
+    assert len(payload) == 15
+    assert payload == bytes.fromhex("0807060504030201d4c3b2a1017c15")
+    assert Channel.LIDAR_REQUEST == 5
+    assert encode_lidar_request(9, 0, "stop") == bytes.fromhex(
+        "090000000000000000000000020000"
+    )
+    with pytest.raises(ValueError):
+        encode_lidar_request(0, 1, "start")
+    with pytest.raises(ValueError):
+        encode_lidar_request(1, 1, "move")
+
+
+def test_lidar_result_and_status_reject_unknown_values():
+    result = decode_lidar_result(bytes.fromhex(
+        "0807060504030201d4c3b2a103000000"
+    ))
+    assert result == {
+        "request_id": 0x0102030405060708,
+        "generation": 0xA1B2C3D4,
+        "phase": "acknowledged",
+        "accepted": True,
+        "reason_code": 0,
+    }
+    status_payload = bytes.fromhex(
+        "0807060504030201d4c3b2a102022f007c155813000000000000"
+    )
+    status = decode_lidar_status(status_payload)
+    assert status["owner"] == "usb"
+    assert status["motor_state"] == "running"
+    assert status["flags"] == 0x2F
+    with pytest.raises(ValueError):
+        decode_lidar_result(bytes(15))
+    malformed = bytearray(status_payload)
+    malformed[13] = 9
+    with pytest.raises(ValueError):
+        decode_lidar_status(bytes(malformed))

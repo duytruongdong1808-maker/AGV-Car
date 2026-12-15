@@ -37,6 +37,7 @@ from vehicle_lidar.usb_wire import (
     BOOT_CAPS,
     Channel,
     HOST_FLAG_OBSERVE_ONLY,
+    LIDAR_REQUEST,
     Record,
     StreamDecoder,
     derive_usb_key,
@@ -108,6 +109,8 @@ class _Outbound:
     offset: int = 0
     heartbeat: bool = False
     drive_kind: Kind | None = None
+    record_channel: Channel | None = None
+    lidar_action_code: int | None = None
 
 
 _STOP_SUPERSEDED_KINDS = frozenset((Kind.CMD, Kind.ARM, Kind.SET_SOURCE))
@@ -219,18 +222,27 @@ class UsbIpcTransport:
     def _queue(
         self, data: bytes, *, heartbeat: bool = False,
         drive_kind: Kind | None = None,
+        record_channel: Channel | None = None,
+        lidar_action_code: int | None = None,
     ) -> bool:
         if drive_kind == Kind.CMD:
             self._drop_unstarted_drive_kinds(frozenset((Kind.CMD,)))
         elif drive_kind == Kind.STOP:
             self._drop_unstarted_drive_kinds(_STOP_SUPERSEDED_KINDS)
+            self._drop_unstarted_lidar_starts()
+        if record_channel == Channel.LIDAR_REQUEST and lidar_action_code == 2:
+            self._drop_unstarted_lidar_starts()
         if len(self._outbound) >= HOST_QUEUE_FRAMES:
             if heartbeat:
                 return False
             self._fail("bounded host queue is full")
             raise UsbTransportError(self._disconnect_reason or "host queue is full")
         self._outbound.append(
-            _Outbound(data, heartbeat=heartbeat, drive_kind=drive_kind)
+            _Outbound(
+                data, heartbeat=heartbeat, drive_kind=drive_kind,
+                record_channel=record_channel,
+                lidar_action_code=lidar_action_code,
+            )
         )
         return True
 
@@ -239,6 +251,13 @@ class UsbIpcTransport:
         self._outbound = deque(
             item for item in self._outbound
             if item.offset > 0 or item.drive_kind not in kinds
+        )
+
+    def _drop_unstarted_lidar_starts(self) -> None:
+        """Let an explicit STOP supersede an unsent USB LiDAR START."""
+        self._outbound = deque(
+            item for item in self._outbound
+            if item.offset > 0 or item.lidar_action_code != 1
         )
 
     def _flush(self) -> None:
@@ -278,22 +297,45 @@ class UsbIpcTransport:
 
     def send(self, packet: bytes) -> bool:
         """Wrap one existing ORCD packet in an authenticated outer DRIVE record."""
+        if not isinstance(packet, bytes) or not packet:
+            raise ValueError("Drive Link packet must be nonempty bytes")
+        return self._send_record(Channel.DRIVE, packet, _drive_kind_from_packet(packet))
+
+    def send_channel(self, channel: Channel, payload: bytes) -> bool:
+        """Send a bounded host control channel through the same USB writer."""
+        if channel != Channel.LIDAR_REQUEST:
+            raise ValueError("host may send only the LIDAR_REQUEST non-DRIVE channel")
+        if not isinstance(payload, bytes) or len(payload) != LIDAR_REQUEST.size:
+            raise ValueError("LiDAR request payload must be exactly 15 bytes")
+        request_id, _generation, action, target_millihz = LIDAR_REQUEST.unpack(payload)
+        if (not request_id or (action == 1 and not 5000 <= target_millihz <= 6000)
+                or (action == 2 and target_millihz != 0) or action not in (1, 2)):
+            raise ValueError("LiDAR request fields are unsupported")
+        return self._send_record(channel, payload, None)
+
+    def _send_record(
+        self, channel: Channel, payload: bytes, drive_kind: Kind | None,
+    ) -> bool:
         if self.disconnected:
             raise UsbTransportError(self._disconnect_reason or "transport is closed")
         if not self.ready:
             raise UsbTransportNotReady("authenticated BOOT_CAPS is not available")
-        if not isinstance(packet, bytes) or not packet:
-            raise ValueError("Drive Link packet must be nonempty bytes")
         if self._host_seq >= 0xFFFFFFFF:
             self._fail("outer USB sequence exhausted; reconnect requires an operator")
             raise UsbTransportError(self._disconnect_reason or "outer sequence exhausted")
         record = Record(
-            Channel.DRIVE, self._caps.epoch, self._host_seq, packet,
+            channel, self._caps.epoch, self._host_seq, payload,
             flags=HOST_FLAG_OBSERVE_ONLY if self._observe_only else 0,
         )
         frame = encode_record(record, self._usb_key)
         envelope = encode_ipc(IPC_HOST_RECORD, frame)
-        self._queue(envelope, drive_kind=_drive_kind_from_packet(packet))
+        lidar_action_code = payload[12] if channel == Channel.LIDAR_REQUEST else None
+        self._queue(
+            envelope,
+            drive_kind=drive_kind,
+            record_channel=channel,
+            lidar_action_code=lidar_action_code,
+        )
         self._host_seq += 1
         self._flush()
         return not self.disconnected

@@ -16,7 +16,9 @@
 
 import json
 import math
+import re
 import struct
+import threading
 import time
 
 from geometry_msgs.msg import TransformStamped, Twist
@@ -28,7 +30,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
 from std_msgs.msg import Bool, String, UInt64
-from vehicle_operator_interfaces.srv import ConfirmDisarm
+from vehicle_operator_interfaces.srv import ConfirmDisarm, UsbLidarCommand
 from std_srvs.srv import SetBool, Trigger
 from tf2_ros import TransformBroadcaster
 
@@ -42,6 +44,17 @@ from .usb_guard import UsbDriveGuard, UsbGuardState, valid_motion_readiness
 
 POSE_COVARIANCE = planar_covariance([0.05, 0.05, 0.1])
 TWIST_COVARIANCE = planar_covariance([0.1, 0.1, 0.2])
+
+_USB_LIDAR_REASONS = (
+    'none', 'boot_stop', 'owner_busy', 'invalid_command', 'hardware_interlock',
+    'host_heartbeat_timeout', 'startup_timeout', 'packet_timeout',
+    'target_speed_not_reached', 'overspeed', 'driver_start_failed', 'pwm_fault',
+    'stale_generation', 'disconnected',
+)
+
+
+def _usb_lidar_reason(reason_code: int) -> str:
+    return _USB_LIDAR_REASONS[reason_code] if 0 <= reason_code < len(_USB_LIDAR_REASONS) else 'unknown'
 
 
 class DriveBridge(Node):
@@ -116,6 +129,13 @@ class DriveBridge(Node):
         self._usb_hardware_last_received_ns = None
         self._usb_reassembly_rejections = 0
         self._usb_hardware_rejections = 0
+        self._usb_lidar_status = None
+        self._usb_lidar_status_received_ns = None
+        self._usb_lidar_lock = threading.Lock()
+        self._usb_lidar_next_request_id = 0
+        self._usb_lidar_pending = None
+        self._usb_lidar_last_request = None
+        self._usb_lidar_status_pub = None
         if transport_mode == 'usb_only':
             from rclpy.qos import qos_profile_sensor_data
             from sensor_msgs.msg import LaserScan
@@ -150,6 +170,9 @@ class DriveBridge(Node):
             )
             self._usb_hardware = self.create_publisher(String, '/robot/hardware_status', 1)
             self._usb_diagnostics = self.create_publisher(String, '/robot/usb_diagnostics', 1)
+            self._usb_lidar_status_pub = self.create_publisher(
+                String, '/robot/usb/lidar_status', 10,
+            )
             self._usb_scan_reassembler = ScanReassembler()
             self.create_subscription(
                 String, '/robot/navigation/lifecycle_readiness',
@@ -171,6 +194,10 @@ class DriveBridge(Node):
         # A single gateway client orders arm/disarm requests on one DDS writer.
         self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
         self.create_service(SetBool, '/robot/drive/set_control_source', self._set_control_source)
+        if transport_mode == 'usb_only':
+            self.create_service(
+                UsbLidarCommand, '/robot/usb/lidar_command', self._usb_lidar_command,
+            )
         self.create_timer(PERIOD, self._tick)
         if publish_odom:
             # STATE also arrives at 20 Hz, independently phased with the command timer.
@@ -275,6 +302,94 @@ class DriveBridge(Node):
         )
         return response
 
+    def _usb_lidar_command(self, request, response):
+        """Stage one bounded LiDAR request for the bridge's USB writer timer."""
+        if self._transport_mode != 'usb_only' or self._usb_transport is None:
+            response.accepted = False
+            response.reason = 'USB LiDAR control is unavailable'
+            return response
+        request_id = request.request_id
+        action = request.action
+        if (not isinstance(request_id, str)
+                or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', request_id)):
+            response.accepted = False
+            response.reason = 'request_id has an invalid format'
+            return response
+        if action not in {'start', 'stop'}:
+            response.accepted = False
+            response.reason = 'action must be start or stop'
+            return response
+        if not self._usb_transport.connected or not self._usb_transport.ready:
+            response.accepted = False
+            response.reason = 'authenticated USB session is unavailable'
+            return response
+
+        now_ns = time.monotonic_ns()
+        if action == 'start':
+            status = self._usb_lidar_status
+            received_ns = self._usb_lidar_status_received_ns
+            if (status is None or received_ns is None
+                    or now_ns < received_ns or now_ns - received_ns > 250_000_000):
+                response.accepted = False
+                response.reason = 'fresh LiDAR feedback is required to start'
+                return response
+            if request.generation != status['generation']:
+                response.accepted = False
+                response.reason = 'LiDAR generation changed; refresh status before starting'
+                return response
+            if not (status['flags'] & 0x01 and status['flags'] & 0x02
+                    and status['flags'] & 0x20):
+                response.accepted = False
+                response.reason = 'LiDAR connection, hardware, or feedback is not ready'
+                return response
+            if status['owner'] != 'none':
+                response.accepted = False
+                response.reason = 'LiDAR is owned by another source or already running'
+                return response
+            if not self._link.status().get('linked'):
+                response.accepted = False
+                response.reason = 'authenticated Drive Link session is unavailable'
+                return response
+
+        superseded = None
+        with self._usb_lidar_lock:
+            current = self._usb_lidar_pending
+            if current is not None:
+                if action != 'stop' or current['action'] == 'stop':
+                    response.accepted = False
+                    response.reason = 'another USB LiDAR request is awaiting firmware feedback'
+                    return response
+                superseded = dict(current)
+            if self._usb_lidar_next_request_id >= 0xFFFFFFFFFFFFFFFF:
+                response.accepted = False
+                response.reason = 'USB LiDAR request sequence exhausted; reconnect is required'
+                return response
+            self._usb_lidar_next_request_id += 1
+            pending = {
+                'request_id': request_id,
+                'wire_request_id': self._usb_lidar_next_request_id,
+                'action': action,
+                'generation': int(request.generation),
+                'created_at': time.monotonic(),
+                'sent_at': None,
+            }
+            self._usb_lidar_pending = pending
+            self._usb_lidar_last_request = pending
+
+        if superseded is not None:
+            self._publish_usb_lidar_event({
+                'kind': 'result',
+                'request_id': superseded['request_id'],
+                'generation': superseded['generation'],
+                'phase': 'superseded',
+                'accepted': False,
+                'reason_code': 13,
+                'reason': 'USB LiDAR STOP superseded the pending START',
+            })
+        response.accepted = True
+        response.reason = 'request staged for the USB bridge writer'
+        return response
+
     def _poll_feedback(self) -> None:
         sample = self._link.poll_feedback()
         self._dispatch_link_outputs(sample)
@@ -310,7 +425,91 @@ class DriveBridge(Node):
         """Publish each accepted STATE once and drain other USB channels in one place."""
         if sample is not None and self._odometry is not None:
             self._publish_odometry(sample)
+        self._dispatch_usb_lidar_request()
         self._dispatch_usb_records()
+
+    def _dispatch_usb_lidar_request(self) -> None:
+        """Send staged LiDAR control from the existing single USB writer path."""
+        if self._usb_transport is None:
+            return
+        from vehicle_lidar.usb_wire import Channel, encode_lidar_request
+
+        now = time.monotonic()
+        with self._usb_lidar_lock:
+            pending = self._usb_lidar_pending
+            if pending is None:
+                return
+            if pending['sent_at'] is not None:
+                if now - pending['sent_at'] < 2.0:
+                    return
+                self._usb_lidar_pending = None
+                expired = dict(pending)
+            elif now - pending['created_at'] >= 2.0:
+                self._usb_lidar_pending = None
+                expired = dict(pending)
+            else:
+                expired = None
+                request = dict(pending)
+        if expired is not None:
+            self._publish_usb_lidar_event({
+                'kind': 'result',
+                'request_id': expired['request_id'],
+                'generation': expired['generation'],
+                'phase': 'timeout',
+                'accepted': False,
+                'reason_code': 13,
+                'reason': 'USB LiDAR firmware did not acknowledge the request in time',
+            })
+            if expired['action'] == 'start':
+                self._send_usb_lidar_safety_stop(expired['generation'])
+            return
+        payload = encode_lidar_request(
+            request['wire_request_id'], request['generation'], request['action'],
+        )
+        try:
+            self._usb_transport.send_channel(Channel.LIDAR_REQUEST, payload)
+        except (UsbTransportError, ValueError) as error:
+            with self._usb_lidar_lock:
+                if (self._usb_lidar_pending is not None
+                        and self._usb_lidar_pending['wire_request_id'] == request['wire_request_id']):
+                    self._usb_lidar_pending = None
+            self._publish_usb_lidar_event({
+                'kind': 'result',
+                'request_id': request['request_id'],
+                'generation': request['generation'],
+                'phase': 'timeout',
+                'accepted': False,
+                'reason_code': 13,
+                'reason': f'USB LiDAR request could not be sent: {error}',
+            })
+            return
+        with self._usb_lidar_lock:
+            if (self._usb_lidar_pending is not None
+                    and self._usb_lidar_pending['wire_request_id'] == request['wire_request_id']):
+                self._usb_lidar_pending['sent_at'] = now
+
+    def _send_usb_lidar_safety_stop(self, generation: int) -> None:
+        """Supersede a timed-out START once; never retry the START itself."""
+        from vehicle_lidar.usb_wire import Channel, encode_lidar_request
+
+        with self._usb_lidar_lock:
+            if self._usb_lidar_next_request_id >= 0xFFFFFFFFFFFFFFFF:
+                return
+            self._usb_lidar_next_request_id += 1
+            request = {
+                'request_id': f'bridge-safety-stop-{self._usb_lidar_next_request_id}',
+                'wire_request_id': self._usb_lidar_next_request_id,
+                'action': 'stop',
+                'generation': generation,
+            }
+            self._usb_lidar_last_request = request
+        try:
+            self._usb_transport.send_channel(
+                Channel.LIDAR_REQUEST,
+                encode_lidar_request(request['wire_request_id'], generation, 'stop'),
+            )
+        except (UsbTransportError, ValueError) as error:
+            self.get_logger().warning(f'USB LiDAR safety STOP could not be queued: {error}')
 
     def _dispatch_usb_records(self) -> None:
         """Dispatch authenticated SCAN/HARDWARE independently of drive STATE."""
@@ -320,6 +519,8 @@ class DriveBridge(Node):
             Channel,
             SCAN_FRAGMENT_HEADER,
             decode_hardware_payload,
+            decode_lidar_result,
+            decode_lidar_status,
             decode_scan_payload,
         )
 
@@ -364,8 +565,72 @@ class DriveBridge(Node):
                         continue
                     self._usb_hardware_last_received_ns = event.received_monotonic_ns
                     self._usb_hardware.publish(String(data=data))
+                elif record.channel == Channel.LIDAR_RESULT:
+                    age_ns = time.monotonic_ns() - event.received_monotonic_ns
+                    if age_ns < 0 or age_ns > 250_000_000:
+                        continue
+                    decoded = decode_lidar_result(record.payload)
+                    with self._usb_lidar_lock:
+                        latest = self._usb_lidar_last_request
+                        pending = self._usb_lidar_pending
+                        if (latest is None
+                                or latest['wire_request_id'] != decoded['request_id']):
+                            continue
+                        request_id = latest['request_id']
+                        if (pending is not None
+                                and pending['wire_request_id'] == decoded['request_id']
+                                and (decoded['phase'] == 'acknowledged'
+                                     or not decoded['accepted'])):
+                            self._usb_lidar_pending = None
+                    self._publish_usb_lidar_event({
+                        'kind': 'result',
+                        'request_id': request_id,
+                        'generation': decoded['generation'],
+                        'phase': decoded['phase'],
+                        'accepted': decoded['accepted'],
+                        'reason_code': decoded['reason_code'],
+                        'reason': _usb_lidar_reason(decoded['reason_code']),
+                    })
+                elif record.channel == Channel.LIDAR_STATUS:
+                    decoded = decode_lidar_status(record.payload)
+                    age_s = (time.monotonic_ns() - event.received_monotonic_ns) / 1e9
+                    if not math.isfinite(age_s) or age_s < 0.0 or age_s > 0.25:
+                        continue
+                    with self._usb_lidar_lock:
+                        latest = self._usb_lidar_last_request
+                        request_id = (
+                            latest['request_id']
+                            if latest is not None
+                            and latest['wire_request_id'] == decoded['request_id']
+                            else ''
+                        )
+                        self._usb_lidar_status = decoded
+                        self._usb_lidar_status_received_ns = event.received_monotonic_ns
+                    self._publish_usb_lidar_event({
+                        'kind': 'status',
+                        'request_id': request_id,
+                        'generation': decoded['generation'],
+                        'owner': decoded['owner'],
+                        'motor_state': decoded['motor_state'],
+                        'flags': decoded['flags'],
+                        'target_millihz': decoded['target_millihz'],
+                        'speed_millihz': decoded['speed_millihz'],
+                        'sample_us': decoded['sample_us'],
+                        'reason_code': decoded['reason_code'],
+                    })
             except (ValueError, struct.error):
                 self._usb_reassembly_rejections += 1
+
+    def _publish_usb_lidar_event(self, event: dict) -> None:
+        if self._usb_lidar_status_pub is None:
+            return
+        message = String()
+        message.data = json.dumps({
+            'version': 1,
+            **event,
+            'bridge_monotonic_ns': time.monotonic_ns(),
+        }, separators=(',', ':'))
+        self._usb_lidar_status_pub.publish(message)
 
     def _publish_usb_scan(
         self,

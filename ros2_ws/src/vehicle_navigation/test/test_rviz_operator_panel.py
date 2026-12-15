@@ -53,6 +53,15 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertNotIn('"resume_goal"', source)
         self.assertIn('mission.value(QStringLiteral("reason"))', source)
 
+    def test_status_panel_exposes_usb_source_scan_and_odometry_freshness(self):
+        source = (ROOT / 'ros2_ws' / 'src' / 'vehicle_rviz_control' / 'src'
+                  / 'operator_panel.cpp').read_text(encoding='utf-8')
+        for field in ('transport', 'control_source'):
+            self.assertIn(f'state.value(QStringLiteral("{field}"))', source)
+        for field in ('scan_age_s', 'odometry_age_s'):
+            self.assertIn(f'health.value(QStringLiteral("{field}"))', source)
+        self.assertIn('Auto locked', source)
+
     def test_panel_exposes_only_live_mapping_and_supervised_motion(self):
         source = (ROOT / 'ros2_ws/src/vehicle_rviz_control/src/operator_panel.cpp').read_text()
         for command in ('save_map', 'load_map', 'extend_map', 'return_home',

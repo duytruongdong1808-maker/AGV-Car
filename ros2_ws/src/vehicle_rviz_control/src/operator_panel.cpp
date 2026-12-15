@@ -686,6 +686,9 @@ void OperatorPanel::updateState(const QString & json)
   const auto hardware_status = state.value(QStringLiteral("hardware_status")).toObject()
     .value(QStringLiteral("status")).toObject();
   const auto lidar_status = state.value(QStringLiteral("lidar_status")).toObject();
+  const auto control_source = state.value(QStringLiteral("control_source")).toObject()
+    .value(QStringLiteral("actual")).toString(QStringLiteral("unavailable"));
+  const auto transport = state.value(QStringLiteral("transport")).toString();
   const auto connection = drive_status.value(QStringLiteral("linked")).isBool()
     ? (drive_status.value(QStringLiteral("linked")).toBool()
       ? QStringLiteral("Connected") : QStringLiteral("Disconnected"))
@@ -694,6 +697,11 @@ void OperatorPanel::updateState(const QString & json)
     ? (drive_status.value(QStringLiteral("armed")).toBool()
       ? QStringLiteral("Armed") : QStringLiteral("Disarmed"))
     : QStringLiteral("Unavailable");
+  const auto auto_locked = drive_status.value(QStringLiteral("auto_locked")).toBool();
+  const auto drive_state = auto_locked
+    ? QStringLiteral("%1 · Auto locked").arg(armed) : armed;
+  const auto link_name = transport == QStringLiteral("usb_only")
+    ? QStringLiteral("USB") : QStringLiteral("Link");
   const auto battery_value = hardware_status.value(QStringLiteral("battery_v"));
   const auto battery = battery_value.isDouble()
     ? QStringLiteral("%1%2 V").arg(
@@ -720,9 +728,18 @@ void OperatorPanel::updateState(const QString & json)
     ? (health.value(QStringLiteral("ros")).toBool()
       ? QStringLiteral("ROS ready") : QStringLiteral("ROS not ready"))
     : QStringLiteral("ROS Unavailable");
+  const auto ageText = [](const QJsonValue & value) {
+      return value.isDouble()
+        ? QStringLiteral("%1 s").arg(value.toDouble(), 0, 'f', 1)
+        : QStringLiteral("Unavailable");
+    };
   const auto status_text = QStringLiteral(
-    "Link %1 · %2 · Battery %3 · LiDAR %4\nSafety %5 · Mission %6 · %7")
-    .arg(connection, armed, battery, lidar, safety, mission_label, ros);
+    "%1 %2 · %3 · Battery %4 · LiDAR %5\nSource %6 · Scan %7 · Odom %8\n"
+    "Safety %9 · Mission %10 · %11")
+    .arg(link_name).arg(connection).arg(drive_state).arg(battery).arg(lidar)
+    .arg(control_source).arg(ageText(health.value(QStringLiteral("scan_age_s"))))
+    .arg(ageText(health.value(QStringLiteral("odometry_age_s"))))
+    .arg(safety).arg(mission_label).arg(ros);
   const auto mission_reason = mission.value(QStringLiteral("reason")).toString();
   state_label_->setText(mission_reason.isEmpty()
     ? status_text

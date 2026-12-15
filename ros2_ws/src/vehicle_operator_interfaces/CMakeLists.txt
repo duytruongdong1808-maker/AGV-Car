@@ -27,6 +27,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/RenewOperator.srv"
   "srv/ReleaseOperator.srv"
   "srv/OperatorCommand.srv"
+  "srv/UsbLidarCommand.srv"
   DEPENDENCIES geometry_msgs
 )
 

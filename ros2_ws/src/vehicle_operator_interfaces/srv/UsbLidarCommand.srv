@@ -1,0 +1,6 @@
+string request_id
+string action
+uint32 generation
+---
+bool accepted
+string reason
