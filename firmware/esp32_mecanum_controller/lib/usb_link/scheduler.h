@@ -44,7 +44,7 @@ public:
             return true;
         }
         static constexpr Channel kPriority[] = {
-            Channel::Drive, Channel::Hardware, Channel::LidarResult,
+            Channel::Drive, Channel::LidarHeartbeat, Channel::Hardware, Channel::LidarResult,
             Channel::LidarStatus, Channel::Scan, Channel::LidarRequest,
         };
         for (Channel channel : kPriority) {
@@ -59,12 +59,12 @@ public:
 
     bool pending(Channel channel) const {
         const size_t index = static_cast<uint8_t>(channel);
-        return index < 8 && pending_[index];
+        return index < kSlots && pending_[index];
     }
 
     void discard(Channel channel) {
         const size_t index = static_cast<uint8_t>(channel);
-        if (index < 8) pending_[index] = false;
+        if (index < kSlots) pending_[index] = false;
     }
 
     size_t pending_count() const {
@@ -83,8 +83,9 @@ private:
     size_t control_head_ = 0;
     size_t control_tail_ = 0;
     size_t control_count_ = 0;
-    Record latest_[8]{};
-    bool pending_[8]{};
+    static constexpr size_t kSlots = static_cast<size_t>(Channel::LidarHeartbeat) + 1;
+    Record latest_[kSlots]{};
+    bool pending_[kSlots]{};
 };
 
 }  // namespace usb_link

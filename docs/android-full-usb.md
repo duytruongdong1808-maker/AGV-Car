@@ -206,3 +206,17 @@ Các archive và fixture evidence dưới đây được tạo từ code commit 
 | WSL clean build, Android ARM64/PRoot, H0–H3 | NOT RUN / BLOCKED | Cần toolchain và Note20/board/xe của chủ xe. Không flash, ARM, hoặc điều khiển robot từ Cloud. |
 
 T8 chưa được công nhận hoàn tất về release vì C1 target build/Gazebo, Android ARM64/PRoot và H0–H3 còn thiếu. Không gọi Full USB hoàn tất khi chưa có bằng chứng H3.
+
+
+### Điều kiện tương thích của bản sửa sau 50a269d
+
+Dùng source ROS và firmware `s3_usb_only` từ cùng bản phát hành. Bản sửa yêu cầu
+capability STATE proof ở USB BOOT_CAPS. Chuỗi phiên bản ORCD v4 không đủ để
+nhận diện hai bản USB tương thích. Cập nhật hash của cả hai archive khi tạo bản
+phát hành. Bảng SHA cũ ở trên lưu bằng chứng Cloud theo commit 360f371.
+
+Trong H1, `observe_only:=true` cho phép lấy lease để bật/tắt LiDAR khi xe đứng
+yên. Start lái và bàn giao nguồn bị chặn. Khi Start LiDAR, kiểm tra link, pin,
+phần cứng, PWM và quyền sở hữu trước. Sau ACK, chờ firmware báo RUN cùng scan
+hợp lệ. Đo lại khi LiDAR chạy đứng yên trong ít nhất 60 s, ghi cả khoảng hụt
+scan/STATE và watchdog. Hãy giữ nguyên điều kiện H2/H3 trong runbook.

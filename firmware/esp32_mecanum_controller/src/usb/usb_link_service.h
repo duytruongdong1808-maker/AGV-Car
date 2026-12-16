@@ -20,6 +20,13 @@ constexpr uint32_t kCapabilityStateInDrive = 1u << 1;
 constexpr uint32_t kCapabilityScan = 1u << 2;
 constexpr uint32_t kCapabilityHardware = 1u << 3;
 constexpr uint32_t kCapabilityLidarControl = 1u << 4;
+constexpr uint32_t kCapabilityStateProof = 1u << 5;
+constexpr size_t kStateProofSize = 8;
+
+inline bool needs_state_proof(drive_link::Type type) {
+    return type == drive_link::Type::Cmd || type == drive_link::Type::Arm ||
+           type == drive_link::Type::SetSource;
+}
 
 constexpr uint32_t kStatusDriveKeyPresent = 1u << 0;
 constexpr uint32_t kStatusHardwareProfileValid = 1u << 1;
@@ -45,7 +52,7 @@ public:
           drive_secret_(drive_secret ? drive_secret : ""),
           session_(drive_secret_, boot_id, random, nonce),
           random_(random), boot_id_(boot_id), build_id_(build_id ? build_id : ""),
-          configured_capabilities_(capabilities), configured_status_flags_(status_flags) {
+          configured_capabilities_(capabilities | kCapabilityStateProof), configured_status_flags_(status_flags) {
         key_available_ = secret_is_valid(drive_secret_);
         if (key_available_) {
             char derived[65]{};
@@ -127,8 +134,8 @@ public:
         if (due(now_ms, next_state_ms_)) {
             const uint32_t lateness = now_ms - next_state_ms_;
             next_state_ms_ += (lateness / kStatePeriodMs + 1) * kStatePeriodMs;
-            const TelemetrySnapshot snapshot = telemetry_.read_snapshot(now_us);
             if (session_.id()) {
+                const TelemetrySnapshot snapshot = telemetry_.read_snapshot(now_us);
                 drive_link::Datagram state;
                 const uint32_t old_session = session_.id();
                 if (session_.state(snapshot, now_ms, state))
@@ -136,22 +143,34 @@ public:
                 else if (old_session && !session_.id())
                     revoke_session();
             }
+        }
+        if (due(now_ms, next_hardware_ms_)) {
+            const uint32_t lateness = now_ms - next_hardware_ms_;
+            next_hardware_ms_ += (lateness / kHardwarePeriodMs + 1) * kHardwarePeriodMs;
             uint8_t hardware[kHardwarePayloadSize]{};
+            const auto snapshot = telemetry_.read_snapshot(now_us);
             const size_t hardware_size = serialize_hardware(snapshot, hardware);
             enqueue_latest(Channel::Hardware, hardware, hardware_size);
         }
+        // Two bounded writes per pass. Re-check priority at each record boundary.
+        for (unsigned i = 0; i < 2 && write_next(now_ms, now_us); ++i) {}
+    }
 
+private:
+    bool write_next(uint32_t now_ms, uint32_t now_us) {
         if (!current_size_) {
-            if (!scheduler_.take_next(current_record_)) return;
+            if (!scheduler_.take_next(current_record_)) return false;
             if (current_record_.authenticated) {
                 if (!key_available_ || !link_up_ || !outer_tx_seq_ ||
                     outer_tx_seq_ == UINT32_MAX) {
                     disconnect();
-                    return;
+                    return false;
                 }
                 current_record_.epoch = epoch_;
                 current_record_.seq = outer_tx_seq_++;
             }
+            if (current_record_.channel == Channel::LidarHeartbeat)
+                write_u32(current_record_.payload + kStateProofSize, now_us);
             const size_t prefix = sync_pending_ ? 1 : 0;
             if (prefix) current_frame_[0] = 0;
             const size_t encoded_size = encode(
@@ -161,22 +180,27 @@ public:
             current_offset_ = 0;
             if (!current_size_) {
                 disconnect();
-                return;
+                return false;
             }
             sync_pending_ = false;
+            current_started_ms_ = now_ms;
         }
 
         const size_t remaining = current_size_ - current_offset_;
         const size_t written = stream_.write(current_frame_.data() + current_offset_, remaining);
         if (written > remaining) {
             disconnect();
-            return;
+            return false;
         }
         current_offset_ += written;
         if (current_offset_ == current_size_) {
+            remember_state_proof();
             current_offset_ = current_size_ = 0;
         }
+        return written != 0;
     }
+
+public:
 
     void disconnect() {
         if (link_up_ || session_.id()) revoke_session();
@@ -188,7 +212,7 @@ public:
         current_size_ = current_offset_ = 0;
         last_authenticated_rx_ms_.store(0, std::memory_order_relaxed);
         have_authenticated_rx_.store(false, std::memory_order_release);
-        next_state_ms_ = 0;
+        next_state_ms_ = next_hardware_ms_ = 0;
         sync_pending_ = false;
         host_mode_latched_ = false;
         host_mode_flags_ = 0;
@@ -197,6 +221,7 @@ public:
 
 private:
     static constexpr uint32_t kStatePeriodMs = 50;
+    static constexpr uint32_t kHardwarePeriodMs = 200;
     static constexpr uint32_t kPartialTimeoutMs = 100;
     static constexpr drive_link::Peer kLocalPeer{0x555342u, 1};
 
@@ -241,6 +266,9 @@ private:
         host_mode_flags_ = 0;
         host_mode_fault_ = false;
         session_.disconnect();
+        proofs_ = {};
+        proof_index_ = 0;
+        have_authenticated_rx_.store(false, std::memory_order_release);
         drive_session_observed_.store(0, std::memory_order_release);
         channel_.stop();
         channel_.replace_session(0);
@@ -250,7 +278,7 @@ private:
         last_rx_ms_ = 0;
         last_authenticated_rx_ms_.store(0, std::memory_order_relaxed);
         have_authenticated_rx_.store(false, std::memory_order_release);
-        next_state_ms_ = 0;
+        next_state_ms_ = next_hardware_ms_ = 0;
         sync_pending_ = true;
         return queue_caps();
     }
@@ -325,15 +353,32 @@ private:
             revoke_session();
             return;
         }
-        last_authenticated_rx_ms_.store(now_ms, std::memory_order_relaxed);
-        have_authenticated_rx_.store(true, std::memory_order_release);
+        if (record.channel == Channel::LidarHeartbeat) {
+            if (record.length == kStateProofSize && valid_state_proof(record.payload, now_ms)) {
+                last_authenticated_rx_ms_.store(now_ms, std::memory_order_relaxed);
+                have_authenticated_rx_.store(true, std::memory_order_release);
+                uint8_t reply[kStateProofSize + sizeof(uint32_t)]{};
+                std::memcpy(reply, record.payload, kStateProofSize);
+                enqueue_latest(Channel::LidarHeartbeat, reply, sizeof(reply));
+            }
+            return;  // This channel never refreshes the drive lease.
+        }
         if (record.channel != Channel::Drive) {
             if (record_handler_) record_handler_(handler_context_, record, now_ms);
             return;
         }
-        if (!record.length || record.length > drive_link::kMaxDatagram) return;
+        if (record.length < drive_link::kHeaderSize + drive_link::kTagSize) return;
+        const auto type = static_cast<drive_link::Type>(record.payload[5]);
+        size_t packet_size = record.length;
+        if (needs_state_proof(type)) {
+            if (packet_size < drive_link::kHeaderSize + drive_link::kTagSize + kStateProofSize)
+                return;
+            packet_size -= kStateProofSize;
+            if (!valid_state_proof(record.payload + packet_size, now_ms)) return;
+        }
+        if (packet_size > drive_link::kMaxDatagram) return;
         drive_link::Datagram packet;
-        packet.size = record.length;
+        packet.size = packet_size;
         std::memcpy(packet.bytes, record.payload, record.length);
         drive_link::Datagram reply;
         const auto received = session_.receive(packet.bytes, packet.size, kLocalPeer,
@@ -344,16 +389,53 @@ private:
             host_mode_latched_ = true;
             host_mode_flags_ = record.flags;
         }
+        if (received == drive_link::Received::Welcome) {
+            proofs_ = {};
+            proof_index_ = 0;
+            have_authenticated_rx_.store(false, std::memory_order_release);
+        }
         drive_session_observed_.store(session_.id(), std::memory_order_release);
         if (received == drive_link::Received::Challenge) {
             queue_drive(reply);
         } else if (received == drive_link::Received::Welcome) {
-            if (queue_drive(reply)) next_state_ms_ = now_ms + kStatePeriodMs;
+            if (queue_drive(reply)) next_state_ms_ = now_ms;
         }
+    }
+
+    struct StateProof {
+        uint32_t session = 0;
+        uint32_t started_ms = 0;
+        uint8_t tag[kStateProofSize]{};
+    };
+
+    void remember_state_proof() {
+        const auto& record = current_record_;
+        if (record.channel != Channel::Drive ||
+            record.length < drive_link::kHeaderSize + drive_link::kTagSize ||
+            record.payload[5] != static_cast<uint8_t>(drive_link::Type::State)) return;
+        const uint32_t id = drive_link::read_u32(record.payload + 8);
+        if (!id || id != session_.id()) return;
+        auto& proof = proofs_[proof_index_++ % proofs_.size()];
+        proof.session = id;
+        proof.started_ms = current_started_ms_;
+        std::memcpy(proof.tag, record.payload + record.length - drive_link::kTagSize,
+                    kStateProofSize);
+    }
+
+    bool valid_state_proof(const uint8_t* tag, uint32_t now_ms) const {
+        for (const auto& proof : proofs_) {
+            if (proof.session && proof.session == session_.id() &&
+                static_cast<uint32_t>(now_ms - proof.started_ms) < 150u &&
+                std::memcmp(tag, proof.tag, kStateProofSize) == 0) return true;
+        }
+        return false;
     }
 
     void revoke_session() {
         session_.disconnect();
+        proofs_ = {};
+        proof_index_ = 0;
+        have_authenticated_rx_.store(false, std::memory_order_release);
         drive_session_observed_.store(0, std::memory_order_release);
         channel_.stop();
         channel_.replace_session(0);
@@ -385,6 +467,10 @@ private:
     std::atomic<uint32_t> transport_epoch_observed_{0};
     std::atomic<uint32_t> drive_session_observed_{0};
     uint32_t next_state_ms_ = 0;
+    uint32_t next_hardware_ms_ = 0;
+    std::array<StateProof, 4> proofs_{};
+    size_t proof_index_ = 0;
+    uint32_t current_started_ms_ = 0;
     size_t current_size_ = 0;
     size_t current_offset_ = 0;
     bool key_available_ = false;

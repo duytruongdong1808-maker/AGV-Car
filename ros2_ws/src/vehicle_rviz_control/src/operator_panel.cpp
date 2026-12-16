@@ -220,7 +220,9 @@ void OperatorPanel::onClaim()
     return;
   }
   if (hasLease()) {
-    beginSourceHandoff(QStringLiteral("rviz"));
+    if (!observe_only_) {
+      beginSourceHandoff(QStringLiteral("rviz"));
+    }
     return;
   }
   if (!claim_client_ || !claim_client_->service_is_ready()) {
@@ -248,7 +250,7 @@ void OperatorPanel::onClaim()
           guard->owner_confirmed_ = false;
           guard->setReadOnly(false);
           guard->ownership_label_->setText(QStringLiteral("Exclusive operator lease active."));
-          if (guard->current_mode_ == QStringLiteral("robot")) {
+          if (guard->current_mode_ == QStringLiteral("robot") && !guard->observe_only_) {
             guard->beginSourceHandoff(QStringLiteral("rviz"));
           } else {
             guard->setStatus(QStringLiteral("Control claimed."));
@@ -265,7 +267,7 @@ void OperatorPanel::onRelease()
   if (!source_target_.isEmpty()) {
     return;
   }
-  if (current_mode_ == QStringLiteral("robot")) {
+  if (current_mode_ == QStringLiteral("robot") && !observe_only_) {
     beginSourceHandoff(QStringLiteral("ps4"));
   } else {
     releaseLease();
@@ -274,7 +276,7 @@ void OperatorPanel::onRelease()
 
 void OperatorPanel::beginSourceHandoff(const QString & target)
 {
-  if (!hasLease() || current_mode_ != QStringLiteral("robot")) {
+  if (observe_only_ || !hasLease() || current_mode_ != QStringLiteral("robot")) {
     return;
   }
   resetStart();
@@ -486,7 +488,7 @@ bool OperatorPanel::canStart() const
     (current_mode_ == QStringLiteral("robot") &&
     current_control_source_ == QStringLiteral("rviz") &&
     source_switch_status_ != QStringLiteral("pending"));
-  return source_target_.isEmpty() && hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
+  return !observe_only_ && source_target_.isEmpty() && hasLease() && owner_confirmed_ && !read_only_ && age >= 0 && age <= 1500 &&
          navigation_ready_ && !mission_active_ && source_ready;
 }
 
@@ -638,6 +640,7 @@ void OperatorPanel::updateState(const QString & json)
     ownership_label_->setText(QStringLiteral("Read-only · claim control to operate."));
   }
   current_mode_ = state.value(QStringLiteral("mode")).toString();
+  observe_only_ = state.value(QStringLiteral("observe_only")).toBool();
   current_drive_mode_ = state.value(QStringLiteral("drive_mode")).toString();
   const auto offline_preview = state.value(QStringLiteral("offline_preview")).toBool();
   offline_preview_label_->setVisible(offline_preview);
@@ -686,8 +689,6 @@ void OperatorPanel::updateState(const QString & json)
   const auto hardware_status = state.value(QStringLiteral("hardware_status")).toObject()
     .value(QStringLiteral("status")).toObject();
   const auto lidar_status = state.value(QStringLiteral("lidar_status")).toObject();
-  const auto control_source = state.value(QStringLiteral("control_source")).toObject()
-    .value(QStringLiteral("actual")).toString(QStringLiteral("unavailable"));
   const auto transport = state.value(QStringLiteral("transport")).toString();
   const auto connection = drive_status.value(QStringLiteral("linked")).isBool()
     ? (drive_status.value(QStringLiteral("linked")).toBool()
@@ -737,7 +738,7 @@ void OperatorPanel::updateState(const QString & json)
     "%1 %2 · %3 · Battery %4 · LiDAR %5\nSource %6 · Scan %7 · Odom %8\n"
     "Safety %9 · Mission %10 · %11")
     .arg(link_name).arg(connection).arg(drive_state).arg(battery).arg(lidar)
-    .arg(control_source).arg(ageText(health.value(QStringLiteral("scan_age_s"))))
+    .arg(current_control_source_).arg(ageText(health.value(QStringLiteral("scan_age_s"))))
     .arg(ageText(health.value(QStringLiteral("odometry_age_s"))))
     .arg(safety).arg(mission_label).arg(ros);
   const auto mission_reason = mission.value(QStringLiteral("reason")).toString();
@@ -857,7 +858,8 @@ void OperatorPanel::setReadOnly(bool read_only)
   read_only_ = read_only;
   const auto switching = !source_target_.isEmpty();
   claim_button_->setEnabled(!switching && (read_only ||
-    (current_mode_ == QStringLiteral("robot") && current_control_source_ != QStringLiteral("rviz"))));
+    (!observe_only_ && current_mode_ == QStringLiteral("robot") &&
+    current_control_source_ != QStringLiteral("rviz"))));
   release_button_->setEnabled(!switching && !read_only);
   if (read_only) {
     resetStart();

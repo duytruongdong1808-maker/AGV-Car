@@ -43,6 +43,8 @@ DEFAULT_OBSERVER_TIMEOUT_S = 1.0
 DEFAULT_WRITE_DEADLINE_S = 0.1
 LOSSY_CHANNELS = {3, 4}  # SCAN and latest-value HARDWARE telemetry.
 DRIVE_CHANNEL = 2
+LIDAR_REQUEST_CHANNEL = 5
+LIDAR_HEARTBEAT_CHANNEL = 8
 DRIVE_LINK_MAGIC = b"ORCD"
 DRIVE_LINK_VERSION = 4
 DRIVE_LINK_HEADER_SIZE = 24
@@ -219,9 +221,10 @@ def _frame_metadata(
             or length > MAX_PAYLOAD
             or len(raw) != HEADER_SIZE + length + TAG_SIZE):
         return None
-    if channel not in range(1, 8):
+    if not 1 <= channel <= LIDAR_HEARTBEAT_CHANNEL:
         return None
-    if flags and (not allow_observe_only or channel != DRIVE_CHANNEL):
+    if flags and (not allow_observe_only or channel not in (
+            DRIVE_CHANNEL, LIDAR_REQUEST_CHANNEL, LIDAR_HEARTBEAT_CHANNEL)):
         return None
     payload = raw[HEADER_SIZE:HEADER_SIZE + length]
     drive_kind = None

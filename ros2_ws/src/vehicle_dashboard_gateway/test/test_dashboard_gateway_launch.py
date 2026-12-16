@@ -26,7 +26,7 @@ def test_gateway_launch_has_no_legacy_map_or_exploration_arguments():
         and node.func.id == 'DeclareLaunchArgument'
     }
     assert arguments == {
-        'robot_mode', 'transport', 'use_sim_time',
+        'robot_mode', 'transport', 'observe_only', 'use_sim_time',
         'lidar_radar_url', 'lidar_radar_token',
     }
 

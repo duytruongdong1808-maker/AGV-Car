@@ -138,10 +138,10 @@ class UsbLidarOperation:
         if event["generation"] != self.ack_generation:
             return None
         flags = event["flags"]
-        feedback_ready = bool(flags & 0x01 and flags & 0x20)
-        if not feedback_ready:
+        if not flags & 0x01:
             return None
-        if event["motor_state"] == "fault" or event.get("reason_code", 0) != 0:
+        if event["motor_state"] == "fault" or (
+                self.action == "start" and event.get("reason_code", 0) != 0):
             return self._finish(False, "USB LiDAR firmware reported a fault")
         if self.action == "start":
             complete = (

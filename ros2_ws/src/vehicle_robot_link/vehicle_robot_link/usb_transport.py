@@ -52,7 +52,9 @@ from vehicle_robot_link.drive_link import (
 )
 
 
-REQUIRED_CAPABILITIES = 0x1F
+REQUIRED_CAPABILITIES = 0x3F
+STATE_PROOF_BYTES = 8
+STATE_PROOF_MAX_AGE_NS = 150_000_000
 STATUS_DRIVE_KEY_PRESENT = 1 << 0
 STATUS_HARDWARE_PROFILE_VALID = 1 << 1
 STATUS_DIAGNOSTIC_ONLY = 1 << 2
@@ -165,6 +167,10 @@ class UsbIpcTransport:
         self._caps: BootCapabilities | None = None
         self._host_seq = 1
         self._last_observer_ns = -1
+        self._last_lidar_heartbeat_ns = -1
+        self._state_proof: tuple[bytes, int] | None = None
+        self._heartbeat_pending: tuple[bytes, int] | None = None
+        self._clock_anchor: tuple[int, int, int] | None = None
         self._last_outer_seq: int | None = None
         self._drops = 0
         self._rejected = 0
@@ -300,7 +306,53 @@ class UsbIpcTransport:
         """Wrap one existing ORCD packet in an authenticated outer DRIVE record."""
         if not isinstance(packet, bytes) or not packet:
             raise ValueError("Drive Link packet must be nonempty bytes")
-        return self._send_record(Channel.DRIVE, packet, _drive_kind_from_packet(packet))
+        kind = _drive_kind_from_packet(packet)
+        if kind in (Kind.HELLO, Kind.JOIN):
+            self._state_proof = None
+            self._heartbeat_pending = None
+            self._clock_anchor = None
+        if kind in _STOP_SUPERSEDED_KINDS:
+            proof = self._fresh_state_proof()
+            if proof is None:
+                return False
+            packet += proof
+        return self._send_record(Channel.DRIVE, packet, kind)
+
+    def _fresh_state_proof(self) -> bytes | None:
+        if self._state_proof is not None:
+            tag, received_ns = self._state_proof
+            if 0 <= self._clock_ns() - received_ns < STATE_PROOF_MAX_AGE_NS:
+                return tag
+        return None
+
+    def service_lidar_heartbeat(self) -> None:
+        now_ns = self._clock_ns()
+        if self.disconnected or not self.ready:
+            return
+        proof = self._fresh_state_proof()
+        if proof is not None and (self._last_lidar_heartbeat_ns < 0 or
+                                  now_ns - self._last_lidar_heartbeat_ns >= 200_000_000):
+            if self._heartbeat_pending is not None and self._heartbeat_pending[0] == proof:
+                return
+            try:
+                self._send_record(Channel.LIDAR_HEARTBEAT, proof, None)
+            except UsbTransportError:
+                return  # Transport failure is handled by the drive guard.
+            self._heartbeat_pending = (proof, now_ns)
+            self._last_lidar_heartbeat_ns = now_ns
+
+    def capture_earliest_at(self, sample_us: int, now: float) -> float | None:
+        """Conservative host time bound from a nonce-bound board-clock round trip."""
+        if self._clock_anchor is None:
+            return None
+        board_us, sent_ns, received_ns = self._clock_anchor
+        if not 0 <= now - received_ns / 1e9 <= 1.0:
+            return None
+        delta_us = (sample_us - board_us + 0x80000000) % 0x100000000 - 0x80000000
+        if abs(delta_us) > 2_000_000:
+            return None
+        minimum = sent_ns / 1e9 + delta_us / 1e6 * (0.999 if delta_us >= 0 else 1.001)
+        return minimum if minimum <= now else None
 
     def send_channel(self, channel: Channel, payload: bytes) -> bool:
         """Send a bounded host control channel through the same USB writer."""
@@ -466,7 +518,19 @@ class UsbIpcTransport:
             if len(self._received) >= DEVICE_QUEUE_FRAMES:
                 self._fail("authenticated DRIVE receive queue is full")
                 raise UsbTransportError(self._disconnect_reason or "drive queue full")
+            if _drive_kind_from_packet(record.payload) == Kind.STATE:
+                start = len(record.payload) - DRIVE_LINK_TAG_SIZE
+                self._state_proof = (record.payload[start:start + STATE_PROOF_BYTES], received_ns)
             self._received.append(ReceivedPacket(record.payload, received_ns))
+            return
+        if record.channel == Channel.LIDAR_HEARTBEAT:
+            pending = self._heartbeat_pending
+            if (pending is not None and len(record.payload) == STATE_PROOF_BYTES + 4
+                    and record.payload[:STATE_PROOF_BYTES] == pending[0]
+                    and 0 <= received_ns - pending[1] < STATE_PROOF_MAX_AGE_NS):
+                board_us = int.from_bytes(record.payload[STATE_PROOF_BYTES:], 'little')
+                self._clock_anchor = (board_us, pending[1], received_ns)
+                self._heartbeat_pending = None
             return
         if record.channel == Channel.HARDWARE:
             previous_hardware = next((index for index, item in enumerate(self._events)

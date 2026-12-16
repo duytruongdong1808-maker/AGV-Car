@@ -70,8 +70,7 @@ class GuardedVelocitySmoother final : public nav2_velocity_smoother::VelocitySmo
         } else if (goal_epoch_seen_ && epoch->generation < goal_generation_) {
           return;
         } else if (goal_epoch_seen_ && epoch->generation == goal_generation_ &&
-          (epoch->goal_id != goal_id_ || epoch->active != goal_active_))
-        {
+          (epoch->goal_id != goal_id_ || epoch->active != goal_active_)) {
           goal_epoch_seen_ = false;
           goal_active_ = false;
           return;

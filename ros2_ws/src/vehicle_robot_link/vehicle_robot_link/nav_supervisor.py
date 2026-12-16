@@ -311,11 +311,19 @@ class NavSupervisor(Node):
             self._navigation_missing(require_auto_locked=False, pre_start=True)
         )
         execution_ready = not blocker and not self._navigation_missing(require_auto_locked=True)
+        # Covers ARM, Auto and the wait for backend acceptance before motion_ready.
+        preparation_ready = (
+            not self._link_fault and not self._collision_state()[0]
+            and checked_at < self._present_until
+            and getattr(self, '_shutdown_deadline', None) is None
+            and not self._navigation_missing(require_auto_locked=False, pre_start=True)
+        )
         self._lifecycle_readiness_pub.publish(
             String(data=json.dumps({
                 'version': 1, 'nodes': nodes, 'checked_at': checked_at,
                 'start_blocker': blocker, 'execution_ready': execution_ready,
                 'motion_ready': self._motion_ready(now=checked_at),
+                'preparation_ready': preparation_ready,
             })),
         )
 

@@ -97,6 +97,7 @@ private:
   QString client_id_;
   QString lease_id_;
   QString current_mode_;
+  bool observe_only_{false};
   QString current_drive_mode_;
   QString current_control_source_{QStringLiteral("unavailable")};
   QString source_switch_status_{QStringLiteral("unavailable")};

@@ -146,6 +146,7 @@ def _mapping_actions(context):
                 'lidar_radar_token': radar_token,
             } if transport == 'wifi' else {
                 'use_sim_time': 'false', 'robot_mode': 'robot', 'transport': transport,
+                'observe_only': value('observe_only'),
             }).items(),
         ),
         Node(package='rviz2', executable='rviz2',
@@ -226,7 +227,7 @@ def generate_launch_description():
                               description='wifi or isolated single-USB transport'),
         DeclareLaunchArgument('usb_socket_path', default_value='/tmp/agv/full-usb.sock'),
         DeclareLaunchArgument('observe_only', default_value='true',
-                              description='USB sessions remain observe-only until explicitly approved'),
+                              description='Start USB with motion disabled'),
         DeclareLaunchArgument('robot_host', default_value='orc-k2.local'),
         DeclareLaunchArgument('robot_port', default_value='8770'),
         DeclareLaunchArgument('mirror_scan', default_value='false',

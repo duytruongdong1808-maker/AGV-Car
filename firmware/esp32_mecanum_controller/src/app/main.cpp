@@ -269,6 +269,19 @@ void usb_lidar_record(void*, const usb_link::Record& record, uint32_t) {
     if (request.action == usb_link::LidarAction::Start && !drive_session)
         admission = usb_link::LidarReason::Disconnected;
     if (request.action == usb_link::LidarAction::Start &&
+        admission == usb_link::LidarReason::None) {
+        const auto snapshot = g_telemetry_mailbox.read_snapshot(micros());
+        const auto& v = snapshot.odometry.body_velocity;
+        if (snapshot.stale || snapshot.remote.armed || snapshot.remote.motion_enabled ||
+            snapshot.ps4_active || !snapshot.odometry.valid ||
+            !(std::fabs(v.vx) <= 0.01f && std::fabs(v.vy) <= 0.01f &&
+              std::fabs(v.wz) <= 0.01f) ||
+            std::any_of(std::begin(snapshot.motor_duty), std::end(snapshot.motor_duty),
+                        [](float duty) { return duty != 0.0f; })) {
+            admission = usb_link::LidarReason::OwnerBusy;
+        }
+    }
+    if (request.action == usb_link::LidarAction::Start &&
         g_usb_lidar_stop_pending)
         admission = usb_link::LidarReason::OwnerBusy;
     if (admission != usb_link::LidarReason::None) {
@@ -310,8 +323,10 @@ usb_link::LidarStatusPayload usb_lidar_status(const LidarStatus& source) {
     if (std::strcmp(source.control_source, "ps4") == 0) status.owner = 1;
     else if (std::strcmp(source.control_source, "usb") == 0) status.owner = 2;
     else if (std::strcmp(source.control_source, "wifi") == 0) status.owner = 3;
-    if (source.feedback_fresh) status.flags |= usb_link::kLidarStatusConnected |
-                                                usb_link::kLidarStatusFeedbackFresh;
+    // This status is emitted only on a live USB session. UART feedback
+    // becomes observable once the motor is running.
+    status.flags |= usb_link::kLidarStatusConnected;
+    if (source.feedback_fresh) status.flags |= usb_link::kLidarStatusFeedbackFresh;
     if (source.hardware_ready) status.flags |= usb_link::kLidarStatusHardwareReady;
     if (source.streaming) status.flags |= usb_link::kLidarStatusStreaming;
     if (source.pwm_ready) status.flags |= usb_link::kLidarStatusPwmReady;

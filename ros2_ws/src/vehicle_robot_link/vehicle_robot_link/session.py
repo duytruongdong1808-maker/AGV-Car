@@ -302,6 +302,13 @@ class DriveSession:
                     self._capture_age_at = max(0.0, now - earliest_capture)
                     self._capture_age_sampled_at = now
                     advancing = True
+        if advancing and self._transport is not None:
+            anchor = getattr(self._transport, 'capture_earliest_at', None)
+            if anchor is not None:
+                earliest = anchor(sample.sample_us, now)
+                if earliest is not None:
+                    self._capture_earliest_at = max(self._capture_earliest_at, earliest)
+                    self._capture_age_at = now - self._capture_earliest_at
         if sent_at is not None and now - sent_at <= METRICS_WINDOW:
             self._rtts.append((now, (now - sent_at) * 1000))
             if self._prime_seq and sample.last_cmd_seq >= self._prime_seq and (

@@ -237,7 +237,7 @@ def test_usb_transport_repeats_observe_only_flag_on_authenticated_host_records()
     key = derive_usb_key(SECRET)
     try:
         caps = BOOT_CAPS.pack(
-            0x4B32, 1, 0, 7, b"test-build".ljust(16, b"\x00"), 0x1F, 0x03,
+            0x4B32, 1, 0, 7, b"test-build".ljust(16, b"\x00"), 0x3F, 0x03,
         )
         relay.sendall(encode_ipc(
             IPC_DEVICE_RECORD,
@@ -263,3 +263,12 @@ def test_usb_transport_repeats_observe_only_flag_on_authenticated_host_records()
     finally:
         transport.close()
         relay.close()
+
+
+
+def test_pending_arm_cannot_accept_feedback_after_deadline():
+    guard = UsbDriveGuard(observe_only=False)
+    guard.update(True, True, drive_sample(), now=1.0)
+    assert guard.request_arm(now=1.0)
+    guard.update(True, True, drive_sample(armed=True), now=1.25)
+    assert guard.state == UsbGuardState.FAULT_LATCHED

@@ -76,7 +76,7 @@ def test_stop_requires_ack_and_fresh_stopped_telemetry():
     operation.service_response(True, '')
     operation.on_result(result('rviz-lidar-stop', generation=8), now=30.1)
     assert operation.on_status(
-        status('rviz-lidar-stop', owner=0, motor_state=0, flags=0x23),
+        status('rviz-lidar-stop', owner=0, motor_state=0, flags=0x0B),
         scan_age_s=0.0, now=30.2,
     )['ok'] is True
 

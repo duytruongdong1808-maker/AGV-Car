@@ -70,7 +70,7 @@ class RVizOperatorPanelConfigurationTest(unittest.TestCase):
         self.assertIn('beginSourceHandoff(QStringLiteral("rviz"))', source)
         self.assertIn('beginSourceHandoff(QStringLiteral("ps4"))', source)
         self.assertIn('source_reply_ok_ && current_control_source_ == source_target_', source)
-        self.assertIn('return source_target_.isEmpty() && hasLease()', source)
+        self.assertIn('return !observe_only_ && source_target_.isEmpty() && hasLease()', source)
         for command in ('soft_stop', 'lidar_motor', 'drive_arm', 'drive_disarm', 'navigate_goal'):
             self.assertIn('"' + command + '"', source)
         self.assertIn('key_event->key() == Qt::Key_Space', source)

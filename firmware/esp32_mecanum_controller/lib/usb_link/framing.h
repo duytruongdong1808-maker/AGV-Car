@@ -25,6 +25,7 @@ enum class Channel : uint8_t {
     LidarRequest = 5,
     LidarResult = 6,
     LidarStatus = 7,
+    LidarHeartbeat = 8,
 };
 
 struct Record {
@@ -39,7 +40,7 @@ struct Record {
 
 inline bool valid_channel(uint8_t channel) {
     return channel >= static_cast<uint8_t>(Channel::BootCaps) &&
-           channel <= static_cast<uint8_t>(Channel::LidarStatus);
+           channel <= static_cast<uint8_t>(Channel::LidarHeartbeat);
 }
 
 inline uint16_t read_u16(const uint8_t* data) {

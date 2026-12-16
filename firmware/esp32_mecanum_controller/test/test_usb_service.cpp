@@ -89,7 +89,14 @@ protected:
         std::vector<usb_link::Record> result;
         if (!stream_.outgoing.empty()) {
             host_decoder_.feed(stream_.outgoing.data(), stream_.outgoing.size(),
-                [&](const usb_link::Record& record) { result.push_back(record); });
+                [&](const usb_link::Record& record) {
+                    if (record.channel == usb_link::Channel::Drive &&
+                        record.length >= drive_link::kHeaderSize + drive_link::kTagSize &&
+                        record.payload[5] == static_cast<uint8_t>(drive_link::Type::State))
+                        std::copy_n(record.payload + record.length - drive_link::kTagSize,
+                                    proof_.size(), proof_.begin());
+                    result.push_back(record);
+                });
             stream_.outgoing.clear();
         }
         return result;
@@ -109,6 +116,14 @@ protected:
         record.seq = outer_seq;
         record.length = static_cast<uint16_t>(packet.size);
         std::copy_n(packet.bytes, packet.size, record.payload);
+        if (usb_link::needs_state_proof(static_cast<drive_link::Type>(packet.bytes[5]))) {
+            std::copy(proof_.begin(), proof_.end(), record.payload + record.length);
+            record.length += proof_.size();
+        }
+        send_record(record);
+    }
+
+    void send_record(const usb_link::Record& record) {
         std::array<uint8_t, usb_link::kMaxEncodedFrame> frame{};
         const size_t size = usb_link::encode_record(record, transport_key_,
                                                     frame.data(), frame.size());
@@ -175,6 +190,7 @@ protected:
     drive_link::HmacSha256 transport_key_;
     usb_link::Decoder host_decoder_;
     Service service_;
+    std::array<uint8_t, usb_link::kStateProofSize> proof_{};
     uint32_t epoch_ = 0;
     uint32_t session_id_ = 0;
 };
@@ -258,7 +274,7 @@ TEST_F(UsbServiceFixture, StateContinuesWithLidarStopped) {
     const auto* state = find_record(records, usb_link::Channel::Drive);
     const auto* hardware = find_record(records, usb_link::Channel::Hardware);
     ASSERT_NE(state, nullptr);
-    ASSERT_NE(hardware, nullptr);
+    EXPECT_EQ(hardware, nullptr);  // Hardware has an independent 200 ms period.
     EXPECT_EQ(state->payload[5], static_cast<uint8_t>(drive_link::Type::State));
     EXPECT_EQ(drive_link::read_u32(state->payload + 8), session_id_);
 }
@@ -284,7 +300,7 @@ TEST_F(UsbServiceFixture, LateCommandCannotRenewTheRemoteMailbox) {
     drive_link::put_float(command.payload() + 8, 0.0f);
     command.seal(inner_key_, drive_link::Type::Cmd, session_id_, 2);
     send_inner(command, epoch_, 3);
-    service_.poll_rx(4);
+    for (unsigned i = 0; i < 2; ++i) service_.poll_rx(4);
     const RemoteInput accepted = mailbox_.take();
     ASSERT_EQ(accepted.latest.seq, 2u);
 
@@ -500,8 +516,7 @@ TEST_F(UsbServiceFixture, AuthenticatedFreshnessExpiresAndClearsOnDisconnect) {
     EXPECT_TRUE(service_.transport_connected());
     EXPECT_EQ(service_.transport_epoch(), epoch_);
     EXPECT_EQ(service_.drive_session(), session_id_);
-    EXPECT_TRUE(service_.authenticated_recent(3, 0));
-    EXPECT_FALSE(service_.authenticated_recent(4, 0));
+    EXPECT_FALSE(service_.authenticated_recent(3, 50));  // JOIN is not LiDAR liveness.
 
     stream_.open = false;
     service_.poll_rx(4);
@@ -515,6 +530,84 @@ TEST_F(UsbServiceFixture, AuthenticatedFreshnessExpiresAndClearsOnDisconnect) {
     flush_device(5);
     EXPECT_TRUE(service_.transport_connected());
     EXPECT_NE(service_.transport_epoch(), epoch_);
+}
+
+TEST_F(UsbServiceFixture, FullUsbScanAndStateFitTheRealTxBudget) {
+    ASSERT_TRUE(connect_host());
+    stream_.max_write = 64;
+    using usb_link::Channel;
+    struct ScanFixture { RosScan::Frame scan; uint32_t boot_id; } frame{};
+    frame.boot_id = 5;
+    usb_link::ScanFragmenter fragments;
+    const uint8_t lidar_status[26]{};
+    int scans = 0, states = 0, hardware = 0;
+    for (unsigned t = 5; t < 60005; t += 5) {
+        if ((t - 5) % 50 == 0)
+            service_.enqueue_latest(Channel::LidarStatus, lidar_status, sizeof(lidar_status));
+        if ((t - 5) % 200 == 0) {
+            service_.discard_latest(Channel::Scan);
+            fragments.reset();
+            frame.scan.seq++;
+            ASSERT_TRUE(fragments.begin(frame));
+        }
+        if (fragments.active() && service_.can_schedule(Channel::Scan)) {
+            uint8_t data[usb_link::kMaxPayload]{};
+            const auto len = fragments.next(data);
+            ASSERT_TRUE(service_.enqueue_latest(Channel::Scan, data, len));
+        }
+        service_.poll_tx(t, t * 1000);
+        for (const auto& rec : receive_device()) {
+            if (rec.channel == Channel::Drive) ++states;
+            if (rec.channel == Channel::Hardware) ++hardware;
+            if (rec.channel == Channel::Scan && usb_link::read_u16(rec.payload + 16) == 2) ++scans;
+        }
+    }
+    EXPECT_GE(scans, 295) << "60s complete scans=" << scans << " STATE=" << states << " HW=" << hardware;
+    EXPECT_GE(states, 1170);
+    EXPECT_GE(hardware, 295);
+}
+
+TEST_F(UsbServiceFixture, DelayedCommandSameEpochDoesNotReachMailbox) {
+    ASSERT_TRUE(connect_host());
+    mailbox_.take();
+    drive_link::Datagram packet;
+    std::memset(packet.payload(), 0, 16);
+    packet.seal(inner_key_, drive_link::Type::Cmd, session_id_, 2);
+    send_inner(packet, epoch_, 3);
+    for (unsigned i = 0; i < 2; ++i) service_.poll_rx(1500);
+    EXPECT_EQ(mailbox_.take().latest.seq, 0u);
+    drive_link::Datagram stop;
+    stop.seal(inner_key_, drive_link::Type::Stop, session_id_, 3);
+    send_inner(stop, epoch_, 4);
+    service_.poll_rx(1501);
+    EXPECT_TRUE(mailbox_.take().stop);
+}
+
+TEST_F(UsbServiceFixture, ObserveHeartbeatMaintainsLidarWithoutRenewingDriveLease) {
+    ASSERT_TRUE(connect_host(true));
+    mailbox_.take();
+    usb_link::Record heartbeat{};
+    heartbeat.flags = usb_link::kHostFlagObserveOnly;
+    heartbeat.channel = usb_link::Channel::LidarHeartbeat;
+    heartbeat.epoch = epoch_;
+    heartbeat.seq = 3;
+    heartbeat.length = proof_.size();
+    std::copy(proof_.begin(), proof_.end(), heartbeat.payload);
+    send_record(heartbeat);
+    service_.poll_rx(75);
+    EXPECT_TRUE(service_.authenticated_recent(75, 50));
+    EXPECT_EQ(mailbox_.take().latest.seq, 0u);
+    flush_device(75);
+    const auto reply = receive_device();
+    const auto* ack = find_record(reply, usb_link::Channel::LidarHeartbeat);
+    ASSERT_NE(ack, nullptr);
+    EXPECT_EQ(usb_link::read_u32(ack->payload + usb_link::kStateProofSize), 75000u);
+
+    ++heartbeat.seq;
+    send_record(heartbeat);
+    service_.poll_rx(500);
+    EXPECT_FALSE(service_.authenticated_recent(500, 50));
+    EXPECT_EQ(mailbox_.take().latest.seq, 0u);
 }
 
 }  // namespace

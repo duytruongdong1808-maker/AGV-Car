@@ -501,6 +501,9 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
     node._downstream = SimpleNamespace(server_is_ready=lambda: available)
     node._lifecycle_readiness_pub = SimpleNamespace(publish=published.append)
     node._admission_blocker = lambda: ''
+    node._link_fault = False
+    node._collision_state = lambda: (False, None, None)
+    node._present_until = time.monotonic() + 5.0
     node._navigation_missing = lambda **kw: ('fresh hardware status',) if kw == {
         'require_auto_locked': False, 'pre_start': True,
     } else ()
@@ -518,6 +521,7 @@ def test_lifecycle_readiness_preserves_real_samples_when_republished_or_unavaila
     assert initial['checked_at'] > 0
     assert initial['execution_ready'] is False
     assert initial['motion_ready'] is False
+    assert initial['preparation_ready'] is False
     assert set(initial['nodes']) == set(SINGLE_GOAL_NODES)
     assert initial['nodes']['controller_server'] == {
         'active': True, 'sampled_at_monotonic': 52.0,

@@ -20,18 +20,26 @@ class UsbGuardState(Enum):
     FAULT_LATCHED = auto()
 
 
-def valid_motion_readiness(sample: object, *, now: float) -> bool:
-    """Validate the supervisor's short-lived proof for an active guarded goal."""
+def _fresh_readiness(sample: object, now: float) -> bool:
+    """Validate the supervisor's short-lived same-host proof."""
     if (not isinstance(sample, dict) or type(sample.get("version")) is not int
             or sample["version"] != 1):
-        return False
-    if type(sample.get("motion_ready")) is not bool or sample["motion_ready"] is not True:
         return False
     checked_at = sample.get("checked_at")
     if type(checked_at) not in (int, float) or not math.isfinite(checked_at):
         return False
     age = now - checked_at
     return 0.0 <= age <= MOTION_PROOF_MAX_AGE_SECONDS
+
+
+def valid_motion_readiness(sample: object, *, now: float) -> bool:
+    return _fresh_readiness(sample, now) and sample.get("motion_ready") is True
+
+
+def valid_preparation_readiness(sample: object, *, now: float, for_arm: bool = False) -> bool:
+    return (_fresh_readiness(sample, now)
+            and sample.get("preparation_ready") is True
+            and (not for_arm or sample.get("start_blocker") == ""))
 
 
 class UsbDriveGuard:
@@ -123,10 +131,10 @@ class UsbDriveGuard:
             return self.state
 
         if self.state is UsbGuardState.ARM_PENDING:
-            if status["armed"]:
-                self.state = UsbGuardState.ARMED
-            elif now >= self._deadline:
+            if now >= self._deadline:
                 self._fault("arm_feedback_timeout")
+            elif status["armed"]:
+                self.state = UsbGuardState.ARMED
             return self.state
         if self.state is UsbGuardState.STOPPING:
             if safe_disarmed:
@@ -186,6 +194,9 @@ class UsbDriveGuard:
             and self._fresh_current_status(now)
             and self._proved_disarmed(self._drive_status)
         )
+
+    def revoke(self, reason: str) -> None:
+        self._fault(reason)
 
     def request_stop(self, *, now: float) -> bool:
         """Revoke local Auto and wait for new firmware disarm proof."""

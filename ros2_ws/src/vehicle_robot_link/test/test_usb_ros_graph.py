@@ -321,7 +321,7 @@ def test_usb_lidar_service_requires_fresh_generation_and_uses_bridge_writer(
 
     bridge._usb_lidar_status = {
         'request_id': 0, 'generation': 7, 'owner': 'none', 'motor_state': 'stopped',
-        'flags': 0x23, 'target_millihz': 0, 'speed_millihz': 0,
+        'flags': 0x0B, 'target_millihz': 0, 'speed_millihz': 0,
         'sample_us': 123, 'reason_code': 0,
     }
     bridge._usb_lidar_status_received_ns = time.monotonic_ns()
@@ -420,3 +420,42 @@ def test_usb_lidar_start_ack_timeout_sends_one_safety_stop(monkeypatch):
     assert len(sent) == 1
     assert LIDAR_REQUEST.unpack(sent[0][1]) == (2, 7, 2, 0)
     assert bridge._usb_lidar_pending is None
+
+
+
+def test_usb_arm_and_periodic_send_are_gated_by_supervisor_proof(ros_context, monkeypatch):
+    from std_srvs.srv import Trigger
+    from test_usb_faults import drive_sample
+    from vehicle_robot_link.usb_guard import UsbGuardState
+
+    bridge = make_bridge(monkeypatch, transport='usb_only')
+    bridge._usb_guard.observe_only = False
+    events = []
+    mode = {'stopping': False}
+    bridge._link._transport = SimpleNamespace(connected=True, ready=True)
+    bridge._link.status = lambda: drive_sample()
+    bridge._link.arm = lambda: events.append('arm') or True
+    def disarm():
+        mode['stopping'] = True
+        events.append('stop')
+        return True
+    def tick():
+        events.append('safe tick' if mode['stopping'] else 'unchecked tick')
+    bridge._link.disarm = disarm
+    bridge._link.tick = tick
+
+    try:
+        assert not bridge._arm(Trigger.Request(), Trigger.Response()).success
+        assert events == []
+        bridge._usb_motion_readiness = dict(
+            version=1, checked_at=time.monotonic(), preparation_ready=True, start_blocker='',
+        )
+        assert bridge._arm(Trigger.Request(), Trigger.Response()).success
+        assert bridge._usb_guard.state == UsbGuardState.ARM_PENDING
+        bridge._usb_motion_readiness['checked_at'] = time.monotonic() - 0.26
+        bridge._tick()
+        assert events == ['arm', 'stop', 'safe tick']
+        assert bridge._usb_guard.state == UsbGuardState.FAULT_LATCHED
+    finally:
+        bridge._link._transport = None
+        bridge.destroy_node()

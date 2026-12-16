@@ -74,6 +74,7 @@ class DashboardGateway(Node):
         super().__init__('vehicle_dashboard_gateway')
         self.declare_parameter('robot_mode', 'simulation')
         self.declare_parameter('transport', 'wifi')
+        self.declare_parameter('observe_only', False)
         self.declare_parameter('max_lidar_points', 360)
         self.declare_parameter('lidar_radar_url', '')
         self.declare_parameter('lidar_radar_token', '')
@@ -84,6 +85,8 @@ class DashboardGateway(Node):
             raise ValueError("robot_mode must be 'simulation' or 'robot'")
         self._mode = mode
         self._transport = str(self.get_parameter('transport').value)
+        self._observe_only = (self._transport == 'usb_only'
+                              and self.get_parameter('observe_only').value)
         if self._transport not in {'wifi', 'usb_only'}:
             raise ValueError("transport must be 'wifi' or 'usb_only'")
         self._operator_sessions = OperatorSession(
@@ -321,6 +324,10 @@ class DashboardGateway(Node):
             'soft_stop', 'cancel_navigation', 'teleop_heartbeat', 'navigate_goal', 'set_control_source',
         }:
             return False, 'command is not supported by the live Nav Goal profile', None
+        if getattr(self, '_observe_only', False) and command['type'] in {
+            'set_drive_mode', 'drive_arm', 'navigate_goal', 'set_control_source', 'teleop_heartbeat',
+        }:
+            return False, 'observe-only USB session', None
         if not self._operator_sessions.renew(client_id, lease_id):
             return False, 'operator lease expired', None
         if command['type'] == 'set_control_source':
@@ -828,6 +835,7 @@ class DashboardGateway(Node):
             payload = {
                 'mode': self._mode,
                 'transport': transport,
+                'observe_only': getattr(self, '_observe_only', False),
                 'drive_mode': self.drive_mode,
                 # Display validity depends on a usable map. Teleop readiness
                 # remains a separate, stricter command gate below.
@@ -1286,9 +1294,9 @@ class DashboardGateway(Node):
                     or not 0.0 <= status_age <= 0.25):
                 return {'error': 'fresh USB LiDAR feedback is required to start'}
             flags = status['flags']
-            if flags & 0x23 != 0x23:
-                return {'error': 'USB LiDAR connection, hardware, or feedback is not ready'}
-            if status['owner'] != 'none' or status['motor_state'] != 'stopped':
+            if flags & 0x1B != 0x0B:
+                return {'error': 'USB LiDAR link, hardware or PWM is not ready'}
+            if status['owner'] != 'none' or status['motor_state'] not in {'stopped', 'fault'}:
                 return {'error': 'USB LiDAR is owned or already running'}
             generation = status['generation']
         elif isinstance(status, dict) and type(status.get('generation')) is int:

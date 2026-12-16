@@ -43,6 +43,7 @@ class Channel(IntEnum):
     LIDAR_REQUEST = 5
     LIDAR_RESULT = 6
     LIDAR_STATUS = 7
+    LIDAR_HEARTBEAT = 8
 
 
 LIDAR_RESULT_PHASES = {1: "received", 2: "queued", 3: "acknowledged"}

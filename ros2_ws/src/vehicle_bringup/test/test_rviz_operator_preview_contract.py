@@ -113,7 +113,7 @@ class RvizOperatorPreviewContractTest(unittest.TestCase):
         handoff = panel.split('void OperatorPanel::beginSourceHandoff', 1)[1].split(
             'void OperatorPanel::advanceSourceHandoff', 1)[0]
         self.assertRegex(handoff, (
-            r'if \(!hasLease\(\) \|\| current_mode_ != QStringLiteral\("robot"\)\)'
+            r'if \(observe_only_ \|\| !hasLease\(\) \|\| current_mode_ != QStringLiteral\("robot"\)\)'
             r'\s*\{\s*return;\s*\}'
         ))
         self.assertIn('current_armed_', panel)

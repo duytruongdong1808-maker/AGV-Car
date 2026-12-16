@@ -51,7 +51,7 @@ class FakeClock:
         return self.now_ns / 1_000_000_000
 
 
-def caps_frame(seq=1, *, epoch=EPOCH, boot=BOOT_ID, capabilities=0x1F, flags=0x03):
+def caps_frame(seq=1, *, epoch=EPOCH, boot=BOOT_ID, capabilities=0x3F, flags=0x03):
     payload = BOOT_CAPS.pack(
         0x4B32, 1, 0, boot, b"orc-test-build\x00\x00", capabilities, flags,
     )
@@ -105,8 +105,9 @@ def _ready_usb_transport(connection):
         SECRET, "unused", connection=connection,
     )
     transport._caps = BootCapabilities(
-        BOOT_ID, "test-build", 0x1F, 0x03, EPOCH,
+        BOOT_ID, "test-build", 0x3F, 0x03, EPOCH,
     )
+    transport._state_proof = (b"stateTag", transport._clock_ns())
     return transport
 
 
@@ -181,7 +182,7 @@ def test_usb_session_v4_round_trip_over_one_authenticated_ipc_stream():
         command_message = next(message for message in drain_host(relay)
                                if message.kind == IPC_HOST_RECORD)
         command_record = relay_decoder.feed(command_message.payload)[0]
-        command = decode(SECRET, command_record.payload)
+        command = decode(SECRET, command_record.payload[:-8])
         assert command.kind == Kind.CMD
         assert COMMAND.unpack(command.payload)[:3] == pytest.approx((0.1, 0.0, 0.0))
     finally:
@@ -234,7 +235,8 @@ def test_stop_preserves_partially_written_ipc_frame_then_clears_queued_motion():
             b"".join(message.payload for message in envelopes
                      if message.kind == IPC_HOST_RECORD)
         )
-        packets = [decode(SECRET, record.payload) for record in records]
+        packets = [decode(SECRET, records[0].payload[:-8]),
+                   decode(SECRET, records[1].payload)]
         assert [packet.kind for packet in packets] == [Kind.CMD, Kind.STOP]
         assert [packet.seq for packet in packets] == [1, 4]
     finally:
@@ -283,7 +285,7 @@ def test_transport_diagnostics_distinguish_sequence_gaps_from_reorders():
         SECRET, "unused", monotonic_ns=lambda: clock.now_ns, connection=host,
     )
     transport._caps = BootCapabilities(
-        BOOT_ID, "test-build", 0x1F, 0x03, EPOCH,
+        BOOT_ID, "test-build", 0x3F, 0x03, EPOCH,
     )
     try:
         envelopes = []
@@ -507,3 +509,77 @@ def test_wrap_drift_sleep_reboot_and_new_seq_with_old_sample_are_not_fresh():
     session.tick()
     assert session.status()["linked"] is False
     assert transport.outgoing[-1].kind == Kind.HELLO
+
+
+
+@pytest.mark.parametrize("action", ["start", "stop"])
+def test_observe_lidar_record_crosses_the_real_relay(action):
+    from types import SimpleNamespace
+    from vehicle_lidar.usb_relay import UsbRelay
+
+    host, relay = socket.socketpair()
+    writes = []
+    port = SimpleNamespace(
+        read_chunk=lambda _timeout_ms: b"",
+        write_chunk=lambda data, _timeout_ms: writes.append(data) or len(data),
+        close=lambda: None,
+    )
+    bridge = UsbRelay(relay, port)
+    clock = FakeClock()
+    transport = UsbIpcTransport(
+        SECRET, "unused", monotonic_ns=lambda: clock.now_ns,
+        connection=host, observe_only=True,
+    )
+    try:
+        relay.sendall(encode_ipc(IPC_DEVICE_RECORD, caps_frame(), clock.now_ns))
+        transport.recv()
+        assert transport.send_channel(Channel.LIDAR_REQUEST, encode_lidar_request(1, 7, action))
+        bridge.step(read_timeout_ms=0)
+        record, = StreamDecoder(USB_KEY).feed(b"".join(writes))
+        assert record.channel == Channel.LIDAR_REQUEST
+        assert record.payload == encode_lidar_request(1, 7, action)
+    finally:
+        transport.close()
+        bridge.close()
+
+
+
+def test_expired_state_proof_blocks_drive_but_not_stop():
+    connection = ControlledWriteSocket(send_limit=4096)
+    clock = FakeClock()
+    transport = UsbIpcTransport(SECRET, "unused", connection=connection,
+                                monotonic_ns=lambda: clock.now_ns, observe_only=False)
+    transport._caps = BootCapabilities(BOOT_ID, "test-build", 0x3F, 0x03, EPOCH)
+    transport._state_proof = (b"stateTag", clock.now_ns)
+    clock.now_ns += 150_000_000
+    assert not transport.send(_host_command(Kind.ARM, 1))
+    assert not transport.send(_host_command(Kind.CMD, 2))
+    assert transport.send(_host_command(Kind.STOP, 3))
+
+
+def test_lidar_heartbeat_clock_anchor_is_bound_to_live_state_proof():
+    host, relay = socket.socketpair()
+    clock = FakeClock()
+    transport = UsbIpcTransport(SECRET, "unused", connection=host,
+                                monotonic_ns=lambda: clock.now_ns)
+    try:
+        relay.sendall(encode_ipc(IPC_DEVICE_RECORD, caps_frame(), clock.now_ns))
+        transport.recv()
+        transport._state_proof = (b"stateTag", clock.now_ns)
+        transport.service_lidar_heartbeat()
+        [ack_request] = [packet for packet in drain_host(relay) if packet.kind == IPC_HOST_RECORD]
+        record, = StreamDecoder(USB_KEY).feed(ack_request.payload)
+        assert record.channel == Channel.LIDAR_HEARTBEAT
+        assert record.payload == b"stateTag"
+        clock.now_ns += 30_000_000
+        device_record(relay, clock, Channel.LIDAR_HEARTBEAT, 2,
+                      b"old--tag" + (100_000).to_bytes(4, "little"))
+        transport.recv()
+        assert transport.capture_earliest_at(120_000, clock.monotonic()) is None
+        device_record(relay, clock, Channel.LIDAR_HEARTBEAT, 3,
+                      b"stateTag" + (100_000).to_bytes(4, "little"))
+        transport.recv()
+        assert transport.capture_earliest_at(120_000, clock.monotonic()) == pytest.approx(10.01998)
+    finally:
+        transport.close()
+        relay.close()

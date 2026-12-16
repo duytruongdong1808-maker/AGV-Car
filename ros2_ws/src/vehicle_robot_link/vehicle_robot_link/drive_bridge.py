@@ -41,7 +41,9 @@ from .odometry_covariance import planar_covariance
 from .navigation_readiness import DRIVE_MAX_AGE_SECONDS, ODOMETRY_MAX_AGE_SECONDS
 from .session import DriveSession, PERIOD
 from .usb_transport import UsbIpcTransport, UsbTransportError
-from .usb_guard import UsbDriveGuard, UsbGuardState, valid_motion_readiness
+from .usb_guard import (
+    UsbDriveGuard, UsbGuardState, valid_motion_readiness, valid_preparation_readiness,
+)
 from .goal_epoch import GoalEpochTracker, verified_goal_velocity_admissible
 
 
@@ -122,6 +124,7 @@ class DriveBridge(Node):
             if transport_mode == 'usb_only' else None
         )
         self._usb_motion_readiness = None
+        self._usb_motion_started = False
         self._last_odom_times: tuple[int, int] | None = None
         self._last_odom_key: tuple[int, int] | None = None
         publish_odom = self.declare_parameter('publish_odometry', True).value
@@ -396,6 +399,8 @@ class DriveBridge(Node):
                                 and not self._link.stop_burst_pending):
                             self._link.disarm()
                     return
+            if self._usb_guard is not None and any(value != 0.0 for value in command):
+                self._usb_motion_started = True
             self._link.set_command(*command)
 
     def _on_auto(self, message: Bool) -> None:
@@ -411,8 +416,12 @@ class DriveBridge(Node):
         if self._usb_guard is not None:
             now = time.monotonic()
             self._refresh_usb_guard(now)
-            allowed = self._usb_guard.request_arm(now=now)
+            allowed = (valid_preparation_readiness(
+                self._usb_motion_readiness, now=now, for_arm=True,
+            ) and self._usb_guard.request_arm(now=now))
             response.success = allowed and self._link.arm()
+            if response.success:
+                self._usb_motion_started = False
             if allowed and not response.success:
                 self._usb_guard.request_stop(now=now)
         else:
@@ -495,12 +504,11 @@ class DriveBridge(Node):
                 response.accepted = False
                 response.reason = 'LiDAR generation changed; refresh status before starting'
                 return response
-            if not (status['flags'] & 0x01 and status['flags'] & 0x02
-                    and status['flags'] & 0x20):
+            if status['flags'] & 0x1B != 0x0B:
                 response.accepted = False
-                response.reason = 'LiDAR connection, hardware, or feedback is not ready'
+                response.reason = 'LiDAR link, hardware or PWM is not ready'
                 return response
-            if status['owner'] != 'none':
+            if status['owner'] != 'none' or status['motor_state'] not in {'stopped', 'fault'}:
                 response.accepted = False
                 response.reason = 'LiDAR is owned by another source or already running'
                 return response
@@ -549,11 +557,14 @@ class DriveBridge(Node):
         return response
 
     def _poll_feedback(self) -> None:
+        # _receive() can emit ARM from the zero-prime echo.
+        self._refresh_usb_guard(time.monotonic())
         sample = self._link.poll_feedback()
         self._dispatch_link_outputs(sample)
         self._refresh_usb_guard(time.monotonic())
 
     def _tick(self) -> None:
+        self._refresh_usb_guard(time.monotonic())
         sample = self._link.tick()
         self._dispatch_link_outputs(sample)
         self._refresh_usb_guard(time.monotonic())
@@ -563,12 +574,25 @@ class DriveBridge(Node):
         if self._usb_guard is None:
             return status
         transport = self._link.transport
+        before = self._usb_guard.state
         self._usb_guard.update(
             bool(transport and transport.connected),
             bool(transport and transport.ready),
             status,
             now=now,
         )
+        if self._usb_guard.state in (
+                UsbGuardState.ARM_PENDING, UsbGuardState.ARMED, UsbGuardState.ACTIVE):
+            proof = self._usb_motion_readiness
+            motion_ready = valid_motion_readiness(proof, now=now)
+            if not motion_ready and (self._usb_motion_started or
+                                     not valid_preparation_readiness(proof, now=now)):
+                self._usb_guard.revoke('navigation_or_operator_proof_expired')
+        if (before != UsbGuardState.FAULT_LATCHED
+                and self._usb_guard.state == UsbGuardState.FAULT_LATCHED):
+            self._link.disarm()
+            self.get_logger().warning(f'USB drive revoked: {self._usb_guard.fault_reason}')
+            return self._link.status()
         return status
 
     def _on_navigation_readiness(self, message: String) -> None:
@@ -585,6 +609,8 @@ class DriveBridge(Node):
             self._publish_odometry(sample)
         self._dispatch_usb_lidar_request()
         self._dispatch_usb_records()
+        if self._usb_transport is not None:
+            self._usb_transport.service_lidar_heartbeat()
 
     def _dispatch_usb_lidar_request(self) -> None:
         """Send staged LiDAR control from the existing single USB writer path."""
@@ -819,9 +845,15 @@ class DriveBridge(Node):
                 'bridge_received_monotonic_ns': received_ns,
             })
             validate_scan(scan)
-            age_s = require_fresh_bridge_frame(
-                scan, time.monotonic_ns(), self._usb_max_scan_age,
-            )
+            now_ns = time.monotonic_ns()
+            age_s = require_fresh_bridge_frame(scan, now_ns, self._usb_max_scan_age)
+            anchor = getattr(self._usb_transport, 'capture_earliest_at', None)
+            if anchor is not None:
+                end_earliest = anchor(end_us, now_ns / 1e9)
+                if end_earliest is not None:
+                    age_s = max(age_s, now_ns / 1e9 - end_earliest)
+            if age_s > self._usb_max_scan_age:
+                raise ProtocolError('USB scan capture age exceeds freshness budget')
             if self._usb_scan_boot_id != lidar_boot_id:
                 self._usb_scan_boot_id = lidar_boot_id
                 self._usb_scan_seq = None
@@ -938,6 +970,8 @@ class DriveBridge(Node):
         if capture_age > ODOMETRY_MAX_AGE_SECONDS:
             return
         self._last_odom_key = sample_key
+        if self._transport_mode == 'usb_only':
+            latency_ns = math.ceil(capture_age * 1e9)
         stamp_ns = max(0, now_ns - latency_ns)
         if self._last_odom_times is not None:
             last_now_ns, last_stamp_ns = self._last_odom_times
