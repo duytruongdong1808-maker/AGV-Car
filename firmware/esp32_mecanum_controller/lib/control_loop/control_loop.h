@@ -232,6 +232,10 @@ public:
                     controllers[rear]->reset();
                     duties[wheel] = 0.0f;
                     previous_rear_duty_[rear] = 0.0f;
+                    // A wheel intentionally held at zero is no longer stalling.
+                    stall_timing_[rear] = false;
+                    stall_started_us_[rear] = 0;
+                    previous_setpoint_[rear] = 0.0f;
                     continue;
                 }
                 if (std::signbit(setpoints[rear]) != std::signbit(previous_setpoint_[rear])) {

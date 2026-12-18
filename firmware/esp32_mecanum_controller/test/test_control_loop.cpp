@@ -225,6 +225,36 @@ TEST_F(ControlLoopTest, WheelVelocityLoopBuildsBoundedEffortFromLowSpeedStall) {
     EXPECT_TRUE(wheels_stopped());
 }
 
+TEST_F(ControlLoopTest, IntentionalZeroDoesNotCarryOverRearWheelStallTimer) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.stall_timeout_us = 300000;
+    loop_.set_wheel_velocity_loop(config);
+
+    constexpr uint32_t kStartUs = 1000;
+    constexpr uint32_t kCycleUs = 20000;
+    for (uint32_t i = 0; i <= 39; ++i) {
+        const uint32_t now = kStartUs + i * kCycleUs;
+        // E1 is stopped. The diagonal intentionally sets E1 to zero,
+        // while the other rear wheel has valid forward feedback.
+        loop_.set_measured_rear_wheel_speeds(0.0f, 0.2f, true);
+        const float lateral = (i >= 5 && i < 25) ? -0.2f : 0.0f;
+        loop_.on_command({0.2f, lateral, 0.0f}, now);
+        ASSERT_EQ(loop_.update(now), StopReason::kNone) << "cycle " << i;
+        if (lateral != 0.0f) {
+            EXPECT_FLOAT_EQ(motors_.get_commanded_duty(2), 0.0f);
+        } else if (i == 25) {
+            EXPECT_GT(motors_.get_commanded_duty(2), 0.0f);
+        }
+    }
+
+    // A real stall still stops all four wheels after the full timeout.
+    const uint32_t stall_time = kStartUs + 40 * kCycleUs;
+    loop_.on_command({0.2f, 0.0f, 0.0f}, stall_time);
+    EXPECT_EQ(loop_.update(stall_time), StopReason::kWheelStall);
+    EXPECT_TRUE(wheels_stopped());
+}
+
 TEST_F(ControlLoopTest, EachWheelUsesItsOwnRisingDutyLimit) {
     WheelVelocityLoopConfig config;
     config.enabled = true;
