@@ -13,8 +13,8 @@ class LidarMotorLink:
     """Talks to the radar bridge on this machine; never to the robot directly.
 
     Reading /api/state refreshes the radar bridge's idle timer. The gateway
-    polls during an operator session or an armed return-home window so the
-    bridge still stops an idle, non-PS4 motor after four seconds.
+    polls during an operator session, a confirmed live PS4 handoff, or an
+    armed return-home window. Otherwise an idle Wi-Fi run stops after four seconds.
     """
 
     def __init__(self, url: str, token: str, timeout_s: float = 1.0) -> None:

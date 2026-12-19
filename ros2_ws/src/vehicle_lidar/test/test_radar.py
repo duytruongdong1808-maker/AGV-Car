@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 
 import pytest
-from vehicle_lidar.protocol import JsonLineBuffer
+from vehicle_lidar.protocol import JsonLineBuffer, ProtocolError, require_fresh_bridge_frame
 from vehicle_lidar.radar import RadarBridge, make_handler, motor_status_message
 from vehicle_lidar.usb_bridge import ClientHub
 from test_orc_profile import identity
@@ -92,7 +92,8 @@ def wait_for(predicate, timeout=2):
 def robot_server():
     servers = []
 
-    def start(motor="STOP", control_source="wifi", drop_first=False, require_running=False):
+    def start(motor="STOP", control_source="wifi", drop_first=False, require_running=False,
+              silence_first=False):
         class RobotHandler(socketserver.StreamRequestHandler):
             def handle(self):
                 commands = []
@@ -102,6 +103,8 @@ def robot_server():
                     while raw := self.rfile.readline():
                         command = raw.decode("ascii").strip()
                         commands.append(command)
+                        if silence_first and connection == 1 and "stream ros" in commands[:-1]:
+                            continue
                         hello, status = identity()
                         status.update(motor=self.server.motor, control_source=control_source)
                         if command in ("hello", "status"):
@@ -171,6 +174,48 @@ def test_robot_mode_validates_over_tcp_and_reports_wifi_link(robot_server, monke
         client.close()
         hub.close()
     assert bridge.snapshot()["link"] == "none"
+
+
+def test_silent_robot_connection_recovers_without_restarting_ps4_lidar(robot_server):
+    robot = robot_server(motor="RUN", control_source="ps4", silence_first=True)
+    bridge = RadarBridge()
+    try:
+        bridge.connect_robot(*robot.server_address)
+        wait_for(lambda: bridge.frame_seq == 1)
+        wait_for(lambda: bridge.frame_seq == 2, timeout=11)
+        for commands in robot.connections:
+            assert not {"start", "stop", "stream off"}.intersection(commands)
+    finally:
+        bridge.disconnect()
+
+
+def test_wifi_backlog_cannot_make_old_scans_fresh_after_micros_wrap(monkeypatch):
+    from vehicle_lidar import radar
+
+    frames = []
+    bridge = RadarBridge(hub=SimpleNamespace(broadcast=frames.append))
+    bridge.robot_address = ("localhost", 8770)
+    now = 10_000_000_000
+    monkeypatch.setattr(radar.time, "monotonic_ns", lambda: now)
+
+    def send(seq, start_us, boot=42):
+        scan = make_scan()
+        scan.update(target_board="ORC_K2", boot_id=boot, seq=seq,
+                    start_us=start_us, end_us=(start_us + 199000) & 0xFFFFFFFF)
+        bridge._accept_scan(scan, "live")
+
+    send(1, 0x100000000 - 300000)
+    now += 1_600_000_000
+    send(2, 0x100000000 - 100000)
+    with pytest.raises(ProtocolError, match="stale"):
+        require_fresh_bridge_frame(frames[-1], now, 1.0)
+    send(8, 1100000)
+    assert require_fresh_bridge_frame(frames[-1], now, 1.0) == pytest.approx(0.2)
+    send(9, 1300000)
+    assert require_fresh_bridge_frame(frames[-1], now, 1.0) == 0
+    now += 3_000_000_000
+    send(1, 100000, boot=43)
+    assert require_fresh_bridge_frame(frames[-1], now, 1.0) == 0
 
 
 def test_robot_stream_recovers_after_late_motor_start(robot_server):

@@ -12,6 +12,7 @@ from .odometry import (
 
 def main(args=None):
     import rclpy
+    from rclpy.clock import Clock, ClockType
     from rclpy.duration import Duration
     from rclpy.node import Node
     from nav_msgs.msg import Odometry
@@ -61,7 +62,8 @@ def main(args=None):
             self.next_poll = 0.0
             self.period = 1.0 / rate
             self.last_error = None
-            self.create_timer(min(self.period, 0.02), self.poll)
+            self.create_timer(min(self.period, 0.02), self.poll,
+                              clock=Clock(clock_type=ClockType.STEADY_TIME))
             telemetry = "odometry telemetry" if publish_odometry else "hardware status"
             self.get_logger().info(f"Waiting for valid ORC {telemetry} at {self.url}")
 
@@ -132,7 +134,7 @@ def main(args=None):
         if node:
             node.close()
             node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":

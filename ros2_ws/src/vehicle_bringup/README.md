@@ -91,7 +91,7 @@ above and in `runtime_control_center.launch.py`.
 | `telemetry_url` | empty | Select HTTP odometry and odom TF instead of drive bridge odometry |
 | `secret_file` | `~/.config/orc_k2/drive_link_secret` | Drive Link secret file |
 | `lidar_xyz`, `lidar_rpy` | empty | Together override the measured mount |
-| `mirror_scan`, `mirror_scan_left_right` | `false` | Correct scan orientation when required |
+| `mirror_scan`, `mirror_scan_left_right` | `false`, `true` | Match the mounted LDS02RR and the ESP32 proximity guard |
 | `gateway`, `rviz` | `true` | Start the operator gateway and RViz |
 
 ## Important launch arguments

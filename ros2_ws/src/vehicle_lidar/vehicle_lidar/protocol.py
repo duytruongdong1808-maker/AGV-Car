@@ -238,7 +238,10 @@ def bridge_frame_age_s(scan: dict[str, Any], now_monotonic_ns: int) -> float:
     age_ns = now_monotonic_ns - received
     if age_ns < 0:
         raise ProtocolError("Bridge and ROS monotonic clocks are not in the same domain")
-    return age_ns / 1_000_000_000.0
+    backlog_ns = scan.get("bridge_backlog_ns", 0)
+    if type(backlog_ns) is not int or backlog_ns < 0:
+        raise ProtocolError("Invalid Wi-Fi scan backlog")
+    return (age_ns + backlog_ns) / 1_000_000_000.0
 
 
 def require_fresh_bridge_frame(

@@ -21,7 +21,7 @@ Scan scan_with_point(float x, float y, const Geometry& geometry = kGeometry) {
     uint16_t ranges[360] = {};
     const float dx = x - geometry.lidar_x_m;
     const float dy = y - geometry.lidar_y_m;
-    const float lidar_angle = std::atan2(dy, dx) - geometry.lidar_yaw_rad;
+    const float lidar_angle = geometry.lidar_yaw_rad - std::atan2(dy, dx);
     int slot = static_cast<int>(std::lround(lidar_angle * 180.0f / 3.14159265f));
     slot = (slot % 360 + 360) % 360;
     ranges[slot] = static_cast<uint16_t>(std::lround(std::hypot(dx, dy) * 1000.0f));
@@ -54,6 +54,23 @@ TEST(ProximityGuard, BuildDropsUnknownSelfAndFarReturns) {
     EXPECT_EQ(scan.seq, 7u);
     EXPECT_NEAR(scan.x[0], 0.70f, 1e-3f);
     EXPECT_NEAR(scan.y[0], 0.0f, 1e-3f);
+}
+
+TEST(ProximityGuard, RawLdsSlotsMatchTheLeftRightMirroredRosScan) {
+    const Geometry geometry{0.200f, 0.0f, 0.273f, 0.161f, 0.06f};
+    uint16_t ranges[360] = {};
+    ranges[270] = 350;  // ROS +90 degrees before applying the mount yaw.
+    Scan scan;
+    ASSERT_EQ(proximity::build(ranges, 360, 42, 7, geometry, scan), 1);
+    EXPECT_NEAR(scan.x[0], 0.179f, 1e-3f);
+    EXPECT_NEAR(scan.y[0], 0.349f, 1e-3f);
+    EXPECT_TRUE(proximity::blocks(scan, {0, 0.1f, 0}, geometry));
+    EXPECT_FALSE(proximity::blocks(scan, {0, -0.1f, 0}, geometry));
+    ranges[270] = 0;
+    ranges[90] = 350;
+    ASSERT_EQ(proximity::build(ranges, 360, 43, 8, geometry, scan), 1);
+    EXPECT_TRUE(proximity::blocks(scan, {0, -0.1f, 0}, geometry));
+    EXPECT_FALSE(proximity::blocks(scan, {0, 0.1f, 0}, geometry));
 }
 
 TEST(ProximityGuard, BuildRotatesByMountYaw) {

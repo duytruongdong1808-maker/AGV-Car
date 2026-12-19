@@ -101,6 +101,16 @@ class DriveStateCache:
         sample = self._fresh_sample(now)
         return sample is not None and sample['armed']
 
+    def ps4_in_control(self, now: float) -> bool:
+        """Keep a Wi-Fi LiDAR run alive only with fresh PS4 handoff feedback."""
+        sample = self._fresh_sample(now)
+        return (
+            sample is not None and sample['linked'] and sample['control_source'] == 'ps4'
+            and sample['ps4_receiver_ready'] is True and sample['ps4_connected'] is True
+            and sample['state_age_s'] is not None
+            and sample['state_age_s'] + (now - self._sample[0]) <= DRIVE_STATE_MAX_AGE
+        )
+
     def returning_home(self, now: float) -> bool:
         """Report whether the live supervisor is returning home."""
         return self._returning and now - self._home_sample_at <= RETURN_HOME_STATE_MAX_AGE

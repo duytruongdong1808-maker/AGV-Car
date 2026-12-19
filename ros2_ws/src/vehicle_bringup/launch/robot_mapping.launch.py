@@ -186,7 +186,7 @@ def generate_launch_description():
         DeclareLaunchArgument('robot_port', default_value='8770'),
         DeclareLaunchArgument('mirror_scan', default_value='false',
                               description='Flip scan across the LiDAR Y axis'),
-        DeclareLaunchArgument('mirror_scan_left_right', default_value='false',
+        DeclareLaunchArgument('mirror_scan_left_right', default_value='true',
                               description='Flip scan across the LiDAR X axis'),
         DeclareLaunchArgument('drive', default_value='false'),
         DeclareLaunchArgument('nav2', default_value='false'),

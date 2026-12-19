@@ -167,6 +167,31 @@ def test_presence_callback_publishes_current_client_presence(gateway):
     assert [message.data for message in gateway.messages] == [False, True, False]
 
 
+def test_lidar_polling_continues_after_rviz_releases_to_a_live_ps4(gateway, monkeypatch):
+    from vehicle_dashboard_gateway import gateway as gateway_module
+
+    now = 100.0
+    monkeypatch.setattr(gateway_module.time, 'monotonic', lambda: now)
+    gateway._operator_sessions.state.return_value['owner_present'] = True
+    gateway._publish_operator_presence()
+    ps4 = dict(STATE, control_source='ps4', ps4_receiver_ready=True, ps4_connected=True)
+    gateway._on_drive_state(SimpleNamespace(data=json.dumps(ps4)))
+    gateway._operator_sessions.state.return_value['owner_present'] = False
+    for now in (101.0, 105.0, 112.0):
+        gateway._on_drive_state(SimpleNamespace(data=json.dumps(ps4)))
+        assert gateway._should_poll_lidar()
+        assert not gateway._operator_present()
+
+    now = 114.0
+    assert not gateway._should_poll_lidar()
+    for change in (
+        dict(linked=False), dict(ps4_receiver_ready=False), dict(ps4_connected=False),
+        dict(ps4_connected=None), dict(control_source='rviz'), dict(state_age_s=2.0),
+    ):
+        gateway._on_drive_state(SimpleNamespace(data=json.dumps(dict(ps4, **change))))
+        assert not gateway._should_poll_lidar()
+
+
 def test_lidar_survives_disconnect_grace_and_return_only_while_armed(gateway, monkeypatch):
     from vehicle_dashboard_gateway import gateway as gateway_module
 

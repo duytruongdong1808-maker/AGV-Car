@@ -5154,6 +5154,9 @@ class DashboardGateway(Node):
         if self._operator_present(now):
             return True
         with self._lock:
+            # Release hands driving to PS4 without changing the LiDAR owner.
+            if self._drive_state.ps4_in_control(now):
+                return True
             # Bridge the five-second L1 delay plus ROS publication latency.
             return self._drive_state.armed(now) and (
                 now - self._last_operator_at <= 6.0 or self._drive_state.returning_home(now)

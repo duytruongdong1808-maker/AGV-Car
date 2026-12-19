@@ -37,7 +37,8 @@ struct Scan {
     float y[kMaxPoints] = {};
 };
 
-// Slot i is i degrees counter-clockwise in lidar_link, as published on /scan.
+// The installed LDS02RR's raw slots run clockwise. Match robot_mapping's
+// mirror_scan_left_right before applying the mount yaw, keeping wire data raw.
 // A zero range is unknown. Returns the number of kept points.
 inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
                       uint32_t seq, const Geometry& g, Scan& out) {
@@ -51,7 +52,7 @@ inline uint16_t build(const uint16_t* ranges_mm, size_t slots, uint32_t at_us,
     for (size_t i = 0; i < slots && out.count < Scan::kMaxPoints; ++i) {
         if (ranges_mm[i] == 0) continue;
         const float r = ranges_mm[i] * 0.001f;
-        const float a = static_cast<float>(i) * kDegToRad + g.lidar_yaw_rad;
+        const float a = g.lidar_yaw_rad - static_cast<float>(i) * kDegToRad;
         const float x = g.lidar_x_m + r * std::cos(a);
         const float y = g.lidar_y_m + r * std::sin(a);
         if (std::fabs(x) <= body_x && std::fabs(y) <= body_y) continue;  // self

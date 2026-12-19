@@ -3,6 +3,17 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
+
+@pytest.mark.parametrize("node_name", ["scan_node", "odom_node"])
+def test_mapping_node_exits_when_ros_context_already_stopped(monkeypatch, node_name):
+    from importlib import import_module
+    rclpy = pytest.importorskip("rclpy")
+    module = import_module("vehicle_lidar." + node_name)
+    monkeypatch.setattr(rclpy, "spin", lambda node: rclpy.shutdown())
+    assert module.main(args=[]) in (0, None)
+
 
 def test_dashboard_pipe_eof_stops_radar_without_opening_usb():
     module_root = str(Path(__file__).resolve().parents[1])

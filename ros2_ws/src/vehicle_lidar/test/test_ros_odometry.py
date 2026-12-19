@@ -17,6 +17,19 @@ from tf2_msgs.msg import TFMessage
 from test_odometry import telemetry
 
 
+def test_live_odometry_polling_is_independent_of_ros_time(monkeypatch):
+    from rclpy.clock import ClockType
+    from vehicle_lidar import odom_node
+
+    def inspect(node):
+        timer, = node.timers
+        assert timer.clock.clock_type == ClockType.STEADY_TIME
+        assert node.get_clock().clock_type == ClockType.ROS_TIME
+
+    monkeypatch.setattr(rclpy, "spin", inspect)
+    odom_node.main(args=[])
+
+
 def test_http_odometry_publishes_matching_tf_and_recovers_after_invalid_data(monkeypatch):
     monkeypatch.setenv("ROS_DOMAIN_ID", str(200 + os.getpid() % 30))
     payload = [telemetry()]
