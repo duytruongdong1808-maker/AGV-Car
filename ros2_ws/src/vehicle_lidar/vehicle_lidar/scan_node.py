@@ -22,6 +22,7 @@ from .protocol import (
 def main(args=None) -> int:
     try:
         import rclpy
+        from rclpy.clock import Clock, ClockType
         from rclpy.node import Node
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import LaserScan
@@ -69,7 +70,12 @@ def main(args=None) -> int:
                 raise ValueError("max_frame_age_s must be finite and positive")
 
             self.publisher = self.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
-            self.timer = self.create_timer(0.02, self._poll)
+            # Poll live TCP on elapsed time even if WSL corrects the system clock.
+            # Simulated input must still pause with /clock. Headers use ROS time.
+            poll_clock = self.get_clock()
+            if not self.get_parameter("use_sim_time").value:
+                poll_clock = Clock(clock_type=ClockType.STEADY_TIME)
+            self.timer = self.create_timer(0.02, self._poll, clock=poll_clock)
             self.sock: socket.socket | None = None
             self.lines = JsonLineBuffer()
             self.next_connect_at = 0.0
@@ -242,7 +248,7 @@ def main(args=None) -> int:
     finally:
         node.close()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
     return 0
 
 

@@ -151,13 +151,21 @@ def test_robot_mapping_enables_scan_mirroring(mapping_module):
     assert nodes['footprint_filter']['parameters'][0]['mirror_scan'] is True
 
 
-def test_robot_mapping_can_mirror_scan_left_right(mapping_module):
-    actions = _actions(mapping_module, _context(mirror_scan_left_right='true'))
+@pytest.mark.parametrize('override, expected', [(None, True), ('false', False), ('true', True)])
+def test_robot_mapping_can_mirror_scan_left_right(mapping_module, override, expected):
+    context = _context()
+    if override is None:
+        del context.launch_configurations['mirror_scan_left_right']
+    else:
+        context.launch_configurations['mirror_scan_left_right'] = override
+    for argument in mapping_module.generate_launch_description().get_launch_arguments():
+        argument.execute(context)
+    actions = _actions(mapping_module, context)
     nodes = {args['executable']: args for kind, args in actions if kind == 'node'}
     for executable in ('scan_node', 'footprint_filter'):
         params = nodes[executable]['parameters'][0]
         assert params['mirror_scan'] is False
-        assert params['mirror_scan_left_right'] is True
+        assert params['mirror_scan_left_right'] is expected
 
 
 def test_http_odometry_for_mapping_with_drive_enabled(mapping_module):

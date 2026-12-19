@@ -21,6 +21,7 @@ import time
 from geometry_msgs.msg import TransformStamped, Twist
 from nav_msgs.msg import Odometry
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -73,12 +74,17 @@ class DriveBridge(Node):
         # A single gateway client orders arm/disarm requests on one DDS writer.
         self.create_service(SetBool, '/robot/drive/set_armed', self._set_armed)
         self.create_service(SetBool, '/robot/drive/set_control_source', self._set_control_source)
-        self.create_timer(PERIOD, self._tick)
+        # Match the live session's monotonic timeouts even when WSL adjusts
+        # wall time. Odometry and TF stamps still come from the ROS clock.
+        clock = self.get_clock() if self.get_parameter('use_sim_time').value else Clock(
+            clock_type=ClockType.STEADY_TIME,
+        )
+        self.create_timer(PERIOD, self._tick, clock=clock)
         if publish_odom:
             # STATE also arrives at 20 Hz, independently phased with the command timer.
             # Drain promptly so a jittering packet need not wait another full period.
-            self.create_timer(0.01, self._poll_feedback)
-        self.create_timer(0.1, self._publish_status)
+            self.create_timer(0.01, self._poll_feedback, clock=clock)
+        self.create_timer(0.1, self._publish_status, clock=clock)
 
     def _on_command(self, message: Twist) -> None:
         self._link.set_command(message.linear.x, message.linear.y, message.angular.z)

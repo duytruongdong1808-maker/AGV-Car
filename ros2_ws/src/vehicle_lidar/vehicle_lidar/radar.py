@@ -27,6 +27,7 @@ from .usb_bridge import (
 )
 
 HERE = Path(__file__).resolve().parent
+ROBOT_SILENCE_S = 6.0
 
 STOP_MESSAGES = {
     "startup_timeout": "Auto-stopped: no valid LiDAR packet received within 7 seconds. Check motor power, sensor 5 V power, and TX → D6/GPIO9 (white wire on D5/D6).",
@@ -73,6 +74,7 @@ class RadarBridge:
         self.replay_mode = False
         self.robot_address = None
         self.last_boot = None
+        self.wifi_scan_times = deque(maxlen=32)
         self.lock = threading.RLock()
         self.lifecycle_lock = threading.RLock()
         self.write_lock = threading.RLock()
@@ -209,6 +211,7 @@ class RadarBridge:
             self.last_status_at = None
             self.hello = None
             self.last_boot = None
+            self.wifi_scan_times.clear()
             self.ranges = [0] * 360
             self.seen_ms = [0] * 360
             self.last_data_ms = 0
@@ -428,11 +431,26 @@ class RadarBridge:
             "valid_points", "invalid_points", "missing_points", "coverage", "dropped_scans",
         )
         scan_quality = {field: scan[field] for field in quality_fields}
+        received_ns = time.monotonic_ns()
+        backlog_ns = 0
         with self.lock:
             if self.last_boot == scan["boot_id"]:
                 delta = sequence_delta(scan["seq"], self.frame_seq)
                 if delta == 0 or delta >= 0x80000000:
                     return
+            else:
+                self.wifi_scan_times.clear()
+            if source == "live" and self.robot_address:
+                # A TCP burst can contain old scans. Compare elapsed host time
+                # with ESP32 revolution boundaries, without synchronizing clocks.
+                # A short window bounds drift and unsigned subtraction handles wrap.
+                end_us = (scan["start_us"] + scan["scan_time_us"]) & 0xFFFFFFFF
+                for host_ns, device_us in self.wifi_scan_times:
+                    elapsed_ns = received_ns - host_ns
+                    if elapsed_ns <= ROBOT_SILENCE_S * 1_000_000_000:
+                        span_ns = ((end_us - device_us) & 0xFFFFFFFF) * 1000
+                        backlog_ns = max(backlog_ns, elapsed_ns - span_ns)
+                self.wifi_scan_times.append((received_ns, end_us))
             self.last_boot = scan["boot_id"]
             self.frame_seq = scan["seq"]
             self.last_angle = 359
@@ -444,7 +462,9 @@ class RadarBridge:
             self.mode = "full"
             self.rates.append((time.monotonic(), scan["valid_points"]))
             self.status.update(scan_hz=scan["scan_hz"], rpm=scan["scan_hz"] * 60)
-        outgoing = dict(scan, capture_source=source, bridge_received_monotonic_ns=time.monotonic_ns())
+        outgoing = dict(scan, capture_source=source, bridge_received_monotonic_ns=received_ns)
+        if backlog_ns:
+            outgoing["bridge_backlog_ns"] = backlog_ns
         if self.hub:
             self.hub.broadcast(outgoing)
         if self.writer:
@@ -485,6 +505,7 @@ class RadarBridge:
         heartbeat = Heartbeat(self)
         heartbeat.start()
         began = time.monotonic()
+        last_record_at = began
         heartbeat_at = 0
         last_stream_activity = None
         robot_stop_checked = False
@@ -499,6 +520,8 @@ class RadarBridge:
                 now = time.monotonic()
                 if not self.validated and now - began > 6:
                     raise ValueError("Hub has not returned compatible LDS02RR ORC_K2 hello/status.")
+                if self.robot_address and self.validated and now - last_record_at > ROBOT_SILENCE_S:
+                    raise UsbError("No LiDAR records received from the robot")
                 if self.hub:
                     self.hub.accept_clients()
                 if now - heartbeat_at >= 1:
@@ -590,6 +613,8 @@ class RadarBridge:
                     last_stream_activity = now
                 elif kind == "ack":
                     self._handle_command_ack(obj)
+                if kind in ("hello", "status", "scan", "ack"):
+                    last_record_at = time.monotonic()
                 # STOP can flush queued commands. Renew the stream request if
                 # a running motor reports status but no scan arrives.
                 if self.validated and (

@@ -387,6 +387,7 @@ void configure_drive_tuning() {
         orc_profile::kWheelVelocityStallTimeoutUs,
         0.01f,
         0.005f,
+        orc_profile::kWheelVelocityStartupDutyCap,
     });
 }
 

@@ -108,6 +108,7 @@ struct WheelVelocityLoopConfig {
     uint32_t stall_timeout_us = 750000;
     float minimum_setpoint_mps = 0.01f;
     float motion_threshold_mps = 0.005f;
+    float startup_duty_cap = 1.0f;
 };
 
 class ControlLoop {
@@ -221,28 +222,33 @@ public:
             if (!measured_wheels_valid_) {
                 return latch_wheel_fault(StopReason::kEncoderFeedbackLost);
             }
-            const float setpoints[2] = {wheels.v2, wheels.v3};
+            const float dt = speed_update_ready_
+                ? static_cast<float>(now_us - last_speed_update_us_) * 1e-6f
+                : 1.0f / 50.0f;
+            const float setpoints[4] = {wheels.v0, wheels.v1, wheels.v2, wheels.v3};
+            const float peak = std::max({std::fabs(wheels.v0), std::fabs(wheels.v1),
+                                         std::fabs(wheels.v2), std::fabs(wheels.v3)});
             const float measured[2] = {measured_rear_left_mps_, measured_rear_right_mps_};
             PidController* controllers[2] = {&wheel_left_pid_, &wheel_right_pid_};
+            // MotorCommandAdapter rounds to whole percentages. A cancelled
+            // diagonal must not turn a zero-percent request into a startup boost.
+            for (float& duty : duties) {
+                if (std::fabs(duty) < 0.005f) duty = 0.0f;
+            }
             for (int rear = 0; rear < 2; ++rear) {
                 const int wheel = rear + 2;
-                if (setpoints[rear] == 0.0f) {
+                const float setpoint = setpoints[wheel];
+                const float previous = previous_setpoint_[rear];
+                previous_setpoint_[rear] = setpoint;
+                if (duties[wheel] == 0.0f || std::signbit(setpoint) != std::signbit(previous)) {
                     controllers[rear]->reset();
-                    duties[wheel] = 0.0f;
-                    previous_rear_duty_[rear] = 0.0f;
+                    previous_duty_[wheel] = 0.0f;
                     stall_timing_[rear] = false;
-                    continue;
+                    if (duties[wheel] == 0.0f) continue;
                 }
-                if (std::signbit(setpoints[rear]) != std::signbit(previous_setpoint_[rear])) {
-                    controllers[rear]->reset();
-                    previous_rear_duty_[rear] = 0.0f;
-                    stall_timing_[rear] = false;
-                }
-                previous_setpoint_[rear] = setpoints[rear];
-                const bool awaiting_motion =
-                    std::fabs(measured[rear]) < wheel_config_.motion_threshold_mps ||
-                    std::signbit(measured[rear]) != std::signbit(setpoints[rear]);
-                if (awaiting_motion) {
+                const bool starting = std::fabs(measured[rear]) < wheel_config_.motion_threshold_mps ||
+                    std::signbit(measured[rear]) != std::signbit(setpoint);
+                if (starting) {
                     if (!stall_timing_[rear]) {
                         stall_timing_[rear] = true;
                         stall_started_us_[rear] = now_us;
@@ -252,50 +258,39 @@ public:
                 } else {
                     stall_timing_[rear] = false;
                 }
-                const float dt = speed_update_ready_
-                    ? static_cast<float>(now_us - last_speed_update_us_) * 1e-6f
-                    : 1.0f / 50.0f;
                 if (dt <= 0.0f || dt > 0.1f) {
-                    controllers[rear]->reset();
                     return latch_wheel_fault(StopReason::kEncoderFeedbackLost);
                 }
-                // Start from the commanded duty on all wheels. Use PI once
-                // the encoder confirms motion in the requested direction.
                 float request = duties[wheel];
-                if (awaiting_motion) {
+                if (starting) {
                     controllers[rear]->reset();
                 } else {
-                    request += controllers[rear]->compute(setpoints[rear], measured[rear], dt);
+                    request += controllers[rear]->compute(setpoint, measured[rear], dt);
                 }
-                const float target = std::clamp(request,
-                    std::signbit(setpoints[rear]) ? -1.0f : 0.0f,
-                    std::signbit(setpoints[rear]) ? 0.0f : 1.0f);
-                const float previous = previous_rear_duty_[rear];
-                const bool rising = std::fabs(target) > std::fabs(previous);
-                if (awaiting_motion && !rising) {
-                    duties[wheel] = target;
-                } else {
-                    const float max_step = dt * (rising
-                        ? wheel_config_.max_duty_rise_per_second[wheel]
-                        : wheel_config_.max_duty_slew_per_second);
-                    duties[wheel] = std::clamp(target, previous - max_step, previous + max_step);
+                // Smooth feedback fluctuations, never hold the old throttle
+                // against a lower command from the operator or navigation.
+                if (std::fabs(setpoint) >= std::fabs(previous)) {
+                    const float step = dt * wheel_config_.max_duty_slew_per_second;
+                    request = std::signbit(setpoint)
+                        ? std::min(request, previous_duty_[wheel] + step)
+                        : std::max(request, previous_duty_[wheel] - step);
                 }
-                previous_rear_duty_[rear] = duties[wheel];
+                duties[wheel] = std::clamp(request, setpoint < 0 ? -1.0f : 0.0f,
+                                                   setpoint < 0 ? 0.0f : 1.0f);
             }
-            // Match the rear PI slew on rising front duty, without delaying
-            // a smaller request or carrying duty across a sign reversal.
-            const float front_dt = speed_update_ready_
-                ? static_cast<float>(now_us - last_speed_update_us_) * 1e-6f
-                : 1.0f / 50.0f;
-            for (int wheel = 0; wheel < 2; ++wheel) {
-                const float front_step = wheel_config_.max_duty_rise_per_second[wheel] * front_dt;
-                const float requested = duties[wheel];
-                const float previous = previous_front_duty_[wheel];
-                const float prior_magnitude = std::signbit(requested) == std::signbit(previous)
+            // Ramp the mecanum mix in proportion to wheel speed. Hold the
+            // entire chassis at the startup limit until both driven rears move.
+            for (int wheel = 0; wheel < 4; ++wheel) {
+                const float ratio = peak > 0.0f ? std::fabs(setpoints[wheel]) / peak : 0.0f;
+                const float previous = previous_duty_[wheel];
+                const float prior = std::signbit(duties[wheel]) == std::signbit(previous)
                     ? std::fabs(previous) : 0.0f;
-                duties[wheel] = std::copysign(
-                    std::min(std::fabs(requested), prior_magnitude + front_step), requested);
-                previous_front_duty_[wheel] = duties[wheel];
+                float limit = prior + wheel_config_.max_duty_rise_per_second[wheel] * dt * ratio;
+                if (stall_timing_[0] || stall_timing_[1]) {
+                    limit = std::min(limit, wheel_config_.startup_duty_cap * ratio);
+                }
+                duties[wheel] = std::copysign(std::min(std::fabs(duties[wheel]), limit), duties[wheel]);
+                previous_duty_[wheel] = duties[wheel];
             }
             last_speed_update_us_ = now_us;
             speed_update_ready_ = true;
@@ -331,8 +326,7 @@ private:
     void reset_wheel_velocity_state() {
         wheel_left_pid_.reset();
         wheel_right_pid_.reset();
-        previous_front_duty_[0] = previous_front_duty_[1] = 0.0f;
-        previous_rear_duty_[0] = previous_rear_duty_[1] = 0.0f;
+        previous_duty_.fill(0.0f);
         previous_setpoint_[0] = previous_setpoint_[1] = 0.0f;
         stall_timing_[0] = stall_timing_[1] = false;
         speed_update_ready_ = false;
@@ -420,7 +414,10 @@ private:
              std::isfinite(wheel_config_.minimum_setpoint_mps) &&
              wheel_config_.minimum_setpoint_mps >= 0.0f &&
              std::isfinite(wheel_config_.motion_threshold_mps) &&
-             wheel_config_.motion_threshold_mps >= 0.0f);
+             wheel_config_.motion_threshold_mps >= 0.0f &&
+             std::isfinite(wheel_config_.startup_duty_cap) &&
+             wheel_config_.startup_duty_cap >= 0.0f &&
+             wheel_config_.startup_duty_cap <= 1.0f);
     }
 
     IMotors& motors_;
@@ -448,8 +445,7 @@ private:
     float measured_rear_left_mps_ = 0.0f;
     float measured_rear_right_mps_ = 0.0f;
     bool measured_wheels_valid_ = false;
-    float previous_front_duty_[2] = {0.0f, 0.0f};
-    float previous_rear_duty_[2] = {0.0f, 0.0f};
+    std::array<float, 4> previous_duty_{};
     float previous_setpoint_[2] = {0.0f, 0.0f};
     uint32_t stall_started_us_[2] = {0, 0};
     bool stall_timing_[2] = {false, false};

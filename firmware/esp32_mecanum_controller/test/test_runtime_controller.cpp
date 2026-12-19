@@ -675,7 +675,7 @@ proximity::Scan obstacle_at(float x_m, float y_m, uint32_t at_us, uint32_t seq) 
     uint16_t ranges[360] = {};
     const float dx = x_m - orc_robot_config::lidar_offset_x;
     const float dy = y_m - orc_robot_config::lidar_offset_y;
-    const float lidar_angle = std::atan2(dy, dx) - orc_robot_config::lidar_offset_yaw;
+    const float lidar_angle = orc_robot_config::lidar_offset_yaw - std::atan2(dy, dx);
     int slot = static_cast<int>(std::lround(lidar_angle * 180.0f / 3.14159265f));
     slot = (slot % 360 + 360) % 360;
     ranges[slot] = static_cast<uint16_t>(std::lround(std::hypot(dx, dy) * 1000.0f));

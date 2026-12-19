@@ -266,6 +266,96 @@ TEST_F(ControlLoopTest, FrontDutyRisesWithRearPiButNeutralAndTimeoutStopImmediat
     EXPECT_EQ(loop_.update(1081000), StopReason::kCommandTimeout);
     EXPECT_TRUE(wheels_stopped());
 }
+
+TEST_F(ControlLoopTest, MixedCommandKeepsWheelRatiosWhileRampingUp) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0, 0, true);
+    loop_.on_command({0.20f, 0.10f, 0}, 1000);
+    for (uint32_t t = 1000; t <= 101000; t += 20000) {
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+    }
+    // 0.1 : 0.3 : 0.3 : 0.1 at 0.5 duty/s for 120 ms.
+    const float expected[] = {0.02f, 0.06f, 0.06f, 0.02f};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(motors_.get_commanded_duty(i), expected[i], 1e-5f);
+    }
+}
+
+TEST_F(ControlLoopTest, AllWheelsRespectStartupCapUntilBothDrivenRearsMove) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.startup_duty_cap = 0.10f;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.on_command({0, 0.8f, 0}, 1000);
+    loop_.set_measured_rear_wheel_speeds(0.8f, 0, true);
+    for (uint32_t t = 1000; t <= 401000; t += 20000) {
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+    }
+    const float expected[] = {-0.10f, 0.10f, 0.10f, -0.10f};
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(motors_.get_commanded_duty(i), expected[i], 1e-5f);
+    }
+    loop_.set_measured_rear_wheel_speeds(0.8f, -0.8f, true);
+    ASSERT_EQ(loop_.update(421000), StopReason::kNone);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(std::fabs(motors_.get_commanded_duty(i)), 0.11f, 1e-5f);
+    }
+}
+
+TEST_F(ControlLoopTest, ReducingSpeedDoesNotLeaveRearWheelsDrivingAtPreviousDuty) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(-0.8f, -0.8f, true);
+    loop_.on_command({-0.8f, 0, 0}, 1000);
+    for (uint32_t t = 1000; t <= 401000; t += 20000) {
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+    }
+    loop_.on_command({-0.05f, 0, 0}, 421000);
+    ASSERT_EQ(loop_.update(421000), StopReason::kNone);
+    for (int i = 0; i < 4; ++i) {
+        EXPECT_NEAR(motors_.get_commanded_duty(i), -0.05f, 1e-5f);
+    }
+}
+
+TEST_F(ControlLoopTest, DiagonalIdleWheelDoesNotAccumulateStallTime) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.stall_timeout_us = 60000;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.2f, 0, true);
+    loop_.on_command({0.2f, 0, 0}, 1000);
+    ASSERT_EQ(loop_.update(1000), StopReason::kNone);
+    loop_.on_command({0.1f, 0.1f, 0}, 21000);
+    for (uint32_t t = 21000; t <= 81000; t += 20000) {
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+        EXPECT_FLOAT_EQ(motors_.get_commanded_duty(3), 0);
+    }
+    loop_.on_command({0.2f, 0, 0}, 101000);
+    ASSERT_EQ(loop_.update(101000), StopReason::kNone);
+    EXPECT_GT(motors_.get_commanded_duty(3), 0);
+    EXPECT_EQ(loop_.update(161000), StopReason::kWheelStall);
+    EXPECT_TRUE(wheels_stopped());
+}
+
+TEST_F(ControlLoopTest, NearDiagonalResidualBelowMotorResolutionCannotTriggerStartupBoost) {
+    WheelVelocityLoopConfig config;
+    config.enabled = true;
+    config.kp = 0.8f;
+    config.stall_timeout_us = 60000;
+    loop_.set_wheel_velocity_loop(config);
+    loop_.set_measured_rear_wheel_speeds(0.199f, 0, true);
+    loop_.on_command({0.1f, 0.099f, 0}, 1000);
+    for (uint32_t t = 1000; t <= 101000; t += 20000) {
+        ASSERT_EQ(loop_.update(t), StopReason::kNone);
+        EXPECT_FLOAT_EQ(motors_.get_commanded_duty(0), 0);
+        EXPECT_FLOAT_EQ(motors_.get_commanded_duty(3), 0);
+        EXPECT_GT(motors_.get_commanded_duty(2), 0);
+    }
+}
+
 TEST_F(ControlLoopTest, WheelVelocityLoopStopsImmediatelyWhenEncoderFeedbackIsLost) {
     WheelVelocityLoopConfig config;
     config.enabled = true;

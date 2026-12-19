@@ -160,6 +160,23 @@ def test_stop_burst_blocks_source_even_after_disarmed_feedback(robot):
     robot.read(Kind.SET_SOURCE)
 
 
+@pytest.mark.parametrize('simulated', [False, True])
+def test_drive_polling_tracks_elapsed_time_only_on_live_hardware(monkeypatch, simulated):
+    """Keep feedback and lease timers running across host clock corrections."""
+    rclpy = pytest.importorskip('rclpy')
+    from rclpy.clock import ClockType
+    from vehicle_robot_link import drive_bridge
+
+    def inspect(node):
+        expected = ClockType.ROS_TIME if simulated else ClockType.STEADY_TIME
+        assert {timer.clock.clock_type for timer in node.timers} == {expected}
+        assert node.get_clock().clock_type == ClockType.ROS_TIME
+
+    monkeypatch.setattr(rclpy, 'spin', inspect)
+    monkeypatch.setattr(drive_bridge, 'read_secret', lambda path: None)
+    drive_bridge.main(['--ros-args', '-p', f'use_sim_time:={str(simulated).lower()}'])
+
+
 def test_disabled_session_never_sends_without_a_secret(robot):
     """Keep the bridge unlinked and the UDP socket unused if no secret was loaded."""
     link = DriveSession(None, robot.listener.getsockname())
